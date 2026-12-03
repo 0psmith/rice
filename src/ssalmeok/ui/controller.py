@@ -1,0 +1,310 @@
+"""쌀먹 Qt - 모든 동작의 입구 (Controller). 게임 상태(Game), 창 설정(settings), 저장, 상점 미리보기를 가지고 있습니다.
+화면(MainWindow와 별도 창들)은 상태를 바꿀 때 여기 함수만 부르고, 무엇이 바뀌었는지는 changed(kinds) 시그널로 받아 다시 그립니다.
+규칙은 core/game.py 의 Game 과 view/ 의 순수 함수가 맡고, 여기서는 순서대로 부르고 저장하고 알리기만 합니다.
+
+바뀜 종류(kinds, frozenset):
+- money     자주 바뀌는 숫자와 진행: 코인, 보석, 타자 수, 경험치(레벨), 작물 성장·수확, 부스트. 키를 칠 때마다 옵니다(초당 약 30번까지)
+- crops     작물 구성: 새 작물, 작물 레벨, 자동 수확
+- animals   동물: 가진 동물, 켜 둔 동물, 칸 수
+- cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
+- settings  창 설정: 미니, 항상 위, 동물 표시, 배경 애니메이션, 모니터, 자동 업데이트 등
+- all       기록이 통째로 바뀜 (초기화, 불러오기). 모든 화면을 처음부터 다시 그림"""
+from contextlib import contextmanager
+
+from PySide6.QtCore import QObject, Signal
+
+import ssalmeok.storage.save as store
+from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
+from ssalmeok.core.farm import new_farm
+from ssalmeok.core.game import Game
+from ssalmeok.storage.save import load, merge_settings, save, write_export
+from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
+from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
+from ssalmeok.view.monitors import monitor_setting
+
+KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "all"})
+ALL = frozenset({"all"})
+BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
+             "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
+             "boost": {"money"}}
+# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값
+SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
+            "bg_anim": True, "mini_crops": True, "auto_update": True}
+
+
+class Controller(QObject):
+    changed = Signal(object)                    # frozenset: 바뀐 종류 (위 docstring)
+
+    def __init__(self, game, settings, parent=None):
+        super().__init__(parent)
+        self.game = game
+        self.settings = settings                # 같은 dict를 끝까지 씀 (작업표시줄 동물·업데이트 쪽도 이 dict를 봄)
+        self.pv = dict.fromkeys(PREVIEW_KINDS)  # 상점에서 미리보기 중인 스킨·글꼴·효과 (저장 안 함)
+        self.unsaved = False
+        self.pos_source = None                  # () -> (설정 키, [x, y]): 저장할 때 같이 적을 창 위치 (MainWindow가 정함)
+        self._last_pos = None
+        self._pending = set()                   # 키 입력으로 바뀐 것: flush() 때 한 번에 알림
+        self._hold = 0
+        self._held = set()
+        self.fix_looks()
+
+    @classmethod
+    def from_disk(cls, clock, parent=None):
+        """저장 파일을 읽어 만듭니다. (controller, 켤 때 알려 줄 안내 글자)"""
+        total, settings, farm = load()
+        game = Game(farm, clock=clock)
+        game.total = total
+        return cls(game, settings, parent), store.last_load_note
+
+    def fix_looks(self):
+        """고른 스킨·글꼴이 없는 것이면(다른 버전의 기록 등) 기본으로"""
+        farm = self.game.farm
+        if farm["skin"] not in SKIN_BY_ID:
+            farm["skin"] = SKINS[0]["id"]
+        if farm["font"] not in FONT_BY_ID:
+            farm["font"] = FONTS[0]["id"]
+
+    # ----- 알리기 -----
+    def emit(self, kinds, save_now=False):
+        """바뀐 종류를 알립니다 (hold 중이면 모았다가 끝날 때 한 번). save_now면 알린 뒤 저장."""
+        kinds = set(kinds)
+        self.unsaved = True
+        if self._hold:
+            self._held |= kinds
+        else:
+            self.changed.emit(frozenset(kinds))
+        if save_now:
+            self.save_now()
+
+    @contextmanager
+    def hold(self):
+        """이 안에서 일어난 바뀜을 모아 끝날 때 한 번만 알립니다 (예: 뽑은 결과를 창에 적어 둔 뒤 한 번만 다시 그리기)."""
+        self._hold += 1
+        try:
+            yield
+        finally:
+            self._hold -= 1
+            if self._hold == 0 and self._held:
+                kinds, self._held = frozenset(self._held), set()
+                self.changed.emit(kinds)
+
+    def flush(self):
+        """키 입력·클릭으로 모아 둔 바뀜을 알립니다 (MainWindow가 초당 약 30번 부름)."""
+        if self._pending:
+            kinds, self._pending = frozenset(self._pending), set()
+            self.changed.emit(kinds)
+
+    # ----- 읽기 (화면이 씀) -----
+    def look_ids(self):
+        """지금 화면에 입힐 (스킨, 글꼴): 미리보기 중이면 그것, 아니면 고른 것"""
+        farm = self.game.farm
+        return self.pv["skin"] or farm["skin"], self.pv["font"] or farm["font"]
+
+    def _effects_args(self):
+        return EFFECTS, self.game.farm.get("effects", []), self.settings.get("effect_pick"), self.settings.get("effect_on")
+
+    def effect_on(self, eid):
+        return effect_is_on(*self._effects_args(), eid)
+
+    def fx_ids(self):
+        """지금 화면에 보일 효과 id 목록 (켜 둔 산 효과 + 미리보기)"""
+        return active_effects(*self._effects_args(), self.pv["effect"])
+
+    def mini_crops_can_hide(self):
+        """미니 작물 칸은 자동 수확이 있을 때만 끌 수 있음"""
+        return bool(self.game.farm.get("auto"))
+
+    def mini_crops_shown(self):
+        return not (self.mini_crops_can_hide() and not self.settings.get("mini_crops", True))
+
+    def switch(self, key):
+        return bool(self.settings.get(key, SWITCHES[key]))
+
+    # ----- 키 입력 / 클릭 / 시간 -----
+    def press(self, n, now):
+        """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서."""
+        self.game.press(n, now)
+        self.unsaved = True
+        self._pending.add("money")
+        self.check_expired()
+
+    def click(self, now):
+        if self.game.click(now):               # 클릭 보석
+            self.unsaved = True
+            self._pending.add("money")
+
+    def tick(self, now):
+        """0.1초마다: 초당 입력 수 계산, 끝난 부스트 확인"""
+        self.game.update_cps(now)
+        self.check_expired()
+
+    def check_expired(self):
+        """시간이 다 돼 끝난 부스트가 있으면 알립니다 (상점·뽑기 창의 '사용 중' 표시)."""
+        self.game.boost_active()                # 시간이 다 됐으면 여기서 끝나고 expired 에 적힘
+        self.game.lboost_active()
+        if self.game.pop_expired():
+            self._pending.add("money")
+            self.flush()
+
+    def harvest(self, name):
+        if self.game.harvest(name) is None:
+            return None
+        self.emit({"money"})
+        return True
+
+    # ----- 상점 (코인) -----
+    def buy(self, act, arg=None):
+        """상점에서 코인으로 사기. 스킨·글꼴은 사면 바로 적용, 효과는 바로 켜짐 (미리보기도 끝)."""
+        ok = self.game.buy(act, arg)
+        self.check_expired()
+        if not ok:
+            return False
+        g = self.game
+        if act == "skin":
+            g.select_skin(arg)
+            self.pv["skin"] = None
+        elif act == "font":
+            g.select_font(arg)
+            self.pv["font"] = None
+        elif act == "effect":
+            self._store_effect(arg, True)
+            if self.pv["effect"] == arg:
+                self.pv["effect"] = None
+        self.emit(BUY_KINDS.get(act, {"money"}), save_now=True)
+        return True
+
+    def preview(self, act, arg):
+        """안 산 스킨·글꼴·효과를 잠깐 입혀 봅니다. 저장하지 않고, 상점을 닫으면 원래대로 돌아옵니다."""
+        if not can_preview(self.game.farm, act, arg) or self.pv[act] == arg:
+            return
+        self.pv[act] = arg
+        self.changed.emit(frozenset({"cosmetics"}))
+
+    def end_preview(self):
+        if not any(self.pv.values()):
+            return
+        self.pv = dict.fromkeys(PREVIEW_KINDS)
+        self.changed.emit(frozenset({"cosmetics"}))
+
+    def set_skin(self, skin_id):
+        """산 스킨을 적용합니다 (미리보기 중이었으면 그것도 끝)."""
+        self._select("skin", self.game.select_skin(skin_id))
+
+    def set_font(self, font_id):
+        """산 글꼴을 적용합니다 (미리보기 중이었으면 그것도 끝)."""
+        self._select("font", self.game.select_font(font_id))
+
+    def _select(self, kind, changed):
+        if changed is None:
+            return
+        was_preview = self.pv[kind] is not None
+        self.pv[kind] = None
+        if changed or was_preview:
+            self.emit({"cosmetics"}, save_now=True)
+
+    def _store_effect(self, eid, on):
+        self.settings["effect_pick"] = store_pick(*self._effects_args(), eid, on)
+        self.settings.pop("effect_on", None)          # 예전 방식(효과별 켜짐)은 더 안 씀
+
+    def set_effect_on(self, eid, on):
+        """산 효과를 켜거나 끕니다 (켜면 같은 묶음의 다른 효과는 꺼짐)."""
+        if eid not in {e["id"] for e in EFFECTS}:
+            return
+        self._store_effect(eid, bool(on))
+        self.emit({"cosmetics", "settings"}, save_now=True)
+
+    # ----- 뽑기 창 (보석) -----
+    def buy_level_boost(self, mult):
+        """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음"""
+        res = self.game.buy_level_boost(mult)
+        self.check_expired()
+        if res == "ok":
+            self.emit({"money"}, save_now=True)
+        return res
+
+    def buy_slot(self, walk=False):
+        ok = self.game.buy_walk_slot() if walk else self.game.buy_slot()
+        if ok:
+            self.emit({"money", "animals"}, save_now=True)
+        return ok
+
+    def pull(self):
+        """뽑기 1회. 결과(Game.do_pull) 또는 보석이 모자라면 None"""
+        res = self.game.do_pull()
+        if res is not None:
+            self.emit({"money", "animals"}, save_now=True)
+        return res
+
+    def exchange_dups(self):
+        """중복 동물을 보석으로 바꿉니다. 받은 보석 수(없으면 0)"""
+        before = self.game.gems
+        if not self.game.exchange_dups():
+            return 0
+        self.emit({"money", "animals"}, save_now=True)
+        return self.game.gems - before
+
+    def toggle_animal(self, walk, aid):
+        """도감 칸을 눌렀을 때. Game.toggle_animal 결과: 'on' / 'off' / 'full' / None(가지지 않은 동물)"""
+        res = self.game.toggle_animal(walk, aid)
+        if res in ("on", "off"):
+            self.emit({"animals"}, save_now=True)
+        return res
+
+    # ----- 창 설정 -----
+    def set_switch(self, key, on):
+        """켜고 끄는 창 설정 하나를 바꾸고 저장합니다 (미니, 항상 위, 동물 표시 등)."""
+        if key == "mini_crops" and not self.mini_crops_can_hide():
+            return
+        self.settings[key] = bool(on)
+        self.emit({"settings"}, save_now=True)
+
+    def set_walk_monitor(self, dev, mons):
+        """작업표시줄 동물이 걸을 모니터 (주 모니터는 빈 글자로 저장)"""
+        self.settings["walk_monitor"] = monitor_setting(dev, mons)
+        self.emit({"settings"}, save_now=True)
+
+    # ----- 기록: 초기화 / 불러오기 / 내보내기 -----
+    def _replace(self, total, farm):
+        """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀)."""
+        self.game.replace(total, farm)
+        self.fix_looks()
+        self.pv = dict.fromkeys(PREVIEW_KINDS)
+        self._pending.clear()
+        self.emit(ALL, save_now=True)
+
+    def reset(self):
+        """기록 초기화. 타자 수, 코인, 작물, 스킨 등을 처음으로. 항상 위, 창 위치 같은 창 설정은 그대로."""
+        self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
+        self._replace(0, new_farm())
+
+    def import_data(self, total, imported, farm):
+        """확인을 마친 기록으로 바꿉니다 (read_import 결과). 창 위치, 항상 위, 미니, 모니터 설정은 지금 값을 유지합니다."""
+        new_settings = merge_settings(self.settings, imported)
+        self.settings.clear()                        # 같은 dict를 그대로 써야 걷는 동물·업데이트 쪽도 새 값을 봅니다
+        self.settings.update(new_settings)
+        self._replace(total, farm)
+
+    def export_data(self, path):
+        """지금 기록을 파일로 내보냅니다. 성공하면 None, 실패하면 이유 글."""
+        self.save_now()
+        return write_export(path, self.game.total, self.settings, self.game.farm)
+
+    # ----- 저장 -----
+    def save_now(self):
+        """지금 기록을 저장합니다. 실패하면 '안 저장됨'을 그대로 두어 자동 저장이 다시 시도합니다. 성공하면 True."""
+        if self.pos_source is not None:
+            key, pos = self.pos_source()
+            self.settings[key] = list(pos)
+            self._last_pos = (key, tuple(pos))
+        ok = save(self.game.total, self.settings, self.game.farm)
+        self.unsaved = not ok
+        return ok
+
+    def autosave(self):
+        """바뀐 게 있거나 창을 옮겼을 때만 저장 (5초마다, 끝날 때)"""
+        moved = False
+        if self.pos_source is not None:
+            key, pos = self.pos_source()
+            moved = self._last_pos != (key, tuple(pos))
+        if self.unsaved or moved:
+            self.save_now()

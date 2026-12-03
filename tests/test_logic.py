@@ -9,9 +9,9 @@ from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
-from ssalmeok.view.gacha import dex_cells, feature_rows, toggle_on
+from ssalmeok.view.gacha import dex_cells, feature_rows
 from ssalmeok.view.info import crop_rows, level_rows
-from ssalmeok.view.shop import SHOP_TAB_HEADERS, shop_entries, tab_items
+from ssalmeok.view.shop import SHOP_TAB_SECTIONS, shop_entries, tab_items
 
 NO_ART = lambda sid: False                     # noqa: E731  (배경 그림 없음으로 봄)
 
@@ -31,9 +31,9 @@ def rows(items):
 
 class ShopLogicTest(unittest.TestCase):
     def test_headers_in_order(self):
-        heads = [t for kind, t in shop_entries(sample_game(), NO_ART) if kind == "header"]
-        self.assertEqual(heads, ["신규 작물", "작물 레벨업", "기능", "색상", "배경", "글꼴"])
-        self.assertEqual(heads, SHOP_TAB_HEADERS)
+        heads = [e[1:] for e in shop_entries(sample_game(), NO_ART) if e[0] == "header"]
+        self.assertEqual([t for _, t in heads], ["신규 작물", "작물 레벨업", "기능", "색상", "배경", "글꼴"])
+        self.assertEqual([sid for sid, _ in heads], SHOP_TAB_SECTIONS)
 
     def test_new_crops_tab(self):
         r = rows(tab_items(sample_game(), 0, NO_ART))
@@ -97,14 +97,19 @@ class GachaLogicTest(unittest.TestCase):
         self.assertEqual((cells[1]["n"], cells[1]["on"]), (1, False))
         self.assertFalse(any(c["on"] for c in dex_cells(g.farm, True)))
 
-    def test_toggle_on(self):
-        f = sample_game().farm
+    def test_toggle_animal(self):
+        """예전 view.gacha.toggle_on 시험: 규칙은 Game.toggle_animal 로 옮김 (안내 글자는 view.gacha.toggle_message)"""
+        from ssalmeok.view.gacha import toggle_message
+        g = sample_game()
+        f = g.farm
         a0, a1 = ANIMALS[0]["id"], ANIMALS[1]["id"]
-        self.assertEqual(toggle_on(f, False, a0), "")
+        self.assertEqual(g.toggle_animal(False, a0), "off")
         self.assertEqual(f["animal_on"], [])
-        self.assertEqual(toggle_on(f, True, a1), "")
+        self.assertEqual(g.toggle_animal(True, a1), "on")
         self.assertEqual(f["walk_on"], [a1])
-        self.assertEqual(toggle_on(f, True, a0), "작업표시줄 칸이 가득 찼어요 (기능 탭에서 칸을 늘릴 수 있어요)")
+        res = g.toggle_animal(True, a0)
+        self.assertEqual(res, "full")
+        self.assertEqual(toggle_message(res, True), "작업표시줄 칸이 가득 찼어요 (기능 탭에서 칸을 늘릴 수 있어요)")
 
 
 class InfoLogicTest(unittest.TestCase):

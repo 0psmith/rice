@@ -4,12 +4,12 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
-from ssalmeok.core.balance.levels import level_of, next_level_info
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_all
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
+from ssalmeok.view.progress import exp_tip_text, level_progress
 
 # 상단 버튼: (키, 글자, 동작 이름, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼
 BUTTONS = [("shop", "상점", True), ("gacha", "뽑기", False), ("notice", "공지", False),
@@ -24,17 +24,6 @@ def pad(widget, left=0, top=0, right=0, bottom=0):
     lay.setSpacing(0)
     lay.addWidget(widget)
     return box
-
-
-def exp_tip_text(game):
-    """레벨 반영 타자 수 말풍선 글자 (이미 전부 다 보이면 빈 글자)"""
-    exp, total = game.exp, game.total
-    if fmt(exp) == f"{exp:,}" and fmt(exp - total) == f"{exp - total:,}":
-        return ""
-    lines = [f"레벨 반영 {exp:,}"]
-    if exp > total:
-        lines.append(f"(+부스터 {exp - total:,})")
-    return "\n".join(lines)
 
 
 class TopBar(QWidget):
@@ -204,17 +193,10 @@ class TopBar(QWidget):
 
     def update_top(self, game):
         """레벨, 레벨 진행 바, 코인, 보석"""
-        exp = game.exp
-        self._text("lvl", self.lvl_lbl, f"Lv. {level_of(exp)}")
-        info = next_level_info(exp)
-        if info is None:
-            sub, ratio = "최고 레벨", 1.0
-        else:
-            floor, nxt = info
-            sub = f"다음 레벨까지 {nxt - exp:,}"
-            ratio = (exp - floor) / (nxt - floor)
+        lv, sub, ratio = level_progress(game.exp)
+        self._text("lvl", self.lvl_lbl, f"Lv. {lv}")
         self._text("lvl_sub", self.lvl_sub, sub)
-        val = int(1000 * max(0.0, min(1.0, ratio)))
+        val = int(1000 * ratio)
         if self._last.get("lvl_bar") != val:
             self._last["lvl_bar"] = val
             self.lvl_bar.setValue(val)

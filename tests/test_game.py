@@ -267,6 +267,51 @@ class ResetTest(unittest.TestCase):
         self.assertIsNone(g.lboost)
         self.assertEqual(len(g.recent), 0)
 
+    def test_replace_clears_runtime_state(self):
+        """C13: 초기화와 불러오기가 같이 쓰는 한 곳. 저장하지 않는 진행 상태도 처음으로"""
+        g = make(gems=50)
+        g.press(30, 0.0)
+        g.update_cps(0.0)
+        g.click(0.0)
+        g.buy_level_boost(2)
+        g.expired.add("boost")
+        farm = new_farm()
+        farm["coins"] = 77
+        g.replace(1234, farm)
+        self.assertEqual((g.total, g.best, g.cur_cps), (1234, 0, 0))
+        self.assertIs(g.farm, farm)
+        self.assertEqual((len(g.recent), len(g.click_recent), g.expired), (0, 0, set()))
+        self.assertIsNone(g.lboost)
+
+
+class AnimalToggleTest(unittest.TestCase):
+    def test_toggle_needs_ownership(self):
+        """U1/C5: 가지지 않은 동물은 켤 수 없음 (화면이 예전 칸을 보여 줘도 규칙이 막음)"""
+        g = make(animals={"cat": 1})
+        self.assertIsNone(g.toggle_animal(False, "dog"))
+        self.assertIsNone(g.toggle_animal(True, "dog"))
+        self.assertEqual((g.farm["animal_on"], g.farm["walk_on"]), ([], []))
+        self.assertEqual(g.toggle_animal(False, "cat"), "on")
+        self.assertEqual(g.farm["animal_on"], ["cat"])
+        g.farm["animals"] = {}                         # 초기화 등으로 없어진 뒤에도 켜져 있던 것은 끌 수 있음
+        self.assertEqual(g.toggle_animal(False, "cat"), "off")
+        self.assertEqual(g.farm["animal_on"], [])
+
+    def test_toggle_slots_full(self):
+        g = make(animals={"cat": 1, "dog": 1}, walk_slots=1)
+        self.assertEqual(g.toggle_animal(True, "cat"), "on")
+        self.assertEqual(g.toggle_animal(True, "dog"), "full")
+        self.assertEqual(g.farm["walk_on"], ["cat"])
+        self.assertEqual(g.toggle_animal(False, "dog"), "on")      # 화면 안 칸은 따로 셈
+
+    def test_dup_reward(self):
+        g = make(animals={"cat": 3, "fox": 2})
+        self.assertEqual(g.dup_reward(), 3 * 2)
+        gems = g.gems
+        g.exchange_dups()
+        self.assertEqual(g.gems - gems, 6)
+        self.assertEqual(g.dup_reward(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

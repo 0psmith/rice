@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from ssalmeok.core.balance.crops import CROP_BY_NAME, STAGE_NAMES
+from ssalmeok.core.balance.crops import STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import (BOOST_ROWS, MINI_ARROW_H, MINI_CELL, MINI_CLOCK_OVERLAP, MINI_CLOCK_TOP, MINI_COLS,
@@ -16,6 +16,7 @@ from ssalmeok.ui.theme.images import crop_pixmap, get_movie
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.tips import hide_all
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
+from ssalmeok.view.progress import crop_pct, exp_lines
 
 
 class MiniCell(QFrame):
@@ -235,11 +236,7 @@ class MiniPage(QWidget):
                 if kind == "crop":
                     tip = boost_text(game, "crop")
                 else:
-                    lines = [f"레벨 반영 {game.exp:,}"]
-                    if game.exp > game.total:
-                        lines.append(f"(+부스터 {game.exp - game.total:,})")
-                    lines.append(boost_text(game, "level"))
-                    tip = "\n".join(lines)
+                    tip = "\n".join(exp_lines(game) + [boost_text(game, "level")])
                 set_tip(w["lbl"], tip)
             if on != w["on"]:
                 w["on"] = on
@@ -265,13 +262,8 @@ class MiniPage(QWidget):
         txt = fmt(game.total)
         self._text("total", self.total_lbl, txt)
         self.fit_total_font(txt)
-        lines = []
         full = full_text(game.total, "회")
-        if full:
-            lines.append(full)
-        lines.append(f"레벨 반영 {game.exp:,}")
-        if game.exp > game.total:
-            lines.append(f"(+부스터 {game.exp - game.total:,})")
+        lines = ([full] if full else []) + exp_lines(game)
         set_tip(self.total_lbl, "\n".join(lines))
 
     def fit_total_font(self, txt):
@@ -359,11 +351,9 @@ class MiniPage(QWidget):
 
     @staticmethod
     def tip_text(st, coins):
-        crop = CROP_BY_NAME[st["id"]]
         if st["stage"] >= 3:
             return f"{st['id']}\nLv. {st['level']} · 수확 가능 (눌러서 +{coins:,}코인)"
-        pct = int(st["progress"] * 100 / crop["steps"][st["stage"]])
-        return f"{st['id']}\nLv. {st['level']} · {STAGE_NAMES[st['stage']]} {pct}%"
+        return f"{st['id']}\nLv. {st['level']} · {STAGE_NAMES[st['stage']]} {crop_pct(st)}%"
 
     def refresh(self, crops, harvest_coins):
         self._crops = crops

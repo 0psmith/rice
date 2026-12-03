@@ -44,17 +44,18 @@ core/                    게임 규칙과 데이터 (Qt 없음)
   animals.py farm.py game.py fmt.py
 storage/save.py          저장 파일
 update/                  version.py, updater.py
-view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info
+view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors
 platform/                Windows API: keys, single_instance, log
 ui/                      Qt 화면
-  main_window.py         MainWindow
+  controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
+  main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
   widgets/               common, tips, popup
-  main/                  topbar, cards, mini, animals, walkers
+  main/                  topbar, cards, mini, animals, walkers, backdrop
   windows/               shop, gacha, settings, info, update
 ```
 
-**층 규칙:** `core`, `storage`, `update`, `view`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 `view/shop.py` → `ui.theme.skinart` 하나, 4단계에서 없앰).
+**층 규칙:** `core`, `storage`, `update`, `view`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
 
 ## 핵심 코드 (Qt 없음)
 
@@ -72,7 +73,7 @@ ui/                      Qt 화면
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
 - `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 설계는 `docs/adr/0001-자동-업데이트.md`에 있습니다.
-- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트). 짝이 되는 화면은 `ui/windows/`의 같은 이름 모듈입니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다.
+- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
@@ -85,12 +86,13 @@ ui/                      Qt 화면
 ## Qt 화면 (`ui/`)
 
 - `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다.
-- `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. `Game`을 가지고 있고, 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다. 바뀐 내용을 화면에 반영하고 저장하는 함수(`buy`, `set_skin`, `set_font`, `set_mode`, `set_walk`, `do_reset`, `restart_for_update` 등)도 여기 있고, 다른 창들은 이 함수를 불러 씁니다.
+- `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `all`(초기화·불러오기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
+- `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면의 틀, 기본/미니 전환, 별도 창 열기를 맡고 `ctl.changed`를 받아 화면을 고칩니다. 바탕·배경 그림·효과는 `ui/main/backdrop.py`가 그립니다. `restart_for_update(exe)`와 `updates`(업데이트 관리)는 `update.py`가 씁니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`.
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
-- `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다.
+- `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
-- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`step_sprites`)은 `ui/main/walkers.py`가 그대로 가져다 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다. 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
+- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다. 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 
 ## 그림 파일과 규칙
@@ -131,4 +133,4 @@ uv run python -m unittest discover tests  # 단위 테스트만
 
 빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요).
 
-단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, 업데이터, 버전, 공지 읽기, 한 번만 실행, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`·`fx.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 버전, 공지 읽기, 한 번만 실행, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.

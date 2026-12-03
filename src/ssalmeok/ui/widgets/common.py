@@ -1,14 +1,56 @@
-"""쌀먹 Qt - 작은 공용 부품: 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
+"""쌀먹 Qt - 작은 공용 부품: 글자·버튼 만들기, 색 견본, 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
 import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from ssalmeok.core.fmt import fmt
-from ssalmeok.ui.theme.consts import BOOST_NAMES, MONEY_IMG, MONEY_NAME
+from ssalmeok.ui.theme.consts import BOOST_NAMES, DRAG_START, MONEY_IMG, MONEY_NAME
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.tips import text_changed
+
+
+def clear(widget):
+    """바탕을 비운 위젯 (스타일시트의 #clear: 창 바탕이 그대로 비침)"""
+    widget.setObjectName("clear")
+    return widget
+
+
+def label(text, obj, align=None, width=None):
+    """글자. obj: 위젯 이름(모양을 스타일시트가 정함)"""
+    lb = QLabel(text)
+    lb.setObjectName(obj)
+    if width is not None:
+        lb.setFixedWidth(width)
+    if align is not None:
+        lb.setAlignment(align)
+    return lb
+
+
+def button(text, obj, callback):
+    """글자 버튼 (손가락 커서, 키보드 포커스 없음)"""
+    b = QPushButton(text)
+    b.setObjectName(obj)
+    b.setCursor(Qt.PointingHandCursor)
+    b.setFocusPolicy(Qt.NoFocus)
+    b.clicked.connect(callback)
+    return b
+
+
+def swatch_row(colors, line):
+    """스킨 색 견본 한 줄 (색마다 작은 네모, 테두리 line 색)"""
+    sw = clear(QWidget())
+    sl = QHBoxLayout(sw)
+    sl.setContentsMargins(0, 0, 0, 2)
+    sl.setSpacing(2)
+    for color in colors:
+        box = QFrame()
+        box.setFixedSize(20, 12)
+        box.setStyleSheet(f"background: {color}; border: 1px solid {line};")
+        sl.addWidget(box)
+    sl.addStretch(1)
+    return sw
 
 
 def full_text(n, suffix=""):
@@ -37,6 +79,35 @@ def make_clickable(widget, action):
     """왼쪽 클릭(거의 안 움직였을 때)하면 action을 부르게 표시합니다. 실제 처리는 MainWindow.mouseReleaseEvent가 합니다."""
     widget.click_action = action
     widget.setCursor(Qt.PointingHandCursor)
+
+
+class WindowDrag:
+    """테두리 없는 창 끌기: 누른 채 DRAG_START 넘게 움직이면 창을 옮기고, 거의 안 움직이고 떼면 클릭으로 봅니다.
+    창의 mousePress/Move/ReleaseEvent 에서 press / move / release 를 부릅니다."""
+
+    def __init__(self, window):
+        self.window = window
+        self.start = None
+        self.dragging = False
+
+    def press(self, e):
+        self.start = e.globalPosition().toPoint()
+        self.dragging = False
+
+    def move(self, e):
+        if self.start is not None and not self.dragging and e.buttons() & Qt.LeftButton:
+            if (e.globalPosition().toPoint() - self.start).manhattanLength() > DRAG_START:
+                self.dragging = True
+                h = self.window.windowHandle()
+                if h is not None:
+                    h.startSystemMove()
+
+    def release(self):
+        """뗄 때. 끌지 않고 누른 것이었으면(클릭) True"""
+        clicked = self.start is not None and not self.dragging
+        self.start = None
+        self.dragging = False
+        return clicked
 
 
 class MoneyBox(QWidget):

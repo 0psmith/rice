@@ -21,11 +21,8 @@ from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
 # 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
 PURE = ("core", "storage", "update", "view", "paths.py")
 FORBIDDEN = ("PySide6", "ssalmeok.ui", "ssalmeok.platform")
-# 알고 있는 예외 (파일, import 하는 모듈). 고치면 여기서도 지움
-ALLOWED = {
-    # TODO(4단계): 상점 줄 계산이 배경 그림 유무(ART.has_art)를 직접 봄. 부르는 쪽(ui)이 has_art 를 넘기게 바꿈
-    ("view/shop.py", "ssalmeok.ui.theme.skinart"),
-}
+# 알고 있는 예외 (파일, import 하는 모듈). 지금은 없음. 꼭 필요할 때만 적고, 고치면 여기서도 지움
+ALLOWED = set()
 
 errors = []
 

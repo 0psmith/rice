@@ -93,6 +93,10 @@ class Game:
     def dup_count(self):
         return sum(n - 1 for n in self.farm["animals"].values() if n > 1)
 
+    def dup_reward(self):
+        """지금 중복 동물을 모두 바꾸면 받는 보석 수"""
+        return self.dup_count() * DUP_GEMS
+
     # ----- 부스트 (작물 성장 / 레벨 경험치) -----
     def boost_active(self):
         """진행 중인 작물 부스트가 있으면 True (시간이 다 됐으면 여기서 끝내고 expired에 적음)."""
@@ -266,14 +270,23 @@ class Game:
             return True
         return False
 
-    def reset(self):
-        """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로. (창 설정은 Game 밖이라 그대로)"""
-        self.total = 0
+    def replace(self, total, farm):
+        """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀). 총 횟수와 농장을 넣고,
+        저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시)는 처음으로 돌립니다.
+        (창 설정은 Game 밖이라 그대로)"""
+        self.total = total
+        self.farm = farm
         self.best = 0
+        self.cur_cps = 0
         self.recent.clear()
-        self.farm = new_farm()
+        self.click_recent.clear()
         self.boost = None
         self.lboost = None
+        self.expired = set()
+
+    def reset(self):
+        """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로."""
+        self.replace(0, new_farm())
 
     def select_skin(self, skin_id):
         """산 스킨을 고릅니다. 못 쓰는 스킨이면 None, 바뀌었으면 True, 이미 그 스킨이면 False."""
@@ -323,11 +336,27 @@ class Game:
         return {"kind": "coin", "amount": amount}
 
     def exchange_dups(self):
-        """중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다. 교환한 중복 수를 돌려줍니다."""
+        """중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다(보상은 dup_reward). 교환한 중복 수를 돌려줍니다."""
         dup = self.dup_count()
         if not dup:
             return 0
+        reward = self.dup_reward()
         for k in list(self.farm["animals"]):
             self.farm["animals"][k] = 1
-        self.gems += dup * DUP_GEMS
+        self.gems += reward
         return dup
+
+    def toggle_animal(self, walk, aid):
+        """동물을 켜거나 끕니다. walk: True면 작업표시줄 칸(walk_on), False면 화면 안 칸(animal_on).
+        켜져 있으면 끄고('off'), 꺼져 있으면 칸이 남았을 때만 켭니다('on', 칸이 가득 찼으면 'full').
+        가지지 않은 동물은 켤 수 없습니다(None). 이미 켜져 있던 것은 가지지 않았어도 끌 수 있습니다."""
+        on = self.farm["walk_on" if walk else "animal_on"]
+        if aid in on:
+            on.remove(aid)
+            return "off"
+        if self.farm["animals"].get(aid, 0) <= 0:
+            return None
+        if len(on) >= self.farm["walk_slots" if walk else "animal_slots"]:
+            return "full"
+        on.append(aid)
+        return "on"

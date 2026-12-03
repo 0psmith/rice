@@ -1,6 +1,6 @@
 """쌀먹 Qt - 작업표시줄 위를 걷는 동물. Tk 버전의 list_monitors / current_monitor / work_area / sync_walkers /
 make_walker_window / make_click_through / check_walker_window / check_walker_fullscreen 자리입니다.
-투명하고 클릭이 통과하는 창 하나에 동물을 그립니다. 움직임 규칙은 5-1의 step_sprites를 그대로 씁니다.
+투명하고 클릭이 통과하는 창 하나에 동물을 그립니다. 움직임 규칙(view/sprites.py)과 모니터 고르기(view/monitors.py)는 화면 없이 계산합니다.
 모니터 정보는 Qt 화면 정보(QScreen)로 읽습니다 (이름이 윈도우 장치 이름과 같아서 Tk가 저장한 walk_monitor도 그대로 맞음)."""
 import ctypes
 import time
@@ -9,54 +9,10 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import QWidget
 
-from ssalmeok.ui.main.animals import draw_sprites, new_sprite, step_sprites
-from ssalmeok.ui.theme.consts import (ANIMAL_BASE, ANIMAL_ZOOM, WALK_FULLSCREEN_EVERY, WALK_PAD, WALK_WINDOW_EVERY,
-                       ANIMAL_TICK_MS)
-
-SHELL_CLASSES = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")    # 바탕화면·작업표시줄은 전체 화면으로 안 봄
-
-
-# ---------- 모니터 계산 (화면과 무관) ----------
-def sort_monitors(mons):
-    """주 모니터가 맨 앞, 나머지는 왼쪽→오른쪽, 위→아래"""
-    return sorted(mons, key=lambda d: (not d["primary"], d["mon"][0], d["mon"][1]))
-
-
-def pick_monitor(mons, want):
-    """작업표시줄 동물을 보여 줄 모니터. 고른 모니터가 지금 없으면 주 모니터. 목록이 비면 None."""
-    if not mons:
-        return None
-    for m in mons:
-        if want and m["dev"] == want:
-            return m
-    return mons[0]
-
-
-def walker_geo(work, zoom=ANIMAL_ZOOM):
-    """동물 창의 (x, y, 너비, 높이): 작업 영역(작업표시줄 뺀 영역) 바로 아래 끝, 너비는 작업 영역 전체"""
-    l, t, r, b = work
-    h = ANIMAL_BASE * zoom + WALK_PAD
-    return (l, b - h, max(100, r - l), h)
-
-
-def monitor_label(i, m, count):
-    """'모니터 1 (주)  2560×1440' (하나뿐이면 끝에 안내)"""
-    w, h = m["size"]
-    label = f"모니터 {i + 1}{' (주)' if m['primary'] else ''}  {w}×{h}"
-    return label + "  (하나뿐이에요)" if count == 1 else label
-
-
-def monitor_setting(dev, mons):
-    """저장할 값: 주 모니터는 '기본'(빈 글자)으로 저장"""
-    primary = next((m["dev"] for m in mons if m["primary"]), "")
-    return "" if dev == primary else dev
-
-
-def is_fullscreen(class_name, rect, mon):
-    """맨 앞 창(class_name, rect=(왼쪽, 위, 오른쪽, 아래))이 모니터 영역 mon 전체를 덮으면 True. 바탕화면·작업표시줄은 제외."""
-    if class_name in SHELL_CLASSES:
-        return False
-    return rect[0] <= mon[0] and rect[1] <= mon[1] and rect[2] >= mon[2] and rect[3] >= mon[3]
+from ssalmeok.ui.main.animals import draw_sprites
+from ssalmeok.ui.theme.consts import ANIMAL_TICK_MS, WALK_FULLSCREEN_EVERY, WALK_WINDOW_EVERY
+from ssalmeok.view.monitors import is_fullscreen, pick_monitor, sort_monitors, walker_geo
+from ssalmeok.view.sprites import new_sprite, step_sprites
 
 
 def read_screens():
@@ -179,13 +135,13 @@ class WalkerWindow(QWidget):
 class WalkerManager:
     """작업표시줄 동물을 현재 설정·선택에 맞춥니다 (켜져 있고 고른 동물이 있을 때만 창을 만듦)."""
 
-    def __init__(self, game, assets, settings, is_mini, save_cb=None):
-        """settings: 창 설정 딕셔너리(walk_normal / walk_mini / walk_monitor) / is_mini(): 지금 미니 화면인지"""
+    def __init__(self, game, assets, settings, is_mini):
+        """settings: 창 설정 딕셔너리(walk_normal / walk_mini / walk_monitor) / is_mini(): 지금 미니 화면인지.
+        설정을 바꾸는 일은 ui/controller.py 가 하고, 여기서는 읽어서 맞추기만 합니다 (모니터를 바꾸면 sync 가 옮김)."""
         self.game = game
         self.assets = assets
         self.settings = settings
         self.is_mini = is_mini
-        self.save_cb = save_cb
         self.win = None
         self.hidden = False             # 전체 화면 프로그램이 앞이라 숨겨 둔 상태
         self._geo = None
@@ -221,13 +177,14 @@ class WalkerManager:
     def sync(self):
         want = []
         if self.enabled():
-            frames = self.assets.frames
-            want = [aid for aid in self.game.farm["walk_on"] if frames(aid, "walk", False) or frames(aid, "idle", False)]
+            want = [aid for aid in self.game.farm["walk_on"] if self.assets.available(aid)]
         if not want:
             self.destroy()
             return
         if self.win is None and not self.make_window():
             return
+        if (self.current_monitor() or {}).get("dev") != self._dev:      # 고른 모니터가 바뀌었으면 옮김
+            self.check_window()
         sprites = self.win.sprites
         for aid in list(sprites):
             if aid not in want:
@@ -274,14 +231,6 @@ class WalkerManager:
         self.hidden = False
 
     shutdown = destroy
-
-    def change_monitor(self, dev):
-        """고른 모니터로 작업표시줄 동물을 옮깁니다 (동물은 새 모니터 폭에서 다시 무작위 위치로)."""
-        self.settings["walk_monitor"] = monitor_setting(dev, self.monitors())
-        if self.win is not None:
-            self.check_window()
-        if self.save_cb is not None:
-            self.save_cb()
 
     # ----- 타이머: 50ms마다 -----
     def tick(self):

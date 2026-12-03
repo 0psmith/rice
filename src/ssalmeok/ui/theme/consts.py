@@ -39,27 +39,17 @@ MINI_ARROW_H = 12              # 미니 작물 칸 위/아래의 ▲▼ 표시 �
 MINI_TOTAL_PAD = 8             # 미니 총 횟수 좌우 여백
 TABLE_IMG = 16                 # 미니 작물 칸 그림 크기
 
-# ---------- 동물 움직임과 표시 ----------
-SHEET_FPS = {"walk": 6, "idle": 6, "rest": 4}      # 시트 프레임 속도 기본값 (animals.json의 "fps"로 동물마다 바꿀 수 있음)
-ANIMAL_BASE = 32                # 동물 그림 원본 크기 (px)
-ANIMAL_ZOOM = 2                 # 화면에 걸어 다니는 동물 그림 배율 (32px x 배율)
-ANIMAL_DISPLAY = ANIMAL_BASE * ANIMAL_ZOOM     # 화면에 보이는 동물 높이 (원본이 이보다 크면 줄여서, 작으면 정수 배로 키워서 이 안에 맞춤)
-ANIMAL_FACE_RIGHT = True        # 동물 그림 원본이 오른쪽을 보고 있으면 True, 왼쪽이면 False
-ANIMAL_SPEED_MIN = 20           # 걷는 속도 (px/초): 천천히 칠 때
-ANIMAL_SPEED_MAX = 150          # 걷는 속도: 아주 빠르게 칠 때
-ANIMAL_SPEED_PER_CPS = 12       # 초당 타자 1회당 늘어나는 속도
-ANIMAL_ACCEL = 400              # 빨라질 때 가속 (px/초²)
-ANIMAL_DECEL = 70               # 타자를 멈췄을 때 서서히 줄어드는 감속 (px/초²)
-ANIMAL_REST_SEC = 30            # 키보드를 이만큼 안 치면 쉬는(앉는) 동작
+# ---------- 동물 ----------
+# 그림 크기·움직임 규칙의 숫자는 view/sprites.py 에 있습니다 (화면 없이 확인하려고).
 ANIMAL_TICK_MS = 50             # 동물 위치·동작 갱신 간격
 
 # ---------- 작업표시줄 걷는 동물 ----------
-WALK_PAD = 4                    # 동물 창 높이 = 동물 그림 높이 + 이 여유(px)
+# 동물 창 높이 여유(WALK_PAD)는 view/monitors.py 에 있습니다.
 WALK_WINDOW_EVERY = 20          # 이 횟수(50ms 단위)마다 창 위치·모니터 확인 (20 = 1초)
 WALK_FULLSCREEN_EVERY = 6       # 이 횟수마다 전체 화면 프로그램 확인 (6 = 0.3초)
 
 # ---------- 상점 창 ----------
-SHOP_TABS = ["새 작물", "레벨업", "기능", "색상", "배경", "글꼴"]          # 상점 탭 이름 (화면에 보이는 글자). 탭마다의 구역 제목은 view.shop.SHOP_TAB_HEADERS (같은 순서)
+SHOP_TABS = ["새 작물", "레벨업", "기능", "색상", "배경", "글꼴"]          # 상점 탭 이름 (화면에 보이는 글자). 탭마다의 구역 id 는 view.shop.SHOP_TAB_SECTIONS (같은 순서)
 SHOP_W, SHOP_LIST_H = 480, 420      # 상점 목록 너비 / 높이 (고정, 넘치면 마우스 휠로 스크롤)
 SHOP_IMG = 32                       # 상점 줄의 작물 그림 크기
 SHOP_FLASH_MS = 350                 # 산 줄이 반짝이는 시간
@@ -98,3 +88,7 @@ BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
 EFFECT_DIR = "effects"          # effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png)
 SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭
+
+# ---- 별도 창 ----
+DRAG_START = 4                 # 이만큼(픽셀) 넘게 움직여야 창 끌기로 봄 (그보다 적으면 클릭)
+MODAL_RETRY_MS = 200           # 확인 상자가 떠 있어 미룬 다시 그리기를 다시 해 보는 간격

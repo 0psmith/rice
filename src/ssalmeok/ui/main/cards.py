@@ -3,12 +3,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from ssalmeok.core.balance.crops import CROP_BY_NAME, STAGE_NAMES
+from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.widgets.tips import hide_all
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_tip
+from ssalmeok.view.progress import crop_pct, crop_stage_text
 
 
 class CropCard(QFrame):
@@ -99,15 +100,14 @@ class CropCard(QFrame):
         tip = full_text(coins, " 코인")
         set_tip(self.info, tip)
         set_tip(self.btn, tip)
+        self._text("stage", self.stage, crop_stage_text(st))
         if stage >= 3:
-            self._text("stage", self.stage, STAGE_NAMES[3])
             if self._mode != "ripe":
                 self.stack.setCurrentIndex(1)
                 self._mode = "ripe"
             self._text("btn", self.btn, f"수확 +{fmt(coins)}")
         else:
-            pct = int(st["progress"] * 100 / crop["steps"][stage])
-            self._text("stage", self.stage, f"{STAGE_NAMES[stage]} · {pct}%")
+            pct = crop_pct(st)
             if self._mode != "grow":
                 self.stack.setCurrentIndex(0)
                 self._mode = "grow"
