@@ -1,0 +1,168 @@
+"""쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다."""
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
+                               QStackedWidget, QVBoxLayout, QWidget)
+
+from data import CROP_BY_NAME, STAGE_NAMES, fmt
+from qt_consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
+from qt_images import crop_pixmap
+from qt_tips import hide_all
+from qt_widgets import full_text, make_clickable, set_tip
+
+
+class CropCard(QFrame):
+    """작물 카드 한 장: 그림, 이름, 작물 레벨·수확 코인, 단계, 진행 바 또는 수확 버튼"""
+    harvest_clicked = Signal(str)
+
+    def __init__(self, crop_id, on_name_click=None, parent=None):
+        super().__init__(parent)
+        self.crop_id = crop_id
+        self.setObjectName("card")
+        self.setFixedSize(CARD_W, CARD_H)
+        self._img_key = None
+        self._mode = None
+        self._last = {}
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 8, 0, 10)
+        lay.setSpacing(0)
+        self.pic = QLabel()
+        self.pic.setObjectName("clear")
+        self.pic.setFixedSize(CARD_IMG, CARD_IMG)
+        self.pic.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.pic, 0, Qt.AlignHCenter)
+        lay.addSpacing(2)
+        self.name = self._label("cname", lay)
+        self.info = self._label("cinfo", lay)
+        lay.addSpacing(4)
+        self.stage = self._label("cstage", lay)
+        lay.addSpacing(6)
+
+        wrap = QWidget()                      # 진행 바 / 수확 버튼 자리 (높이 30, 좌우 여백 12)
+        wrap.setObjectName("clear")
+        wl = QHBoxLayout(wrap)
+        wl.setContentsMargins(12, 0, 12, 0)
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("clear")        # 카드(PANEL) 바탕이 비치게 (안 하면 창 바탕색 네모가 위아래로 보임)
+        self.stack.setFixedHeight(30)
+        page = QWidget()
+        page.setObjectName("clear")
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        pl.addWidget(self.bar, 0, Qt.AlignVCenter)
+        self.btn = QPushButton("수확")
+        self.btn.setObjectName("harvest")
+        self.btn.setCursor(Qt.PointingHandCursor)
+        self.btn.clicked.connect(lambda: self.harvest_clicked.emit(self.crop_id))
+        self.stack.addWidget(page)            # 0: 자라는 중(진행 바)
+        self.stack.addWidget(self.btn)        # 1: 다 자람(수확 버튼)
+        wl.addWidget(self.stack)
+        lay.addWidget(wrap)
+        lay.addStretch(1)
+        if on_name_click is not None:         # 이름을 (드래그 없이) 클릭하면 그 작물의 레벨 표
+            make_clickable(self.name, lambda: on_name_click(self.crop_id))
+
+    @staticmethod
+    def _label(object_name, lay):
+        lb = QLabel()
+        lb.setObjectName(object_name)
+        lb.setAlignment(Qt.AlignHCenter)
+        lb.setMinimumWidth(1)                 # 글자가 길어도 카드 폭을 넘지 않게 (넘치면 잘림)
+        lay.addWidget(lb)
+        return lb
+
+    def _text(self, key, widget, text):
+        if self._last.get(key) != text:
+            self._last[key] = text
+            widget.setText(text)
+
+    def update_card(self, st, coins):
+        """작물 상태(st)와 지금 수확하면 얻는 코인(coins)에 맞춰 카드를 고칩니다. 바뀐 것만 고칩니다."""
+        crop = CROP_BY_NAME[st["id"]]
+        stage = st["stage"]
+        top = len(crop["levels"])
+        self._text("name", self.name, crop["name"])
+        if self._img_key != (st["id"], stage):             # 단계가 바뀔 때만 그림을 바꿈
+            pm = crop_pixmap(st["id"], stage, CARD_IMG)
+            if pm is not None:
+                self.pic.setPixmap(pm)
+            else:
+                self.pic.clear()
+            self._img_key = (st["id"], stage)
+        self._text("info", self.info,
+                   f"Lv. {st['level']}{' (최고)' if st['level'] >= top else ''} · 수확 {fmt(coins)}코인")
+        tip = full_text(coins, " 코인")
+        set_tip(self.info, tip)
+        set_tip(self.btn, tip)
+        if stage >= 3:
+            self._text("stage", self.stage, STAGE_NAMES[3])
+            if self._mode != "ripe":
+                self.stack.setCurrentIndex(1)
+                self._mode = "ripe"
+            self._text("btn", self.btn, f"수확 +{fmt(coins)}")
+        else:
+            pct = int(st["progress"] * 100 / crop["steps"][stage])
+            self._text("stage", self.stage, f"{STAGE_NAMES[stage]} · {pct}%")
+            if self._mode != "grow":
+                self.stack.setCurrentIndex(0)
+                self._mode = "grow"
+            if self._last.get("bar") != pct:
+                self._last["bar"] = pct
+                self.bar.setValue(pct)
+
+
+class CardStrip(QScrollArea):
+    """작물 카드를 가로로 늘어놓은 영역. 마우스 휠 / 아래 가는 막대로 좌우로 넘깁니다."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("cardstrip")           # 배경 그림이 비치게 바탕을 투명하게 (qt_style)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFixedHeight(CARD_H + 8)
+        self.inner = QWidget()
+        self.inner.setObjectName("clear")
+        self.viewport().setAutoFillBackground(False)
+        self.row = QHBoxLayout(self.inner)
+        self.row.setContentsMargins(4, 4, 4, 4)
+        self.row.setSpacing(8)
+        self.setWidget(self.inner)
+        self.cards = []
+
+    def card_ids(self):
+        return [c.crop_id for c in self.cards]
+
+    def rebuild(self, crops, on_harvest, on_name_click):
+        """작물이 추가되거나 초기화될 때만 호출합니다. 카드를 처음부터 다시 만듭니다."""
+        hide_all()
+        for c in self.cards:
+            self.row.removeWidget(c)
+            c.setParent(None)
+            c.deleteLater()
+        self.cards = []
+        for st in crops:
+            card = CropCard(st["id"], on_name_click)
+            card.harvest_clicked.connect(on_harvest)
+            self.row.addWidget(card)
+            card.show()                       # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
+            self.cards.append(card)
+        n = len(self.cards)                   # 안쪽 판 크기를 직접 계산 (카드 수 x 카드 너비 + 간격 + 둘레 여백)
+        self.inner.setFixedSize(8 + n * CARD_W + max(0, n - 1) * 8, CARD_H + 8)
+
+    def refresh(self, crops, harvest_coins):
+        for card, st in zip(self.cards, crops):
+            card.update_card(st, harvest_coins(st))
+
+    def scroll_units(self, direction):
+        """휠 한 칸: direction -1(왼쪽) / +1(오른쪽)"""
+        sb = self.horizontalScrollBar()
+        sb.setValue(sb.value() + direction * WHEEL_STEP)
+
+    def wheelEvent(self, e):
+        self.scroll_units(-1 if e.angleDelta().y() > 0 else 1)
+        e.accept()

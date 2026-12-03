@@ -1,0 +1,117 @@
+"""쌀먹 Qt - 작은 공용 부품: 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
+import math
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+
+from data import fmt
+from qt_consts import BOOST_NAMES, MONEY_IMG, MONEY_NAME
+from qt_images import get_pixmap
+from qt_tips import text_changed
+
+
+def full_text(n, suffix=""):
+    """단위로 줄여서 보이는 숫자만 전체 숫자 글자를 돌려줍니다 (이미 전체가 보이면 빈 글자)."""
+    n = int(n)
+    return "" if fmt(n) == f"{n:,}" else f"{n:,}{suffix}"
+
+
+def boost_text(game, kind):
+    """'작물 x2 · 28:41' / '레벨 x2 · 04:10' (부스트 중이 아니면 빈 글자)"""
+    info = game.boost_info(kind)
+    if info is None:
+        return ""
+    left = max(0, int(math.ceil(info[1] - game.clock())))
+    return f"{BOOST_NAMES[kind]} x{info[0]} · {left // 60:02d}:{left % 60:02d}"
+
+
+def set_tip(widget, text):
+    """말풍선 글자를 바뀐 경우에만 고칩니다 (빈 글자면 말풍선 없음)."""
+    if widget.toolTip() != text:
+        widget.setToolTip(text)
+        text_changed(widget)
+
+
+def make_clickable(widget, action):
+    """왼쪽 클릭(거의 안 움직였을 때)하면 action을 부르게 표시합니다. 실제 처리는 MainWindow.mouseReleaseEvent가 합니다."""
+    widget.click_action = action
+    widget.setCursor(Qt.PointingHandCursor)
+
+
+class MoneyBox(QWidget):
+    """[재화 그림] 숫자 한 묶음 (그림이 없으면 '숫자 코인'처럼 이름을 붙임). 단위로 줄여 보이는 숫자는 말풍선에 전체 숫자."""
+
+    def __init__(self, kind, obj, parent=None):
+        """kind: 'coin' / 'gem' / obj: 숫자 글자의 위젯 이름(모양을 스타일시트가 정함)"""
+        super().__init__(parent)
+        self.kind = kind
+        self.setObjectName("clear")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        pm = get_pixmap(f"{kind}_16px", MONEY_IMG)
+        self.icon = pm is not None
+        if self.icon:
+            pic = QLabel()
+            pic.setObjectName("clear")
+            pic.setPixmap(pm)
+            lay.addWidget(pic)
+        self.label = QLabel("0")
+        self.label.setObjectName(obj)
+        lay.addWidget(self.label)
+        self._shown = None
+
+    def set_amount(self, n, tail=""):
+        n = int(n)
+        if self._shown == (n, tail):
+            return
+        self._shown = (n, tail)
+        text = fmt(n) if self.icon else f"{fmt(n)} {MONEY_NAME[self.kind]}"
+        self.label.setText(text + tail)
+        set_tip(self.label, full_text(n, " " + MONEY_NAME[self.kind]))
+
+
+class HBar(QWidget):
+    """작물 카드 영역 아래의 가는 가로 막대. 카드가 다 보이면 아무것도 안 그립니다. 끌어서 카드 영역을 움직임."""
+
+    def __init__(self, scrollbar, parent=None):
+        super().__init__(parent)
+        self.sb = scrollbar
+        self.line = QColor("#2f3d27")
+        self.hot = QColor("#9ccc5a")
+        self._grab = 0.0
+        self.setFixedHeight(8)
+        self.setCursor(Qt.PointingHandCursor)
+        scrollbar.valueChanged.connect(self.update)
+        scrollbar.rangeChanged.connect(self.update)
+
+    def set_colors(self, line, hot):
+        self.line = QColor(line)
+        self.hot = QColor(hot)
+        self.update()
+
+    def lohi(self):
+        total = max(1, self.sb.maximum() + self.sb.pageStep())
+        return self.sb.value() / total, (self.sb.value() + self.sb.pageStep()) / total
+
+    def paintEvent(self, e):
+        lo, hi = self.lohi()
+        if hi - lo >= 0.999:
+            return
+        w = max(1, self.width())
+        p = QPainter(self)
+        p.fillRect(0, 2, w, 4, self.line)
+        p.fillRect(int(lo * w), 1, max(1, int((hi - lo) * w)), 6, self.hot)
+        p.end()
+
+    def mousePressEvent(self, e):
+        lo, hi = self.lohi()
+        f = e.position().x() / max(1, self.width())
+        self._grab = (f - lo) if lo <= f <= hi else (hi - lo) / 2      # 막대를 잡았으면 잡은 자리 유지
+        self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        total = self.sb.maximum() + self.sb.pageStep()
+        f = e.position().x() / max(1, self.width()) - self._grab
+        self.sb.setValue(int(f * total))

@@ -1,0 +1,174 @@
+[
+ {
+  "id": "bear_moon",
+  "name": "반달곰"
+ },
+ {
+  "id": "bear_polar",
+  "name": "북극곰"
+ },
+ {
+  "id": "beaver",
+  "name": "비버"
+ },
+ {
+  "id": "cat",
+  "name": "고양이"
+ },
+ {
+  "id": "dog",
+  "name": "강아지"
+ },
+ {
+  "id": "eagle",
+  "name": "독수리"
+ },
+ {
+  "id": "fox",
+  "name": "여우"
+ },
+ {
+  "id": "giraffe",
+  "name": "기린"
+ },
+ {
+  "id": "hamster",
+  "name": "햄스터"
+ },
+ {
+  "id": "hedgehog",
+  "name": "고슴도치"
+ },
+ {
+  "id": "hippo",
+  "name": "하마"
+ },
+ {
+  "id": "lion",
+  "name": "사자"
+ },
+ {
+  "id": "meerkat",
+  "name": "미어캣"
+ },
+ {
+  "id": "peacock",
+  "name": "공작새"
+ },
+ {
+  "id": "pigeon",
+  "name": "비둘기"
+ },
+ {
+  "id": "rabbit",
+  "name": "토끼"
+ },
+ {
+  "id": "raccoon",
+  "name": "너구리"
+ },
+ {
+  "id": "squirrel",
+  "name": "다람쥐"
+ },
+ {
+  "id": "tiger",
+  "name": "호랑이"
+ },
+ {
+  "id": "unicorn",
+  "name": "유니콘"
+ },
+ {
+  "id": "sam_fatcat",
+  "name": "(삼)뚱냥이",
+  "weight": 0.4
+ },
+ {
+  "id": "sam_dog",
+  "name": "(삼)시바",
+  "weight": 0.5
+ },
+ {
+  "id": "sam_duck",
+  "name": "(삼)오리",
+  "weight": 0.5
+ },
+ {
+  "id": "sam_otter",
+  "name": "(삼)수달",
+  "weight": 0.5
+ },
+ {
+  "id": "sam_penguin",
+  "name": "(삼)펭귄",
+  "weight": 0.5
+ },
+ {
+  "id": "jin_cheese_tabby",
+  "name": "(진)치즈태비",
+  "weight": 0.5
+ },
+ {
+  "id": "jin_hedgehog",
+  "name": "(진)고슴도치",
+  "weight": 0.5
+ },
+ {
+  "id": "jin_kosongi_santa",
+  "name": "(진)산타코송",
+  "weight": 0.1
+ },
+ {
+  "id": "jin_mackerel_tabby",
+  "name": "(진)고등어태비",
+  "weight": 0.5
+ },
+ {
+  "id": "jin_squirrel",
+  "name": "(진)다람쥐",
+  "weight": 0.5
+ },
+ {
+  "id": "jin_turtle",
+  "name": "(진)거북이",
+  "weight": 0.5
+ },
+ {
+  "id": "g_shiba",
+  "name": "(근)시바",
+  "weight": 0.5
+ },
+ {
+  "id": "g_kosongi_nyan",
+  "name": "(근)냥코송",
+  "weight": 0.1
+ },
+ {"id": "g_alpaca", "name": "(근)알파카", "weight": 0.5},
+ {"id": "g_bear_moon", "name": "(근)반달곰", "weight": 0.5},
+ {"id": "g_bear_polar", "name": "(근)북극곰", "weight": 0.5},
+ {"id": "g_beaver", "name": "(근)비버", "weight": 0.5},
+ {"id": "g_cat", "name": "(근)고양이", "weight": 0.5},
+ {"id": "g_eagle", "name": "(근)독수리", "weight": 0.5},
+ {"id": "g_fat_cat", "name": "(근)뚱냥이", "weight": 0.5},
+ {"id": "g_ferret", "name": "(근)페럿", "weight": 0.5},
+ {"id": "g_fox", "name": "(근)여우", "weight": 0.5},
+ {"id": "g_giraffe", "name": "(근)기린", "weight": 0.5},
+ {"id": "g_goldfish", "name": "(근)금붕어", "weight": 0.5},
+ {"id": "g_hamster", "name": "(근)햄스터", "weight": 0.5},
+ {"id": "g_hedgehog", "name": "(근)고슴도치", "weight": 0.5},
+ {"id": "g_hippo", "name": "(근)하마", "weight": 0.5},
+ {"id": "g_kangaroo", "name": "(근)캥거루", "weight": 0.5},
+ {"id": "g_lion", "name": "(근)사자", "weight": 0.5},
+ {"id": "g_meerkat", "name": "(근)미어캣", "weight": 0.5},
+ {"id": "g_normal_kosong", "name": "(근)코송", "weight": 0.1},
+ {"id": "g_panda", "name": "(근)판다", "weight": 0.5},
+ {"id": "g_peacock", "name": "(근)공작새", "weight": 0.5},
+ {"id": "g_pigeon", "name": "(근)비둘기", "weight": 0.5},
+ {"id": "g_rabbit", "name": "(근)토끼", "weight": 0.5},
+ {"id": "g_raccoon", "name": "(근)너구리", "weight": 0.5},
+ {"id": "g_sparrow", "name": "(근)참새", "weight": 0.5},
+ {"id": "g_squirrel", "name": "(근)다람쥐", "weight": 0.5},
+ {"id": "g_tiger", "name": "(근)호랑이", "weight": 0.5},
+ {"id": "g_unicorn", "name": "(근)유니콘", "weight": 0.5}
+]

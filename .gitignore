@@ -1,0 +1,17 @@
+# 가상환경
+.venv/
+.venv-qt/
+
+# 파이썬 캐시
+__pycache__/
+*.pyc
+
+# PyInstaller 빌드 결과 (build_qt.bat 로 다시 만듦)
+build/
+dist/
+*.spec
+
+# 실행할 때 생기는 기록 / 임시 폴더
+size_log.txt
+Claude outputs/
+새 폴더/
