@@ -179,6 +179,7 @@ class _FakeWin(QObject):
         self.settings_win = None
         self.update_win = None
         self.restarted = []
+        self.ctl = mock.Mock()                       # 다시 켜기 직전 write_carry() 를 부름
 
     def restart_for_update(self, exe):
         self.restarted.append(exe)
@@ -248,6 +249,25 @@ class CancelRaceTest(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.exe).read_bytes(), b"new")
         self.pump(lambda: self.win.restarted, 3)                             # 300ms 뒤 다시 켬
         self.assertEqual(self.win.restarted, [self.exe])
+        self.win.ctl.write_carry.assert_called_once_with()                   # 부스트를 넘길 파일을 먼저 씀
+
+    def test_carry_failure_does_not_block_restart(self):
+        self.win.ctl.write_carry.side_effect = OSError("disk")
+        self.mgr.start_download({"version": "9.9"})
+        self.assertTrue(self.started.wait(5))
+        self.gate.set()
+        self.pump(lambda: self.win.restarted, 5)
+        self.assertEqual(self.win.restarted, [self.exe])
+
+    def test_cancel_writes_no_carry(self):
+        self.mgr.start_download({"version": "9.9"})
+        self.assertTrue(self.started.wait(5))
+        self.mgr.stop_download()
+        self.gate.set()
+        self.pump(lambda: not self.mgr.downloading)
+        time.sleep(0.5)
+        APP.processEvents()
+        self.win.ctl.write_carry.assert_not_called()
 
     def test_can_retry_after_cancel(self):
         self.mgr.start_download({"version": "9.9"})
@@ -279,3 +299,38 @@ class RestartArgsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimerOwnershipTest(unittest.TestCase):
+    """타이머는 관리자가 가짐: 관리자가 사라지면 첫 확인도 다시 켜기도 울리지 않음"""
+
+    def test_first_check_dies_with_manager(self):
+        calls = []
+        with mock.patch.object(updater, "check", lambda *a, **k: calls.append(1)), \
+                mock.patch("ssalmeok.ui.windows.update.UPDATE_FIRST_MS", 30):
+            win = _FakeWin()
+            win.settings["auto_update"] = True
+            mgr = UpdateManager(win)
+            self.assertTrue(mgr.first.isActive())
+            mgr.deleteLater()
+            win.deleteLater()
+            end = time.time() + 0.4
+            while time.time() < end:
+                APP.sendPostedEvents(None, 52)         # QEvent.DeferredDelete
+                APP.processEvents()
+                time.sleep(0.01)
+        self.assertEqual(calls, [])
+
+    def test_first_check_fires_when_alive(self):
+        calls = []
+        with mock.patch.object(updater, "check", lambda *a, **k: calls.append(1)), \
+                mock.patch("ssalmeok.ui.windows.update.UPDATE_FIRST_MS", 20):
+            win = _FakeWin()
+            win.settings["auto_update"] = True
+            mgr = UpdateManager(win)
+            end = time.time() + 3
+            while not calls and time.time() < end:
+                APP.processEvents()
+                time.sleep(0.01)
+            mgr.timer.stop()
+        self.assertEqual(calls, [1])

@@ -9,6 +9,8 @@
 - cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
 - settings  창 설정: 미니, 항상 위, 동물 표시, 배경 애니메이션, 모니터, 자동 업데이트 등
 - all       기록이 통째로 바뀜 (초기화, 불러오기). 모든 화면을 처음부터 다시 그림"""
+import os
+import time
 from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, Signal
@@ -49,10 +51,11 @@ class Controller(QObject):
         self.fix_looks()
 
     @classmethod
-    def from_disk(cls, clock, parent=None):
-        """저장 파일을 읽어 만듭니다. (controller, 켤 때 알려 줄 안내 글자)"""
+    def from_disk(cls, clock=None, parent=None, mono=None):
+        """저장 파일을 읽어 만듭니다. (controller, 켤 때 알려 줄 안내 글자)
+        clock 은 벽시계(생략하면 time.time). 부스트와 초당 입력·클릭 제한은 단조 시계(mono, 기본 time.monotonic)로 잽니다."""
         total, settings, farm = load()
-        game = Game(farm, clock=clock)
+        game = Game(farm, clock=clock, mono=mono or time.monotonic)
         game.total = total
         return cls(game, settings, parent), store.last_load_note
 
@@ -121,21 +124,22 @@ class Controller(QObject):
         return bool(self.settings.get(key, SWITCHES[key]))
 
     # ----- 키 입력 / 클릭 / 시간 -----
-    def press(self, n, now):
+    # now 는 호출하는 쪽이 벽시계를 넘겨도 되도록 남겨 둔 인자이고 쓰지 않습니다. Game 은 자기 단조 시계로 잽니다 (C6).
+    def press(self, n, now=None):
         """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서."""
-        self.game.press(n, now)
+        self.game.press(n)
         self.unsaved = True
         self._pending.add("money")
         self.check_expired()
 
-    def click(self, now):
-        if self.game.click(now):               # 클릭 보석
+    def click(self, now=None):
+        if self.game.click():                  # 클릭 보석
             self.unsaved = True
             self._pending.add("money")
 
-    def tick(self, now):
+    def tick(self, now=None):
         """0.1초마다: 초당 입력 수 계산, 끝난 부스트 확인"""
-        self.game.update_cps(now)
+        self.game.update_cps()
         self.check_expired()
 
     def check_expired(self):
@@ -288,6 +292,25 @@ class Controller(QObject):
         """지금 기록을 파일로 내보냅니다. 성공하면 None, 실패하면 이유 글."""
         self.save_now()
         return write_export(path, self.game.total, self.settings, self.game.farm)
+
+    # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
+    def write_carry(self):
+        """다시 켜기 직전에 진행 중인 부스트의 남은 시간을 carry.json 에 씁니다 (없으면 안 씀). 썼으면 True.
+        실패해도 업데이트는 계속합니다 (부스트만 못 이어짐)."""
+        return store.write_carry(self.game.carry_state(), os.getpid())
+
+    def restore_carry(self, prev_pid):
+        """--after-update <이전 pid> 로 켜졌을 때: 이전 프로그램이 넘긴 부스트를 이어서 켜고 파일을 지웁니다.
+        pid 가 다르거나 오래됐거나 깨진 파일은 버립니다. 이은 부스트 종류 목록."""
+        got = store.take_carry(prev_pid)
+        done = self.game.restore_carry(*got) if got else []
+        if done:
+            self.changed.emit(frozenset({"money"}))
+        return done
+
+    def discard_carry(self):
+        """업데이트가 아닌 보통 시작: 남아 있던 carry.json 은 쓸 수 없으니 지웁니다."""
+        store.discard_carry()
 
     # ----- 저장 -----
     def save_now(self):

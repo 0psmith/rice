@@ -185,7 +185,7 @@ class InputTest(unittest.TestCase):
         self.assertEqual(g.update_cps(1.0), 10)
         self.assertEqual(g.update_cps(2.5), 0)
         self.assertEqual(g.best, 10)
-        self.assertEqual(g.last_press, 0.9)
+        self.assertEqual(g.last_press, 1000.0)           # 벽시계 (화면이 clock() 과 비교함)
 
     def test_click_gem_and_cap(self):
         g = make(rng=FakeRng(0.0))                       # 늘 당첨
@@ -315,3 +315,149 @@ class AnimalToggleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MonotonicTest(unittest.TestCase):
+    """C6: 시간을 재는 규칙(부스트, 초당 입력, 클릭 제한)은 단조 시계만 봄. 벽시계가 뒤로 가도 영향 없음"""
+
+    def setUp(self):
+        self.wall = Clock(10_000.0)
+        self.mono = Clock(500.0)
+        f = new_farm()
+        f.update({"coins": 10**6, "gems": 50})
+        self.g = Game(f, clock=self.wall, mono=self.mono, rng=FakeRng(0.0))     # 클릭은 늘 당첨
+
+    def test_click_gems_not_blocked_by_wall_clock_back(self):
+        g = self.g
+        for _ in range(10):
+            self.assertTrue(g.click())                   # 한 번에 10번까지
+            self.mono.t += 0.05
+        self.wall.t -= 3600                              # 벽시계를 1시간 뒤로
+        self.mono.t += 1.0                               # 실제로는 1초 지남
+        got = []
+        for _ in range(20):
+            got.append(g.click())
+            self.mono.t += 0.2
+        self.assertEqual(got.count(True), 20)            # 막히지 않음 (예전에는 5개만)
+
+    def test_cps_not_inflated_by_wall_clock_back(self):
+        g = self.g
+        for _ in range(10):
+            g.press(1)
+            self.mono.t += 0.05
+        self.assertEqual(g.update_cps(), 10)
+        self.wall.t -= 3600
+        self.mono.t += 3.0                               # 실제 3초 지남 -> 1초 창이 비어야 함
+        self.assertEqual(g.update_cps(), 0)
+        self.assertEqual(g.best, 10)
+
+    def test_wall_clock_back_does_not_extend_boost(self):
+        g = self.g
+        self.assertTrue(g.buy("boost", "b5"))            # 180초
+        self.wall.t -= 3600
+        self.mono.t += 100
+        self.assertTrue(g.boost_active())
+        self.assertAlmostEqual(g.boost_left("crop"), 80.0)
+        self.mono.t += 80                                # 벽시계로는 아직 한 시간 남았어도 끝남
+        self.assertFalse(g.boost_active())
+        self.assertEqual(g.pop_expired(), {"boost"})
+
+    def test_wall_clock_forward_does_not_end_boost(self):
+        g = self.g
+        g.buy_level_boost(2)                             # 300초
+        self.wall.t += 3600
+        self.mono.t += 10
+        self.assertTrue(g.lboost_active())
+        self.assertAlmostEqual(g.boost_left("level"), 290.0)
+
+    def test_boost_info_end_time_follows_wall_scale_for_display(self):
+        """화면은 info[1] - clock() 으로 남은 시간을 구함: 벽시계가 움직여도 남은 시간이 맞음"""
+        g = self.g
+        g.buy("boost", "b2")
+        self.wall.t -= 3600
+        mult, end = g.boost_info("crop")
+        self.assertEqual(mult, 2)
+        self.assertAlmostEqual(end - g.clock(), 1800.0)
+        self.assertIsNone(g.boost_info("level"))
+
+    def test_idle_secs_uses_mono(self):
+        g = self.g
+        g.press(1)
+        self.wall.t -= 3600
+        self.mono.t += 5
+        self.assertAlmostEqual(g.idle_secs(), 5.0)
+
+    def test_single_clock_serves_both(self):
+        clk = Clock(1000.0)
+        g = make(clock=clk)
+        self.assertIs(g.mono, clk)
+
+    def test_default_clocks_are_real(self):
+        import time
+        g = Game(new_farm())
+        self.assertIs(g.clock, time.time)
+        self.assertIs(g.mono, time.monotonic)
+
+
+class CarryStateTest(unittest.TestCase):
+    """C4: 부스트 남은 시간을 넘기고 이어 받기 (Game 쪽. 파일은 test_carry.py)"""
+
+    def pair(self):
+        a_clk, b_clk = Clock(100.0), Clock(9000.0)        # 두 프로세스의 단조 시계는 서로 상관없음
+        fa, fb = new_farm(), new_farm()
+        fa.update({"coins": 10**6, "gems": 50})
+        return (Game(fa, clock=a_clk, mono=a_clk, rng=FakeRng(0.99)), a_clk,
+                Game(fb, clock=b_clk, mono=b_clk, rng=FakeRng(0.99)), b_clk)
+
+    def test_nothing_active(self):
+        a, _, b, _ = self.pair()
+        self.assertEqual(a.carry_state(), {})
+        self.assertEqual(b.restore_carry({}), [])
+
+    def test_round_trip_both_boosts(self):
+        a, ac, b, bc = self.pair()
+        a.buy("boost", "b2")
+        a.buy_level_boost(5)
+        ac.t += 30
+        state = a.carry_state()
+        self.assertEqual(state["crop"]["id"], "b2")
+        self.assertAlmostEqual(state["crop"]["left"], 1770.0)
+        self.assertEqual(state["level"]["mult"], 5)
+        self.assertEqual(sorted(b.restore_carry(state, elapsed=5)), ["crop", "level"])
+        self.assertAlmostEqual(b.boost_left("crop"), 1765.0)
+        self.assertEqual((b.boost_mult(), b.lvl_mult()), (2, 5))
+        bc.t += 1765
+        self.assertFalse(b.boost_active())
+        self.assertEqual(b.pop_expired(), {"boost"})
+
+    def test_expired_when_elapsed_exceeds_left(self):
+        a, ac, b, _ = self.pair()
+        a.buy("boost", "b5")
+        ac.t += 170
+        self.assertEqual(b.restore_carry(a.carry_state(), elapsed=20), [])
+        self.assertIsNone(b.boost)
+
+    def test_bad_values_skipped(self):
+        _, _, b, _ = self.pair()
+        for state in ({"crop": {"id": "nope", "left": 10}}, {"crop": {"id": "b2", "left": "10"}},
+                      {"crop": {"id": "b2", "left": float("nan")}}, {"crop": {"id": "b2", "left": True}},
+                      {"crop": {"id": "b2", "left": -5}}, {"level": {"mult": 7, "left": 10}},
+                      {"level": {"mult": 2}}, {"crop": 3, "level": None}, "x", None):
+            self.assertEqual(b.restore_carry(state), [], state)
+        self.assertIsNone(b.boost)
+        self.assertIsNone(b.lboost)
+
+    def test_left_is_capped(self):
+        _, _, b, _ = self.pair()
+        b.restore_carry({"crop": {"id": "b5", "left": 10**9}})
+        self.assertAlmostEqual(b.boost_left("crop"), 180.0)          # 그 부스트의 최대 시간까지
+        b.restore_carry({"level": {"mult": 2, "left": 10**12}})
+        self.assertAlmostEqual(b.boost_left("level"), 24 * 3600.0)
+
+    def test_does_not_override_running_boost(self):
+        a, _, b, _ = self.pair()
+        b.farm["coins"] = 10**6
+        b.buy("boost", "b5")
+        a.buy("boost", "b2")
+        self.assertEqual(b.restore_carry(a.carry_state()), [])
+        self.assertEqual(b.boost["id"], "b5")

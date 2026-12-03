@@ -1,4 +1,5 @@
 """쌀먹 - 게임 상태와 규칙 (Game 클래스). 화면(Qt)을 전혀 모릅니다."""
+import math
 import random
 import time
 from collections import deque
@@ -14,27 +15,44 @@ from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
+CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
+
+
+def _left_secs(left, elapsed, cap):
+    """넘겨받은 남은 시간(초)에서 흐른 시간을 빼고 cap 으로 자른 값. 숫자가 아니거나 유한하지 않으면 0."""
+    if isinstance(left, bool) or not isinstance(left, (int, float)) or not math.isfinite(left):
+        return 0
+    return min(left - max(0.0, elapsed), cap)
+
+
 class Game:
     """게임 상태와 규칙. 화면(Qt)을 전혀 모르므로 화면 없이 테스트할 수 있습니다.
     - farm: 저장되는 농장 데이터(dict). boost / lboost: 진행 중인 부스트 (저장 안 함)
-    - 시간은 clock()으로 받습니다 (테스트 때 가짜 시계를 넣을 수 있음)
+    - 시계는 둘입니다 (테스트 때 가짜 시계를 넣을 수 있음).
+      mono(): 단조 시계. 부스트가 끝나는 때, 초당 입력·클릭 제한처럼 "얼마나 지났나"를 재는 데만 씁니다.
+              사용자나 NTP가 벽시계를 돌려도 영향을 받지 않습니다. 나중에 읽을 값은 아니므로 저장하지 않고,
+              업데이트로 다시 켤 때는 시각이 아니라 남은 시간(carry_state)을 넘깁니다.
+      clock(): 벽시계. 화면에 보이는 시각 비교(마지막 키 입력 시각 last_press, boost_info 의 끝나는 시각)에만 씁니다.
+      시계를 하나만 넣으면 둘 다 그 시계를 씁니다 (테스트가 간단해짐).
     - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다.
       화면 쪽(App)이 pop_expired()로 꺼내 봐서 화면을 고칩니다.
     - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 App이 합니다."""
 
-    def __init__(self, farm, clock=time.time, rng=random):
+    def __init__(self, farm, clock=None, rng=random, mono=None):
         self.farm = farm
-        self.clock = clock
+        self.clock = clock or time.time
+        self.mono = mono or clock or time.monotonic
         self.rng = rng                  # 난수 (테스트 때 고정된 값을 넣을 수 있음)
-        self.boost = None               # 진행 중인 부스트 {"id","mult","until"}
-        self.lboost = None              # 레벨 부스터 {"mult","until"}
+        self.boost = None               # 진행 중인 부스트 {"id","mult","until"} (until 은 mono() 기준)
+        self.lboost = None              # 레벨 부스터 {"mult","until"} (until 은 mono() 기준)
         self.expired = set()
         self.total = 0                  # 총 키 입력 횟수 (저장됨)
         self.best = 0                   # 초당 최고 입력 횟수 (저장 안 함)
-        self.recent = deque()           # 최근 1초 안의 키 입력 시각
-        self.last_press = clock()       # 마지막으로 키를 누른 시각
+        self.recent = deque()           # 최근 1초 안의 키 입력 시각 (mono 기준)
+        self.last_press = self.clock()  # 마지막으로 키를 누른 시각 (벽시계. 동물이 쉬는지 볼 때 화면이 clock() 과 비교함)
+        self._last_press_mono = self.mono()
         self.cur_cps = 0                # 지금 초당 입력 횟수
-        self.click_recent = deque()     # 최근 1초 안의 클릭 시각 (초당 CLICK_CAP 제한용)
+        self.click_recent = deque()     # 최근 1초 안의 클릭 시각 (mono 기준, 초당 CLICK_CAP 제한용)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -102,7 +120,7 @@ class Game:
         """진행 중인 작물 부스트가 있으면 True (시간이 다 됐으면 여기서 끝내고 expired에 적음)."""
         if self.boost is None:
             return False
-        if self.clock() >= self.boost["until"]:
+        if self.mono() >= self.boost["until"]:
             self.boost = None
             self.expired.add("boost")
             return False
@@ -115,7 +133,7 @@ class Game:
         """레벨 부스터가 켜져 있으면 True (시간이 다 됐으면 여기서 끝내고 expired에 적음)."""
         if self.lboost is None:
             return False
-        if self.clock() >= self.lboost["until"]:
+        if self.mono() >= self.lboost["until"]:
             self.lboost = None
             self.expired.add("lboost")
             return False
@@ -124,26 +142,67 @@ class Game:
     def lvl_mult(self):
         return self.lboost["mult"] if self.lboost_active() else 1
 
-    def boost_info(self, kind):
-        """(배수, 끝나는 시각) 또는 None. kind: 'crop'(작물) / 'level'(레벨)"""
+    def boost_left(self, kind):
+        """부스트가 끝나기까지 남은 초 (켜져 있지 않으면 0). kind: 'crop'(작물) / 'level'(레벨)"""
         if kind == "crop":
-            return (self.boost["mult"], self.boost["until"]) if self.boost_active() else None
-        return (self.lboost["mult"], self.lboost["until"]) if self.lboost_active() else None
+            b = self.boost if self.boost_active() else None
+        else:
+            b = self.lboost if self.lboost_active() else None
+        return max(0.0, b["until"] - self.mono()) if b else 0.0
+
+    def boost_info(self, kind):
+        """(배수, 끝나는 시각) 또는 None. kind: 'crop'(작물) / 'level'(레벨)
+        끝나는 시각은 clock() 과 같은 눈금이라 화면이 `info[1] - game.clock()` 으로 남은 시간을 구할 수 있습니다
+        (부스트 자체는 단조 시계로 재므로, 이 값은 부를 때마다 남은 시간에서 다시 계산합니다)."""
+        left = self.boost_left(kind)
+        if left <= 0:
+            return None
+        b = self.boost if kind == "crop" else self.lboost
+        return b["mult"], self.clock() + left
 
     def start_boost(self, bid):
         b = BOOST_BY_ID[bid]
-        self.boost = {"id": bid, "mult": b["mult"], "until": self.clock() + b["secs"]}
-
-    def end_boost(self):
-        self.boost = None
+        self.boost = {"id": bid, "mult": b["mult"], "until": self.mono() + b["secs"]}
 
     def start_level_boost(self, lb):
         """레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 부스터의 시간을 더합니다."""
-        now = self.clock()
         if self.lboost_active():
             self.lboost["until"] += lb["secs"]
         else:
-            self.lboost = {"mult": lb["mult"], "until": now + lb["secs"]}
+            self.lboost = {"mult": lb["mult"], "until": self.mono() + lb["secs"]}
+
+    # ----- 업데이트로 다시 켤 때 부스트 넘기기 (저장 파일에는 넣지 않음) -----
+    def carry_state(self):
+        """지금 진행 중인 부스트의 남은 시간. 다시 켜질 프로그램에 넘길 값입니다 (없으면 빈 dict).
+        {"crop": {"id", "left"}, "level": {"mult", "left"}}  (left 는 남은 초)"""
+        out = {}
+        left = self.boost_left("crop")
+        if left > 0:
+            out["crop"] = {"id": self.boost["id"], "left": left}
+        left = self.boost_left("level")
+        if left > 0:
+            out["level"] = {"mult": self.lboost["mult"], "left": left}
+        return out
+
+    def restore_carry(self, state, elapsed=0.0):
+        """carry_state 로 넘어온 부스트를 이어서 켭니다. 그동안 흐른 시간(elapsed 초)은 뺍니다.
+        배수와 시간은 파일 값을 믿지 않고 규칙 표에서 확인합니다 (모르는 부스트나 이상한 값은 건너뜀).
+        이어 붙인 종류('crop' / 'level')의 목록을 돌려줍니다."""
+        done = []
+        if not isinstance(state, dict):
+            return done
+        crop, level = state.get("crop"), state.get("level")
+        b = BOOST_BY_ID.get(crop.get("id")) if isinstance(crop, dict) else None
+        left = _left_secs(crop.get("left"), elapsed, b["secs"]) if b else 0
+        if left > 0 and not self.boost_active():
+            self.boost = {"id": b["id"], "mult": b["mult"], "until": self.mono() + left}
+            done.append("crop")
+        lb = next((x for x in LEVEL_BOOSTS if isinstance(level, dict) and x["mult"] == level.get("mult")), None)
+        left = _left_secs(level.get("left"), elapsed, CARRY_LEVEL_MAX_SECS) if lb else 0
+        if left > 0 and not self.lboost_active():
+            self.lboost = {"mult": lb["mult"], "until": self.mono() + left}
+            done.append("level")
+        return done
 
     def buy_level_boost(self, mult):
         """보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / None 살 수 없음."""
@@ -240,16 +299,26 @@ class Game:
         return True
 
     # ----- 키 입력 / 클릭 / 초기화 / 스킨·글꼴 선택 -----
-    def press(self, n, now):
-        """키를 새로 n번 눌렀을 때: 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장. 자동 수확한 개수를 돌려줍니다."""
+    def press(self, n, now=None):
+        """키를 새로 n번 눌렀을 때: 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장. 자동 수확한 개수를 돌려줍니다.
+        now: mono() 눈금의 시각 (생략하면 지금). 벽시계 값을 넣으면 안 됩니다."""
+        if now is None:
+            now = self.mono()
         self.recent.extend([now] * n)
-        self.last_press = now
+        self.last_press = self.clock()
+        self._last_press_mono = now
         self.total += n
         self.exp += n * self.lvl_mult()
         return self.grow(n)
 
-    def update_cps(self, now):
-        """최근 1초 안의 입력 횟수(초당 횟수)와 최고 기록을 갱신하고 돌려줍니다."""
+    def idle_secs(self):
+        """마지막 키 입력 뒤로 지난 초 (단조 시계)"""
+        return max(0.0, self.mono() - self._last_press_mono)
+
+    def update_cps(self, now=None):
+        """최근 1초 안의 입력 횟수(초당 횟수)와 최고 기록을 갱신하고 돌려줍니다. now: mono() 눈금 (생략하면 지금)."""
+        if now is None:
+            now = self.mono()
         while self.recent and now - self.recent[0] > 1:
             self.recent.popleft()
         cps = len(self.recent)
@@ -257,8 +326,11 @@ class Game:
         self.best = max(self.best, cps)
         return cps
 
-    def click(self, now):
-        """마우스 클릭 1번: 1초에 CLICK_CAP번까지만 세고, 클릭마다 확률로 보석 1개를 얻습니다. 보석을 얻었으면 True."""
+    def click(self, now=None):
+        """마우스 클릭 1번: 1초에 CLICK_CAP번까지만 세고, 클릭마다 확률로 보석 1개를 얻습니다. 보석을 얻었으면 True.
+        now: mono() 눈금의 시각 (생략하면 지금)."""
+        if now is None:
+            now = self.mono()
         cc = self.click_recent
         while cc and now - cc[0] > 1:
             cc.popleft()

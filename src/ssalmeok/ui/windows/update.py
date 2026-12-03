@@ -1,7 +1,9 @@
 """쌀먹 Qt - 자동 업데이트 화면. 확인·받기는 update/updater.py(화면 없음)가 하고, 여기서는 언제 확인할지, 창, 다시 켜기를 맡습니다.
 - 켠 지 UPDATE_FIRST_MS 뒤에 한 번, 그 뒤 UPDATE_EVERY_MS 마다 확인 (설정 auto_update 가 꺼져 있으면 안 함)
 - 새 버전이 있으면 업데이트 창(노트 + [업데이트] / [나중에])을 띄움. 나중에를 누른 버전은 이번 실행 동안 다시 안 띄움
-- [업데이트]: <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남"""
+- [업데이트]: <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 진행 중인 부스트 남은 시간을 carry.json 에 적음
+  -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남 (새 프로그램이 부스트를 이어 받음)
+- 시간을 기다리는 타이머는 모두 이 관리자(QObject)가 가진 QTimer 라서 관리자가 사라지면 같이 멈춤"""
 import sys
 import threading
 
@@ -13,6 +15,9 @@ from ssalmeok.ui.theme.consts import POPUP_W, UPDATE_EVERY_MS, UPDATE_FIRST_MS, 
 from ssalmeok.view.info import notes_markdown
 from ssalmeok.ui.widgets.popup import PopupWindow
 from ssalmeok.update.version import VERSION
+
+
+RESTART_DELAY_MS = 300           # 파일을 바꾼 뒤 다시 켜기까지
 
 
 def _mb(n):
@@ -41,7 +46,16 @@ class UpdateManager(QObject):
         self.timer.setInterval(UPDATE_EVERY_MS)
         self.timer.timeout.connect(lambda: self.check(False))
         self.timer.start()
-        QTimer.singleShot(UPDATE_FIRST_MS, lambda: self.check(False))
+        self.first = QTimer(self)                # 켠 뒤 첫 확인. singleShot 이 아니라 멤버라서 창이 없어지면 같이 사라짐
+        self.first.setSingleShot(True)
+        self.first.setInterval(UPDATE_FIRST_MS)
+        self.first.timeout.connect(lambda: self.check(False))
+        self.first.start()
+        self.restart_timer = QTimer(self)        # 바꾼 뒤 다시 켜기까지 잠깐 (새 모습을 보여 줌)
+        self.restart_timer.setSingleShot(True)
+        self.restart_timer.setInterval(RESTART_DELAY_MS)
+        self.restart_timer.timeout.connect(self.restart)
+        self.exe = ""
 
     def auto_on(self):
         return bool(self.win.settings.get("auto_update", True))
@@ -148,7 +162,16 @@ class UpdateManager(QObject):
             return
         if w is not None:
             w.show_restarting()
-        QTimer.singleShot(300, lambda: self.win.restart_for_update(exe))
+        self.exe = exe
+        self.restart_timer.start()
+
+    def restart(self):
+        """다시 켜기 직전: 진행 중인 부스트의 남은 시간을 넘길 파일에 적고 다시 켭니다 (적지 못해도 업데이트는 계속)."""
+        try:
+            self.win.ctl.write_carry()
+        except Exception:
+            pass
+        self.win.restart_for_update(self.exe)
 
 
 class UpdateWindow(PopupWindow):
@@ -214,7 +237,7 @@ class UpdateWindow(PopupWindow):
             self.go_btn.setEnabled(False)
             self.later_btn.setText("취소")
         elif updater.can_self_update():
-            self.msg.setText("업데이트를 누르면 새 파일을 받아 바꾼 뒤 다시 켜져요. 기록은 그대로예요.")
+            self.msg.setText("업데이트를 누르면 새 파일을 받아 바꾼 뒤 다시 켜져요. 기록과 켜 둔 부스트는 그대로예요.")
             self.go_btn.setEnabled(True)
             self.later_btn.setText("나중에")
         else:

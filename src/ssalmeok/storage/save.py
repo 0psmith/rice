@@ -1,7 +1,8 @@
 """쌀먹 - 저장 파일 읽기/쓰기 (%APPDATA%\\쌀먹\\data.json). 화면과 무관.
 - 저장은 원자적으로 합니다: data.json.tmp 에 다 쓰고 디스크에 내린 뒤 이름만 바꿉니다. 바꾸기 전의 멀쩡한 파일은 data.json.bak 으로 남습니다.
 - 읽다가 깨진 파일을 만나면 백업에서 되살리고, 백업도 깨졌으면 새로 시작합니다. 깨진 파일은 지우지 않고
-  data.json.broken-<시각> 으로 옮겨 둡니다. 무슨 일이 있었는지는 last_load_kind / last_load_note 에 남깁니다 (화면이 안내)."""
+  data.json.broken-<시각> 으로 옮겨 둡니다. 무슨 일이 있었는지는 last_load_kind / last_load_note 에 남깁니다 (화면이 안내).
+- carry.json: 업데이트로 다시 켤 때 진행 중인 부스트의 남은 시간을 한 번만 넘기는 파일입니다 (아래 write_carry / take_carry)."""
 import json
 import os
 import sys
@@ -288,3 +289,73 @@ def merge_settings(current, imported):
         if k in current:
             out[k] = current[k]
     return out
+
+
+# ---------- 업데이트로 다시 켤 때 부스트 넘기기 (carry.json) ----------
+# 부스트는 저장 파일에 넣지 않습니다(끄면 사라지는 것이 규칙). 다만 앱이 스스로 업데이트하며 다시 켜질 때만은
+# 남은 시간을 이어 줍니다. 다시 켜기 직전에 쓰고, --after-update <이전 pid> 로 켜진 새 프로그램이 한 번 읽고 지웁니다.
+# 모양: {"version": 1, "pid": 이전 프로그램 pid, "written": 쓴 시각(벽시계, 다른 프로세스와 비교해야 해서),
+#        "boosts": Game.carry_state() 결과}  (키 입력 같은 기록은 없고 부스트 남은 시간뿐)
+CARRY_NAME = "carry.json"
+CARRY_VERSION = 1
+CARRY_STALE_SECS = 600      # 쓴 지 이보다 오래된 파일은 이번 재시작 것이 아니라고 보고 버림
+CARRY_MAX_ELAPSED = 60      # 쓴 뒤 흐른 시간을 남은 시간에서 빼되 이만큼까지만
+
+
+def _carry_path():
+    return os.path.join(SAVE_DIR, CARRY_NAME)
+
+
+def write_carry(boosts, pid, now=None):
+    """진행 중인 부스트(boosts)를 carry.json 에 원자적으로 씁니다. 넘길 것이 없으면 남은 파일을 지웁니다.
+    파일을 썼으면 True (실패해도 업데이트를 막지 않도록 예외는 내지 않고 로그만)."""
+    if not boosts:
+        discard_carry()
+        return False
+    path = _carry_path()
+    tmp = path + ".tmp"
+    try:
+        os.makedirs(SAVE_DIR, exist_ok=True)
+        text = json.dumps({"version": CARRY_VERSION, "pid": int(pid),
+                           "written": time.time() if now is None else now, "boosts": boosts})
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except Exception as e:
+        _log(f"부스트를 넘길 파일을 쓰지 못함: {e!r}")
+        _remove(tmp)
+        return False
+
+
+def discard_carry():
+    _remove(_carry_path())
+
+
+def take_carry(prev_pid, now=None):
+    """carry.json 을 읽고 (결과와 상관없이) 지웁니다. 이전 프로그램 pid 가 맞고 너무 오래되지 않았으면
+    (boosts, 흐른 초)를 돌려주고, 파일이 없거나 깨졌거나 pid 가 다르거나 오래됐으면 None.
+    흐른 시간은 0 ~ CARRY_MAX_ELAPSED 로 자릅니다 (벽시계가 뒤로 갔으면 0)."""
+    path = _carry_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return None
+    except Exception as e:
+        _log(f"부스트 넘김 파일을 읽지 못해 지움: {e!r}")
+        discard_carry()
+        return None
+    discard_carry()                                  # 한 번만 씀
+    try:
+        if (not isinstance(d, dict) or d.get("version") != CARRY_VERSION or not isinstance(d.get("boosts"), dict)
+                or isinstance(d.get("pid"), bool) or int(d["pid"]) != int(prev_pid)):
+            return None
+        age = (time.time() if now is None else now) - float(d["written"])
+    except (TypeError, ValueError, OverflowError, KeyError):
+        return None
+    if age > CARRY_STALE_SECS:
+        return None
+    return d["boosts"], min(max(0.0, age), CARRY_MAX_ELAPSED)
