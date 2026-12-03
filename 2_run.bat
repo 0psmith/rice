@@ -8,7 +8,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-uv run --frozen python src\qt\qt_main.py
+uv run --frozen python -m ssalmeok
 if errorlevel 1 (
   echo.
   echo 실행 중 오류로 꺼졌어요. 위의 메시지와 %%APPDATA%%\쌀먹\qt_log.txt, crash.log 를 확인하세요.

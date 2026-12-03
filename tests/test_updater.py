@@ -5,16 +5,12 @@ import hashlib
 import http.server
 import os
 import pathlib
-import sys
 import tempfile
 import threading
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src")]
-
-import updater  # noqa: E402
-from version import is_newer, parse_version  # noqa: E402
+from ssalmeok.update import updater
+from ssalmeok.update.version import is_newer, parse_version
 
 
 def rel(tag, body="", assets=True, draft=False, pre=False):

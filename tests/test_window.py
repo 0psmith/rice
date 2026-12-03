@@ -3,8 +3,6 @@
 실행:  uv run python -m unittest discover tests"""
 import json
 import os
-import pathlib
-import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -13,16 +11,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TMP = tempfile.TemporaryDirectory()
 os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는 곳이 여기여도 진짜 저장 폴더가 아니게
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
-
 from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-import store  # noqa: E402
-import updater  # noqa: E402
-from data import ANIMALS, new_farm  # noqa: E402
-from qt_window import MainWindow  # noqa: E402
+import ssalmeok.storage.save as store  # noqa: E402
+from ssalmeok.update import updater  # noqa: E402
+from ssalmeok.core.animals import ANIMALS  # noqa: E402
+from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.ui.main_window import MainWindow  # noqa: E402
 from test_farm import rich_farm  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -184,7 +180,7 @@ class SaveSafetyTest(WindowCase):
         """C8: 저장에 실패하면 '안 저장됨'이 남아 자동 저장이 다시 시도함"""
         win = self.make_window()
         win.on_press(3, 0.0)
-        with mock.patch("qt_window.save", return_value=False) as fake:
+        with mock.patch("ssalmeok.ui.main_window.save", return_value=False) as fake:
             self.assertFalse(win.save_now())
             self.assertTrue(win._unsaved)
             win.autosave()
@@ -199,7 +195,7 @@ class SaveSafetyTest(WindowCase):
         win.on_press(7, 0.0)
         APP.aboutToQuit.emit()
         self.assertEqual(self.read_save()["total"], 7)
-        with mock.patch("qt_window.save", return_value=True) as fake:
+        with mock.patch("ssalmeok.ui.main_window.save", return_value=True) as fake:
             APP.aboutToQuit.emit()
             fake.assert_not_called()
 

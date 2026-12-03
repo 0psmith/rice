@@ -1,18 +1,17 @@
 """화면 없이 계산하는 줄 목록 테스트 (상점·뽑기·레벨 표·작물 정보). 줄 전체가 아니라 핵심 값만 확인합니다.
 실행:  uv run python -m unittest discover tests"""
-import pathlib
-import sys
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
-
-from data import ANIMALS, BOOSTS, CROPS, EFFECTS, FONTS, LEVELS, SKINS, new_farm  # noqa: E402
-from game import Game  # noqa: E402
-from qt_consts import SHOP_TAB_HEADERS  # noqa: E402
-from qt_gachalogic import dex_cells, feature_rows, toggle_on  # noqa: E402
-from qt_infologic import crop_rows, level_rows  # noqa: E402
-from qt_shoplogic import shop_entries, tab_items  # noqa: E402
+from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.balance.boosts import BOOSTS
+from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, SKINS
+from ssalmeok.core.balance.crops import CROPS
+from ssalmeok.core.balance.levels import LEVELS
+from ssalmeok.core.farm import new_farm
+from ssalmeok.core.game import Game
+from ssalmeok.view.gacha import dex_cells, feature_rows, toggle_on
+from ssalmeok.view.info import crop_rows, level_rows
+from ssalmeok.view.shop import SHOP_TAB_HEADERS, shop_entries, tab_items
 
 NO_ART = lambda sid: False                     # noqa: E731  (배경 그림 없음으로 봄)
 

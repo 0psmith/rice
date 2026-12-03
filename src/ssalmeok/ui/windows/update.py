@@ -1,0 +1,259 @@
+"""쌀먹 Qt - 자동 업데이트 화면. 확인·받기는 update/updater.py(화면 없음)가 하고, 여기서는 언제 확인할지, 창, 다시 켜기를 맡습니다.
+- 켠 지 UPDATE_FIRST_MS 뒤에 한 번, 그 뒤 UPDATE_EVERY_MS 마다 확인 (설정 auto_update 가 꺼져 있으면 안 함)
+- 새 버전이 있으면 업데이트 창(노트 + [업데이트] / [나중에])을 띄움. 나중에를 누른 버전은 이번 실행 동안 다시 안 띄움
+- [업데이트]: <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남"""
+import sys
+import threading
+
+from PySide6.QtCore import QObject, QTimer, Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QWidget
+
+from ssalmeok.update import updater
+from ssalmeok.ui.theme.consts import POPUP_W, UPDATE_EVERY_MS, UPDATE_FIRST_MS, UPDATE_NOTES_H
+from ssalmeok.view.info import notes_markdown
+from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.update.version import VERSION
+
+
+def _mb(n):
+    return f"{n / 1048576:.1f}MB"
+
+
+class UpdateManager(QObject):
+    """확인 시점과 결과 처리. 확인·받기는 다른 스레드에서 하고 결과는 시그널로 화면 스레드에 돌아옵니다."""
+    checked = Signal(object, str, bool)          # (새 버전 정보 또는 None, 오류 글자, 직접 누른 확인인지)
+    progressed = Signal(int, int)
+    downloaded = Signal(str, str)                # (받은 파일, 오류 글자)
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.busy = False                        # 확인 중
+        self.downloading = False
+        self.cancel = False
+        self.dismissed = set()                   # 나중에를 누른 버전 (이번 실행 동안)
+        self.info = None                         # 마지막으로 찾은 새 버전
+        self.status = ""                         # 설정 창에 보여 줄 마지막 확인 결과
+        self.checked.connect(self.on_checked)
+        self.progressed.connect(self.on_progress)
+        self.downloaded.connect(self.on_downloaded)
+        self.timer = QTimer(self)
+        self.timer.setInterval(UPDATE_EVERY_MS)
+        self.timer.timeout.connect(lambda: self.check(False))
+        self.timer.start()
+        QTimer.singleShot(UPDATE_FIRST_MS, lambda: self.check(False))
+
+    def auto_on(self):
+        return bool(self.win.settings.get("auto_update", True))
+
+    # ----- 확인 -----
+    def check(self, manual):
+        """manual: 설정의 '지금 확인'으로 부른 것 (자동 확인 꺼짐·나중에와 상관없이 결과를 보여 줌)"""
+        if self.busy or self.downloading or (not manual and not self.auto_on()):
+            return
+        self.busy = True
+        if manual:
+            self.set_status("확인하는 중...")
+
+        def work():
+            try:
+                self.checked.emit(updater.check(), "", manual)
+            except updater.UpdateError as e:
+                self.checked.emit(None, str(e), manual)
+            except Exception as e:                   # 예상 못 한 오류도 화면을 멈추게 하지 않음
+                self.checked.emit(None, f"확인하지 못했어요 ({e.__class__.__name__})", manual)
+
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def on_checked(self, info, err, manual):
+        self.busy = False
+        if err:
+            self.set_status(err)
+            return
+        if info is None:
+            self.set_status(f"최신 버전이에요 (v{VERSION})")
+            return
+        self.info = info
+        self.set_status(f"새 버전 v{info['version']} 이 있어요")
+        if manual or info["version"] not in self.dismissed:
+            self.show_window(info)
+
+    def set_status(self, text):
+        self.status = text
+        sw = self.win.settings_win
+        if sw is not None and sw.isVisible():
+            sw.refresh()
+
+    def show_window(self, info):
+        w = self.win.update_win
+        if w is None:
+            w = self.win.update_win = UpdateWindow(self.win, self)
+        w.show_info(info)
+        self.win.show_popup(w, 90)
+
+    def later(self, info):
+        if info:
+            self.dismissed.add(info["version"])
+
+    # ----- 받기 / 바꾸기 -----
+    def start_download(self, info):
+        if self.downloading or not updater.can_self_update():
+            return
+        self.downloading = True
+        self.cancel = False
+        exe = sys.executable
+        dest = exe + updater.NEW_SUFFIX
+
+        def work():
+            try:
+                updater.download(info, dest, lambda got, total: self.progressed.emit(got, total), lambda: self.cancel)
+                self.downloaded.emit(dest, "")
+            except updater.UpdateError as e:
+                self.downloaded.emit("", str(e))
+            except Exception as e:
+                self.downloaded.emit("", f"받지 못했어요 ({e.__class__.__name__})")
+
+        threading.Thread(target=work, name="update-download", daemon=True).start()
+
+    def stop_download(self):
+        self.cancel = True
+
+    def on_progress(self, got, total):
+        w = self.win.update_win
+        if w is not None:
+            w.show_progress(got, total)
+
+    def on_downloaded(self, path, err):
+        self.downloading = False
+        w = self.win.update_win
+        if err:
+            if w is not None:
+                w.show_error(err)
+            return
+        exe = sys.executable
+        try:
+            updater.install(path, exe)
+        except updater.UpdateError as e:
+            updater.cleanup_old(exe)                  # 받은 .new 는 지움 (.old 는 되돌려졌으므로 없음)
+            if w is not None:
+                w.show_error(str(e))
+            return
+        if w is not None:
+            w.show_restarting()
+        QTimer.singleShot(300, lambda: self.win.restart_for_update(exe))
+
+
+class UpdateWindow(PopupWindow):
+    """새 버전 안내: 버전, 업데이트 노트(마크다운, 공지 창과 같은 모양), 진행 상황, [업데이트] / [나중에]"""
+
+    def __init__(self, win, manager):
+        super().__init__(win, "업데이트", "updatewin")
+        self.mgr = manager
+        self.info = None
+        body = QWidget()
+        body.setObjectName("clear")
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(12, 4, 12, 12)
+        bl.setSpacing(8)
+        self.head = QLabel()
+        self.head.setObjectName("rname")
+        bl.addWidget(self.head)
+        self.text = QTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setFrameShape(QFrame.NoFrame)
+        self.text.setFixedSize(POPUP_W - 24, UPDATE_NOTES_H)
+        bl.addWidget(self.text)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedWidth(POPUP_W - 24)
+        bl.addWidget(self.bar)
+        self.msg = QLabel()
+        self.msg.setObjectName("rdesc")
+        self.msg.setWordWrap(True)
+        self.msg.setFixedWidth(POPUP_W - 24)
+        bl.addWidget(self.msg)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.later_btn = self._button("나중에", "ghost", self.on_later)
+        self.go_btn = self._button("업데이트", "buy", self.on_go)
+        row.addWidget(self.later_btn)
+        row.addWidget(self.go_btn)
+        bl.addLayout(row)
+        self.outer.addWidget(body)
+
+    @staticmethod
+    def _button(text, obj, cb):
+        b = QPushButton(text)
+        b.setObjectName(obj)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.clicked.connect(lambda _=False: cb())
+        return b
+
+    def show_info(self, info):
+        self.info = info
+        self.set_title(f"업데이트 - v{info['version']}")
+        self.head.setText(f"새 버전 v{info['version']} 이 나왔어요 · 지금 v{VERSION}")
+        notes = [(v, t or "(노트 없음)") for v, t in info.get("notes", [])]
+        self.text.setMarkdown(notes_markdown(notes) if notes else "업데이트 노트가 없어요.")
+        self.text.verticalScrollBar().setValue(0)
+        self.bar.hide()
+        self.go_btn.setText("업데이트")
+        self.later_btn.setEnabled(True)
+        if self.mgr.downloading:
+            self.bar.show()
+            self.msg.setText("받는 중...")
+            self.go_btn.setEnabled(False)
+            self.later_btn.setText("취소")
+        elif updater.can_self_update():
+            self.msg.setText("업데이트를 누르면 새 파일을 받아 바꾼 뒤 다시 켜져요. 기록은 그대로예요.")
+            self.go_btn.setEnabled(True)
+            self.later_btn.setText("나중에")
+        else:
+            self.msg.setText("py로 실행 중이라 자동 업데이트는 exe에서만 돼요. 소스는 git pull 로 받아 주세요.")
+            self.go_btn.setEnabled(False)
+            self.later_btn.setText("닫기")
+
+    def on_go(self):
+        if self.info is None:
+            return
+        self.go_btn.setEnabled(False)
+        self.later_btn.setText("취소")
+        self.bar.setRange(0, 0)                      # 크기를 알기 전에는 움직이는 막대
+        self.bar.show()
+        self.msg.setText("받는 중...")
+        self.mgr.start_download(self.info)
+
+    def on_later(self):
+        if self.mgr.downloading:
+            self.mgr.stop_download()
+            self.msg.setText("멈추는 중...")
+            return
+        self.mgr.later(self.info)
+        self.close()
+
+    def show_progress(self, got, total):
+        if total > 0:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(got * 1000 / total))
+            self.msg.setText(f"받는 중... {_mb(got)} / {_mb(total)}")
+        else:
+            self.msg.setText(f"받는 중... {_mb(got)}")
+
+    def show_error(self, text):
+        self.bar.hide()
+        self.msg.setText(text + " · 지금 버전은 그대로예요.")
+        self.go_btn.setEnabled(updater.can_self_update())
+        self.go_btn.setText("다시 시도")
+        self.later_btn.setText("나중에")
+
+    def show_restarting(self):
+        self.bar.setRange(0, 1000)
+        self.bar.setValue(1000)
+        self.msg.setText("바꿨어요. 다시 켜는 중...")
+        self.later_btn.setEnabled(False)
+
+    def closeEvent(self, e):
+        if self.mgr.downloading:                       # 창을 닫으면 받기도 멈춤
+            self.mgr.stop_download()
+        super().closeEvent(e)

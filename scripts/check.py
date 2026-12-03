@@ -1,6 +1,7 @@
-"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 모든 모듈이 import 되는지, 단위 테스트.
+"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 모든 모듈이 import 되는지, 층 규칙, 단위 테스트.
 사용법:  uv run python scripts/check.py [태그]      예: scripts/check.py v2.3  (태그를 주면 태그와 버전이 같은지도 봄)
-화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다."""
+화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
+import ast
 import importlib
 import os
 import pathlib
@@ -9,10 +10,20 @@ import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
+PKG = ROOT / "src" / "ssalmeok"
+VERSION_FILE = "src/ssalmeok/update/version.py"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from version import VERSION, parse_version  # noqa: E402
+from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
+
+# 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
+PURE = ("core", "storage", "update", "view", "paths.py")
+FORBIDDEN = ("PySide6", "ssalmeok.ui", "ssalmeok.platform")
+# 알고 있는 예외 (파일, import 하는 모듈). 고치면 여기서도 지움
+ALLOWED = {
+    # TODO(4단계): 상점 줄 계산이 배경 그림 유무(ART.has_art)를 직접 봄. 부르는 쪽(ui)이 has_art 를 넘기게 바꿈
+    ("view/shop.py", "ssalmeok.ui.theme.skinart"),
+}
 
 errors = []
 
@@ -25,10 +36,10 @@ def fail(msg):
 def check_version(tag):
     print(f"버전: {VERSION}")
     if parse_version(VERSION) is None:
-        fail(f"src/version.py 의 VERSION 이 버전 모양이 아니에요: {VERSION}")
+        fail(f"{VERSION_FILE} 의 VERSION 이 버전 모양이 아니에요: {VERSION}")
     m = re.search(r'^version = "([^"]*)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)
     if not m or m.group(1) != VERSION:
-        fail(f"pyproject.toml 버전({m.group(1) if m else '없음'})이 src/version.py({VERSION})와 달라요")
+        fail(f"pyproject.toml 버전({m.group(1) if m else '없음'})이 {VERSION_FILE}({VERSION})와 달라요")
     lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
     m = re.search(r'name = "ssalmeok"\nversion = "([^"]*)"', lock)
     if not m or m.group(1) != VERSION:
@@ -40,19 +51,69 @@ def check_version(tag):
             fail(f"태그 {tag} 가 버전 v{VERSION} 과 달라요")
 
 
+def module_name(path):
+    """src/ssalmeok/a/b.py -> ssalmeok.a.b (__init__.py 는 패키지 이름)"""
+    parts = list(path.relative_to(PKG.parent).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
 def check_imports():
-    mods = [p.stem for p in (ROOT / "src").glob("*.py")] + [p.stem for p in (ROOT / "src" / "qt").glob("qt_*.py")]
+    # __main__ 은 import 하면 프로그램이 켜지므로 뺌 (app.main 이 같은 내용)
+    mods = sorted(module_name(p) for p in PKG.rglob("*.py") if p.name != "__main__.py")
     print(f"import: {len(mods)}개 모듈")
-    for name in sorted(mods):
+    for name in mods:
         try:
             importlib.import_module(name)
         except Exception as e:
             fail(f"{name} import 실패: {e!r}")
 
 
+def imported_modules(path):
+    """파일 안의 모든 import 문 (함수 안 포함): (줄, 모듈, 검사할 이름들). 상대 import 는 절대 이름으로 바꿈"""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    pkg = module_name(path).split(".")
+    if path.name != "__init__.py":
+        pkg = pkg[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                yield node.lineno, a.name, [a.name]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = ".".join(pkg[:len(pkg) - node.level + 1] + ([base] if base else []))
+            # from ssalmeok import ui 같은 모양도 잡도록 base.이름 도 검사
+            yield node.lineno, base, [base] + [f"{base}.{a.name}" for a in node.names]
+
+
+def check_layers():
+    files = []
+    for part in PURE:
+        p = PKG / part
+        files += sorted(p.rglob("*.py")) if p.is_dir() else [p]
+    print(f"층 규칙: {len(files)}개 파일")
+    used = set()
+    for path in files:
+        rel = path.relative_to(PKG).as_posix()
+        for line, mod, names in imported_modules(path):
+            bad = [f for f in FORBIDDEN for n in names if n == f or n.startswith(f + ".")]
+            if not bad:
+                continue
+            if (rel, mod) in ALLOWED:
+                used.add((rel, mod))
+                print(f"  - 허용된 예외: {rel}:{line} -> {mod}")
+            else:
+                fail(f"층 규칙 위반: {rel}:{line} 이(가) {mod} 를 import 해요 ({bad[0]} 금지)")
+    for rel, mod in sorted(ALLOWED - used):
+        fail(f"허용 목록의 예외가 더 이상 없어요. scripts/check.py 의 ALLOWED 에서 지워 주세요: {rel} -> {mod}")
+
+
 def run_tests():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     res = unittest.TextTestRunner(verbosity=1).run(suite)
+    print(f"테스트: {res.testsRun}개")
     if not res.wasSuccessful():
         fail("단위 테스트 실패")
 
@@ -61,6 +122,7 @@ def main():
     tag = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ""
     check_version(tag)
     check_imports()
+    check_layers()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")

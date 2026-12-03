@@ -1,15 +1,12 @@
 """Game 규칙 테스트 (화면 없이, 가짜 시계·난수로). 지금 동작을 그대로 고정해 두는 안전망입니다.
 실행:  uv run python -m unittest discover tests"""
-import pathlib
 import random
-import sys
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src")]
-
-from data import ANIMALS, LEVELS, level_of, new_farm  # noqa: E402
-from game import Game  # noqa: E402
+from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.balance.levels import LEVELS, level_of
+from ssalmeok.core.farm import new_farm
+from ssalmeok.core.game import Game
 
 
 class Clock:

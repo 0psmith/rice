@@ -1,14 +1,12 @@
 """공지·패치노트(releases/*.md) 읽기 테스트. 실행:  uv run python -m unittest discover tests"""
 import pathlib
-import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
+from ssalmeok.update.version import VERSION
+from ssalmeok.view.info import notes_markdown, read_notice, release_notes
 
-from qt_infologic import notes_markdown, read_notice, release_notes  # noqa: E402
-from version import VERSION  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 class NotesTest(unittest.TestCase):

@@ -1,14 +1,10 @@
 """농장 데이터(new_farm / clean_farm)와 숫자 표시(fmt) 테스트.
 실행:  uv run python -m unittest discover tests"""
 import json
-import pathlib
-import sys
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src")]
-
-from data import clean_farm, fmt, new_farm  # noqa: E402
+from ssalmeok.core.farm import clean_farm, new_farm
+from ssalmeok.core.fmt import fmt
 
 
 def rich_farm():

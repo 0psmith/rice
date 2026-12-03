@@ -1,0 +1,181 @@
+"""쌀먹 Qt - 스킨(스타일시트)과 글꼴 등록. Tk 버전의 apply_skin_globals / load_fonts / font_tuple 자리입니다.
+색과 글꼴 목록은 core/balance/cosmetics.py 의 SKINS / FONTS 를 그대로 씁니다. (Tk 버전처럼 전역 변수를 바꾸지 않고, 스타일시트 문자열을 만들어 돌려줍니다.)"""
+import os
+
+from PySide6.QtGui import QFont, QFontDatabase
+
+from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, FONT_DIR, SKINS, SKIN_BY_ID
+from ssalmeok.paths import resource_path
+
+FAMILY = {}        # 글꼴 id -> Qt에 등록된 실제 글꼴 이름 (register_fonts가 채움)
+
+
+def register_fonts():
+    """fonts 폴더의 글꼴 파일을 이 프로그램에서만 쓰도록 등록합니다. QApplication을 만든 뒤에 불러야 해요.
+    파일이 없거나 등록이 안 되면 그 글꼴은 ok=False가 되어 기본 글꼴로 대신 나옵니다."""
+    for f in FONTS:
+        if not f["file"]:
+            FAMILY[f["id"]] = f["family"]
+            continue
+        f["ok"] = False
+        try:
+            path = resource_path(os.path.join(FONT_DIR, f["file"]))
+            if os.path.exists(path):
+                fid = QFontDatabase.addApplicationFont(path)
+                if fid != -1:
+                    names = QFontDatabase.applicationFontFamilies(fid)
+                    FAMILY[f["id"]] = names[0] if names else f["family"]
+                    f["ok"] = True
+        except Exception:
+            f["ok"] = False
+
+
+def font_spec(font_id, size, weight=None):
+    """글꼴 설명 (family, 단위 'pt' 또는 'px', 크기, bold). Tk의 font_tuple과 같은 규칙입니다.
+    글꼴을 못 쓰면 기본 글꼴로 대신합니다."""
+    f = FONT_BY_ID.get(font_id)
+    if f is None or not f["ok"]:
+        f = FONTS[0]
+    family = FAMILY.get(f["id"], f["family"])
+    px = f["pixel"]
+    if px:      # 도트 글꼴: 원래 크기의 정수 배(픽셀)로만 키워서 또렷하게 (굵게는 쓰지 않음)
+        return family, "px", max(px, int(round(size * 4 / 3 / px)) * px), False
+    pt = max(1, int(round(size * f["scale"])))
+    bold = bool(f.get("bold")) or weight == "bold"      # 굵은 글꼴 파일을 쓰는 글꼴은 모든 글자를 굵게
+    return family, "pt", pt, bold
+
+
+def qfont(spec):
+    """font_spec 결과를 QFont로 (글자 너비·높이를 재거나 직접 그릴 때 씁니다)"""
+    family, unit, size, bold = spec
+    f = QFont(family)
+    if unit == "px":
+        f.setPixelSize(size)
+    else:
+        f.setPointSize(size)
+    f.setBold(bold)
+    return f
+
+
+def font_css(spec):
+    """font_spec 결과를 스타일시트 한 줄로"""
+    family, unit, size, bold = spec
+    return f'font-family: "{family}"; font-size: {size}{unit}; font-weight: {"bold" if bold else "normal"};'
+
+
+def skin_colors(skin_id):
+    return (SKIN_BY_ID.get(skin_id) or SKINS[0])["colors"]
+
+
+def tip_stylesheet(skin_id, font_id):
+    """직접 만든 말풍선 창(ui.widgets.tips.TipWindow)의 모양. 이 창은 메인 창의 자식이 아니라 스타일을 따로 받습니다."""
+    c = skin_colors(skin_id)
+    return (f"QLabel {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; "
+            f"padding: 3px 6px; {font_css(font_spec(font_id, 9))} }}")
+
+
+def build_stylesheet(skin_id, font_id):
+    """스킨 색과 글꼴을 합친 스타일시트. 창에 setStyleSheet로 넣으면 안쪽 위젯 전부에 적용됩니다.
+    위젯 이름(objectName)으로 모양을 고릅니다. 글자 크기는 기본 글꼴 기준 pt이고 글꼴마다 font_spec이 맞춥니다."""
+    c = skin_colors(skin_id)
+
+    def F(size, weight=None):
+        return font_css(font_spec(font_id, size, weight))
+
+    return f"""
+QWidget {{ background: {c['BG']}; color: {c['TEXT']}; {F(10)} }}
+QWidget#root, QWidget#rootmini {{ background: transparent; border: none; }}
+QWidget#minipage, QWidget#minipage QWidget {{ background: transparent; }}
+QLabel#mtotal {{ color: {c['HOT']}; {F(30, 'bold')} }}
+QLabel#mclock {{ color: {c['SUB']}; {F(14)} }}
+QLabel#mlvl {{ color: {c['TEXT']}; {F(14, 'bold')} }}
+QLabel#marrow {{ color: {c['SUB']}; {F(6)} }}
+QLabel#mboost {{ color: {c['HOT']}; {F(9, 'bold')} }}
+QWidget#clear {{ background: transparent; }}
+QToolTip {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 3px; {F(9)} }}
+QLabel {{ background: transparent; }}
+QLabel#total {{ color: {c['HOT']}; {F(34, 'bold')} }}
+QLabel#lvl {{ color: {c['TEXT']}; {F(12, 'bold')} }}
+QLabel#sub {{ color: {c['SUB']}; {F(9)} }}
+QLabel#gold9 {{ color: {c['GOLD']}; {F(9)} }}
+QLabel#coin {{ color: {c['GOLD']}; {F(12, 'bold')} }}
+QLabel#gem {{ color: {c['HOT']}; {F(12, 'bold')} }}
+QLabel#boost {{ color: {c['HOT']}; {F(10, 'bold')} }}
+QLabel#cps {{ color: {c['SUB']}; {F(10)} }}
+QLabel#cname {{ color: {c['TEXT']}; {F(12, 'bold')} }}
+QLabel#cinfo {{ color: {c['GOLD']}; {F(9)} }}
+QLabel#cstage {{ color: {c['SUB']}; {F(9)} }}
+QFrame#card {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
+QFrame#btnbox {{ background: transparent; }}
+QScrollArea {{ background: {c['BG']}; border: none; }}
+QScrollArea#cardstrip, QScrollArea#cardstrip > QWidget {{ background: transparent; }}
+QPushButton {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']};
+               border-radius: 6px; padding: 6px 12px; }}
+QPushButton:hover {{ border-color: {c['HOT']}; }}
+QPushButton:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; border-color: {c['HOT']}; }}
+QPushButton:disabled {{ color: {c['SUB']}; }}
+QPushButton#hot {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 0;
+                   padding: 4px 14px; {F(10, 'bold')} }}
+QPushButton#hot:hover {{ background: {c['HOT_HOVER']}; }}
+QPushButton#plain {{ background: {c['LINE']}; color: {c['TEXT']}; border: none; border-radius: 0; padding: 4px 14px; }}
+QPushButton#plain:hover {{ background: {c['PANEL']}; }}
+QPushButton#imgbtn {{ background: transparent; border: none; border-radius: 0; padding: 2px; }}
+QPushButton#imgbtn:hover {{ border: none; }}
+QPushButton#harvest {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 0; padding: 0;
+                       {F(10, 'bold')} }}
+QPushButton#harvest:hover {{ background: {c['HOT_HOVER']}; }}
+QProgressBar {{ background: {c['LINE']}; border: none; border-radius: 3px; max-height: 6px; }}
+QProgressBar::chunk {{ background: {c['HOT']}; border-radius: 3px; }}
+QLabel#stitle {{ color: {c['TEXT']}; {F(14, 'bold')} }}
+QLabel#rname {{ color: {c['TEXT']}; {F(11, 'bold')} }}
+QLabel#rdesc {{ color: {c['SUB']}; {F(9)} }}
+QLabel#hdr {{ color: {c['HOT']}; {F(10, 'bold')} }}
+QLabel#hot9 {{ color: {c['HOT']}; {F(9, 'bold')} }}
+QLabel#price {{ color: {c['GOLD']}; {F(10)} }}
+QLabel#lack {{ color: {c['SUB']}; {F(9)} }}
+QFrame#shoprow {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; border-radius: 8px; }}
+QFrame#shoprow:hover {{ border-color: {c['HOT']}; }}
+QFrame#shoprow[flash="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
+QLabel#ghead {{ color: {c['TEXT']}; {F(13, 'bold')} }}
+QLabel#gcoin {{ color: {c['GOLD']}; {F(13, 'bold')} }}
+QLabel#gemprice {{ color: {c['HOT']}; {F(10)} }}
+QLabel#tbold {{ color: {c['TEXT']}; {F(10, 'bold')} }}
+QLabel#dexname {{ color: {c['TEXT']}; {F(9)} }}
+QLabel#qmark {{ color: {c['SUB']}; {F(18, 'bold')} }}
+QLabel#cnt {{ color: {c['GOLD']}; {F(9, 'bold')} }}
+QFrame#gbanner {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
+QFrame#dexbox {{ background: {c['PANEL']}; border: 2px solid {c['LINE']}; border-radius: 8px; }}
+QFrame#dexbox[on="true"] {{ border-color: {c['HOT']}; }}
+QFrame#dexbox:hover {{ border-color: {c['HOT']}; }}
+QLabel#ltext {{ color: {c['TEXT']}; {F(10)} }}
+QLabel#lsub {{ color: {c['SUB']}; {F(10)} }}
+QLabel#lhot {{ color: {c['HOT']}; {F(10, 'bold')} }}
+QLabel#lgold {{ color: {c['GOLD']}; {F(10)} }}
+QLabel#tiny {{ color: {c['SUB']}; {F(8)} }}
+QFrame#lvcur {{ background: {c['PANEL']}; border: none; border-radius: 6px; }}
+QFrame#lvrow {{ background: transparent; border: none; }}
+QFrame#infobox {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
+QTextEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 8px;
+             selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; {F(10)} }}
+QFrame#banner {{ background: {c['HOT']}; border: none; }}
+QFrame#banner QLabel {{ background: transparent; color: {c['ON_HOT']}; {F(10, 'bold')} }}
+QPushButton#buy {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 6px;
+                   padding: 5px 14px; {F(10, 'bold')} }}
+QPushButton#buy:hover {{ background: {c['HOT_HOVER']}; }}
+QPushButton#ghost {{ background: {c['LINE']}; color: {c['TEXT']}; border: 1px solid transparent; border-radius: 6px;
+                     padding: 4px 10px; {F(9)} }}
+QPushButton#ghost:hover {{ border-color: {c['HOT']}; }}
+QPushButton#tab {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 5px 12px; }}
+QPushButton#tab:hover {{ color: {c['TEXT']}; }}
+QPushButton#tab:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; {F(10, 'bold')} }}
+QPushButton#xbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
+QPushButton#xbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {c['LINE']}; border-radius: 4px; min-height: 24px; }}
+QScrollBar::handle:vertical:hover {{ background: {c['HOT']}; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
+QMenu::item {{ padding: 5px 22px; background: transparent; }}
+QMenu::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
+"""

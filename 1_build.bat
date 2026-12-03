@@ -7,7 +7,7 @@ rem CI(GitHub Actions, 환경 변수 CI 가 있음)에서는 pause 로 멈추지
 set PAUSE=pause
 if defined CI set PAUSE=rem
 set MISSING=
-for %%F in (src\data.py src\game.py src\store.py src\version.py src\updater.py src\qt\qt_main.py resources releases) do (
+for %%F in (src\ssalmeok\__main__.py src\ssalmeok\app.py src\ssalmeok\update\version.py resources releases) do (
   if not exist "%%F" (
     echo 필요한 파일이 없어요: %%F
     set MISSING=1
@@ -32,10 +32,9 @@ if errorlevel 1 (
   exit /b 1
 )
 set PY=.venv\Scripts\python.exe
-set OPTS=--noconfirm --clean --noconsole --name 쌀먹_qt --paths "%CD%\src" --paths "%CD%\src\qt"
-rem src 폴더의 핵심 모듈은 못 찾는 경우가 있어 직접 지정하고, 파일째로도 한 벌 더 묶어 둠
-set OPTS=%OPTS% --hidden-import data --hidden-import game --hidden-import store --hidden-import version --hidden-import updater
-set OPTS=%OPTS% --add-data "src\data.py;." --add-data "src\game.py;." --add-data "src\store.py;." --add-data "src\version.py;." --add-data "src\updater.py;."
+rem 프로그램은 src\ssalmeok 패키지. 진입점 __main__.py 가 절대 경로(ssalmeok.xxx)로 import 하므로 src 만 찾을 곳에 넣으면
+rem PyInstaller 가 패키지 전체를 따라가 묶음
+set OPTS=--noconfirm --clean --noconsole --name 쌀먹_qt --paths "%CD%\src"
 if /i "%1"=="dir" (
   set OPTS=%OPTS% --onedir
   echo 폴더 방식으로 만듭니다.
@@ -44,7 +43,7 @@ if /i "%1"=="dir" (
 )
 rem 쓰지 않는 큰 모듈은 빼서 용량을 줄임
 set OPTS=%OPTS% --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia --exclude-module PySide6.QtPdf --exclude-module PySide6.QtDesigner --exclude-module PySide6.QtSql
-rem 그림·글꼴·아이콘(resources)과 공지·패치노트(release)는 폴더째로 묶음. exe 안에서도 같은 모양 (data.resource_path / release_path)
+rem 그림·글꼴·아이콘(resources)과 공지·패치노트(release)는 폴더째로 묶음. exe 안에서도 같은 모양 (ssalmeok.paths 의 resource_path / release_path)
 set OPTS=%OPTS% --add-data "resources;resources" --add-data "releases;releases"
 if exist resources\icon.ico (
   set OPTS=%OPTS% --icon resources\icon.ico
@@ -52,7 +51,7 @@ if exist resources\icon.ico (
   echo resources\icon.ico 가 없어서 아이콘 없이 만듭니다.
 )
 echo exe 만드는 중... 몇 분 걸릴 수 있어요.
-"%PY%" -m PyInstaller %OPTS% src\qt\qt_main.py
+"%PY%" -m PyInstaller %OPTS% src\ssalmeok\__main__.py
 if errorlevel 1 (
   echo.
   echo 만들기에 실패했어요. 위의 마지막 오류 줄을 알려 주세요.

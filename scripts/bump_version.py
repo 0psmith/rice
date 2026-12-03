@@ -1,4 +1,4 @@
-"""버전 올리기: src/version.py, pyproject.toml, uv.lock 을 새 버전으로 맞추고, releases/<버전>.md 가 없으면 틀을 만듭니다.
+"""버전 올리기: src/ssalmeok/update/version.py, pyproject.toml, uv.lock 을 새 버전으로 맞추고, releases/<버전>.md 가 없으면 틀을 만듭니다.
 사용법 (프로젝트 폴더에서):  uv run python scripts/bump_version.py 2.4
 그다음 releases/<버전>.md 에 바뀐 점을 쓰고 커밋한 뒤 태그를 올립니다 (docs/release.md)."""
 import pathlib
@@ -6,10 +6,9 @@ import re
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "src"))
+from ssalmeok.update.version import VERSION, parse_version
 
-from version import VERSION, parse_version  # noqa: E402
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def replace_once(path, pattern, repl):
@@ -28,7 +27,7 @@ def main():
         raise SystemExit(f"버전 모양이 아니에요: {new} (예: 2.4 또는 2.4.1)")
     if parse_version(new) <= parse_version(VERSION):
         raise SystemExit(f"지금 버전 {VERSION} 보다 높아야 해요: {new}")
-    replace_once(ROOT / "src" / "version.py", r'^VERSION = "[^"]*"', f'VERSION = "{new}"')
+    replace_once(ROOT / "src" / "ssalmeok" / "update" / "version.py", r'^VERSION = "[^"]*"', f'VERSION = "{new}"')
     replace_once(ROOT / "pyproject.toml", r'^version = "[^"]*"', f'version = "{new}"')
     subprocess.run(["uv", "lock"], cwd=ROOT, check=True)          # uv.lock 의 프로젝트 버전도 맞춤
     note = ROOT / "releases" / f"{new}.md"

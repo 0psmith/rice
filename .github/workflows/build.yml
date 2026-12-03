@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
-  ASSET: ssalmeok_qt.exe          # 릴리스 자산 이름 (src/updater.py 의 ASSET_NAME 과 같아야 함)
+  ASSET: ssalmeok_qt.exe          # 릴리스 자산 이름 (src/ssalmeok/update/updater.py 의 ASSET_NAME 과 같아야 함)
 
 jobs:
   build:
@@ -57,7 +57,7 @@ jobs:
           Copy-Item $exe.FullName "out/$env:ASSET"
           $hash = (Get-FileHash "out/$env:ASSET" -Algorithm SHA256).Hash.ToLower()
           "$hash  $env:ASSET" | Set-Content -Encoding ascii -NoNewline "out/$env:ASSET.sha256"
-          $ver = (Select-String -Path src/version.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          $ver = (Select-String -Path src/ssalmeok/update/version.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
           "version=$ver" >> $env:GITHUB_OUTPUT
           Write-Host "v$ver  $hash  $([math]::Round((Get-Item "out/$env:ASSET").Length / 1MB, 1))MB"
 

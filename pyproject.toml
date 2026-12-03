@@ -8,14 +8,22 @@ dependencies = [
     "pyside6-essentials>=6.10",
 ]
 
+[project.gui-scripts]
+# uv sync 가 .venv\Scripts\ssalmeok.exe 를 만듦 (콘솔 없이 실행). 소스로 실행할 때는 python -m ssalmeok 도 같음
+ssalmeok = "ssalmeok.app:main"
+
+[build-system]
+# src/ssalmeok 패키지를 설치(편집 가능)해서 테스트·스크립트가 sys.path 를 고치지 않고 import 함
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
 [dependency-groups]
-# exe 빌드용 (build_qt.bat). 기본으로 함께 설치됨
+# exe 빌드용 (1_build.bat). 기본으로 함께 설치됨
 build = [
     "pyinstaller>=6.16",
 ]
 
 [tool.uv]
-package = false
 # MS Store Python 은 %APPDATA% 쓰기를 다른 폴더로 돌리므로, 저장 위치가 exe 와 달라지지 않게 uv 가 받은 Python 만 씀
 python-preference = "only-managed"
 default-groups = ["build"]

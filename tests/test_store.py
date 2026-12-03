@@ -3,18 +3,14 @@
 import io
 import json
 import os
-import pathlib
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "src")]
-
-import store  # noqa: E402
-from data import new_farm  # noqa: E402
-from test_farm import rich_farm  # noqa: E402
+import ssalmeok.storage.save as store
+from ssalmeok.core.farm import new_farm
+from test_farm import rich_farm
 
 
 class TempSave(unittest.TestCase):

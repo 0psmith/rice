@@ -23,8 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```
 1_build.bat  2_run.bat           exe 빌드 / 소스로 실행
-src/                             핵심 코드 (화면 관련 import 없음)
-src/qt/                          PySide6 화면
+src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패키지 구조")
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
 scripts/                         bump_version.py (버전 올리기), check.py (CI 확인)
@@ -33,38 +32,74 @@ docs/                            계획, ADR, 릴리스 절차
 .github/workflows/build.yml      빌드·릴리스 CI
 ```
 
-import는 패키지 방식이 아닙니다. `src/qt/qt_main.py`가 `src/qt`와 `src`를 `sys.path`에 넣으므로 `data`, `game`, `qt_consts` 같은 이름으로 바로 import합니다. 테스트와 스크립트도 같은 방식으로 경로를 넣습니다.
+`pyproject.toml`이 `ssalmeok`을 패키지로 설치합니다(`uv_build`, `uv sync`가 편집 가능 설치). 그래서 프로그램, 테스트, 스크립트 모두 `from ssalmeok.core.game import Game`처럼 패키지 경로로 import하고, `sys.path`는 고치지 않습니다.
 
-## 핵심 코드 (`src/`, 화면 관련 import 없음)
+## 패키지 구조 (`src/ssalmeok/`)
 
-- `data.py`: 바꿀 수 있는 숫자와 표 전부(레벨, 작물, 부스트, 뽑기 확률, 칸 가격, 스킨, 글꼴, 효과), 농장 데이터 만들기·정리(`new_farm`, `clean_farm`), 숫자 표시(`fmt`)가 있습니다. 밸런스 조정은 여기서 합니다. 파일 위치 함수 `resource_path`와 `release_path`도 여기 있습니다.
-- `game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
-- `store.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
-- `version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
-- `updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 설계는 `docs/adr/0001-자동-업데이트.md`에 있습니다.
+```
+__main__.py  app.py      python -m ssalmeok / exe 진입점, main()
+paths.py                 APP_ROOT, resource_path, release_path
+core/                    게임 규칙과 데이터 (Qt 없음)
+  balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표
+  animals.py farm.py game.py fmt.py
+storage/save.py          저장 파일
+update/                  version.py, updater.py
+view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info
+platform/                Windows API: keys, single_instance, log
+ui/                      Qt 화면
+  main_window.py         MainWindow
+  theme/                 style, skinart, fx, images, consts
+  widgets/               common, tips, popup
+  main/                  topbar, cards, mini, animals, walkers
+  windows/               shop, gacha, settings, info, update
+```
+
+**층 규칙:** `core`, `storage`, `update`, `view`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 `view/shop.py` → `ui.theme.skinart` 하나, 4단계에서 없앰).
+
+## 핵심 코드 (Qt 없음)
+
+- `core/balance/`: 바꿀 수 있는 숫자와 표 전부입니다. 밸런스 조정은 여기서 합니다.
+  - `levels.py`: 레벨표(`LEVELS`)와 `level_of`, `next_level_info`
+  - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`), `STAGE_NAMES`, `AUTO_PRICE`
+  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
+  - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
+  - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
+- `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
+- `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`).
+- `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
+- `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
+- `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
+- `storage/save.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
+- `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
+- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 설계는 `docs/adr/0001-자동-업데이트.md`에 있습니다.
+- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트). 짝이 되는 화면은 `ui/windows/`의 같은 이름 모듈입니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
-## Qt 화면 (`src/qt/`)
+## Windows API (`platform/`)
 
-- `qt_main.py`: 실행 파일입니다. 경로를 넣고, 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다.
-- `qt_window.py`: 중심이 되는 `MainWindow`입니다. `Game`을 가지고 있고, 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다. 바뀐 내용을 화면에 반영하고 저장하는 함수(`buy`, `set_skin`, `set_font`, `set_mode`, `set_walk`, `do_reset`, `restart_for_update` 등)도 여기 있고, 다른 창들은 이 함수를 불러 씁니다.
-- 계산과 화면을 나눈 모듈: `qt_shoplogic`, `qt_gachalogic`, `qt_infologic`은 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). 짝이 되는 화면 모듈은 `qt_shop`, `qt_gacha`, `qt_infowins`입니다. 새 규칙은 `*logic` 모듈이나 `src/` 핵심 코드에 넣어야 Qt 없이 확인할 수 있습니다.
-- `qt_update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
-- `qt_popup.PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다.
-- `qt_keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다.
-- `qt_animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`step_sprites`)은 `qt_walkers.py`가 그대로 가져다 쓰고, `qt_walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다.
-- `qt_style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `qt_skinart.py`는 스킨 배경 시트를, `qt_fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `qt_consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
-- `qt_tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다.
-- `qt_log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다. exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
+- `keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다.
+- `single_instance.py`: 뮤텍스로 두 번 실행을 막고, 이미 켜진 창을 앞으로 가져옵니다.
+- `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다. exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
+
+## Qt 화면 (`ui/`)
+
+- `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다.
+- `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. `Game`을 가지고 있고, 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다. 바뀐 내용을 화면에 반영하고 저장하는 함수(`buy`, `set_skin`, `set_font`, `set_mode`, `set_walk`, `do_reset`, `restart_for_update` 등)도 여기 있고, 다른 창들은 이 함수를 불러 씁니다.
+- `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`.
+  - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
+- `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다.
+- `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
+- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`step_sprites`)은 `ui/main/walkers.py`가 그대로 가져다 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다. 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
+- `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 
 ## 그림 파일과 규칙
 
-- 그림·글꼴·아이콘은 모두 `data.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `data.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
+- 그림·글꼴·아이콘은 모두 `ssalmeok.paths.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `ssalmeok.paths.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
 - `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
 - `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
 - `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
-- 농장 저장 데이터에 항목을 추가하면 `data.py`의 `new_farm()`과 `clean_farm()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
+- 농장 저장 데이터에 항목을 추가하면 `core/farm.py`의 `new_farm()`과 `clean_farm_report()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
 
 ## 공지와 패치노트 (`releases/`)
 
@@ -80,7 +115,7 @@ import는 패키지 방식이 아닙니다. `src/qt/qt_main.py`가 `src/qt`와 `
 2. `releases/<새 버전>.md`를 씁니다.
 3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssalmeok_qt.exe` + `.sha256`)까지 합니다. 자산 이름은 `updater.ASSET_NAME`과 같아야 합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssalmeok_qt.exe` + `.sha256`)까지 합니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`과 같아야 합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
@@ -88,12 +123,12 @@ GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssal
 
 ```powershell
 uv sync                                   # .venv 만들기/맞추기
-.\2_run.bat                               # 소스로 실행 (= uv run python src\qt\qt_main.py)
+.\2_run.bat                               # 소스로 실행 (= uv run python -m ssalmeok)
 .\1_build.bat                             # exe 빌드 -> dist\쌀먹_qt.exe  (폴더 방식: .\1_build.bat dir)
-uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 단위 테스트 (CI와 같음)
+uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 층 규칙 + 단위 테스트 (CI와 같음)
 uv run python -m unittest discover tests  # 단위 테스트만
 ```
 
-빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. `src/`에 핵심 모듈을 새로 추가하면 `1_build.bat`의 `--hidden-import`에도 넣습니다.
+빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요).
 
-단위 테스트는 `tests/`에 있습니다(업데이터, 버전, 공지 읽기). 그 밖의 핵심 코드(`Game`, `*logic` 모듈, `qt_skinart`/`qt_fx`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, 업데이터, 버전, 공지 읽기, 한 번만 실행, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`·`fx.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
