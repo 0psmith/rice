@@ -8,49 +8,92 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 코드 주석, docstring, 화면에 나오는 글은 모두 한국어입니다. 고칠 때도 같은 말투로 맞춥니다.
 
-## 구조: 핵심 코드 + Qt 화면
+## 파일 두는 곳 (작업 규칙)
 
-- **공용 핵심 코드 (프로젝트 폴더, 화면 관련 import 없음):**
-  - `data.py`: 바꿀 수 있는 숫자와 표 전부(레벨, 작물, 부스트, 뽑기 확률, 칸 가격, 스킨, 글꼴, 효과), 농장 데이터 만들기·정리(`new_farm`, `clean_farm`), 숫자 표시(`fmt`), `resource_path`. 밸런스 조정은 여기서 합니다.
-  - `game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
-  - `store.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
-- **`qt/`**: PySide6 화면입니다. 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 각 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것이니, 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
+- **`docs/`**: 남겨 둘 문서는 모두 여기에 둡니다. 커밋합니다.
+  - `docs/plans/`: 계획. 파일 이름은 `YYYY-MM-DD-주제.md`
+  - `docs/adr/`: 결정 기록. 파일 이름은 `NNNN-주제.md`이고, 결정·기각한 대안·결과를 적음
+  - `docs/release.md`: 릴리스 절차
+  - 설계, 수정 이력, 조사 결과도 `docs/` 아래에 둡니다.
+- **`.ai/`**: 에이전트가 만드는 임시 산출물은 모두 여기에 둡니다(스크래치 스크립트, 스크린샷, 로그, 중간 분석, 테스트용 빌드). `.gitignore`에 들어 있어 커밋되지 않습니다. 오래 남길 내용은 정리해서 `docs/`로 옮깁니다.
+- **`releases/`**: 공지와 패치노트입니다. 문서지만 앱이 읽는 데이터이기도 해서 따로 둡니다(아래 "공지와 패치노트").
+- 루트에는 실행 파일(`1_build.bat`, `2_run.bat`)과 설정·문서만 둡니다.
 
-### Qt 버전 구조
+## 폴더 구조
 
-- `qt_main.py`: 실행 파일입니다. `qt/` 폴더와 프로젝트 폴더를 모두 `sys.path`에 넣어 `data`, `game`, `store`를 바로 import할 수 있게 하고, 오류 기록을 켜고, 글꼴을 등록한 뒤 `MainWindow`를 엽니다.
-- `qt_window.py`: 중심이 되는 `MainWindow`입니다. `Game`을 가지고 있고, 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다. 바뀐 내용을 화면에 반영하고 저장하는 함수(`buy`, `set_skin`, `set_font`, `set_mode`, `set_walk`, `do_reset` 등)도 여기 있고, 다른 창들은 이 함수를 불러 씁니다.
-- 계산과 화면을 나눈 모듈: `qt_shoplogic`, `qt_gachalogic`, `qt_infologic`은 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). 짝이 되는 화면 모듈은 `qt_shop`, `qt_gacha`, `qt_infowins`입니다. 새 규칙은 `*logic` 모듈이나 `game.py`/`data.py`에 넣어야 Qt 없이 확인할 수 있습니다.
+```
+1_build.bat  2_run.bat           exe 빌드 / 소스로 실행
+src/                             핵심 코드 (화면 관련 import 없음)
+src/qt/                          PySide6 화면
+resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
+releases/                        공지.md, <버전>.md (패치노트)
+scripts/                         bump_version.py (버전 올리기), check.py (CI 확인)
+tests/                           단위 테스트 (unittest)
+docs/                            계획, ADR, 릴리스 절차
+.github/workflows/build.yml      빌드·릴리스 CI
+```
+
+import는 패키지 방식이 아닙니다. `src/qt/qt_main.py`가 `src/qt`와 `src`를 `sys.path`에 넣으므로 `data`, `game`, `qt_consts` 같은 이름으로 바로 import합니다. 테스트와 스크립트도 같은 방식으로 경로를 넣습니다.
+
+## 핵심 코드 (`src/`, 화면 관련 import 없음)
+
+- `data.py`: 바꿀 수 있는 숫자와 표 전부(레벨, 작물, 부스트, 뽑기 확률, 칸 가격, 스킨, 글꼴, 효과), 농장 데이터 만들기·정리(`new_farm`, `clean_farm`), 숫자 표시(`fmt`)가 있습니다. 밸런스 조정은 여기서 합니다. 파일 위치 함수 `resource_path`와 `release_path`도 여기 있습니다.
+- `game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
+- `store.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
+- `version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
+- `updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 설계는 `docs/adr/0001-자동-업데이트.md`에 있습니다.
+
+처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
+
+## Qt 화면 (`src/qt/`)
+
+- `qt_main.py`: 실행 파일입니다. 경로를 넣고, 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다.
+- `qt_window.py`: 중심이 되는 `MainWindow`입니다. `Game`을 가지고 있고, 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다. 바뀐 내용을 화면에 반영하고 저장하는 함수(`buy`, `set_skin`, `set_font`, `set_mode`, `set_walk`, `do_reset`, `restart_for_update` 등)도 여기 있고, 다른 창들은 이 함수를 불러 씁니다.
+- 계산과 화면을 나눈 모듈: `qt_shoplogic`, `qt_gachalogic`, `qt_infologic`은 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). 짝이 되는 화면 모듈은 `qt_shop`, `qt_gacha`, `qt_infowins`입니다. 새 규칙은 `*logic` 모듈이나 `src/` 핵심 코드에 넣어야 Qt 없이 확인할 수 있습니다.
+- `qt_update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `qt_popup.PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다.
 - `qt_keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다.
 - `qt_animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`step_sprites`)은 `qt_walkers.py`가 그대로 가져다 쓰고, `qt_walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다.
-- `qt_style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `qt_skinart.py`는 스킨 배경 시트를, `qt_fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `qt_consts.py`에는 창·카드 크기가 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
+- `qt_style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `qt_skinart.py`는 스킨 배경 시트를, `qt_fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `qt_consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 - `qt_tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다.
 - `qt_log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다. exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
 
 ## 그림 파일과 규칙
 
-- 모든 파일은 `data.resource_path()`로 불러옵니다. 그래야 py로 실행할 때와 PyInstaller exe(`_MEIPASS`) 안에서 모두 동작합니다.
-- `animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
-- `skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
-- `effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
-- `공지.txt`는 [공지] 버튼으로 보여 주는 공지와 패치노트입니다.
-- 농장 저장 데이터에 항목을 추가하면 `data.py`의 `new_farm()`과 `clean_farm()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다.
+- 그림·글꼴·아이콘은 모두 `data.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `data.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
+- `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
+- `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
+- `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
+- 농장 저장 데이터에 항목을 추가하면 `data.py`의 `new_farm()`과 `clean_farm()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
+
+## 공지와 패치노트 (`releases/`)
+
+- `releases/공지.md`: [공지] 창 맨 위에 나오는 안내입니다.
+- `releases/<버전>.md`(예: `2.3.md`): 그 버전의 패치노트입니다. 제목 없이 목록으로 씁니다. 공지 창은 이 파일들을 새 버전부터 마크다운으로 보여 줍니다. GitHub 릴리스 본문과 앱의 업데이트 창 노트도 같은 파일에서 나옵니다.
+- 이름이 버전 모양이 아닌 `.md`는 패치노트로 치지 않습니다.
+
+## 버전과 릴리스
+
+자세한 절차는 `docs/release.md`에 있습니다. 요약하면 다음 순서입니다.
+
+1. `uv run python scripts/bump_version.py <새 버전>`
+2. `releases/<새 버전>.md`를 씁니다.
+3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
+
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssalmeok_qt.exe` + `.sha256`)까지 합니다. 자산 이름은 `updater.ASSET_NAME`과 같아야 합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
 가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)뿐입니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
 
 ```powershell
-uv sync                          # .venv 만들기/맞추기
-uv run python qt\qt_main.py      # 소스로 실행 (더블클릭용: run_qt.bat)
+uv sync                                   # .venv 만들기/맞추기
+.\2_run.bat                               # 소스로 실행 (= uv run python src\qt\qt_main.py)
+.\1_build.bat                             # exe 빌드 -> dist\쌀먹_qt.exe  (폴더 방식: .\1_build.bat dir)
+uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 단위 테스트 (CI와 같음)
+uv run python -m unittest discover tests  # 단위 테스트만
 ```
 
-Qt exe 빌드(파일 하나, 결과는 `dist\쌀먹_qt.exe`). 폴더 방식으로 만들려면 `dir`을 붙입니다:
-```powershell
-.\build_qt.bat
-```
+빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. `src/`에 핵심 모듈을 새로 추가하면 `1_build.bat`의 `--hidden-import`에도 넣습니다.
 
-빌드 설정의 기준은 `build_qt.bat`입니다. `images`, `fonts`, `animals`, `effects`, `skins`, `공지.txt`, `icon.ico`를 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 이 파일은 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 그림 폴더를 새로 추가하면 `build_qt.bat`에도 넣어야 합니다.
-
-저장소에는 테스트나 린터가 없습니다. 핵심 코드(`Game`, `*logic` 모듈, `qt_skinart`/`qt_fx`의 순수 함수)는 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 임시 스크립트에서 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다.
+단위 테스트는 `tests/`에 있습니다(업데이터, 버전, 공지 읽기). 그 밖의 핵심 코드(`Game`, `*logic` 모듈, `qt_skinart`/`qt_fx`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.

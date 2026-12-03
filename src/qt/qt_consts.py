@@ -76,8 +76,13 @@ POP_MS = 350                        # 뽑기 결과 그림이 커지며 나타�
 
 # ---------- 공지 / 레벨 표 / 작물 정보 창 ----------
 POPUP_W = 480                       # 세 창 목록 너비 (상점·뽑기와 같음)
-NOTICE_NAME = "공지.txt"            # 공지 파일 (프로젝트 폴더 / exe에는 같이 묶음)
+NOTICE_NAME = "공지.md"             # releases/ 안의 공지 파일 (패치노트는 releases/<버전>.md, exe에는 releases 폴더째 묶음)
 NOTICE_H = 360                      # 공지 글 상자 높이
+
+# ---------- 업데이트 ----------
+UPDATE_FIRST_MS = 5 * 1000          # 켠 뒤 첫 확인까지
+UPDATE_EVERY_MS = 6 * 3600 * 1000   # 그 뒤 확인 간격 (GitHub API는 토큰 없이 IP당 시간당 60번까지)
+UPDATE_NOTES_H = 300                # 업데이트 창 노트 상자 높이
 LV_LIST_H = 400                     # 레벨 표 목록 높이
 CROP_LIST_H = 320                   # 작물 정보 표 목록 높이 (고정)
 INFO_IMG = 48                       # 작물 정보 창 성장 단계 그림 크기

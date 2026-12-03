@@ -15,6 +15,7 @@ from qt_skinart import ART
 from qt_style import font_css, font_spec, skin_colors
 from qt_walkers import monitor_label
 from store import export_name, read_import
+from version import VERSION
 
 
 def _clear(w):
@@ -142,6 +143,7 @@ class SettingsWindow(PopupWindow):
                     win.mini_crops_shown(), lambda on: win.set_mini_crops(on), can)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
         self.fill_monitors(lay)
+        self.fill_update(lay)
 
     def skin_rows(self, lay, with_art):
         """스킨 목록 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함."""
@@ -216,6 +218,22 @@ class SettingsWindow(PopupWindow):
                     bool(st.get("walk_mini", True)), lambda on: win.set_walk("walk_mini", on))
         self.action(lay, "동물 고르기", "어떤 동물을 나오게 할지는 뽑기 창의 '내 동물' 탭에서 골라요", "뽑기 창 열기",
                     lambda _=False: win.open_gacha())
+
+    def fill_update(self, lay):
+        """업데이트: 지금 버전과 마지막 확인 결과, 지금 확인, 자동 확인 켜기/끄기 (qt_update.UpdateManager)"""
+        win = self.win
+        mgr = win.updates
+        self.section(lay, "업데이트")
+        self.action(lay, f"지금 버전 v{VERSION}", mgr.status or "새 버전이 있는지 GitHub에서 확인해요",
+                    "지금 확인", lambda _=False: mgr.check(True))
+        if mgr.info is not None:
+            self.action(lay, f"새 버전 v{mgr.info['version']}", "업데이트 노트를 보고 업데이트할 수 있어요",
+                        "노트 보기", lambda _=False: mgr.show_window(mgr.info))
+        self.toggle(lay, "자동으로 확인", "켤 때와 6시간마다 새 버전을 확인해요", mgr.auto_on(), self.set_auto_update)
+
+    def set_auto_update(self, on):
+        self.win.settings["auto_update"] = bool(on)
+        self.win.save_now()
 
     def fill_record(self, lay):
         """기록: 내보내기 / 불러오기, 초기화"""

@@ -23,8 +23,10 @@ from qt_shop import ShopWindow
 from qt_style import build_stylesheet, skin_colors, tip_stylesheet
 from qt_tips import apply_look, hide_all
 from qt_topbar import TopBar, pad
+from qt_update import UpdateManager
 from qt_walkers import WalkerManager
 from qt_widgets import HBar
+import updater
 from store import load, merge_settings, save, write_export
 
 DRAG_START = 4          # 이만큼(픽셀) 넘게 움직여야 창 끌기로 봄 (그보다 적으면 클릭)
@@ -63,6 +65,7 @@ class MainWindow(QWidget):
         self.levels_win = None
         self.crop_win = None
         self.notice_win = None
+        self.update_win = None
         self.pv_skin = None             # 상점에서 미리보기 중인 스킨 / 글꼴 (저장 안 함)
         self.pv_font = None
         self.pv_effect = None            # 상점에서 미리보기 중인 효과 (저장 안 함)
@@ -101,6 +104,7 @@ class MainWindow(QWidget):
         self.every(100, self.tick)                 # 초당 횟수 계산, 부스트 시간·끝남 확인
         self.every(33, self.ui_flush)              # 바뀐 화면을 초당 약 30번 이하로 모아서 갱신
         self.every(5000, self.autosave)            # 바뀐 게 있을 때만 저장
+        self.updates = UpdateManager(self)         # 새 버전 확인 (켠 뒤 잠시 후 + 주기적으로, qt_update.py)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -459,7 +463,7 @@ class MainWindow(QWidget):
     def popups(self):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
-                            self.settings_win) if w is not None]
+                            self.settings_win, self.update_win) if w is not None]
 
     def refresh_popups(self):
         """열려 있는 별도 창을 지금 상태에 맞춥니다 (코인·보석 숫자, 살 수 있는지, 레벨 표, 작물 표)."""
@@ -858,6 +862,15 @@ class MainWindow(QWidget):
         p = self.pos()
         if self._unsaved or self._last_pos != (p.x(), p.y()):
             self.save_now()
+
+    def restart_for_update(self, exe):
+        """업데이트로 exe를 바꾼 뒤: 저장하고, 새 exe를 띄우고, 이 프로그램은 끝냄 (새 exe는 이 프로세스가 끝나기를 기다렸다가 켜짐)"""
+        self.save_now()
+        try:
+            updater.restart(exe)
+        except Exception:
+            pass                                   # 파일은 이미 바뀌었으므로 다음에 직접 켜면 새 버전
+        self.close()
 
     def closeEvent(self, e):
         self.save_now()

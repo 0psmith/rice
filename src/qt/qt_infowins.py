@@ -246,6 +246,6 @@ class NoticeWindow(PopupWindow):
         self.outer.addWidget(holder)
 
     def refresh(self):
-        """공지.txt를 다시 읽어 최신 내용을 보여 줌"""
-        self.text.setPlainText(read_notice())
+        """releases/ 의 공지·패치노트를 다시 읽어 최신 내용을 보여 줌 (마크다운)"""
+        self.text.setMarkdown(read_notice())
         self.text.verticalScrollBar().setValue(0)

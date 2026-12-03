@@ -1,0 +1,78 @@
+# 빌드와 릴리스.
+# - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> exe 빌드(1_build.bat) -> 결과물을 Actions 아티팩트로 올림
+# - v* 태그 푸시: 위와 같고, 태그와 버전이 같은지 확인한 뒤 GitHub 릴리스를 만들어 exe 와 sha256 을 붙임
+#   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  ASSET: ssalmeok_qt.exe          # 릴리스 자산 이름 (src/updater.py 의 ASSET_NAME 과 같아야 함)
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: 가상환경
+        run: uv sync --frozen
+
+      - name: 확인 (버전, import, 단위 테스트)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
+          uv run --frozen python scripts/check.py $tag
+
+      - name: exe 빌드
+        shell: cmd
+        run: call 1_build.bat
+
+      - name: 자산 이름 바꾸기, sha256
+        id: asset
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "dist 에 exe 가 없어요" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $exe.FullName "out/$env:ASSET"
+          $hash = (Get-FileHash "out/$env:ASSET" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $env:ASSET" | Set-Content -Encoding ascii -NoNewline "out/$env:ASSET.sha256"
+          $ver = (Select-String -Path src/version.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "v$ver  $hash  $([math]::Round((Get-Item "out/$env:ASSET").Length / 1MB, 1))MB"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ssalmeok-qt-v${{ steps.asset.outputs.version }}-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+
+      - name: 릴리스 만들기
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = "${{ steps.asset.outputs.version }}"
+          gh release create "${{ github.ref_name }}" "out/$env:ASSET" "out/$env:ASSET.sha256" `
+            --title "쌀먹 v$ver" --notes-file "releases/$ver.md" --verify-tag
