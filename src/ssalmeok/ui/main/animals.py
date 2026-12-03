@@ -46,7 +46,7 @@ def gif_path(aid, state):
 
 
 def _flip(pm):
-    return QPixmap.fromImage(pm.toImage().mirrored(True, False))
+    return QPixmap.fromImage(pm.toImage().flipped(Qt.Orientation.Horizontal))
 
 
 class AnimalAssets:
@@ -192,7 +192,7 @@ class AnimalStrip(QWidget):
         if not self.isVisible() or self.window().isMinimized():
             return
         g = self.game
-        if step_sprites(self.sprites, self.width(), dt, now - g.last_press, g.cur_cps,
+        if step_sprites(self.sprites, self.width(), dt, g.idle_secs(), g.cur_cps,
                         self.assets.frames, self.assets.period):
             self.update()
 

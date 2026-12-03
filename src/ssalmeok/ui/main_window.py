@@ -348,14 +348,14 @@ class MainWindow(QWidget):
             self.setFixedHeight(h)
 
     # ----- 키 입력 (KeyPoller가 부름) / 시간 -----
-    def on_press(self, n, now):
-        self.ctl.press(n, now)                 # 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장
+    def on_press(self, n):
+        self.ctl.press(n)                 # 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장
 
     def on_click(self):
-        self.ctl.click(time.time())            # 클릭 보석
+        self.ctl.click()                       # 클릭 보석
 
     def tick(self):
-        self.ctl.tick(time.time())             # 최소화 중에도 부스트 끝남 등 게임 시간은 진행
+        self.ctl.tick()                      # 최소화 중에도 부스트 끝남 등 게임 시간은 진행
         if not self.rendering():
             return
         if self.mini:

@@ -64,7 +64,7 @@ def boost_text(game, kind):
     info = game.boost_info(kind)
     if info is None:
         return ""
-    left = max(0, int(math.ceil(info[1] - game.clock())))
+    left = max(0, int(math.ceil(game.boost_left(kind))))
     return f"{BOOST_NAMES[kind]} x{info[0]} · {left // 60:02d}:{left % 60:02d}"
 
 

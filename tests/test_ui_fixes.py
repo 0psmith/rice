@@ -296,7 +296,7 @@ class RenderPauseTest(Case):
         for t in (win.tick_timer, win.flush_timer, win.save_timer, win.poller.timer):   # 게임은 계속 진행
             self.assertTrue(t.isActive())
         total = win.game.total
-        win.on_press(5, 0.0)
+        win.on_press(5)
         win.ui_flush()
         win.tick()
         self.assertEqual(win.game.total, total + 5)

@@ -1,7 +1,6 @@
 """쌀먹 Qt - 키·마우스 클릭 감지. Tk 버전의 App.poll 과 같은 규칙입니다. (다른 창을 보고 있어도 동작)
 GetAsyncKeyState 를 10ms 마다 읽어 '새로 눌린 키'만 셉니다."""
 import ctypes
-import time
 
 from PySide6.QtCore import QObject, QTimer, Qt
 
@@ -19,14 +18,13 @@ def _windows_get_key():
 
 
 class KeyPoller(QObject):
-    """on_press(n, now): 이번 검사에서 새로 눌린 키 n개 / on_click(): 마우스 왼쪽·오른쪽·휠 클릭 1번"""
+    """on_press(n): 이번 검사에서 새로 눌린 키 n개 / on_click(): 마우스 왼쪽·오른쪽·휠 클릭 1번"""
 
-    def __init__(self, on_press, on_click, get_key=None, clock=time.time, parent=None):
+    def __init__(self, on_press, on_click, get_key=None, parent=None):
         super().__init__(parent)
         self.on_press = on_press
         self.on_click = on_click
         self.get_key = get_key or _windows_get_key()
-        self.clock = clock
         # 감시할 가상키 (마우스 버튼 제외, Shift/Ctrl/Alt 공용 코드는 좌우 키로 대신 감지). 총 횟수만 셉니다.
         skip = {0x10, 0x11, 0x12}
         self.vks = [vk for vk in range(8, 255) if vk not in skip]
@@ -46,13 +44,10 @@ class KeyPoller(QObject):
         get = self.get_key
         down = self.down
         presses = 0
-        now = 0.0
         for vk in self.vks:
             if get(vk) & 0x8000:
                 if not down[vk]:                # 새로 눌린 키
                     down[vk] = True
-                    if not presses:
-                        now = self.clock()
                     presses += 1
             elif down[vk]:
                 down[vk] = False
@@ -64,4 +59,4 @@ class KeyPoller(QObject):
             elif down[vk]:
                 down[vk] = False
         if presses:
-            self.on_press(presses, now)
+            self.on_press(presses)

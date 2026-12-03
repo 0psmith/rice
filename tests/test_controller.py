@@ -166,7 +166,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual((self.settings["show_strip"], self.settings["topmost"]), (False, True))   # 항상 위는 지금 값
 
     def test_press_is_batched(self):
-        self.ctl.press(5, 1000.0)
+        self.ctl.press(5)
         self.assertEqual(self.take(), [])
         self.assertTrue(self.ctl.unsaved)
         self.ctl.flush()
@@ -184,7 +184,7 @@ class ControllerTest(unittest.TestCase):
         self.take()
         self.save.reset_mock()
         self.clock.t += 10**6
-        self.ctl.tick(self.clock.t)
+        self.ctl.tick()
         self.assertEqual(self.take(), [frozenset({"money"})])
 
     def test_hold_batches(self):
@@ -207,7 +207,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.save.call_count, 1)
         self.save.reset_mock()
         self.save.return_value = False                               # 저장 실패면 다음에 다시
-        self.ctl.press(1, 1000.0)
+        self.ctl.press(1)
         self.ctl.autosave()
         self.ctl.autosave()
         self.assertEqual(self.save.call_count, 2)

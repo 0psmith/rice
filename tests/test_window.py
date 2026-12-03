@@ -129,7 +129,7 @@ class SmokeTest(WindowCase):
         win.set_mode(True)
         APP.processEvents()
         self.assertTrue(win.mini)
-        win.on_press(5, 0.0)
+        win.on_press(5)
         win.ui_flush()
         win.set_mode(False)
         APP.processEvents()
@@ -146,7 +146,7 @@ class SmokeTest(WindowCase):
         win.show()
         APP.processEvents()
         self.assertEqual(win.game.farm, new_farm())
-        win.on_press(3, 0.0)
+        win.on_press(3)
         win.ctl.save_now()
         self.assertEqual(self.read_save()["total"], 3)
 
@@ -181,7 +181,7 @@ class SaveSafetyTest(WindowCase):
     def test_failed_save_stays_unsaved(self):
         """C8: 저장에 실패하면 '안 저장됨'이 남아 자동 저장이 다시 시도함"""
         win = self.make_window()
-        win.on_press(3, 0.0)
+        win.on_press(3)
         with mock.patch("ssalmeok.ui.controller.save", return_value=False) as fake:
             self.assertFalse(win.ctl.save_now())
             self.assertTrue(win.ctl.unsaved)
@@ -194,7 +194,7 @@ class SaveSafetyTest(WindowCase):
         """C15: 프로그램이 끝날 때(aboutToQuit) 저장하지 않은 기록을 저장. 이미 저장했으면 다시 쓰지 않음"""
         win = self.make_window()
         win.ctl.save_now()
-        win.on_press(7, 0.0)
+        win.on_press(7)
         APP.aboutToQuit.emit()
         self.assertEqual(self.read_save()["total"], 7)
         with mock.patch("ssalmeok.ui.controller.save", return_value=True) as fake:

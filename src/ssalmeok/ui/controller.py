@@ -124,20 +124,19 @@ class Controller(QObject):
         return bool(self.settings.get(key, SWITCHES[key]))
 
     # ----- 키 입력 / 클릭 / 시간 -----
-    # now 는 호출하는 쪽이 벽시계를 넘겨도 되도록 남겨 둔 인자이고 쓰지 않습니다. Game 은 자기 단조 시계로 잽니다 (C6).
-    def press(self, n, now=None):
+    def press(self, n):
         """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서."""
         self.game.press(n)
         self.unsaved = True
         self._pending.add("money")
         self.check_expired()
 
-    def click(self, now=None):
+    def click(self):
         if self.game.click():                  # 클릭 보석
             self.unsaved = True
             self._pending.add("money")
 
-    def tick(self, now=None):
+    def tick(self):
         """0.1초마다: 초당 입력 수 계산, 끝난 부스트 확인"""
         self.game.update_cps()
         self.check_expired()
