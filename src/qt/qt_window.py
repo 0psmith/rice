@@ -5,7 +5,7 @@ import time
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPainterPath
-from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from data import EFFECT_BY_ID, EFFECTS, FONT_BY_ID, SKIN_BY_ID, FONTS, SKINS, resource_path
 from game import Game
@@ -26,6 +26,7 @@ from qt_topbar import TopBar, pad
 from qt_update import UpdateManager
 from qt_walkers import WalkerManager
 from qt_widgets import HBar
+import store
 import updater
 from store import load, merge_settings, save, write_export
 
@@ -46,6 +47,8 @@ class MainWindow(QWidget):
         self.line = "#2f3d27"
         self.game = Game({}, clock=lambda: time.time())      # 게임 상태와 규칙 (화면과 분리)
         total, self.settings, farm = load()
+        self.load_note = store.last_load_note      # 저장 파일을 되살렸거나 새로 시작했으면 켠 뒤 한 번 알려 줌
+        self.load_box = None
         self.game.farm = farm
         self.game.total = total
         if farm["skin"] not in SKIN_BY_ID:
@@ -105,6 +108,12 @@ class MainWindow(QWidget):
         self.every(33, self.ui_flush)              # 바뀐 화면을 초당 약 30번 이하로 모아서 갱신
         self.every(5000, self.autosave)            # 바뀐 게 있을 때만 저장
         self.updates = UpdateManager(self)         # 새 버전 확인 (켠 뒤 잠시 후 + 주기적으로, qt_update.py)
+        app = QApplication.instance()
+        if app is not None:                        # 로그오프·시스템 종료 때 창이 닫히지 않고 끝나도 마지막 기록을 저장
+            app.aboutToQuit.connect(self.save_on_quit)
+            app.commitDataRequest.connect(self.save_on_quit, Qt.DirectConnection)
+        if self.load_note:
+            QTimer.singleShot(0, self.show_load_note)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -852,16 +861,35 @@ class MainWindow(QWidget):
         self.move(scr.x() + 80, scr.y() + 80)
 
     def save_now(self):
+        """지금 기록을 저장합니다. 실패하면 '안 저장됨' 표시를 그대로 두어 자동 저장이 다시 시도합니다. 성공하면 True."""
         p = self.pos()
         self._last_pos = (p.x(), p.y())
         self.settings[self.pos_key()] = [p.x(), p.y()]
-        self._unsaved = False
-        save(self.game.total, self.settings, self.game.farm)
+        ok = save(self.game.total, self.settings, self.game.farm)
+        self._unsaved = not ok
+        return ok
 
     def autosave(self):
         p = self.pos()
         if self._unsaved or self._last_pos != (p.x(), p.y()):
             self.save_now()
+
+    def save_on_quit(self, *_):
+        """프로그램이 끝날 때(로그오프·종료 포함) 저장하지 않은 것이 있으면 저장합니다. 창을 닫으며 이미 저장했으면 하지 않음."""
+        try:
+            self.autosave()
+        except Exception:
+            pass
+
+    def show_load_note(self):
+        """저장 파일을 백업에서 되살렸거나 깨진 파일을 남겨 두고 새로 시작했을 때, 켠 뒤 한 번 알려 줍니다 (기다리지 않는 안내 상자)."""
+        if not self.load_note:
+            return
+        box = QMessageBox(QMessageBox.Information, "저장 파일 안내", self.load_note, QMessageBox.Ok, self)
+        box.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.load_box = box
+        self.load_note = ""
+        box.open()
 
     def restart_for_update(self, exe):
         """업데이트로 exe를 바꾼 뒤: 저장하고, 새 exe를 띄우고, 이 프로그램은 끝냄 (새 exe는 이 프로세스가 끝나기를 기다렸다가 켜짐)"""

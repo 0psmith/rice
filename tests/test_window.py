@@ -1,0 +1,214 @@
+"""Qt 창 연기 테스트 (화면 없이 offscreen). 기본 창을 만들고 모든 별도 창을 열어 보고 닫을 때 오류가 없는지 봅니다.
+저장은 임시 폴더에, 업데이트 확인은 네트워크 없이(updater.check 를 바꿔 끼움) 합니다.
+실행:  uv run python -m unittest discover tests"""
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+_TMP = tempfile.TemporaryDirectory()
+os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는 곳이 여기여도 진짜 저장 폴더가 아니게
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
+
+from PySide6.QtCore import QEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+import store  # noqa: E402
+import updater  # noqa: E402
+from data import ANIMALS, new_farm  # noqa: E402
+from qt_window import MainWindow  # noqa: E402
+from test_farm import rich_farm  # noqa: E402
+
+APP = QApplication.instance() or QApplication([])
+_patches = []
+
+
+def setUpModule():
+    """이 파일 동안은 저장 위치를 통째로 임시 폴더로 (테스트마다 또 바꿈. 혹시 남은 창이 저장해도 진짜 파일이 아니게)"""
+    d = os.path.join(_TMP.name, "쌀먹")
+    _patches[:] = [mock.patch.object(store, "SAVE_DIR", d), mock.patch.object(store, "SAVE_PATH", os.path.join(d, "data.json"))]
+    for p in _patches:
+        p.start()
+
+
+def tearDownModule():
+    for p in _patches:
+        p.stop()
+
+
+class WindowCase(unittest.TestCase):
+    """저장 위치를 임시 폴더로, 업데이트 확인은 '새 버전 없음'으로 바꾼 채로 창을 만듭니다."""
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.join(self._tmp.name, "쌀먹")
+        self.path = os.path.join(self.dir, "data.json")
+        for p in (mock.patch.object(store, "SAVE_DIR", self.dir), mock.patch.object(store, "SAVE_PATH", self.path),
+                  mock.patch.object(updater, "check", return_value=None),
+                  mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write_save(self, total, settings, farm):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"total": total, "settings": settings, "farm": farm}, f)
+
+    def read_save(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def make_window(self):
+        win = MainWindow()
+        win.updates.timer.stop()
+        self.addCleanup(self.close_window, win)
+        return win
+
+    @staticmethod
+    def close_window(win):
+        win.poller.stop()
+        win.close()
+        APP.processEvents()                                         # 미뤄 둔 일(refit 등)을 창이 있을 때 끝냄
+        for sig in (APP.aboutToQuit, APP.commitDataRequest):       # 지난 테스트의 창이 나중 신호에 저장하지 않게
+            try:
+                sig.disconnect(win.save_on_quit)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
+        win.deleteLater()
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)
+        APP.processEvents()
+
+
+class SmokeTest(WindowCase):
+    def test_open_everything(self):
+        farm = rich_farm()
+        farm["animals"] = {ANIMALS[0]["id"]: 3, ANIMALS[1]["id"]: 1}
+        farm["animal_on"] = [ANIMALS[0]["id"]]
+        farm["walk_on"] = [ANIMALS[1]["id"]]
+        self.write_save(2_000_000, {"auto_update": False, "walk_normal": True}, farm)
+        win = self.make_window()
+        win.show()
+        APP.processEvents()
+        self.assertEqual(win.game.total, 2_000_000)
+        self.assertEqual(win.game.farm["coins"], farm["coins"])
+
+        win.open_shop()
+        for i in range(len(win.shop_win.tab_btns)):
+            win.shop_win.select_tab(i)
+            APP.processEvents()
+        win.preview("skin", "pink")
+        win.end_preview()
+
+        win.open_gacha()
+        g = win.gacha_win
+        for i in range(len(g.tab_btns)):
+            g.select_tab(i)
+            APP.processEvents()
+        g.select_dex_mode(1)
+        g.select_dex_mode(0)
+        g.select_tab(1)
+        g.do_pull()
+
+        win.open_settings()
+        for i in range(len(win.settings_win.tab_btns)):
+            win.settings_win.select_tab(i)
+            APP.processEvents()
+
+        win.open_levels()
+        win.open_crop_info("데이지")
+        win.open_crop_info("호두")
+        win.open_notice()
+        win.updates.show_window({"version": "99.0", "notes": [("99.0", "- 테스트 노트")], "url": "http://x/exe"})
+        APP.processEvents()
+        self.assertTrue(win.update_win.isVisible())
+
+        win.set_mode(True)
+        APP.processEvents()
+        self.assertTrue(win.mini)
+        win.on_press(5, 0.0)
+        win.ui_flush()
+        win.set_mode(False)
+        APP.processEvents()
+        self.assertFalse(win.mini)
+
+        win.do_reset()
+        self.assertEqual(win.game.farm, new_farm())
+        win.close()
+        APP.processEvents()
+        self.assertEqual(self.read_save()["total"], 0)
+
+    def test_fresh_start(self):
+        win = self.make_window()
+        win.show()
+        APP.processEvents()
+        self.assertEqual(win.game.farm, new_farm())
+        win.on_press(3, 0.0)
+        win.save_now()
+        self.assertEqual(self.read_save()["total"], 3)
+
+
+class SaveSafetyTest(WindowCase):
+    def test_broken_save_is_kept_and_announced(self):
+        """C1: 깨진 파일로 켜면 안내 상자가 한 번 뜨고, 5초 뒤 자동 저장이 돌아도 깨진 파일은 남아 있음"""
+        os.makedirs(self.dir, exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"total": 123456, "farm": {"coins": 7')
+        win = self.make_window()
+        self.assertEqual(win.game.farm, new_farm())
+        self.assertTrue(win.load_note)
+        win.show_load_note()
+        self.assertIsNotNone(win.load_box)
+        self.assertIn("새로 시작", win.load_box.text())
+        self.assertEqual(win.load_note, "")                 # 한 번만
+        win.load_box.close()
+        win.autosave()
+        kept = [n for n in os.listdir(self.dir) if n.startswith("data.json.broken-")]
+        self.assertEqual(len(kept), 1)
+        with open(os.path.join(self.dir, kept[0]), encoding="utf-8") as f:
+            self.assertIn("123456", f.read())
+
+    def test_settings_null_starts(self):
+        """C7: settings 가 null 이어도 창이 만들어짐"""
+        self.write_save(5, None, new_farm())
+        win = self.make_window()
+        self.assertEqual(win.game.total, 5)
+        self.assertIsInstance(win.settings, dict)
+
+    def test_failed_save_stays_unsaved(self):
+        """C8: 저장에 실패하면 '안 저장됨'이 남아 자동 저장이 다시 시도함"""
+        win = self.make_window()
+        win.on_press(3, 0.0)
+        with mock.patch("qt_window.save", return_value=False) as fake:
+            self.assertFalse(win.save_now())
+            self.assertTrue(win._unsaved)
+            win.autosave()
+            self.assertEqual(fake.call_count, 2)
+        self.assertTrue(win.save_now())
+        self.assertFalse(win._unsaved)
+
+    def test_save_on_quit(self):
+        """C15: 프로그램이 끝날 때(aboutToQuit) 저장하지 않은 기록을 저장. 이미 저장했으면 다시 쓰지 않음"""
+        win = self.make_window()
+        win.save_now()
+        win.on_press(7, 0.0)
+        APP.aboutToQuit.emit()
+        self.assertEqual(self.read_save()["total"], 7)
+        with mock.patch("qt_window.save", return_value=True) as fake:
+            APP.aboutToQuit.emit()
+            fake.assert_not_called()
+
+    def test_commit_data_request_connected(self):
+        """C15: 로그오프 때 오는 commitDataRequest 에도 저장이 연결됨"""
+        win = self.make_window()
+        self.assertGreaterEqual(APP.receivers("2commitDataRequest(QSessionManager&)"), 1)
+        self.assertGreaterEqual(APP.receivers("2aboutToQuit()"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,128 @@
+"""화면 없이 계산하는 줄 목록 테스트 (상점·뽑기·레벨 표·작물 정보). 줄 전체가 아니라 핵심 값만 확인합니다.
+실행:  uv run python -m unittest discover tests"""
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "src" / "qt"), str(ROOT / "src")]
+
+from data import ANIMALS, BOOSTS, CROPS, EFFECTS, FONTS, LEVELS, SKINS, new_farm  # noqa: E402
+from game import Game  # noqa: E402
+from qt_consts import SHOP_TAB_HEADERS  # noqa: E402
+from qt_gachalogic import dex_cells, feature_rows, toggle_on  # noqa: E402
+from qt_infologic import crop_rows, level_rows  # noqa: E402
+from qt_shoplogic import shop_entries, tab_items  # noqa: E402
+
+NO_ART = lambda sid: False                     # noqa: E731  (배경 그림 없음으로 봄)
+
+
+def sample_game():
+    f = new_farm()
+    f.update({"coins": 1000, "gems": 3, "exp": LEVELS[9], "skins": ["green", "blue"], "skin": "blue",
+              "effects": ["rain"], "animals": {ANIMALS[0]["id"]: 2, ANIMALS[1]["id"]: 1},
+              "animal_on": [ANIMALS[0]["id"]]})
+    f["crops"][0]["level"] = 20
+    return Game(f, clock=lambda: 1000.0)
+
+
+def rows(items):
+    return [r for kind, r in items if kind == "row"]
+
+
+class ShopLogicTest(unittest.TestCase):
+    def test_headers_in_order(self):
+        heads = [t for kind, t in shop_entries(sample_game(), NO_ART) if kind == "header"]
+        self.assertEqual(heads, ["신규 작물", "작물 레벨업", "기능", "색상", "배경", "글꼴"])
+        self.assertEqual(heads, SHOP_TAB_HEADERS)
+
+    def test_new_crops_tab(self):
+        r = rows(tab_items(sample_game(), 0, NO_ART))
+        self.assertEqual([x["name"] for x in r], [c["name"] for c in CROPS[2:]])
+        self.assertEqual((r[0]["name"], r[0]["note"], r[0]["price"]), ("호두", "", 300))   # Lv. 10 이라 열림
+        self.assertEqual(r[1]["note"], "Lv. 20에 열려요")
+
+    def test_level_tab(self):
+        r = rows(tab_items(sample_game(), 1, NO_ART))
+        self.assertEqual([x["arg"] for x in r], ["데이지", "쌀"])
+        self.assertEqual((r[0]["note"], r[0]["price"]), ("최고 레벨", None))
+        self.assertEqual(r[1]["desc"], "작물 Lv. 1 → Lv. 2 · 수확 20 → 21코인")
+        self.assertEqual(r[1]["price"], 100)
+
+    def test_feature_tab_and_boost_note(self):
+        g = sample_game()
+        r = rows(tab_items(g, 2, NO_ART))
+        self.assertEqual([x["act"] for x in r], ["auto"] + ["boost"] * len(BOOSTS))
+        self.assertEqual(r[0]["price"], 77777)
+        g.buy("boost", "b5")
+        notes = [x["note"] for x in rows(tab_items(g, 2, NO_ART))]
+        self.assertEqual(notes, ["", "다른 부스트 사용 중", "사용 중"])
+
+    def test_skin_effect_font_tabs(self):
+        g = sample_game()
+        colors = rows(tab_items(g, 3, NO_ART))
+        self.assertEqual(len(colors), len(SKINS))
+        by = {x["arg"]: x for x in colors}
+        self.assertEqual((by["green"]["act"], by["green"]["btn"]), ("equip", "적용"))
+        self.assertEqual((by["blue"]["act"], by["blue"]["note"]), ("equip", "사용 중"))
+        self.assertEqual((by["pink"]["act"], by["pink"]["price"]), ("skin", 1000))
+        bg = tab_items(g, 4, NO_ART)
+        self.assertEqual([t for kind, t in bg if kind == "sub"], ["배경 스킨", "효과"])
+        eff = {x["arg"]: x for x in rows(bg) if x["act"].startswith("effect")}
+        self.assertEqual(len(eff), len(EFFECTS))
+        self.assertEqual((eff["rain"]["act"], eff["rain"]["note"]), ("effect_have", "구매 완료"))
+        self.assertEqual(eff["snow"]["price"], 5000)
+        fonts = rows(tab_items(g, 5, NO_ART))
+        self.assertEqual([x["arg"] for x in fonts], [f["id"] for f in FONTS])
+        self.assertEqual(fonts[0]["act"], "equip_font")
+
+
+class GachaLogicTest(unittest.TestCase):
+    def test_feature_rows(self):
+        g = sample_game()
+        r = feature_rows(g)
+        self.assertEqual([x["act"] for x in r], ["lboost", "lboost", "slot", "walk_slot"])
+        self.assertEqual([x["price"] for x in r], [1, 3, 2, 3])
+        self.assertIn("(3칸 → 4칸, 최대 10칸)", r[2]["desc"])
+        g.buy_level_boost(2)
+        r = feature_rows(g)
+        self.assertEqual((r[0]["note"], r[1]["blocked"]), ("사용 중 (사면 5분 추가)", "다른 부스터 사용 중"))
+        g.farm["animal_slots"] = 10
+        self.assertEqual((feature_rows(g)[2]["price"], feature_rows(g)[2]["note"]), (None, "최대"))
+
+    def test_dex_cells(self):
+        g = sample_game()
+        cells = dex_cells(g.farm, False)
+        self.assertEqual([c["id"] for c in cells], [a["id"] for a in ANIMALS])
+        self.assertEqual((cells[0]["n"], cells[0]["on"]), (2, True))
+        self.assertEqual((cells[1]["n"], cells[1]["on"]), (1, False))
+        self.assertFalse(any(c["on"] for c in dex_cells(g.farm, True)))
+
+    def test_toggle_on(self):
+        f = sample_game().farm
+        a0, a1 = ANIMALS[0]["id"], ANIMALS[1]["id"]
+        self.assertEqual(toggle_on(f, False, a0), "")
+        self.assertEqual(f["animal_on"], [])
+        self.assertEqual(toggle_on(f, True, a1), "")
+        self.assertEqual(f["walk_on"], [a1])
+        self.assertEqual(toggle_on(f, True, a0), "작업표시줄 칸이 가득 찼어요 (기능 탭에서 칸을 늘릴 수 있어요)")
+
+
+class InfoLogicTest(unittest.TestCase):
+    def test_level_rows(self):
+        r = level_rows(LEVELS[9])
+        self.assertEqual(len(r), len(LEVELS))
+        self.assertEqual((r[9]["text"], r[9]["state"], r[9]["unlock"]), ("Lv. 10 ◀", "cur", ["호두"]))
+        self.assertEqual((r[0]["text"], r[0]["gap"], r[0]["state"]), ("Lv. 1 ✓", "-", "past"))
+        self.assertEqual((r[1]["need"], r[1]["gap"]), ("10", "+10"))
+        self.assertEqual(r[10]["state"], "future")
+
+    def test_crop_rows(self):
+        r = crop_rows("데이지", 2)
+        self.assertEqual(len(r), 20)
+        self.assertEqual((r[0]["cost"], r[0]["coins"], r[0]["state"]), ("-", "10", "past"))
+        self.assertEqual((r[1]["text"], r[1]["cost"], r[1]["state"]), ("Lv. 2 ◀", "60", "cur"))
+
+
+if __name__ == "__main__":
+    unittest.main()
