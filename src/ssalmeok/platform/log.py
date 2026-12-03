@@ -41,6 +41,8 @@ def setup(save_dir):
                 log.write(f"--- 오류 {_stamp()} ---\n" + "".join(traceback.format_exception(etype, value, tb)))
             except Exception:
                 pass
+            if sys.stderr is log:           # 원래 훅은 traceback 을 stderr 에 쓰는데, 그게 이 로그 파일이면 위에서 이미 적었음 (두 번 안 적음)
+                return
             try:
                 original(etype, value, tb)
             except Exception:

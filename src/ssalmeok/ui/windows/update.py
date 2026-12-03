@@ -124,8 +124,16 @@ class UpdateManager(QObject):
             w.show_progress(got, total)
 
     def on_downloaded(self, path, err):
+        """받기가 끝났을 때 (화면 스레드). 취소가 먼저 눌렸으면 마지막 청크까지 받았더라도 설치하지 않습니다.
+        받기 중에는 새 받기를 시작할 수 없으므로(downloading), 이 시점의 self.cancel 은 이번 받기에 대한 것입니다."""
         self.downloading = False
         w = self.win.update_win
+        if self.cancel:
+            if path:
+                updater.remove_file(path)             # 받아 둔 .new 는 쓰지 않으니 지움
+            if w is not None:
+                w.show_error("받기를 멈췄어요")
+            return
         if err:
             if w is not None:
                 w.show_error(err)

@@ -27,14 +27,19 @@ class UpdateError(Exception):
     """사용자에게 그대로 보여 줄 수 있는 한국어 오류"""
 
 
-def api_url():
-    """조회 주소. 테스트할 때는 환경 변수 SSALMEOK_UPDATE_API 로 바꿀 수 있습니다."""
-    return os.environ.get("SSALMEOK_UPDATE_API") or API_URL
-
-
 def can_self_update():
     """exe(PyInstaller)로 실행 중일 때만 파일을 바꿀 수 있습니다. py로 실행 중이면 확인과 노트 보기만."""
     return bool(getattr(sys, "frozen", False))
+
+
+def api_url():
+    """조회 주소. 테스트할 때는 환경 변수 SSALMEOK_UPDATE_API 로 바꿀 수 있습니다.
+    소스(py)로 실행 중이거나 SSALMEOK_UPDATE_TEST=1 을 함께 준 때만 따르고, 그 밖의 exe 는 환경 변수가 있어도 무시합니다
+    (남은 환경 변수 하나로 사용자의 exe 가 엉뚱한 주소를 보게 되지 않도록)."""
+    override = os.environ.get("SSALMEOK_UPDATE_API")
+    if override and (not can_self_update() or os.environ.get("SSALMEOK_UPDATE_TEST") == "1"):
+        return override
+    return API_URL
 
 
 # ---------- 확인 ----------
@@ -143,6 +148,9 @@ def _remove(path):
         os.remove(path)
     except OSError:
         pass
+
+
+remove_file = _remove                                # 화면 쪽에서도 쓰는 이름 (받아 둔 파일을 쓰지 않기로 했을 때)
 
 
 # ---------- 바꾸기 / 다시 켜기 ----------

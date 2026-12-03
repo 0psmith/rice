@@ -1,6 +1,7 @@
 # 빌드와 릴리스.
 # - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> exe 빌드(1_build.bat) -> 결과물을 Actions 아티팩트로 올림
-# - v* 태그 푸시: 위와 같고, 태그와 버전이 같은지 확인한 뒤 GitHub 릴리스를 만들어 exe 와 sha256 을 붙임
+# - v* 태그 푸시: 위와 같고, 이어서 release job 이 GitHub 릴리스를 만들어 exe 와 sha256 을 붙임 (태그와 버전이 같은지는 확인 단계에서 봄)
+#   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build job 은 읽기 전용
 #   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
 name: build
 
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -24,6 +25,8 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.asset.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -67,12 +70,25 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ssalmeok-qt-v${{ needs.build.outputs.version }}-${{ github.sha }}
+          path: out/
+
       - name: 릴리스 만들기
-        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ver = "${{ steps.asset.outputs.version }}"
+          $ver = "${{ needs.build.outputs.version }}"
           gh release create "${{ github.ref_name }}" "out/$env:ASSET" "out/$env:ASSET.sha256" `
             --title "쌀먹 v$ver" --notes-file "releases/$ver.md" --verify-tag

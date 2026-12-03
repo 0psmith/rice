@@ -1,4 +1,4 @@
-"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 모든 모듈이 import 되는지, 층 규칙, 단위 테스트.
+"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 릴리스 자산 이름, 모든 모듈이 import 되는지, 층 규칙, 단위 테스트.
 사용법:  uv run python scripts/check.py [태그]      예: scripts/check.py v2.3  (태그를 주면 태그와 버전이 같은지도 봄)
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
@@ -12,8 +12,10 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = ROOT / "src" / "ssalmeok"
 VERSION_FILE = "src/ssalmeok/update/version.py"
+WORKFLOW_FILE = ".github/workflows/build.yml"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from ssalmeok.update.updater import ASSET_NAME  # noqa: E402
 from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
 
 # 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
@@ -49,6 +51,19 @@ def check_version(tag):
     if tag:
         if parse_version(tag) != parse_version(VERSION) or not tag.startswith("v"):
             fail(f"태그 {tag} 가 버전 v{VERSION} 과 달라요")
+
+
+def check_asset_name():
+    """릴리스 자산 이름이 updater.ASSET_NAME 과 build.yml 의 env.ASSET 에 따로 적혀 있어서 같은지 봄.
+    어긋나면 릴리스는 만들어져도 앱이 파일을 못 찾아 업데이트가 조용히 멈춤 (yaml 라이브러리 없이 최상위 env 블록만 읽음)"""
+    text = (ROOT / WORKFLOW_FILE).read_text(encoding="utf-8")
+    m = re.search(r"^env:[ \t]*\n((?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
+    a = re.search(r"^[ \t]+ASSET:[ \t]*[\"']?([^\s\"'#]+)", m.group(1), re.M) if m else None
+    print(f"자산 이름: {ASSET_NAME}")
+    if not a:
+        fail(f"{WORKFLOW_FILE} 의 최상위 env.ASSET 을 찾지 못했어요")
+    elif a.group(1) != ASSET_NAME:
+        fail(f"{WORKFLOW_FILE} 의 ASSET({a.group(1)})이 updater.ASSET_NAME({ASSET_NAME})과 달라요")
 
 
 def module_name(path):
@@ -121,6 +136,7 @@ def run_tests():
 def main():
     tag = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ""
     check_version(tag)
+    check_asset_name()
     check_imports()
     check_layers()
     run_tests()
