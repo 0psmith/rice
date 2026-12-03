@@ -7,13 +7,15 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushBu
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
-from ssalmeok.ui.widgets.tips import hide_all
+from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
 from ssalmeok.view.progress import exp_tip_text, level_progress
 
-# 상단 버튼: (키, 글자, 동작 이름, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼
-BUTTONS = [("shop", "상점", True), ("gacha", "뽑기", False), ("notice", "공지", False),
-           ("settings", "설정", False), ("minimize", "최소화", False), ("close", "닫기", False)]
+# 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼.
+# 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
+BUTTONS = [("shop", "상점", "상점", True), ("gacha", "뽑기", "뽑기", False), ("notice", "공지", "공지·패치노트", False),
+           ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False), ("close", "닫기", "닫기", False)]
+BOOST_TIPS = {"crop": "작물 부스트", "level": "레벨 부스터"}      # 부스트 그림 말풍선
 
 
 def pad(widget, left=0, top=0, right=0, bottom=0):
@@ -111,6 +113,7 @@ class TopBar(QWidget):
             if movie is not None:
                 gif = QLabel()
                 gif.setMovie(movie)
+                set_tip(gif, BOOST_TIPS[kind])
                 xl.addWidget(gif)
             text = QLabel("")
             text.setObjectName("boost")
@@ -137,6 +140,7 @@ class TopBar(QWidget):
             if pm is not None:
                 pic = QLabel()
                 pic.setPixmap(pm)
+                set_tip(pic, MONEY_NAME[kind])
                 rl.addWidget(pic)
             lbl = QLabel("0")
             lbl.setObjectName(kind)
@@ -153,12 +157,13 @@ class TopBar(QWidget):
         hl.setContentsMargins(6, 6, 6, 6)
         hl.setSpacing(6)
         self.buttons = {}
-        for key, text, primary in BUTTONS:
-            hl.addWidget(self.make_btn(key, text, primary, actions[key]))
+        for key, text, tip, primary in BUTTONS:
+            hl.addWidget(self.make_btn(key, text, primary, actions[key], tip))
         lay.addWidget(pad(btnbox, 0, 0, 0, 6), 0, Qt.AlignBottom)
 
-    def make_btn(self, key, text, primary, command):
-        """상단 버튼. images/btn_<key>.png 가 있으면 그림(글자 없이)으로, 없으면 글자 버튼으로 만듭니다."""
+    def make_btn(self, key, text, primary, command, tip=""):
+        """상단 버튼. images/btn_<key>.png 가 있으면 그림(글자 없이)으로, 없으면 글자 버튼으로 만듭니다.
+        tip: 말풍선 글자 (앱이 직접 그리는 말풍선이라 스킨 색과 글꼴을 따름)"""
         pm = get_pixmap(f"btn_{key}", BTN_IMG)
         if pm is not None:
             btn = QPushButton()
@@ -172,6 +177,7 @@ class TopBar(QWidget):
         btn.setCursor(Qt.PointingHandCursor)
         btn.setFocusPolicy(Qt.NoFocus)
         btn.clicked.connect(command)
+        set_tip(btn, tip or text)
         self.buttons[key] = btn
         return btn
 
@@ -210,7 +216,8 @@ class TopBar(QWidget):
         self._text("cps", self.cps_lbl, f"초당 {game.cur_cps}회\n최고 {game.best}회")
 
     def update_boosts(self, game):
-        """부스트 표시를 현재 상태에 맞춥니다 (남은 시간 글자, 보이기/숨기기, GIF 움직임)."""
+        """부스트 표시를 현재 상태에 맞춥니다 (남은 시간 글자, 보이기/숨기기).
+        GIF 재생은 창이 보일 때만 하도록 MainWindow.sync_movies 가 정합니다 (기본·미니가 같은 그림을 같이 씀)."""
         for kind in BOOST_ROWS:
             w = self.bw[kind]
             info = game.boost_info(kind)
@@ -219,12 +226,6 @@ class TopBar(QWidget):
                 self._text("boost_" + kind, w["text"], boost_text(game, kind))
             if on != w["on"]:
                 w["on"] = on
-                w["box"].setVisible(on)
                 if not on:
-                    hide_all()
-                mv = w["movie"]
-                if mv is not None:
-                    if on:
-                        mv.start()
-                    else:
-                        mv.stop()
+                    hide_if_within(w["box"])
+                w["box"].setVisible(on)

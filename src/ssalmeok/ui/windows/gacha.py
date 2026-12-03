@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 뽑기 창 (6-2단계). 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
+"""쌀먹 Qt - 뽑기 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
 탭: 기능(보석으로 사는 것) / 뽑기 / 내 동물(도감). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
 누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
@@ -10,7 +10,6 @@ from ssalmeok.ui.theme.consts import BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACH
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
-from ssalmeok.ui.widgets.tips import hide_all
 from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_question, feature_rows, features_shape,
                                  pull_info, pull_shape, result_lines, toggle_message)
 
@@ -179,7 +178,6 @@ class GachaWindow(PopupWindow):
         self.rebuild()
 
     def rebuild(self):
-        hide_all()
         keep = 0 if self._to_top else None
         self._to_top = False
         if self.tab == 0:

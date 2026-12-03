@@ -5,7 +5,7 @@
 __pycache__/
 *.pyc
 
-# PyInstaller 빌드 결과 (build_qt.bat 로 다시 만듦)
+# PyInstaller 빌드 결과 (1_build.bat 로 다시 만듦)
 build/
 dist/
 *.spec

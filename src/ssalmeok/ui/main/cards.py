@@ -7,9 +7,17 @@ from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
-from ssalmeok.ui.widgets.tips import hide_all
+from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_tip
 from ssalmeok.view.progress import crop_pct, crop_stage_text
+
+STRIP_SIDE = 3          # 카드 줄 좌우 둘레 여백 (4면 6장이 2px 넘침)
+CARD_GAP = 8            # 카드 사이 간격
+
+
+def inner_width(n):
+    """카드 n장을 늘어놓은 안쪽 판 너비 (카드 수 x 카드 너비 + 간격 + 좌우 둘레 여백)"""
+    return 2 * STRIP_SIDE + n * CARD_W + max(0, n - 1) * CARD_GAP
 
 
 class CropCard(QFrame):
@@ -59,6 +67,7 @@ class CropCard(QFrame):
         self.btn = QPushButton("수확")
         self.btn.setObjectName("harvest")
         self.btn.setCursor(Qt.PointingHandCursor)
+        self.btn.setFocusPolicy(Qt.NoFocus)   # 키보드 포커스를 받지 않음 (받으면 기본 창이 앞일 때 Space로 수확됨)
         self.btn.clicked.connect(lambda: self.harvest_clicked.emit(self.crop_id))
         self.stack.addWidget(page)            # 0: 자라는 중(진행 바)
         self.stack.addWidget(self.btn)        # 1: 다 자람(수확 버튼)
@@ -117,7 +126,9 @@ class CropCard(QFrame):
 
 
 class CardStrip(QScrollArea):
-    """작물 카드를 가로로 늘어놓은 영역. 마우스 휠 / 아래 가는 막대로 좌우로 넘깁니다."""
+    """작물 카드를 가로로 늘어놓은 영역. 마우스 휠 / 아래 가는 막대로 좌우로 넘깁니다.
+    보이는 너비는 NORMAL_W(1008) - 창 테두리 2 - 좌우 여백 24 = 982이고, 카드 6장(6 x 156 + 간격 5 x 8 = 976)에
+    좌우 둘레 3씩을 더하면 딱 982라서 6장이 넘치지 않고 정확히 보입니다."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -126,12 +137,13 @@ class CardStrip(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFixedHeight(CARD_H + 8)
+        self.setFocusPolicy(Qt.NoFocus)           # 방향키로 넘기지 않음 (휠·막대로만)
         self.inner = QWidget()
         self.inner.setObjectName("clear")
         self.viewport().setAutoFillBackground(False)
         self.row = QHBoxLayout(self.inner)
-        self.row.setContentsMargins(4, 4, 4, 4)
-        self.row.setSpacing(8)
+        self.row.setContentsMargins(STRIP_SIDE, 4, STRIP_SIDE, 4)
+        self.row.setSpacing(CARD_GAP)
         self.setWidget(self.inner)
         self.cards = []
 
@@ -140,7 +152,7 @@ class CardStrip(QScrollArea):
 
     def rebuild(self, crops, on_harvest, on_name_click):
         """작물이 추가되거나 초기화될 때만 호출합니다. 카드를 처음부터 다시 만듭니다."""
-        hide_all()
+        hide_if_within(self)
         for c in self.cards:
             self.row.removeWidget(c)
             c.setParent(None)
@@ -152,8 +164,7 @@ class CardStrip(QScrollArea):
             self.row.addWidget(card)
             card.show()                       # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
             self.cards.append(card)
-        n = len(self.cards)                   # 안쪽 판 크기를 직접 계산 (카드 수 x 카드 너비 + 간격 + 둘레 여백)
-        self.inner.setFixedSize(8 + n * CARD_W + max(0, n - 1) * 8, CARD_H + 8)
+        self.inner.setFixedSize(inner_width(len(self.cards)), CARD_H + 8)
 
     def refresh(self, crops, harvest_coins):
         for card, st in zip(self.cards, crops):

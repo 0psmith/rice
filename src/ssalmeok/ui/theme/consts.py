@@ -85,6 +85,7 @@ SKIN_DIR = "skins"             # skins\<스킨id>_normal_sheet.png / <스킨id>_
 ART_NORMAL_ASPECT = NORMAL_W / 400    # 기본 화면 그림 프레임의 가로/세로 비율 (프레임 수를 세는 기준)
 ART_MINI_ASPECT = 1.0                 # 미니 화면 그림 프레임 비율 (216 x 216)
 BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
+ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
 EFFECT_DIR = "effects"          # effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png)
 SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭

@@ -40,7 +40,8 @@ def gif_path(aid, state):
     path = resource_path(os.path.join(base, f"{aid}_{state}_32px.gif"))
     if os.path.exists(path):
         return path
-    found = sorted(glob.glob(os.path.join(resource_path(base), f"{aid}_{state}_*px.gif")))
+    folder = glob.escape(resource_path(base))     # 설치 경로에 [ ] 가 있어도 글자 그대로 찾게 (glob 문자 묶음으로 안 읽게)
+    found = sorted(glob.glob(os.path.join(folder, f"{aid}_{state}_*px.gif")))
     return found[0] if found else None
 
 
@@ -153,6 +154,20 @@ class AnimalStrip(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(ANIMAL_TICK_MS)
         self.timer.timeout.connect(self.tick)
+        self.active = False         # 화면에 보이는지 (MainWindow.sync_render 가 정함). 안 보이면 타이머를 멈춤
+
+    def set_active(self, on):
+        """창이 보이고 기본 화면일 때만 움직입니다. 최소화하거나 미니 화면이면 타이머를 멈추고, 돌아오면 다시 켭니다."""
+        self.active = bool(on)
+        self.sync_timer()
+
+    def sync_timer(self):
+        run = self.active and bool(self.sprites)
+        if run and not self.timer.isActive():
+            self._last = time.time()
+            self.timer.start()
+        elif not run and self.timer.isActive():
+            self.timer.stop()
 
     def sync(self, want_ids):
         """켜 둔 동물 목록에 맞춥니다 (그림이 없는 동물은 빼고). 끄면 동물만 사라지고 줄 높이는 그대로."""
@@ -163,14 +178,12 @@ class AnimalStrip(QWidget):
         for aid in want:
             if aid not in self.sprites:
                 self.sprites[aid] = new_sprite()
-        if self.sprites and not self.timer.isActive():
-            self._last = time.time()
-            self.timer.start()
+        self.sync_timer()
         self.update()
 
     def tick(self):
-        """50ms마다 동물 위치·동작을 갱신 (걷는 동물이 없어지면 멈춤). 미니 화면이나 최소화 중엔 쉽니다."""
-        if not self.sprites:
+        """50ms마다 동물 위치·동작을 갱신 (걷는 동물이 없어지면 멈춤). 미니 화면이나 최소화 중엔 타이머가 꺼져 있습니다."""
+        if not self.sprites or not self.active:
             self.timer.stop()
             return
         now = time.time()

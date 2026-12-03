@@ -14,7 +14,7 @@ from ssalmeok.ui.theme.consts import (BOOST_ROWS, MINI_ARROW_H, MINI_CELL, MINI_
                        MINI_GAP, MINI_PAD, MINI_ROW_H, MINI_ROWS, MINI_TOTAL_PAD, MINI_W, TABLE_IMG)
 from ssalmeok.ui.theme.images import crop_pixmap, get_movie
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
-from ssalmeok.ui.widgets.tips import hide_all
+from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
 from ssalmeok.view.progress import crop_pct, exp_lines
 
@@ -132,6 +132,7 @@ class MiniPage(QWidget):
         gl.addWidget(self.view_box)
         self.area = QScrollArea(self.view_box)
         self.area.setFrameShape(QFrame.NoFrame)
+        self.area.setFocusPolicy(Qt.NoFocus)                 # 방향키로 넘기지 않음 (휠·▲▼로만)
         self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.area.setFixedSize(cw, ch)
@@ -224,7 +225,8 @@ class MiniPage(QWidget):
             self.place_clock()
 
     def update_boosts(self, game):
-        """부스트 그림(없으면 x2 글자)을 켜고 끕니다. 남은 시간은 말풍선으로."""
+        """부스트 그림(없으면 x2 글자)을 켜고 끕니다. 남은 시간은 말풍선으로.
+        GIF 재생은 창이 보일 때만 하도록 MainWindow.sync_movies 가 정합니다."""
         moved = False
         for kind in BOOST_ROWS:
             w = self.boost[kind]
@@ -240,14 +242,9 @@ class MiniPage(QWidget):
                 set_tip(w["lbl"], tip)
             if on != w["on"]:
                 w["on"] = on
-                w["lbl"].setVisible(on)
                 if not on:
-                    hide_all()
-                if w["movie"] is not None:
-                    if on:
-                        w["movie"].start()
-                    else:
-                        w["movie"].stop()
+                    hide_if_within(w["lbl"])
+                w["lbl"].setVisible(on)
                 moved = True
         if moved:
             self.place_clock()
@@ -295,7 +292,7 @@ class MiniPage(QWidget):
     def rebuild(self, crops):
         """작물 칸을 처음부터 다시 만듭니다. 작물이 추가되거나 초기화될 때만 호출됩니다."""
         self._crops = crops
-        hide_all()
+        hide_if_within(self.inner)
         for c in self._cells:
             self.grid.removeWidget(c)
             c.setParent(None)

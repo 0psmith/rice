@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID
 from ssalmeok.ui.theme.consts import BG_FPS, MINI_RADIUS
 from ssalmeok.ui.theme.fx import EffectOverlay
-from ssalmeok.ui.theme.skinart import ART, effect_folder
+from ssalmeok.ui.theme.skinart import ART, effect_folder, frame_key
 from ssalmeok.view.effects import frame_index, timer_ms
 
 
@@ -47,12 +47,24 @@ class Backdrop(QObject):
         self.sync_fx()
         self.win.update()
 
+    def bg_size(self):
+        """배경 그림 크기: 기본 화면은 둘레 테두리 1px 안쪽, 미니는 창 전체"""
+        w, h = self.win.width(), self.win.height()
+        return (w, h) if self.win.mini else (w - 2, h - 2)
+
+    def pin_art(self):
+        """지금 그리는 배경·효과 그림을 캐시가 지우지 않게 알려 줍니다 (그리는 도중 다른 그림 때문에 지워지지 않게)."""
+        kind = self.kind()
+        keys = [frame_key(self.ctl.look_ids()[0], kind, *self.bg_size())]
+        fw, fh = self.fx.width(), self.fx.height()
+        for eid in self.ctl.fx_ids():
+            keys.append(frame_key(eid, kind, fw, fh, effect_folder(EFFECT_BY_ID[eid])))
+        ART.pin("backdrop", keys)
+
     # ----- 바탕 / 배경 그림 -----
     def bg_pixmap(self):
         """지금 그릴 배경 그림 한 장 (창 크기에 맞춤). 그림이 없는 스킨이면 None. 애니메이션을 끄면 첫 장으로 고정."""
-        w, h = self.win.width(), self.win.height()
-        if not self.win.mini:
-            w, h = w - 2, h - 2                      # 둘레 테두리 1px 안쪽
+        w, h = self.bg_size()
         frames = ART.frames(self.ctl.look_ids()[0], self.kind(), w, h)
         if not frames:
             return None
@@ -64,6 +76,7 @@ class Backdrop(QObject):
         """창 바탕을 칠합니다. 기본 화면: 네모 + 1px 테두리 / 미니: 테두리 없는 둥근 모서리(바깥은 투명).
         스킨에 배경 그림이 있으면 바탕 색 위에 그림을 깝니다 (카드·버튼 같은 받침은 그 위에 단색으로)."""
         win = self.win
+        self.pin_art()
         p = QPainter(win)
         try:
             w, h = win.width(), win.height()
@@ -112,6 +125,7 @@ class Backdrop(QObject):
 
     def fx_pixmaps(self):
         """지금 그릴 효과 그림들 (보이는 효과마다 현재 프레임 한 장, 창 크기에 맞춤)"""
+        self.pin_art()
         w, h = self.fx.width(), self.fx.height()
         t = time.monotonic() - self.fx_t0
         out = []

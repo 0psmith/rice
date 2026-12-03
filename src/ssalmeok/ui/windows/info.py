@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창 (6-3단계). 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
+"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창. 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
 레벨 표는 경험치가 바뀔 때(money), 작물 정보는 작물이 바뀔 때(crops) controller.changed 를 받아 다시 그립니다."""
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTextEdit, QVBoxLayout, QWidget

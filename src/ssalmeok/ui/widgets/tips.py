@@ -43,22 +43,29 @@ def apply_look(css):
         _tip.setStyleSheet(css)
 
 
+def tip_pos(wx, wy, ww, wh, tw, th, area=None):
+    """말풍선(tw x th) 자리. 위젯(wx, wy, ww, wh) 위쪽에 왼쪽 끝을 맞추고, 위에 자리가 없으면 아래쪽에 둡니다.
+    area(왼쪽, 위, 너비, 높이)를 주면 그 안에 들어오게 밉니다 (오른쪽 끝·아래 끝을 넘지 않게)."""
+    x = wx
+    y = wy - th - TIP_GAP
+    if area is not None:
+        left, top, aw, ah = area
+        if y < top:
+            y = wy + wh + TIP_GAP
+        x = max(left, min(x, left + aw - tw))
+        y = max(top, min(y, top + ah - th))
+    return x, y
+
+
 def _place(w, tip):
-    """말풍선을 위젯 위쪽에 맞춥니다. 위에 자리가 없으면 아래쪽, 오른쪽이 모자라면 왼쪽으로 밀어 화면 안에 둡니다."""
+    """말풍선을 위젯 위쪽에 맞춥니다. 위젯이 있는 화면의 작업 영역 밖으로 나가지 않게 밉니다."""
     g = w.mapToGlobal(QPoint(0, 0))
     try:
-        scr = w.screen().availableGeometry()
+        a = w.screen().availableGeometry()
+        area = (a.x(), a.y(), a.width(), a.height())
     except Exception:
-        scr = None
-    x = g.x()
-    y = g.y() - tip.height() - TIP_GAP
-    if scr is not None:
-        if y < scr.top():
-            y = g.y() + w.height() + TIP_GAP
-        if x + tip.width() > scr.right():
-            x = scr.right() - tip.width()
-        x = max(x, scr.left())
-    tip.move(x, y)
+        area = None
+    tip.move(*tip_pos(g.x(), g.y(), w.width(), w.height(), tip.width(), tip.height(), area))
 
 
 def _show(w):
@@ -79,11 +86,25 @@ def _show(w):
 
 
 def hide_all():
-    """말풍선을 숨깁니다. 위젯이 사라지거나 숨겨질 때(올려 둔 채로) 불러 줍니다."""
+    """말풍선을 숨깁니다. 화면 전체가 바뀔 때(메뉴를 열 때 등)만 씁니다. 일부만 바뀌면 hide_if_within 을 씁니다."""
     global _current
     _current = None
     if _tip is not None:
         _tip.hide()
+
+
+def hide_if_within(container):
+    """말풍선을 띄운 위젯이 container 이거나 그 안에 있을 때만 숨깁니다 (지우거나 숨길 부분만).
+    다른 곳(예: 상점 머리의 코인 숫자)에 떠 있는 말풍선은 그대로 둡니다. 같은 창 안의 위젯만 '안'으로 봅니다."""
+    w = _current
+    if w is None:
+        return
+    try:
+        inside = w is container or container.isAncestorOf(w)
+    except RuntimeError:                 # 말풍선을 띄운 위젯이 이미 지워짐
+        inside = True
+    if inside:
+        hide_all()
 
 
 def text_changed(w):

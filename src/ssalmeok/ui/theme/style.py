@@ -178,4 +178,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: tran
 QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 22px; background: transparent; }}
 QMenu::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
+QMenu::item:disabled {{ color: {c['SUB']}; }}
+QMenu::separator {{ height: 1px; background: {c['LINE']}; margin: 4px 8px; }}
 """

@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 상점 창 (6-1단계). 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
+"""쌀먹 Qt - 상점 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
 탭(새 작물 / 레벨업 / 기능 / 색상 / 배경 / 글꼴) 아래에 줄이 카드 모양으로 늘어서고 마우스 휠로 스크롤합니다.
 무엇을 보여 줄지는 view.shop(계산만), 사고 파는 일은 controller(buy / preview / set_skin / set_font)가 맡고,
 이 창은 controller.changed 를 받아 다시 그립니다."""
@@ -11,7 +11,6 @@ from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import font_css, font_spec, skin_colors
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, swatch_row
 from ssalmeok.ui.widgets.popup import PopupWindow
-from ssalmeok.ui.widgets.tips import hide_all
 from ssalmeok.view.cosmetics import preview_names
 from ssalmeok.view.shop import item_key, tab_items, tab_sig
 
@@ -93,7 +92,6 @@ class ShopWindow(PopupWindow):
         self._flash = item_key(act, arg)
 
     def rebuild(self):
-        hide_all()                                   # 줄을 새로 만들기 전에 말풍선 닫기
         keep = 0 if self._to_top else None
         self._to_top = False
         c = skin_colors(self.ctl.look_ids()[0])

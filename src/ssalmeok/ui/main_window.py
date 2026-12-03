@@ -1,10 +1,11 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
-여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 창 위치."""
+여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
+창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다."""
 import time
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtGui import QGuiApplication, QIcon, QMovie
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.cosmetics import FONTS
@@ -17,10 +18,11 @@ from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.walkers import WalkerManager
-from ssalmeok.ui.theme.consts import MINI_W, NORMAL_W
+from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W
+from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
-from ssalmeok.ui.widgets.tips import apply_look, hide_all
+from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within
 from ssalmeok.ui.windows.gacha import GachaWindow
 from ssalmeok.ui.windows.info import CropInfoWindow, LevelsWindow, NoticeWindow
 from ssalmeok.ui.windows.settings import SettingsWindow
@@ -49,6 +51,7 @@ class MainWindow(QWidget):
         self.normal_h = 0               # 기본 / 미니 화면 고정 높이 (모든 글꼴로 재서 가장 큰 값, 시작할 때 한 번 정함)
         self.mini_h = 0
         self._look = None               # 지금 입힌 (스킨, 글꼴)
+        self._stale = False             # 최소화 중이라 미뤄 둔 화면 갱신이 있음 (돌아오면 한 번에 그림)
         self.drag = WindowDrag(self)    # 빈 곳을 끌면 창 이동, 거의 안 움직이면 클릭
         self.settings_win = self.shop_win = self.gacha_win = None
         self.levels_win = self.crop_win = self.notice_win = self.update_win = None
@@ -78,9 +81,10 @@ class MainWindow(QWidget):
 
         self.poller = KeyPoller(self.on_press, self.on_click, parent=self)
         self.poller.start()
-        self.every(100, self.tick)                 # 초당 횟수 계산, 부스트 시간·끝남 확인
-        self.every(33, self.ui_flush)              # 키를 눌러 바뀐 화면을 초당 약 30번 이하로 모아서 갱신
-        self.every(5000, self.ctl.autosave)        # 바뀐 게 있을 때만 저장
+        # 아래 세 타이머는 최소화 중에도 돕니다 (게임은 계속 진행). 화면 글자 갱신만 보일 때 함
+        self.tick_timer = self.every(100, self.tick)            # 초당 횟수 계산, 부스트 시간·끝남 확인
+        self.flush_timer = self.every(33, self.ui_flush)        # 키를 눌러 바뀐 화면을 초당 약 30번 이하로 모아서 갱신
+        self.save_timer = self.every(5000, self.ctl.autosave)   # 바뀐 게 있을 때만 저장
         self.updates = UpdateManager(self)         # 새 버전 확인 (켠 뒤 잠시 후 + 주기적으로, ui/windows/update.py)
         app = QApplication.instance()
         if app is not None:                        # 로그오프·시스템 종료 때 창이 닫히지 않고 끝나도 마지막 기록을 저장
@@ -171,7 +175,10 @@ class MainWindow(QWidget):
         if full or kinds & {"settings", "crops"}:
             self.sync_mini_crops()
         if full or kinds & {"money", "crops"}:
-            self.refresh_all()
+            if self.rendering():
+                self.refresh_all()
+            else:
+                self._stale = True                  # 최소화 중: 돌아올 때 한 번에 그림 (sync_render)
 
     def refresh_all(self):
         """보이는 화면(기본/미니)만 전부 새로 그립니다. 작물이 늘거나 초기화됐을 때만 칸을 새로 만듭니다."""
@@ -199,6 +206,41 @@ class MainWindow(QWidget):
 
     def update_boosts(self):
         (self.mini_page if self.mini else self.topbar).update_boosts(self.game)
+        self.sync_movies()
+
+    # ----- 보일 때만 그리기 (U11) -----
+    def rendering(self):
+        """화면을 그리는 중인지: 창이 보이고 최소화되지 않음"""
+        return self.isVisible() and not self.isMinimized()
+
+    def sync_render(self):
+        """창 상태(보임·최소화)와 화면(기본/미니)에 맞춰 그리기용 타이머와 GIF를 켜고 끕니다.
+        키 세기(KeyPoller), 게임 시간(tick), 자동 저장은 건드리지 않습니다. 돌아오면 미뤄 둔 화면 갱신을 한 번에 합니다."""
+        shown = self.rendering()
+        if shown and self._stale:
+            self._stale = False
+            self.refresh_all()
+        self.backdrop.sync()
+        self.animals.set_active(shown and not self.mini)
+        self.sync_movies(shown)
+
+    def sync_movies(self, shown=None):
+        """부스트 GIF는 창이 보이고 그 부스트가 켜져 있을 때만 재생합니다 (기본·미니가 같은 그림을 같이 씀)."""
+        if shown is None:
+            shown = self.rendering()
+        for kind in BOOST_ROWS:
+            mv = get_movie(kind)
+            if mv is None:
+                continue
+            on = shown and self.game.boost_info(kind) is not None
+            state = mv.state()
+            if on:
+                if state == QMovie.NotRunning:
+                    mv.start()
+                elif state == QMovie.Paused:
+                    mv.setPaused(False)
+            elif state == QMovie.Running:
+                mv.setPaused(True)
 
     def sync_mini_crops(self):
         """미니 작물 칸 보이기: 자동 수확이 있을 때만 끌 수 있음 (창 크기는 그대로)"""
@@ -232,7 +274,7 @@ class MainWindow(QWidget):
         key, pos = self.pos_entry()
         self.settings[key] = list(pos)           # 지금 화면의 창 위치를 먼저 적어 둠
         self.mini = mini
-        hide_all()
+        hide_if_within(self)                     # 이 창의 말풍선만 닫음 (설정 창 스위치 위 말풍선은 그대로)
         self.setObjectName("rootmini" if mini else "root")
         self.style().unpolish(self)              # 이름이 바뀌면 이름으로 고르는 스타일을 다시 입힘
         self.style().polish(self)
@@ -246,6 +288,7 @@ class MainWindow(QWidget):
         self.apply_style()                       # 화면마다 모양(테두리, 둥근 모서리)이 달라 스타일을 다시 입힘
         self.restore_pos()
         self.refresh_all()
+        self.sync_render()                       # 동물 줄은 기본 화면에서만 움직임
 
     def paintEvent(self, e):
         self.backdrop.paint()
@@ -256,16 +299,16 @@ class MainWindow(QWidget):
 
     def changeEvent(self, e):
         if e.type() == QEvent.WindowStateChange:
-            self.backdrop.sync()
+            self.sync_render()                   # 최소화하면 그리기를 쉬고, 돌아오면 다시
         super().changeEvent(e)
 
     def showEvent(self, e):
         super().showEvent(e)
-        self.backdrop.sync()
+        self.sync_render()
 
     def hideEvent(self, e):
         super().hideEvent(e)
-        self.backdrop.sync()
+        self.sync_render()
 
     # ----- 창 높이 -----
     def measure_heights(self):
@@ -312,7 +355,9 @@ class MainWindow(QWidget):
         self.ctl.click(time.time())            # 클릭 보석
 
     def tick(self):
-        self.ctl.tick(time.time())
+        self.ctl.tick(time.time())             # 최소화 중에도 부스트 끝남 등 게임 시간은 진행
+        if not self.rendering():
+            return
         if self.mini:
             self.mini_page.update_clock()
         else:
@@ -330,10 +375,9 @@ class MainWindow(QWidget):
                             self.settings_win, self.update_win) if w is not None]
 
     def show_popup(self, w, dx):
-        """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작."""
+        """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
         if not w.isVisible():
-            w.move(self.x() + dx, self.y() + dx)
-            w.show()
+            w.show_near(self, dx)
         w.raise_()
         w.activateWindow()
 
@@ -410,15 +454,31 @@ class MainWindow(QWidget):
             self.strip.scroll_units(direction)
         e.accept()
 
-    def contextMenuEvent(self, e):
+    def build_menu(self):
+        """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 상점·뽑기·공지·최소화도 여기서 엽니다
+        (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다."""
         menu = QMenu(self)
-        menu.addAction("설정", self.open_settings)
-        if self.mini:
-            menu.addAction("기본 화면으로", lambda: self.set_mode(False))
-        else:
-            menu.addAction("미니 모드로", lambda: self.set_mode(True))
-        menu.addAction("종료", self.close)
+        menu.addAction("상점", lambda: self.open_shop())
+        menu.addAction("뽑기", lambda: self.open_gacha())
+        menu.addAction("공지·패치노트", lambda: self.open_notice())
+        menu.addAction("레벨 표", lambda: self.open_levels())
+        crops = menu.addMenu("작물 레벨 표")              # 가진 작물마다 (기본 화면에서는 카드 이름을 눌러도 열림)
+        for st in self.game.farm["crops"]:
+            crops.addAction(st["id"]).triggered.connect(lambda _=False, n=st["id"]: self.open_crop_info(n))
+        menu.addAction("설정", lambda: self.open_settings())
+        menu.addSeparator()
+        to_mini = not self.mini
+        menu.addAction("미니 화면으로" if to_mini else "기본 화면으로", lambda: self.set_mode(to_mini))
+        menu.addAction("최소화", lambda: self.showMinimized())
+        menu.addSeparator()
+        menu.addAction("종료", lambda: self.close())
+        return menu
+
+    def contextMenuEvent(self, e):
+        hide_all()                                  # 메뉴가 말풍선을 덮지 않게
+        menu = self.build_menu()
         menu.exec(e.globalPos())
+        menu.deleteLater()
 
     # ----- 위치 / 저장 -----
     def pos_key(self):

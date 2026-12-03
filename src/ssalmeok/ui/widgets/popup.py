@@ -9,12 +9,12 @@
 from contextlib import contextmanager
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLayout, QScrollArea, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import MODAL_RETRY_MS, POPUP_W
 from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
-from ssalmeok.ui.widgets.tips import hide_all
+from ssalmeok.ui.widgets.tips import hide_if_within
 
 _modal_depth = 0            # 지금 떠 있는 확인 상자 수 (modal() 로 감싼 것)
 _waiting = []               # 확인 상자 때문에 다시 그리기를 미룬 창들
@@ -34,6 +34,27 @@ def modal():
             waiting, _waiting[:] = list(_waiting), []
             for w in waiting:
                 QTimer.singleShot(0, w.flush_pending)
+
+
+def clamp_pos(x, y, w, h, area):
+    """창(w x h)을 (x, y)에 두되 area(왼쪽, 위, 너비, 높이) 밖으로 나가지 않게 밉니다.
+    창이 area보다 크면 왼쪽 위(제목줄)가 보이게 맞춥니다."""
+    left, top, aw, ah = area
+    return max(left, min(x, left + aw - w)), max(top, min(y, top + ah - h))
+
+
+def screen_area(widget):
+    """widget(기본 창)이 있는 모니터의 작업 영역 (작업표시줄 뺀 곳): (왼쪽, 위, 너비, 높이). 못 구하면 None."""
+    scr = None
+    try:
+        scr = QGuiApplication.screenAt(widget.frameGeometry().center()) or widget.screen()
+    except Exception:
+        scr = None
+    scr = scr or QGuiApplication.primaryScreen()
+    if scr is None:
+        return None
+    a = scr.availableGeometry()
+    return a.x(), a.y(), a.width(), a.height()
 
 
 def modal_active():
@@ -116,12 +137,32 @@ class PopupWindow(QWidget):
         bar = scroll.verticalScrollBar()
         keep = bar.value() if keep is None else keep
         old = scroll.takeWidget()
+        if old is not None:
+            hide_if_within(old)             # 지울 목록 안에 떠 있던 말풍선만 닫음 (머리의 코인 숫자 말풍선은 그대로)
         scroll.setWidget(content)
         if old is not None:
             old.hide()
             old.deleteLater()
         bar.setValue(keep)
         QTimer.singleShot(0, lambda: bar.setValue(keep))
+
+    # ----- 자리 -----
+    def show_near(self, anchor, dx):
+        """기본 창(anchor) 옆(dx만큼 오른쪽 아래)에서 창을 보입니다. anchor가 있는 모니터의 작업 영역 안으로 밀어서,
+        미니 창이 화면 구석에 있어도 별도 창이 화면 밖으로 나가지 않게 합니다."""
+        self.ensurePolished()
+        self.adjustSize()                       # 보이기 전에 크기를 정해 자리를 잡음
+        self.move(*self.fit_pos(anchor.x() + dx, anchor.y() + dx, anchor))
+        self.show()
+        x, y = self.fit_pos(self.x(), self.y(), anchor)     # 보인 뒤 크기가 달라졌으면 다시 맞춤
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
+
+    def fit_pos(self, x, y, anchor):
+        area = screen_area(anchor)
+        if area is None:
+            return x, y
+        return clamp_pos(x, y, self.width(), self.height(), area)
 
     # ----- 다시 그리기 (controller.changed) -----
     def _on_changed(self, kinds):
@@ -194,5 +235,5 @@ class PopupWindow(QWidget):
         super().keyPressEvent(e)
 
     def closeEvent(self, e):
-        hide_all()
+        hide_if_within(self)
         super().closeEvent(e)
