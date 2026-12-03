@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QMessageBox, QVB
 
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, SKINS
 from ssalmeok.core.balance.levels import level_of
+from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
 from ssalmeok.ui.theme.consts import SETTINGS_LIST_H, SETTINGS_TABS, SWITCH_H, SWITCH_W
 from ssalmeok.ui.theme.skinart import ART
@@ -68,6 +69,7 @@ class SettingsWindow(PopupWindow):
         super().__init__(win, "설정", "settingswin")
         self.tab = 0
         self.msg = ""                              # 기록 탭의 내보내기·불러오기 결과 안내
+        self.autostart_err = ""                    # 자동 실행을 바꾸지 못했을 때 이유 (다음에 바꿀 때까지 보임)
         self._to_top = False
         self.tab_btns = self.make_tabs(SETTINGS_TABS, self.select_tab)
         self.scroll = self.make_scroll(SETTINGS_LIST_H)
@@ -119,9 +121,27 @@ class SettingsWindow(PopupWindow):
                     "끄면 미니 화면에서 작물 칸이 사라져요 (수확은 자동으로 계속 · 창 크기는 그대로)" if can
                     else "자동 수확을 사면 쓸 수 있어요",
                     ctl.mini_crops_shown(), lambda on: ctl.set_switch("mini_crops", on), can)
+        self.fill_autostart(lay)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
         self.fill_monitors(lay)
         self.fill_update(lay)
+
+    def fill_autostart(self, lay):
+        """윈도우 시작 시 자동 실행: 스위치는 레지스트리(HKCU Run) 값을 그대로 보여 줌 (열 때마다 다시 읽음)"""
+        st = self.ctl.autostart_state()
+        desc = {autostart.ON: "컴퓨터를 켜고 로그인하면 쌀먹이 바로 켜져요",
+                autostart.OFF: "컴퓨터를 켜고 로그인하면 쌀먹이 바로 켜져요",
+                autostart.OTHER: "다른 위치의 쌀먹이 자동 실행되도록 되어 있어요 · 켜면 지금 이 쌀먹으로 바뀌어요",
+                autostart.UNSUPPORTED: "exe로 실행할 때만 쓸 수 있어요"}[st]
+        if self.autostart_err:
+            desc = self.autostart_err
+        self.section(lay, "시작")
+        self.toggle(lay, "윈도우 시작 시 자동 실행", desc, st == autostart.ON, self.set_autostart,
+                    st != autostart.UNSUPPORTED)
+
+    def set_autostart(self, on):
+        self.autostart_err = self.ctl.set_autostart(on) or ""     # 바꾼 뒤 controller 가 settings 를 알려 이 창이 다시 그려짐
+        self.refresh()
 
     def skin_rows(self, lay, with_art):
         """스킨 목록 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함."""

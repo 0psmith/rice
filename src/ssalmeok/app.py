@@ -1,6 +1,6 @@
 """쌀먹 Qt 버전 - 시작 (main). 실행: 2_run.bat 또는 uv run python -m ssalmeok  (프로젝트 폴더에서) / exe: 1_build.bat
 python -m ssalmeok 과 exe 는 __main__.py 를 거쳐 여기 main() 을 부릅니다.
-업데이트로 다시 켜질 때는 --after-update <이전 pid> 를 받아, 이전 프로그램이 끝나기를 기다린 뒤 지난 exe를 지우고 공지(패치노트)를 엽니다.
+업데이트로 다시 켜질 때는 --after-update <이전 pid> 를 받아 (포터블은 이전 프로그램이, 설치판은 설치 파일이 넘겨 줌), 이전 프로그램이 끝나기를 기다린 뒤 지난 exe를 지우고 공지(패치노트)를 엽니다.
 이때 이전 프로그램이 carry.json 에 적어 둔 부스트 남은 시간도 이어 받습니다 (storage/save.py).
 이미 켜져 있으면 새로 켜지 않고 켜진 창을 앞으로 가져옵니다 (platform/single_instance.py)."""
 import ctypes
@@ -48,7 +48,10 @@ def main():
     win.show()
     if updater.can_self_update():           # 지난 업데이트에서 남은 exe 정리 (이전 프로그램이 아직 파일을 잡고 있으면 조금 뒤 다시)
         updater.cleanup_old(sys.executable)
+        updater.cleanup_setup()             # 설치판 업데이트로 받아 둔 설치 파일 (설치 파일이 아직 끝나지 않았으면 조금 뒤 다시)
         QTimer.singleShot(10000, lambda: updater.cleanup_old(sys.executable, new=False))
+        if prev_pid:
+            QTimer.singleShot(10000, updater.cleanup_setup)
     if prev_pid:
         QTimer.singleShot(500, win.open_notice)     # 업데이트 뒤 처음 켜질 때 새 패치노트를 보여 줌
     sys.exit(app.exec())

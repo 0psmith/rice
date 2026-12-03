@@ -26,6 +26,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패키지 구조")
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
+installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
 scripts/                         bump_version.py (버전 올리기), check.py (CI 확인)
 tests/                           단위 테스트 (unittest)
 docs/                            계획, ADR, 릴리스 절차
@@ -45,7 +46,7 @@ core/                    게임 규칙과 데이터 (Qt 없음)
 storage/save.py          저장 파일
 update/                  version.py, updater.py
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors
-platform/                Windows API: keys, single_instance, log
+platform/                Windows API: keys, single_instance, log, autostart
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
@@ -72,7 +73,7 @@ ui/                      Qt 화면
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
-- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 설계는 `docs/adr/0001-자동-업데이트.md`에 있습니다.
+- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스)은 `edition()`이 exe 옆의 `installed.txt`로 구분합니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`에 있습니다.
 - `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
@@ -80,7 +81,8 @@ ui/                      Qt 화면
 ## Windows API (`platform/`)
 
 - `keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다.
-- `single_instance.py`: 뮤텍스로 두 번 실행을 막고, 이미 켜진 창을 앞으로 가져옵니다.
+- `single_instance.py`: 뮤텍스(`Local\ssalmeok`)로 두 번 실행을 막고, 이미 켜진 창을 앞으로 가져옵니다. 설치 파일(`AppMutex`)도 이 이름으로 앱이 켜져 있는지 봅니다.
+- `autostart.py`: `HKCU\...\Run`의 값 `ssalmeok`으로 윈도우 시작 시 자동 실행을 켜고 끕니다. 설정 창 스위치는 저장한 설정이 아니라 이 레지스트리 값을 보여 줍니다.
 - `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다. exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
 
 ## Qt 화면 (`ui/`)
@@ -117,7 +119,7 @@ ui/                      Qt 화면
 2. `releases/<새 버전>.md`를 씁니다.
 3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssalmeok_qt.exe` + `.sha256`)까지 합니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`과 같아야 합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`와 설치 파일 `ssalmeok_setup.exe`, 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
@@ -127,10 +129,11 @@ GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스(`ssal
 uv sync                                   # .venv 만들기/맞추기
 .\2_run.bat                               # 소스로 실행 (= uv run python -m ssalmeok)
 .\1_build.bat                             # exe 빌드 -> dist\쌀먹_qt.exe  (폴더 방식: .\1_build.bat dir)
+.\1_build.bat setup                       # 폴더 방식 빌드 + Inno Setup -> dist\ssalmeok_setup.exe (ISCC 필요)
 uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 층 규칙 + 단위 테스트 (CI와 같음)
 uv run python -m unittest discover tests  # 단위 테스트만
 ```
 
 빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요).
 
-단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 버전, 공지 읽기, 한 번만 실행, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 설치판, 부스트 넘김, 버전, 공지 읽기, 한 번만 실행, 로그, 화면 결함 회귀, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.

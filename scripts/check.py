@@ -15,7 +15,7 @@ VERSION_FILE = "src/ssalmeok/update/version.py"
 WORKFLOW_FILE = ".github/workflows/build.yml"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from ssalmeok.update.updater import ASSET_NAME  # noqa: E402
+from ssalmeok.update.updater import ASSET_NAME, SETUP_ASSET_NAME  # noqa: E402
 from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
 
 # 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
@@ -50,17 +50,22 @@ def check_version(tag):
             fail(f"태그 {tag} 가 버전 v{VERSION} 과 달라요")
 
 
+# 릴리스 자산 두 가지: (build.yml 최상위 env 이름, updater 상수 이름, 값). 포터블 exe 와 설치 파일 (docs/adr/0002-인스톨러.md)
+ASSETS = (("ASSET", "ASSET_NAME", ASSET_NAME), ("SETUP_ASSET", "SETUP_ASSET_NAME", SETUP_ASSET_NAME))
+
+
 def check_asset_name():
-    """릴리스 자산 이름이 updater.ASSET_NAME 과 build.yml 의 env.ASSET 에 따로 적혀 있어서 같은지 봄.
+    """릴리스 자산 이름이 updater(ASSET_NAME, SETUP_ASSET_NAME)와 build.yml 의 env(ASSET, SETUP_ASSET)에 따로 적혀 있어서 같은지 봄.
     어긋나면 릴리스는 만들어져도 앱이 파일을 못 찾아 업데이트가 조용히 멈춤 (yaml 라이브러리 없이 최상위 env 블록만 읽음)"""
     text = (ROOT / WORKFLOW_FILE).read_text(encoding="utf-8")
     m = re.search(r"^env:[ \t]*\n((?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
-    a = re.search(r"^[ \t]+ASSET:[ \t]*[\"']?([^\s\"'#]+)", m.group(1), re.M) if m else None
-    print(f"자산 이름: {ASSET_NAME}")
-    if not a:
-        fail(f"{WORKFLOW_FILE} 의 최상위 env.ASSET 을 찾지 못했어요")
-    elif a.group(1) != ASSET_NAME:
-        fail(f"{WORKFLOW_FILE} 의 ASSET({a.group(1)})이 updater.ASSET_NAME({ASSET_NAME})과 달라요")
+    print(f"자산 이름: {', '.join(value for _, _, value in ASSETS)}")
+    for env, const, value in ASSETS:
+        a = re.search(rf"^[ \t]+{env}:[ \t]*[\"']?([^\s\"'#]+)", m.group(1), re.M) if m else None
+        if not a:
+            fail(f"{WORKFLOW_FILE} 의 최상위 env.{env} 을 찾지 못했어요")
+        elif a.group(1) != value:
+            fail(f"{WORKFLOW_FILE} 의 {env}({a.group(1)})이 updater.{const}({value})과 달라요")
 
 
 def module_name(path):

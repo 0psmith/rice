@@ -1,8 +1,10 @@
 """쌀먹 Qt - 자동 업데이트 화면. 확인·받기는 update/updater.py(화면 없음)가 하고, 여기서는 언제 확인할지, 창, 다시 켜기를 맡습니다.
 - 켠 지 UPDATE_FIRST_MS 뒤에 한 번, 그 뒤 UPDATE_EVERY_MS 마다 확인 (설정 auto_update 가 꺼져 있으면 안 함)
 - 새 버전이 있으면 업데이트 창(노트 + [업데이트] / [나중에])을 띄움. 나중에를 누른 버전은 이번 실행 동안 다시 안 띄움
-- [업데이트]: <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 진행 중인 부스트 남은 시간을 carry.json 에 적음
+- [업데이트] (포터블): <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 진행 중인 부스트 남은 시간을 carry.json 에 적음
   -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남 (새 프로그램이 부스트를 이어 받음)
+- [업데이트] (설치판): 설치 파일을 임시 폴더로 받고 sha256 확인 -> carry.json -> 저장 -> 설치 파일을 조용히 띄우고 이 프로그램은 끝남
+  (설치 파일이 이 프로그램이 끝나기를 기다렸다가 설치하고 --after-update <pid> 로 다시 켬, docs/adr/0002-인스톨러.md)
 - 시간을 기다리는 타이머는 모두 이 관리자(QObject)가 가진 QTimer 라서 관리자가 사라지면 같이 멈춤"""
 import sys
 import threading
@@ -56,6 +58,8 @@ class UpdateManager(QObject):
         self.restart_timer.setInterval(RESTART_DELAY_MS)
         self.restart_timer.timeout.connect(self.restart)
         self.exe = ""
+        self.dl_edition = None
+        self.setup = ""                          # 설치판: 받아서 확인한 설치 파일 (다시 켜기 대신 이것을 띄움)
 
     def auto_on(self):
         return bool(self.win.settings.get("auto_update", True))
@@ -115,8 +119,15 @@ class UpdateManager(QObject):
             return
         self.downloading = True
         self.cancel = False
-        exe = sys.executable
-        dest = exe + updater.NEW_SUFFIX
+        self.dl_edition = info.get("edition")      # 이번 받기가 설치 파일인지 (끝났을 때 바꾸는 방법이 다름)
+        try:
+            dest = updater.download_path(info, sys.executable)
+        except OSError as e:
+            self.downloading = False
+            w = self.win.update_win
+            if w is not None:
+                w.show_error(f"받을 곳을 만들지 못했어요 ({e.strerror or e.__class__.__name__})")
+            return
 
         def work():
             try:
@@ -153,6 +164,12 @@ class UpdateManager(QObject):
                 w.show_error(err)
             return
         exe = sys.executable
+        if self.dl_edition == updater.INSTALLED:
+            self.setup = path                         # 설치판: 바꾸기는 설치 파일이 함
+            if w is not None:
+                w.show_restarting(installer=True)
+            self.restart_timer.start()
+            return
         try:
             updater.install(path, exe)
         except updater.UpdateError as e:
@@ -166,12 +183,34 @@ class UpdateManager(QObject):
         self.restart_timer.start()
 
     def restart(self):
-        """다시 켜기 직전: 진행 중인 부스트의 남은 시간을 넘길 파일에 적고 다시 켭니다 (적지 못해도 업데이트는 계속)."""
+        """다시 켜기 직전: 진행 중인 부스트의 남은 시간을 넘길 파일에 적고 다시 켭니다 (적지 못해도 업데이트는 계속).
+        설치판이면 새 exe 대신 설치 파일을 띄웁니다 (run_installer)."""
         try:
             self.win.ctl.write_carry()
         except Exception:
             pass
+        if self.setup:
+            self.run_installer()
+            return
         self.win.restart_for_update(self.exe)
+
+    def run_installer(self):
+        """설치판: 저장하고, 설치 파일을 조용히 띄우고, 이 프로그램을 끝냅니다. 띄우지 못하면 넘길 파일을 지우고 그대로 남습니다."""
+        setup, self.setup = self.setup, ""
+        self.win.ctl.save_now()
+        try:
+            updater.run_setup(setup)
+        except updater.UpdateError as e:
+            try:
+                self.win.ctl.discard_carry()
+            except Exception:
+                pass
+            updater.remove_file(setup)
+            w = self.win.update_win
+            if w is not None:
+                w.show_error(str(e))
+            return
+        self.win.close()                              # 설치 파일이 이 프로세스가 끝나기를 기다렸다가 설치함
 
 
 class UpdateWindow(PopupWindow):
@@ -236,6 +275,10 @@ class UpdateWindow(PopupWindow):
             self.msg.setText("받는 중...")
             self.go_btn.setEnabled(False)
             self.later_btn.setText("취소")
+        elif updater.can_self_update() and info.get("edition") == updater.INSTALLED:
+            self.msg.setText("업데이트를 누르면 설치 파일을 받아 조용히 설치한 뒤 다시 켜져요. 기록과 켜 둔 부스트는 그대로예요.")
+            self.go_btn.setEnabled(True)
+            self.later_btn.setText("나중에")
         elif updater.can_self_update():
             self.msg.setText("업데이트를 누르면 새 파일을 받아 바꾼 뒤 다시 켜져요. 기록과 켜 둔 부스트는 그대로예요.")
             self.go_btn.setEnabled(True)
@@ -278,10 +321,10 @@ class UpdateWindow(PopupWindow):
         self.go_btn.setText("다시 시도")
         self.later_btn.setText("나중에")
 
-    def show_restarting(self):
+    def show_restarting(self, installer=False):
         self.bar.setRange(0, 1000)
         self.bar.setValue(1000)
-        self.msg.setText("바꿨어요. 다시 켜는 중...")
+        self.msg.setText("받았어요. 설치한 뒤 다시 켜져요 (잠시 창이 사라져요)..." if installer else "바꿨어요. 다시 켜는 중...")
         self.later_btn.setEnabled(False)
 
     def closeEvent(self, e):

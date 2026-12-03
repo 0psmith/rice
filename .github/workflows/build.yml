@@ -1,6 +1,8 @@
 # 빌드와 릴리스.
-# - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> exe 빌드(1_build.bat) -> 결과물을 Actions 아티팩트로 올림
-# - v* 태그 푸시: 위와 같고, 이어서 release job 이 GitHub 릴리스를 만들어 exe 와 sha256 을 붙임 (태그와 버전이 같은지는 확인 단계에서 봄)
+# - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> 포터블 exe 빌드(1_build.bat) -> 설치 파일 빌드(1_build.bat setup)
+#   -> 결과물 4개(포터블 exe, 설치 파일, 각각의 sha256)를 Actions 아티팩트로 올림
+# - v* 태그 푸시: 위와 같고, 이어서 release job 이 GitHub 릴리스를 만들어 4개를 붙임 (태그와 버전이 같은지는 확인 단계에서 봄)
+#   포터블 exe 는 예전 포터블 앱이 이 이름으로 찾으므로 계속 올림. 설치판은 설치 파일을 받음 (docs/adr/0002-인스톨러.md)
 #   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build job 은 읽기 전용
 #   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
 name: build
@@ -20,7 +22,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
-  ASSET: ssalmeok_qt.exe          # 릴리스 자산 이름 (src/ssalmeok/update/updater.py 의 ASSET_NAME 과 같아야 함)
+  ASSET: ssalmeok_qt.exe          # 포터블 릴리스 자산 이름 (src/ssalmeok/update/updater.py 의 ASSET_NAME 과 같아야 함)
+  SETUP_ASSET: ssalmeok_setup.exe # 설치 파일 릴리스 자산 이름 (updater.py 의 SETUP_ASSET_NAME, installer/ssalmeok.iss 의 OutputBaseFilename 과 같아야 함)
 
 jobs:
   build:
@@ -46,23 +49,46 @@ jobs:
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
           uv run --frozen python scripts/check.py $tag
 
-      - name: exe 빌드
+      - name: 포터블 exe 빌드
         shell: cmd
         run: call 1_build.bat
+
+      - name: Inno Setup 준비
+        shell: pwsh
+        run: |
+          # 1_build.bat 이 찾는 곳에 ISCC 가 있고, 한국어 화면(Languages\Korean.isl)도 들어 있는 버전인지 봄. 아니면 choco 로 최신을 설치
+          $dirs = @((Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $_.Source }),
+                    "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6") | Where-Object { $_ }
+          $ok = $dirs | Where-Object { (Test-Path "$_\ISCC.exe") -and (Test-Path "$_\Languages\Korean.isl") } | Select-Object -First 1
+          if ($ok) { Write-Host "Inno Setup 있음: $ok" }
+          else {
+            choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup 을 설치하지 못했어요" }
+          }
+
+      - name: 설치 파일 빌드
+        shell: cmd
+        run: call 1_build.bat setup
 
       - name: 자산 이름 바꾸기, sha256
         id: asset
         shell: pwsh
         run: |
-          $exe = Get-ChildItem dist -Filter *.exe | Select-Object -First 1
-          if (-not $exe) { throw "dist 에 exe 가 없어요" }
+          # 1_build.bat 결과: dist 바로 아래의 포터블 exe 하나(쌀먹_qt.exe)와 설치 파일 ssalmeok_setup.exe (폴더 방식 결과 dist/쌀먹_qt/ 는 설치 파일 안에 들어감)
+          $portable = Get-ChildItem dist -File -Filter *.exe | Where-Object Name -ne "ssalmeok_setup.exe" | Select-Object -First 1
+          if (-not $portable) { throw "dist 에 포터블 exe 가 없어요" }
+          $files = @{ $env:ASSET = $portable.FullName; $env:SETUP_ASSET = "dist/ssalmeok_setup.exe" }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $exe.FullName "out/$env:ASSET"
-          $hash = (Get-FileHash "out/$env:ASSET" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $env:ASSET" | Set-Content -Encoding ascii -NoNewline "out/$env:ASSET.sha256"
           $ver = (Select-String -Path src/ssalmeok/update/version.py -Pattern '^VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          foreach ($name in $files.Keys) {
+            $src = $files[$name]
+            if (-not (Test-Path -LiteralPath $src)) { throw "$src 가 없어요" }
+            Copy-Item -LiteralPath $src "out/$name"
+            $hash = (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower()
+            "$hash  $name" | Set-Content -Encoding ascii -NoNewline "out/$name.sha256"
+            Write-Host "v$ver  $name  $hash  $([math]::Round((Get-Item "out/$name").Length / 1MB, 1))MB"
+          }
           "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Host "v$ver  $hash  $([math]::Round((Get-Item "out/$env:ASSET").Length / 1MB, 1))MB"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -90,5 +116,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ver = "${{ needs.build.outputs.version }}"
-          gh release create "${{ github.ref_name }}" "out/$env:ASSET" "out/$env:ASSET.sha256" `
+          gh release create "${{ github.ref_name }}" `
+            "out/$env:ASSET" "out/$env:ASSET.sha256" "out/$env:SETUP_ASSET" "out/$env:SETUP_ASSET.sha256" `
             --title "쌀먹 v$ver" --notes-file "releases/$ver.md" --verify-tag

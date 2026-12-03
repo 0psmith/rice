@@ -19,6 +19,7 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
+from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
@@ -265,6 +266,17 @@ class Controller(QObject):
         """작업표시줄 동물이 걸을 모니터 (주 모니터는 빈 글자로 저장)"""
         self.settings["walk_monitor"] = monitor_setting(dev, mons)
         self.emit({"settings"}, save_now=True)
+
+    # ----- 윈도우 시작 시 자동 실행 (저장한 설정이 아니라 레지스트리 값, platform/autostart.py) -----
+    def autostart_state(self):
+        """autostart.ON / OFF / OTHER(다른 위치의 쌀먹) / UNSUPPORTED(py 실행)"""
+        return autostart.state()
+
+    def set_autostart(self, on):
+        """자동 실행을 켜고 끕니다. 저장 파일은 바꾸지 않고 설정 창만 다시 그리게 알립니다. 실패하면 이유 글, 성공하면 None."""
+        err = autostart.set_enabled(on)
+        self.changed.emit(frozenset({"settings"}))
+        return err
 
     # ----- 기록: 초기화 / 불러오기 / 내보내기 -----
     def _replace(self, total, farm):

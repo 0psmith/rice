@@ -1,13 +1,18 @@
 """쌀먹 - 자동 업데이트 (화면과 무관). GitHub 릴리스에서 새 버전을 찾고, 받고, exe를 바꾸고, 다시 켭니다.
-설계와 이유는 docs/adr/0001-자동-업데이트.md 에 있습니다.
+설계와 이유는 docs/adr/0001-자동-업데이트.md (업데이트), docs/adr/0002-인스톨러.md (설치판) 에 있습니다.
 
-흐름: fetch_releases -> pick_update -> download(sha256 확인) -> install(이름 바꾸기) -> restart(--after-update <pid>)
-새로 켜진 exe는 wait_for_exit 로 이전 프로그램이 끝나기를 기다리고, cleanup_old 로 지난 exe를 지웁니다."""
+판(edition)마다 받는 파일과 바꾸는 방법이 다릅니다 (edition()):
+- 포터블(exe 하나): fetch_releases -> pick_update -> download(sha256 확인) -> install(이름 바꾸기) -> restart(--after-update <pid>)
+  새로 켜진 exe는 wait_for_exit 로 이전 프로그램이 끝나기를 기다리고, cleanup_old 로 지난 exe를 지웁니다.
+- 설치판(인스톨러로 설치, exe 옆에 INSTALLED_MARKER): pick_update 가 설치 파일 자산을 고름 -> download(임시 폴더, sha256 확인)
+  -> run_setup(/VERYSILENT ... /oldpid=<pid>) 로 띄우고 이 프로그램은 끝남. 설치 파일이 이 프로그램이 끝나기를 기다려 설치하고
+  --after-update <pid> 로 다시 켭니다 (installer/ssalmeok.iss)."""
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 from ssalmeok.update.version import VERSION, is_newer, parse_version
@@ -15,8 +20,15 @@ from ssalmeok.update.version import VERSION, is_newer, parse_version
 REPO = "0psmith/rice"
 API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
-ASSET_NAME = "ssalmeok_qt.exe"          # 릴리스 자산 이름 (한글 이름은 GitHub이 바꿔 버릴 수 있어 ASCII로)
+ASSET_NAME = "ssalmeok_qt.exe"          # 포터블 릴리스 자산 이름 (한글 이름은 GitHub이 바꿔 버릴 수 있어 ASCII로). 예전 포터블이 이 이름을 찾으므로 바꾸지 않음
 SHA_NAME = ASSET_NAME + ".sha256"
+SETUP_ASSET_NAME = "ssalmeok_setup.exe"  # 설치판 릴리스 자산 이름 (Inno Setup 설치 파일)
+SETUP_SHA_NAME = SETUP_ASSET_NAME + ".sha256"
+INSTALLED_MARKER = "installed.txt"      # 인스톨러가 exe 옆에 두는 설치판 표시 (installer/installed.txt, 제거할 때 같이 지워짐)
+PORTABLE, INSTALLED, SOURCE = "portable", "installed", "source"
+SETUP_ARGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")     # 앱이 띄우는 조용한 설치 (설치 파일이 끝나면 앱을 다시 켬)
+SETUP_PID_ARG = "/oldpid="              # 설치 파일이 기다릴 이 프로그램의 pid. 설치 뒤 --after-update <pid> 로 넘김
+UPDATE_DIR_NAME = "ssalmeok_update"     # 설치 파일을 받아 둘 임시 폴더 (%TEMP% 아래)
 USER_AGENT = "ssalmeok-updater"
 AFTER_UPDATE_ARG = "--after-update"
 NEW_SUFFIX = ".new"                     # 받는 중 / 받은 새 exe
@@ -28,8 +40,28 @@ class UpdateError(Exception):
 
 
 def can_self_update():
-    """exe(PyInstaller)로 실행 중일 때만 파일을 바꿀 수 있습니다. py로 실행 중이면 확인과 노트 보기만."""
+    """exe(PyInstaller)로 실행 중일 때만 업데이트할 수 있습니다 (포터블·설치판 모두). py로 실행 중이면 확인과 노트 보기만."""
     return bool(getattr(sys, "frozen", False))
+
+
+def edition(exe_path=None, frozen=None):
+    """지금 실행 중인 판: SOURCE(py), INSTALLED(exe 옆에 INSTALLED_MARKER 가 있음), PORTABLE(그 밖의 exe).
+    설치판 표시는 인스톨러만 놓는 파일 하나로 정합니다 (폴더 위치로 추측하지 않음, docs/adr/0002-인스톨러.md)."""
+    if frozen is None:
+        frozen = can_self_update()
+    if not frozen:
+        return SOURCE
+    exe_path = exe_path or sys.executable
+    if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(exe_path)), INSTALLED_MARKER)):
+        return INSTALLED
+    return PORTABLE
+
+
+def asset_names(ed):
+    """그 판이 받을 (파일 자산 이름, sha256 자산 이름). 소스 실행은 확인·노트만 하므로 포터블 자산을 기준으로 봄"""
+    if ed == INSTALLED:
+        return SETUP_ASSET_NAME, SETUP_SHA_NAME
+    return ASSET_NAME, SHA_NAME
 
 
 def api_url():
@@ -68,9 +100,12 @@ def _asset(rel, name):
     return None
 
 
-def pick_update(releases, current=VERSION):
-    """지금 버전보다 새 릴리스 중 가장 새것을 고릅니다. 없으면 None.
-    돌려주는 값: {"version", "tag", "url", "size", "sha_url", "page", "notes": [(버전, 본문)] (새 버전부터, 건너뛴 버전 포함)}"""
+def pick_update(releases, current=VERSION, ed=None):
+    """지금 버전보다 새 릴리스 중, 이 판(ed, 생략하면 edition())이 받을 파일이 붙은 가장 새것을 고릅니다. 없으면 None.
+    돌려주는 값: {"version", "tag", "url", "size", "sha_url", "page", "edition",
+                 "notes": [(버전, 본문)] (새 버전부터, 건너뛴 버전 포함)}"""
+    ed = ed or edition()
+    name, sha_name = asset_names(ed)
     newer = []
     for rel in releases:
         if not isinstance(rel, dict) or rel.get("draft") or rel.get("prerelease"):
@@ -82,18 +117,29 @@ def pick_update(releases, current=VERSION):
         newer.append((ver, tag.lstrip("vV"), rel))
     newer.sort(key=lambda t: t[0], reverse=True)
     for _, ver, rel in newer:                       # 파일이 붙은 가장 새 릴리스
-        exe, sha = _asset(rel, ASSET_NAME), _asset(rel, SHA_NAME)
+        exe, sha = _asset(rel, name), _asset(rel, sha_name)
         if exe and sha:
             notes = [(v, (r.get("body") or "").strip()) for vt, v, r in newer if vt <= parse_version(ver)]
             return {"version": ver, "tag": rel.get("tag_name"), "url": exe["browser_download_url"],
                     "size": int(exe.get("size") or 0), "sha_url": sha["browser_download_url"],
-                    "page": rel.get("html_url") or RELEASES_PAGE, "notes": notes}
+                    "page": rel.get("html_url") or RELEASES_PAGE, "edition": ed, "notes": notes}
     return None
 
 
 def check(current=VERSION, timeout=10):
-    """새 버전 정보 또는 None. 실패하면 UpdateError"""
+    """새 버전 정보 또는 None (이 판이 받을 파일이 있는 릴리스만). 실패하면 UpdateError"""
     return pick_update(fetch_releases(timeout), current)
+
+
+def download_path(info, exe_path=None):
+    """받은 파일을 둘 곳. 포터블은 exe 옆 <exe>.new (이름 바꾸기로 교체), 설치판은 %TEMP%\\ssalmeok_update\\ssalmeok_setup.exe
+    (설치 폴더는 설치 파일이 바꾸므로 그 안에 두지 않음). 폴더가 없으면 만듭니다."""
+    exe_path = exe_path or sys.executable
+    if info.get("edition") == INSTALLED:
+        d = os.path.join(tempfile.gettempdir(), UPDATE_DIR_NAME)
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, SETUP_ASSET_NAME)
+    return exe_path + NEW_SUFFIX
 
 
 # ---------- 받기 ----------
@@ -196,6 +242,36 @@ def restart(exe_path):
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([exe_path, AFTER_UPDATE_ARG, str(os.getpid())], env=clean_env(),
                      cwd=os.path.dirname(exe_path) or None, close_fds=True, creationflags=flags)
+
+
+def setup_command(setup_path, pid=None):
+    """설치판 업데이트: 받은 설치 파일을 조용히 돌리는 명령줄. 설치 파일은 pid 가 끝나기를 기다렸다가 설치하고
+    끝나면 앱을 --after-update <pid> 로 다시 켭니다 (installer/ssalmeok.iss 의 oldpid)."""
+    pid = os.getpid() if pid is None else int(pid)
+    return [setup_path, *SETUP_ARGS, f"{SETUP_PID_ARG}{pid}"]
+
+
+def run_setup(setup_path, pid=None):
+    """설치 파일을 이 프로그램과 떨어진 프로세스로 띄웁니다 (호출한 쪽은 저장하고 바로 끝나야 함). 실패하면 UpdateError.
+    환경 변수는 restart 와 같이 정리해서 넘깁니다 (설치 파일이 다시 켜는 앱이 PyInstaller 값을 물려받지 않게)."""
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen(setup_command(setup_path, pid), env=clean_env(), cwd=os.path.dirname(setup_path) or None,
+                         close_fds=True, creationflags=flags)
+    except OSError as e:
+        raise UpdateError(f"설치 파일을 실행하지 못했어요 ({e.strerror or e.__class__.__name__})") from e
+
+
+def cleanup_setup():
+    """지난 설치판 업데이트에서 받아 둔 설치 파일을 지웁니다 (아직 실행 중이면 다음에)."""
+    d = os.path.join(tempfile.gettempdir(), UPDATE_DIR_NAME)
+    _remove(os.path.join(d, SETUP_ASSET_NAME))
+    try:
+        os.rmdir(d)
+    except OSError:
+        pass
 
 
 def after_update_pid(argv):
