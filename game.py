@@ -1,4 +1,4 @@
-"""쌀먹 - 게임 상태와 규칙 (Game 클래스). 화면(tkinter/Qt)을 전혀 모릅니다."""
+"""쌀먹 - 게임 상태와 규칙 (Game 클래스). 화면(Qt)을 전혀 모릅니다."""
 import random
 import time
 from collections import deque
@@ -14,7 +14,7 @@ from data import (
 
 
 class Game:
-    """게임 상태와 규칙. 화면(tkinter)을 전혀 모르므로 화면 없이 테스트할 수 있습니다.
+    """게임 상태와 규칙. 화면(Qt)을 전혀 모르므로 화면 없이 테스트할 수 있습니다.
     - farm: 저장되는 농장 데이터(dict). boost / lboost: 진행 중인 부스트 (저장 안 함)
     - 시간은 clock()으로 받습니다 (테스트 때 가짜 시계를 넣을 수 있음)
     - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다.

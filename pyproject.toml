@@ -1,0 +1,21 @@
+[project]
+name = "ssalmeok"
+version = "2.2"
+description = "쌀먹(키보드 농장) - Windows 전용 키보드 방치형 게임"
+requires-python = ">=3.13,<3.16"
+dependencies = [
+    # QtCore / QtGui / QtWidgets 만 쓰므로 PySide6 전체(Addons, WebEngine 등) 대신 essentials 만 설치
+    "pyside6-essentials>=6.10",
+]
+
+[dependency-groups]
+# exe 빌드용 (build_qt.bat). 기본으로 함께 설치됨
+build = [
+    "pyinstaller>=6.16",
+]
+
+[tool.uv]
+package = false
+# MS Store Python 은 %APPDATA% 쓰기를 다른 폴더로 돌리므로, 저장 위치가 exe 와 달라지지 않게 uv 가 받은 Python 만 씀
+python-preference = "only-managed"
+default-groups = ["build"]

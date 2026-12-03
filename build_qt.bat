@@ -15,23 +15,20 @@ if defined MISSING (
   pause
   exit /b 1
 )
-set PY=.venv-qt\Scripts\python.exe
-if not exist "%PY%" (
-  echo .venv-qt 폴더가 없어요. 프로젝트 폴더에서 이 파일을 실행했는지, Qt 가상환경을 만들었는지 확인해 주세요.
+rem 가상환경은 uv 로 관리함 (pyproject.toml / uv.lock). uv sync 가 .venv 를 만들고 PySide6, PyInstaller 를 맞춰 설치함
+where uv >nul 2>&1
+if errorlevel 1 (
+  echo uv 가 없어요. https://docs.astral.sh/uv/ 에서 설치한 뒤 다시 실행해 주세요.
   pause
   exit /b 1
 )
-"%PY%" -m PyInstaller --version >nul 2>&1
+uv sync --frozen
 if errorlevel 1 (
-  echo PyInstaller 설치 중...
-  "%PY%" -m pip install pyinstaller
-  "%PY%" -m PyInstaller --version >nul 2>&1
-  if errorlevel 1 (
-    echo PyInstaller 를 설치하지 못했어요. 위의 오류 메시지를 확인해 주세요.
-    pause
-    exit /b 1
-  )
+  echo 가상환경을 맞추지 못했어요. 위의 오류 메시지를 확인해 주세요.
+  pause
+  exit /b 1
 )
+set PY=.venv\Scripts\python.exe
 set OPTS=--noconfirm --clean --noconsole --name 쌀먹_qt --paths "%CD%" --paths "%CD%\qt"
 rem 프로젝트 폴더의 data / game / store 는 못 찾는 경우가 있어 직접 지정하고, 파일째로도 한 벌 더 묶어 둠
 set OPTS=%OPTS% --hidden-import data --hidden-import game --hidden-import store

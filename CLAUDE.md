@@ -8,14 +8,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 코드 주석, docstring, 화면에 나오는 글은 모두 한국어입니다. 고칠 때도 같은 말투로 맞춥니다.
 
-## 화면은 두 가지, 핵심 코드는 하나
+## 구조: 핵심 코드 + Qt 화면
 
 - **공용 핵심 코드 (프로젝트 폴더, 화면 관련 import 없음):**
   - `data.py`: 바꿀 수 있는 숫자와 표 전부(레벨, 작물, 부스트, 뽑기 확률, 칸 가격, 스킨, 글꼴, 효과), 농장 데이터 만들기·정리(`new_farm`, `clean_farm`), 숫자 표시(`fmt`), `resource_path`. 밸런스 조정은 여기서 합니다.
   - `game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
   - `store.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
-- **`TA.py`**: 처음 만든 tkinter 버전입니다(약 160KB 단일 파일, 표준 라이브러리만 사용, `.venv` 사용). 예전 버전이지만 기능이 원래 어떻게 동작해야 하는지 볼 때 기준으로 씁니다.
-- **`qt/`**: 지금 쓰는 PySide6 버전입니다(`.venv-qt` 사용). 각 모듈 docstring에 `TA.py`의 어느 부분을 대신하는지 적혀 있으니("Tk 버전의 … 자리"), 기능이 어떻게 동작해야 하는지 확인할 때 `TA.py`를 같이 봅니다. 두 버전은 같은 `data.json`을 씁니다.
+- **`qt/`**: PySide6 화면입니다. 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 각 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것이니, 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
 ### Qt 버전 구조
 
@@ -40,14 +39,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
-Qt 버전을 소스로 실행:
-```powershell
-.venv-qt\Scripts\python.exe qt\qt_main.py
-```
+가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)뿐입니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
 
-예전 Tk 버전 실행:
 ```powershell
-.venv\Scripts\python.exe TA.py
+uv sync                          # .venv 만들기/맞추기
+uv run python qt\qt_main.py      # 소스로 실행 (더블클릭용: run_qt.bat)
 ```
 
 Qt exe 빌드(파일 하나, 결과는 `dist\쌀먹_qt.exe`). 폴더 방식으로 만들려면 `dir`을 붙입니다:
@@ -55,6 +51,6 @@ Qt exe 빌드(파일 하나, 결과는 `dist\쌀먹_qt.exe`). 폴더 방식으�
 .\build_qt.bat
 ```
 
-빌드 설정의 기준은 `build_qt.bat`입니다. `images`, `fonts`, `animals`, `effects`, `skins`, `공지.txt`, `icon.ico`를 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. `쌀먹_qt.spec`은 이 파일이 만든 결과물입니다. 그림 폴더를 새로 추가하면 `build_qt.bat`에도 넣어야 합니다.
+빌드 설정의 기준은 `build_qt.bat`입니다. `images`, `fonts`, `animals`, `effects`, `skins`, `공지.txt`, `icon.ico`를 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 이 파일은 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 그림 폴더를 새로 추가하면 `build_qt.bat`에도 넣어야 합니다.
 
 저장소에는 테스트나 린터가 없습니다. 핵심 코드(`Game`, `*logic` 모듈, `qt_skinart`/`qt_fx`의 순수 함수)는 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 임시 스크립트에서 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다.
