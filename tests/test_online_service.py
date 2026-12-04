@@ -74,6 +74,7 @@ class OnlineCase(WindowCase):
         self.svc.asker = self.asker
         self.addCleanup(self.svc.timer.stop)
         self.addCleanup(self.svc.fast.stop)
+        self.addCleanup(self.svc.soon.stop)
         return self.svc
 
     def idle(self):
@@ -705,6 +706,7 @@ class Device:
         self.svc.asker = self.asker
         case.addCleanup(self.svc.timer.stop)
         case.addCleanup(self.svc.fast.stop)
+        case.addCleanup(self.svc.soon.stop)
 
     @property
     def game(self):
@@ -715,6 +717,7 @@ class Device:
         self.svc.closed = True
         self.svc.timer.stop()
         self.svc.fast.stop()
+        self.svc.soon.stop()
 
 
 class MultiDeviceTest(OnlineCase):
@@ -810,6 +813,25 @@ class MultiDeviceTest(OnlineCase):
         self.assertIn("회사PC", b.asker.blocked[0])
         self.assertTrue(a.ctl.buy("level", crop) or True)       # 주 기기는 그대로 (막지 않음)
         self.assertIsNone(a.svc.block_reason())
+
+    def test_main_uploads_soon_after_buying(self):
+        a, b = self.pair(100)
+        a.game.farm["coins"] = 10 ** 6
+        crop = a.game.farm["crops"][0]["id"]
+        self.assertFalse(a.svc.soon.isActive())
+        a.ctl.press(3)                                          # 키 입력(money)만으로는 곧 올리지 않음 (1분마다)
+        self.assertFalse(a.svc.soon.isActive())
+        self.assertTrue(a.ctl.buy("level", crop))
+        self.assertTrue(a.svc.soon.isActive())                  # 산 것은 곧 올림
+        a.svc.soon.stop()
+        a.svc._upload_soon()                                    # SOON_MS 가 지난 것처럼
+        self.settle(a, b)
+        self.assertEqual(self.server()["farm"]["crops"][0]["level"], a.game.farm["crops"][0]["level"])
+        b.svc._last_mirror = b.svc._last_push = time.time()
+        b.svc.mirror()                                          # 같이 치는 기기는 다음 맞추기(20초)에 봄
+        self.settle(a, b)
+        self.assertEqual(b.game.farm["crops"][0]["level"], a.game.farm["crops"][0]["level"])
+        self.assertFalse(b.svc.soon.isActive())                 # 같이 치는 기기는 올리지 않음
 
     def test_take_over_swaps_roles_without_loss(self):
         a, b = self.pair(100)

@@ -40,6 +40,8 @@ from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
 FAST_MS = 5 * 1000                  # 같이 치기 일(보내기·받아 맞추기·우편함 읽기·켜 있음)을 볼 간격. 각 일의 간격은 net.sync
+SOON_MS = 3 * 1000                  # 주 기기: 사기·뽑기·꾸미기처럼 농장을 바꾸면 1분을 기다리지 않고 이만큼 뒤에 올림 (연달아 사면 모아서 한 번)
+SOON_KINDS = frozenset({"crops", "animals", "cosmetics"})   # 이 바뀜이 있으면 곧 올림 (키 입력의 money, 서버 기록 받기·초기화의 all 은 1분마다)
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
 NORMAL, HELP, RESUME = "normal", "help", "resume"   # 켤 때 판단의 갈래: 평소 / 같이 치기로 / 같이 치던 기기가 이어 받기
@@ -126,6 +128,11 @@ class OnlineService(QObject):
         self.fast = QTimer(self)
         self.fast.setInterval(FAST_MS)
         self.fast.timeout.connect(self.fast_tick)
+        self.soon = QTimer(self)                # 농장을 바꾼 뒤 곧 올리기 (SOON_MS, 다시 바뀌면 처음부터)
+        self.soon.setSingleShot(True)
+        self.soon.setInterval(SOON_MS)
+        self.soon.timeout.connect(self._upload_soon)
+        ctl.changed.connect(self._on_ctl_changed)
         ctl.guard = self.block_reason
         ctl.blocked.connect(self._on_blocked)
 
@@ -693,6 +700,23 @@ class OnlineService(QObject):
             return
         self.periodic()
 
+    def _on_ctl_changed(self, kinds):
+        """주 기기에서 농장을 바꿨으면(산 것 등) 곧 올리도록 예약합니다. 같이 치는 기기가 더 빨리 보고,
+        주 기기를 넘기는 순간 아직 안 올린 구매가 빠지는 일이 줄어듭니다."""
+        if not (SOON_KINDS & set(kinds)):
+            return
+        if not self.enabled or self.closed or not self.logged_in or not self.started or self.helping:
+            return
+        self.soon.start()
+
+    def _upload_soon(self):
+        if self.closed or self.asking or self.helping or not self.started or self.status in (OUTDATED, OTHER_DEVICE):
+            return
+        if self.sync_busy:                      # 다른 동기화가 끝나면 다시
+            self.soon.start()
+            return
+        self.periodic()
+
     def periodic(self):
         """주 기기: 바뀐 기록이 있으면 올립니다 (그 사이 다른 기기가 주 기기가 됐으면 다시 판단)."""
         if self.helping or self.sync_busy:
@@ -861,6 +885,7 @@ class OnlineService(QObject):
             return
         self.closed = True
         self.timer.stop()
+        self.soon.stop()
         self.fast.stop()
         self._cancel_pending()
         if self._sync is not None:
