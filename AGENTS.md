@@ -62,7 +62,7 @@
    7. GitHub의 자동 빌드가 끝날 때까지 지켜봅니다(`gh run watch`). 보통 몇 분 걸립니다.
    8. 끝나면 이렇게 알립니다.
       - 게시된 버전 번호와 릴리스 페이지 주소(`gh release view v<새 버전> --json url`)
-      - 이미 쌀먹을 쓰고 있는 사람은 켤 때나 1시간 안에 업데이트 안내가 뜬다는 것 (2.4.1 이하는 6시간)
+      - 이미 쌀먹을 쓰고 있는 사람은 켤 때나 30분 안에 업데이트 안내가 뜬다는 것 (2.8.0 전 버전은 1시간, 2.4.1 이하는 6시간)
 3. **게시가 실패하면:** 원인을 쉽게 설명하고 고칩니다.
    - 이미 올린 태그는 지우거나 옮기지 않습니다. 고친 내용은 다음 번호(`2.5.1` 등)로 다시 게시합니다.
    - 자세한 절차와 주의는 `docs/release.md`에 있습니다.
@@ -244,7 +244,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - 콘텐츠 관리 창 `ui/windows/content/`(`MainWindow.open_content_admin`, `content_win`. 글자·규칙은 `view/content_admin.py`, 서버 일은 `net/content.py`의 `ServerContentStore`, 콘텐츠 규칙은 `core/content.py`): 탭 스킨·효과·글꼴·작물. 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기·이름·가격, 표시 내장 / 서버 / 숨김)과 [새로 만들기]·[고치기] → 편집기. 편집기는 칸을 고칠 때마다 `validate`·`check_file`·`missing_slots`로 검사해 문제 글을 아래에 보이고 [저장]을 끔. 그림·글꼴 칸은 끌어다 놓기·[파일 고르기], 넣자마자 크기 검사와 미리보기(시트는 첫 프레임). 글꼴 이름(family)은 파일을 `register_font_file`로 등록해 읽음. 있던 작물의 이름과 코드값(id)은 잠금. 있던 항목의 가격을 바꾸면 한 번 묻고, [숨기기]도 묻고(`can_hide`가 아니면 버튼을 끄고 까닭), [다시 보이기]는 묻지 않음. 서버 목록은 창을 열 때·[새로 고침]·저장 뒤에 `list(None)`으로 모든 종류를 한 번에 받음(못 받으면 지금 표를 보여 줌). 서버 일은 `svc.run`으로 스레드에서, 오류는 창 안에(목록은 안내 카드, 편집기는 아래 문제 글). 저장·숨기기 뒤에는 `pet_sync.ensure(ctl).check_now()`로 이 컴퓨터에도 바로 반영. 테스트는 `tests/test_content_admin.py`(가짜 서버 `FakeCloud`의 content 표·버킷).
   - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`, 서버 콘텐츠 표·버킷도 흉내: `put_content`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`·`test_content_ui`를 돌리면 창 그림을 저장합니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
-  - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
+  - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 30분마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 꼭 `set_tip`으로 정합니다(그 위젯에만 이벤트 필터를 붙이므로, `setToolTip`만 쓰면 이 말풍선이 안 뜸). 상단 바·미니 화면 글자는 `ui/widgets/outline.py`의 `OutlineLabel`로, 배경 그림 스킨에서 테두리를 그립니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
 - `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다. `macro.py`는 매크로 의심 경고(시안 C-2)를 그립니다: 기본 화면 맨 위 빨간 띠(`MacroBand`, 두껍게 내려와 번쩍인 뒤 얇게), 카드 덧칠·?!·땀방울·'멈춤'(`CardOverlay`, `CardFx`), 미니 화면의 작은 띠. 상단 🔒는 `topbar.py`. 띠 애니메이션은 나타나고 사라질 때만, 카드 타이머는 의심 중이고 기본 화면이 보일 때만 돕니다.

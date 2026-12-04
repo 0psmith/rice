@@ -1,4 +1,4 @@
--- 매크로 막기 (서버 기준): 속도 기준(초당 60 + 1000), 하루 상한(500000, 한국 시각), 처음 기록, 켜 있음 알림,
+-- 매크로 막기 (서버 기준): 속도 기준(초당 90 + 1000), 하루 상한(500000, 한국 시각), 처음 기록, 켜 있음 알림,
 -- stats 직접 쓰기 막기, 본인 표시 읽기, 계정 합치기 뒤 하루 기준. 실행: npx supabase test db
 -- 한 트랜잭션 안에서는 now() 가 같으므로 "흐른 시간"과 "지난 날"은 stats 의 updated_at / day_start 를 직접 옮겨서 만듭니다.
 begin;
@@ -39,23 +39,23 @@ select results_eq($$ select day_start, day_base, day_allow from public.stats
                   $$ values ((now() at time zone 'Asia/Seoul')::date, 900000::bigint, 500000::bigint) $$,
                   '처음 기록이 그날(한국 시각)의 기준');
 
--- ---------- 속도: 초당 60 + 1000 ----------
+-- ---------- 속도: 초당 90 + 1000 ----------
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
-update public.saves set total = 900000 + 1600, farm = '{"coins": 2}'
+update public.saves set total = 900000 + 1900, farm = '{"coins": 2}'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
 select is((select flagged from public.stats where user_id = 'a6000000-0000-0000-0000-00000000000a'), false,
-          '10초에 1600 늘어난 것은 괜찮음 (한도 10*60+1000)');
+          '10초에 1900 늘어난 것은 괜찮음 (한도 10*90+1000)');
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
-update public.saves set total = 901600 + 1601, farm = '{"coins": 3}'
+update public.saves set total = 901900 + 1901, farm = '{"coins": 3}'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
 select is((select flagged from public.stats where user_id = 'a6000000-0000-0000-0000-00000000000a'), true,
-          '10초에 1601 늘어나면 표시');
-select is((select total from public.saves where user_id = 'a6000000-0000-0000-0000-00000000000a'), 903201::bigint,
+          '10초에 1901 늘어나면 표시');
+select is((select total from public.saves where user_id = 'a6000000-0000-0000-0000-00000000000a'), 903801::bigint,
           '표시만 하고 저장은 막지 않음');
 
--- ---------- 하루 상한: 같은 날 500000 까지 (속도는 3시간 지난 것으로 넉넉히: 10800*60+1000) ----------
+-- ---------- 하루 상한: 같은 날 500000 까지 (속도는 3시간 지난 것으로 넉넉히: 10800*90+1000) ----------
 insert into public.saves (user_id, farm, level, total) values
   ('d6000000-0000-0000-0000-00000000000d', '{"coins": 1}', 1, 1000);
 update public.stats set updated_at = now() - interval '3 hours'
@@ -145,7 +145,7 @@ select is((select flagged from public.stats where user_id = '16000000-0000-0000-
           '앱이 읽는 길(본인 줄의 flagged): 꺼진 표시');
 reset role;
 
--- ---------- push_presses: 초당 60 + 1000 (처음 보는 기기는 1시간: 217000, 한 번에 보내는 상한 200000 보다 큼) ----------
+-- ---------- push_presses: 초당 90 + 1000 (처음 보는 기기는 1시간: 325000, 한 번에 보내는 상한 200000 보다 큼) ----------
 insert into public.saves (user_id, farm, level, total) values
   ('b6000000-0000-0000-0000-00000000000b', '{"coins": 1}', 1, 100);
 select set_config('request.jwt.claims', '{"sub":"b6000000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
@@ -158,17 +158,17 @@ select is((select flagged from public.stats where user_id = 'b6000000-0000-0000-
 update public.press_inbox set updated_at = now() - interval '10 seconds'
  where user_id = 'b6000000-0000-0000-0000-00000000000b';
 set local role authenticated;
-select lives_ok($$ select public.push_presses('mac', '맥북', 1600, 0, 2) $$, '10초 뒤 1600');
+select lives_ok($$ select public.push_presses('mac', '맥북', 1900, 0, 2) $$, '10초 뒤 1900');
 reset role;
 select is((select flagged from public.stats where user_id = 'b6000000-0000-0000-0000-00000000000b'), false,
-          '10초에 1600 은 괜찮음');
+          '10초에 1900 은 괜찮음');
 update public.press_inbox set updated_at = now() - interval '10 seconds'
  where user_id = 'b6000000-0000-0000-0000-00000000000b';
 set local role authenticated;
-select lives_ok($$ select public.push_presses('mac', '맥북', 1601, 0, 3) $$, '10초 뒤 1601 (막지는 않음)');
+select lives_ok($$ select public.push_presses('mac', '맥북', 1901, 0, 3) $$, '10초 뒤 1901 (막지는 않음)');
 reset role;
 select is((select flagged from public.stats where user_id = 'b6000000-0000-0000-0000-00000000000b'), true,
-          '10초에 1601 은 표시');
+          '10초에 1901 은 표시');
 
 -- ---------- 계정 합치기: 옮긴 기록이 그날의 기준이 됨 ----------
 insert into public.saves (user_id, farm, level, total) values
