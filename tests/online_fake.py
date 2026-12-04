@@ -102,6 +102,7 @@ class FakeCloud:
         self.stats_fail = False     # stats 읽기를 서버 오류(500)로 답함 (표시를 못 읽는 경우)
         self.flag_reasons = {}      # uid -> 표시한 까닭 (stats.flag_reason: 'speed' / 'debug' / 'edited' ...)
         self.old_stats = False      # flag_reason 열이 없는 예전 서버 흉내 (그 열을 고르면 400)
+        self.old_gems = False       # 흔들기 보석 열(saves.absorbed_gems, press_inbox.gems)이 없는 예전 서버 흉내
         self.devices = []           # 받은 report_device (사용자, 인자)
         self.devices_fail = False   # report_device 를 서버 오류(500)로 답함
         # 기간 순위 (period_leaderboard / my_periods). 날짜는 today(한국 시각 날짜 흉내) 기준으로 서버와 같은 규칙으로 셈
@@ -253,7 +254,21 @@ class FakeCloud:
         prof.update(req.json() or {})
         return 200, [prof]
 
+    def _no_gem_column(self, req, name):
+        """예전 서버 흉내: 없는 열을 고르거나(42703) 쓰면(PGRST204) 400"""
+        if not self.old_gems:
+            return None
+        if name in req.query.get("select", "").split(","):
+            return 400, {"code": "42703", "message": f"column {name} does not exist"}
+        body = req.json() if req.method in ("POST", "PATCH") else None
+        if isinstance(body, dict) and name in body:
+            return 400, {"code": "PGRST204", "message": f"Could not find the '{name}' column in the schema cache"}
+        return None
+
     def _get_save(self, req):
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = req.query.get("user_id", "")[3:]
         if uid != self.uid_of(req):
             return 200, []
@@ -357,6 +372,9 @@ class FakeCloud:
     def _put_save(self, req):
         if self.slow_save:
             time.sleep(self.slow_save)
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = self.uid_of(req)
         with self.lock:
             row = dict({"absorbed": {}, "absorbed_gems": {}, "season": 1}, **req.json(), updated_at=iso())
@@ -373,6 +391,9 @@ class FakeCloud:
         """PATCH saves?user_id=eq.<나>&updated_at=eq.<시각>: 시각이 그대로일 때만 고침 (아니면 빈 목록)"""
         if self.slow_save:
             time.sleep(self.slow_save)
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = self.uid_of(req)
         if req.query.get("user_id", "")[3:] != uid:
             return 200, []
@@ -423,6 +444,9 @@ class FakeCloud:
         return 204, None
 
     def _get_inbox(self, req):
+        bad = self._no_gem_column(req, "gems")
+        if bad:
+            return bad
         uid = req.query.get("user_id", "")[3:]
         if uid != self.uid_of(req):
             return 200, []

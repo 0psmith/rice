@@ -142,7 +142,7 @@ class RestoreTest(OnlineCase):
         self.assertEqual(body["device_name"], "이 PC")
         # 올리는 것은 농장 기록과 횟수뿐 (창 설정 같은 컴퓨터별 값은 없음)
         self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name",
-                                     "absorbed", "season"})
+                                     "absorbed", "absorbed_gems", "season"})
         self.assertEqual((body["season"], body["farm"]["season"]), (1, 1))     # 시즌을 아는 서버: 시즌 번호도 같이
         self.assertNotIn("qt_pos", json.dumps(body))
 
@@ -792,6 +792,52 @@ class MultiDeviceTest(OnlineCase):
         b.svc._last_mirror = b.svc._last_push = time.time()
         b.svc.mirror()
         self.settle(a, b)
+
+    def put_inbox(self, dev_id, presses=0, gems=0, name="폰"):
+        """다른 기기의 우편함 줄을 바로 넣음 (흔들기 보석은 웹 앱이 보냄: PC 앱에는 보내는 길이 없음)"""
+        with self.cloud.lock:
+            self.cloud.inbox.setdefault("u1", {})[dev_id] = {
+                "device_id": dev_id, "device_name": name, "presses": presses, "clicks": 0, "gems": gems, "seq": 0,
+                "updated_at": iso()}
+
+    def absorb_now(self, a):
+        a.svc._last_absorb = None
+        a.svc.absorb()
+        self.settle(a)
+
+    def main_only(self):
+        a = Device(self, "회사PC", total=100, farm=farm_with(10, 100))
+        a.svc.start()
+        self.settle(a)
+        self.assertEqual((a.svc.status, a.svc.helping), (SYNCED, False))
+        return a
+
+    def test_main_absorbs_inbox_gems(self):
+        a = self.main_only()
+        g0 = a.game.gems
+        self.put_inbox("phone", gems=2)
+        self.absorb_now(a)
+        self.assertEqual(a.game.gems, g0 + 2)                   # 확률 없이 그대로
+        self.assertEqual(self.server()["farm"]["gems"], g0 + 2)
+        self.assertEqual(self.server()["absorbed_gems"], {"phone": 2})
+        self.assertEqual(a.svc.sync.absorbed_gems(), {"phone": 2})
+        self.absorb_now(a)                                      # 한 번 더 읽어도 더하지 않음
+        self.assertEqual(a.game.gems, g0 + 2)
+        self.assertEqual(self.server()["farm"]["gems"], g0 + 2)
+        self.assertTrue(all("p_gems" not in p for p in self.cloud.pushes))     # PC 는 보석을 보내지 않음
+
+    def test_old_server_without_gem_columns(self):
+        self.cloud.old_gems = True                              # 보석 열이 없는 예전 서버
+        a = self.main_only()
+        self.put_inbox("phone", presses=40, gems=2)
+        self.absorb_now(a)
+        self.assertEqual(a.game.total, 140)                     # 키 입력 반영은 그대로
+        self.assertEqual(self.server()["total"], 140)
+        self.assertEqual(self.server()["absorbed"]["phone"], {"presses": 40, "clicks": 0})
+        self.assertTrue(a.svc.sync.old_gems)
+        self.assertTrue(all("absorbed_gems" not in r for r in self.saves_posted()))
+        self.absorb_now(a)
+        self.assertEqual(a.game.total, 140)
 
     def test_both_type_into_one_farm(self):
         a, b = self.pair(100)
