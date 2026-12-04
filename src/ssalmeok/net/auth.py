@@ -142,7 +142,7 @@ def page(ok, detail=""):
 
 class _Server(socketserver.ThreadingTCPServer):
     # Windows 의 SO_REUSEADDR 는 이미 쓰는 포트에도 붙어 버리므로 끕니다 (다음 후보 포트로 넘어가야 함)
-    allow_reuse_address = False
+    allow_reuse_address = os.name != "nt"     # Mac·리눅스: 방금 끝난 로그인 연결(TIME_WAIT)이 남아 있어도 같은 포트를 다시 쓰게 (듣고 있는 포트에는 여전히 못 붙음)
     daemon_threads = True
 
     def server_bind(self):

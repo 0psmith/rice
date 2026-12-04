@@ -2,7 +2,7 @@
 버전은 여기 VERSION 한 곳에서 정합니다. 올릴 때는 scripts/bump_version.py 를 씁니다 (pyproject.toml, uv.lock, releases/<버전>.md 도 같이 맞춤)."""
 import re
 
-VERSION = "2.4"
+VERSION = "2.4.1"
 
 _VER_RE = re.compile(r"^[vV]?(\d+(?:\.\d+){0,2})$")
 

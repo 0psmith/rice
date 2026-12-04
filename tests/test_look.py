@@ -105,8 +105,9 @@ class OutlineLabelTest(unittest.TestCase):
                     off = self.label(text, 0, align)
                     px, py = lb.outline_pad()
                     hint = lb.sizeHint()
-                    self.assertEqual(hint.width(), off.sizeHint().width() + 2 * px)
-                    self.assertEqual(hint.height(), off.sizeHint().height() + 2 * py)
+                    # QLabel 크기 + 테두리 여백 (글꼴에 따라 QLabel 이 글자 덩어리보다 작으면 덩어리 크기로 맞춘 뒤)
+                    self.assertGreaterEqual(hint.width(), off.sizeHint().width() + 2 * px)
+                    self.assertGreaterEqual(hint.height(), off.sizeHint().height() + 2 * py)
                     if width == 12:
                         self.assertGreater(px, 0)            # 6px 넘게 삐져나가는 테두리는 여백이 꼭 생김
                     lb.resize(hint)

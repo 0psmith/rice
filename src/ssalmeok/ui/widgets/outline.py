@@ -96,15 +96,22 @@ class OutlineLabel(QLabel):
         return self.text_shape()[3:5]
 
     # ----- 크기 힌트 (테두리 여백 포함) -----
+    def _with_pad(self, s):
+        """QLabel 크기에 테두리 여백을 더함. 글꼴에 따라(Mac 등) QLabel 높이가 글자 덩어리보다 작을 수 있어
+        덩어리 크기보다 작아지지 않게 맞춘 뒤 더합니다 (안 그러면 테두리 위아래가 잘림)."""
+        if not self.outlined():
+            return s
+        _, bw, bh, px, py = self.text_shape()
+        m = self.contentsMargins()
+        w = max(s.width(), math.ceil(bw) + m.left() + m.right())
+        h = max(s.height(), math.ceil(bh) + m.top() + m.bottom())
+        return QSize(w + 2 * px, h + 2 * py)
+
     def sizeHint(self):
-        s = super().sizeHint()
-        px, py = self.outline_pad()
-        return s + QSize(2 * px, 2 * py) if (px or py) else s
+        return self._with_pad(super().sizeHint())
 
     def minimumSizeHint(self):
-        s = super().minimumSizeHint()
-        px, py = self.outline_pad()
-        return s + QSize(2 * px, 2 * py) if (px or py) else s
+        return self._with_pad(super().minimumSizeHint())
 
     # ----- 그리기 -----
     def text_origin(self):
