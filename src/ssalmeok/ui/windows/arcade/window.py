@@ -83,6 +83,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.today_lbl = None
         self.result_today = None
         self.last_score = 0
+        self.last_seconds = 0.0
+        self._shape = None              # 마지막으로 그린 목록의 모양 (같으면 키 입력마다 다시 만들지 않음)
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("clear")
@@ -147,6 +149,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         """판이 끝남: 결과는 ctl.arcade 가 finished 로 (바로 또는 서버 답이 온 뒤)"""
         self.state = "waiting"
         self.last_score = int(score)
+        self.last_seconds = float(seconds)
         self.show_result(None)
         self.arcade.end(self.gid, score, counts, seconds)
 
@@ -154,12 +157,16 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if res.get("best") is not None and self.gid is not None:     # 서버가 알려 준 이번 주 내 최고
             self.best[self.gid] = res["best"]
             self.boards.pop(self.gid, None)                              # 순위는 다음에 펼칠 때 다시 받음
-        if self.state != "waiting":         # 창을 닫았거나 새 판 중: 보석은 이미 들어감, 화면만 맞춤
+        if self.state != "waiting" or not self.is_mine(res):     # 창을 닫았거나 새 판 중이거나 지난 판의 답: 보석은 이미 들어감, 화면만 맞춤
             if self.page_name() == "list" and self.isVisible():
                 self.refresh_list()
             return
         self.state = "result"
         self.show_result(res)
+
+    def is_mine(self, res):
+        """기다리던 판의 결과인지 (점수와 게임 시간이 끝낸 판과 같음). 닫은 뒤 늦게 온 지난 판의 답을 새 판 결과로 보이지 않게"""
+        return int(res.get("score", -1)) == self.last_score and abs(float(res.get("seconds", -1.0)) - self.last_seconds) < 1e-6
 
     def show_result(self, res):
         """결과 화면. res 가 None 이면 '결과를 확인하는 중…'"""
@@ -200,6 +207,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.result_today = label(today_text(*self.arcade.today()), "lgold", Qt.AlignCenter)
         lay.addWidget(self.result_today)
         lay.addSpacing(18)
+        if res is None:                             # 기다리는 동안은 버튼 없음 (✕ 로 닫으면 결과는 나중에 들어오고 목록으로)
+            lay.addStretch(3)
+            self.result_box = box
+            self.result_lay.addWidget(box)
+            self.stack.setCurrentWidget(self.result_page)
+            return
         btns = clear(QWidget())
         bl = QHBoxLayout(btns)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -236,7 +249,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             for g in GAMES:
                 self.load_board(g["id"])
         if self.state in ("list",):
-            self.refresh_list()
+            self.refresh_list()                     # 펼쳐 둔 순위는 refresh_list 가 다시 받음 (로그인하지 않았으면 바로 안내)
 
     def toggle_board(self, game_id):
         """카드를 누름: 순위를 펼치거나 접음"""
@@ -277,6 +290,9 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self.defer({"all"})
             return
         self.take_pending()
+        gid = self.expanded
+        if gid is not None and gid not in self.boards and gid not in self.board_err and gid not in self.loading:
+            self.load_board(gid)                    # 펼쳐 둔 순위를 아직 받지 않음 (다시 열기·로그인 바뀜·판이 끝나 버린 뒤)
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -309,6 +325,15 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         lay.addWidget(note)
         lay.addStretch(1)
         self.swap(self.scroll, content)
+        self._shape = self.list_shape()
+
+    def list_shape(self):
+        """목록 모양을 정하는 것들 (오늘 받은 보석 글자는 빼고). 같으면 다시 만들지 않고 글자만 고침"""
+        on = getattr(self.ctl, "online", None)
+        return (self.notice, self.expanded, self.user, self.ctl.look_ids()[1],
+                bool(on is not None and on.enabled), on.nickname if on is not None else "",
+                tuple(sorted(self.best.items())), tuple(sorted(self.loading)), tuple(sorted(self.board_err.items())),
+                tuple((k, id(v)) for k, v in sorted(self.boards.items())))
 
     def clear_notice(self):
         self.notice = ""
@@ -374,11 +399,9 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             return
         me = board.get("me")
         on = getattr(self.ctl, "online", None)
-        my_nick = on.nickname if on is not None else ""
-        rows = board_rows(board)
+        rows = board_rows(board, on.nickname if on is not None else None)
         shown_me = False
         for rank, nick, score, mine in rows[:BOARD_ROWS]:
-            mine = mine or bool(me and me.get("rank") == rank and nick == my_nick)
             shown_me = shown_me or mine
             bl.addWidget(self.board_row(rank, nick, score, mine))
         if not rows:
@@ -423,7 +446,11 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         """오늘 받은 보석 글자 (게임 화면이면 건드리지 않음)"""
         page = self.page_name()
         if page == "list":
-            self.refresh_list()
+            # 키 입력·클릭마다(money) 목록을 다시 만들면 누르던 [시작]·카드가 떼기 전에 지워져 클릭을 잃음: 모양이 같으면 글자만
+            if self._shape == self.list_shape() and self.today_lbl is not None:
+                self.today_lbl.setText(today_text(*self.arcade.today()))
+            else:
+                self.refresh_list()
         elif page == "result" and self.result_today is not None:
             self.result_today.setText(today_text(*self.arcade.today()))
 

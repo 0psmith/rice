@@ -33,6 +33,7 @@ if SHOTS:                                   # 그림으로 볼 때만: offscreen
 
 GAME = "word_rain"
 WORDS = ["abc", "xyz", "kiwi"]
+LOGIN = "로그인하면 주간 순위를 볼 수 있어요"
 
 
 def texts(widget):
@@ -203,6 +204,113 @@ class ListTest(ArcadeUICase):
         buttons(aw, "다시 불러오기")[0].click()                  # 진짜 (가짜 서버) 로 다시
         self.idle()
         self.assertIn("지난 주 기록이 없어요", texts(aw))
+
+
+class ReviewFixTest(ArcadeUICase):
+    def test_click_survives_money(self):
+        """[시작]을 누른 채 키 입력·클릭(money)이 와도 목록을 다시 만들지 않아 클릭을 잃지 않음"""
+        win = self.window()
+        aw = self.open(win)
+        b = buttons(aw, "시작")[0]
+        QTest.mousePress(b, Qt.LeftButton)
+        win.ctl.click()                                         # 전역 폴러가 같은 클릭을 셈
+        win.ctl.press(3)
+        win.ctl.flush()
+        APP.processEvents()
+        self.assertIn(b, buttons(aw, "시작"))                   # 같은 버튼이 그대로
+        QTest.mouseRelease(b, Qt.LeftButton)
+        APP.processEvents()
+        self.assertEqual(aw.page_name(), "game")
+
+    def test_card_click_survives_money(self):
+        win = self.window()
+        aw = self.open(win)
+        card = aw.cards[0]
+        QTest.mousePress(card, Qt.LeftButton, pos=QPoint(20, 20))
+        win.ctl.click()
+        win.ctl.flush()
+        APP.processEvents()
+        self.assertIs(aw.cards[0], card)
+        QTest.mouseRelease(card, Qt.LeftButton, pos=QPoint(20, 20))
+        APP.processEvents()
+        self.assertEqual(aw.expanded, GAME)
+
+    def test_today_still_updates_without_rebuild(self):
+        win = self.window()
+        aw = self.open(win)
+        before = aw.scroll.widget()
+        win.ctl.press(5)
+        win.ctl.flush()
+        APP.processEvents()
+        self.assertIs(aw.scroll.widget(), before)
+        win.ctl.arcade_reward(3)
+        APP.processEvents()
+        self.assertIn("오늘 받은 보석 3 / 30", texts(aw))
+
+    def test_expanded_board_after_reopen_logged_out(self):
+        win = self.window()
+        aw = self.open(win)
+        aw.toggle_board(GAME)
+        self.assertIn(LOGIN, texts(aw))
+        aw.close()
+        APP.processEvents()
+        self.open(win)
+        t = texts(aw)
+        self.assertIn(LOGIN, t)
+        self.assertNotIn("불러오는 중…", t)
+
+    def test_expanded_board_after_logout(self):
+        win = self.window()
+        self.login_as("u1", "타자왕")
+        aw = self.open(win)
+        aw.toggle_board(GAME)
+        self.idle()
+        self.assertIn("지난 주 기록이 없어요", texts(aw))
+        self.svc.logout()
+        self.idle()
+        t = texts(aw)
+        self.assertIn(LOGIN, t)
+        self.assertNotIn("불러오는 중…", t)
+
+    def test_expanded_board_reloads_after_game(self):
+        """판이 끝나 순위를 버린 뒤 목록으로 돌아오면 펼친 순위를 다시 받음 (불러오는 중…에 멈추지 않음)"""
+        win = self.window()
+        self.login_as("u1", "타자왕")
+        aw = self.open(win)
+        aw.toggle_board(GAME)
+        self.idle()
+        view = self.play(aw)
+        self.idle()
+        self.cloud.time_shift += 60
+        view.model.score = 300
+        view.model.words, view.model.letters = 30, 100
+        self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result"))
+        self.idle()
+        buttons(aw, "목록으로")[0].click()
+        self.idle()
+        t = texts(aw)
+        self.assertNotIn("불러오는 중…", t)
+        self.assertIn("타자왕", t)
+
+    def test_waiting_has_no_buttons_and_ignores_stale_result(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play(aw)
+        with mock.patch.object(aw.arcade, "end"):               # 서버 답을 기다리는 중
+            self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result"))
+        self.assertIn("결과를 확인하는 중…", texts(aw))
+        self.assertFalse(buttons(aw, "다시"))
+        self.assertFalse(buttons(aw, "목록으로"))
+        stale = {"score": aw.last_score + 999, "gems": 4, "rank": None, "best": None, "mode": "local",
+                 "capped": False, "min_seconds": 10, "seconds": 12.0}
+        aw.arcade.finished.emit(stale)                          # 닫은 뒤 늦게 온 지난 판의 답
+        APP.processEvents()
+        self.assertIn("결과를 확인하는 중…", texts(aw))
+        mine = dict(stale, score=aw.last_score, seconds=aw.last_seconds, gems=0)
+        aw.arcade.finished.emit(mine)
+        APP.processEvents()
+        self.assertNotIn("결과를 확인하는 중…", texts(aw))
+        self.assertTrue(buttons(aw, "다시"))
 
 
 class GameTest(ArcadeUICase):

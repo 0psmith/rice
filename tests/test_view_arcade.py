@@ -58,6 +58,13 @@ class ArcadeTextTest(unittest.TestCase):
         self.assertEqual(arcade.last_text({"top": [], "me": None, "last": None}),
                          "지난 주 기록이 없어요")
         self.assertEqual(arcade.board_rows({"top": []}), [])
+        cleaned = {"top": [{"rank": 1, "nickname": "가", "score": 500},       # clean_board 모양: 줄에 'me' 없음
+                           {"rank": 1, "nickname": "나", "score": 500},       # 동점
+                           {"rank": 3, "nickname": "다", "score": 10}],
+                   "me": {"best": 500, "rank": 1}}
+        self.assertEqual([r[3] for r in arcade.board_rows(cleaned, "나")], [False, True, False])
+        self.assertEqual([r[3] for r in arcade.board_rows(cleaned)], [False, False, False])
+        self.assertEqual([r[3] for r in arcade.board_rows({**cleaned, "me": None}, "나")], [False, False, False])
 
     def test_full_digits(self):
         res = {"score": 12345, "gems": 1234, "rank": 1, "best": 20000, "mode": "server"}
