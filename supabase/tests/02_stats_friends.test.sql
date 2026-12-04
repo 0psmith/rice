@@ -32,17 +32,17 @@ select results_eq($$ select animal_count, animals, skin from public.stats
                   $$ values (0, '{}'::text[], null::text) $$,
                   '모양이 이상한 farm 이어도 저장은 되고 동물 0');
 
--- 치트 표시: 10초 전에 저장한 것으로 두고 1500 넘게 늘리면 표시
+-- 치트 표시: 10초 전에 저장한 것으로 두고 1600 넘게 늘리면 표시 (20261207000000_macro_guard.sql 부터 초당 60)
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id in ('aaaaaaaa-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000002');
 update public.saves set total = 1000 + 1400 where user_id = 'aaaaaaaa-0000-0000-0000-000000000001';
 select is((select flagged from public.stats where user_id = 'aaaaaaaa-0000-0000-0000-000000000001'), false,
-          '10초에 1400 늘어난 것은 괜찮음 (한도 10*50+1000)');
+          '10초에 1400 늘어난 것은 괜찮음 (한도 10*60+1000)');
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
-update public.saves set total = 500 + 1600 where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+update public.saves set total = 500 + 1700 where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
 select is((select flagged from public.stats where user_id = 'bbbbbbbb-0000-0000-0000-000000000002'), true,
-          '10초에 1600 늘어나면 치트 표시');
+          '10초에 1700 늘어나면 치트 표시');
 update public.stats set updated_at = now() - interval '1 day'
  where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
 update public.saves set total = 2200 where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';

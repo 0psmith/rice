@@ -11,6 +11,7 @@ from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import (ANIMAL_CHANCE, DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, SLOT_MAX, SLOT_PRICES,
                                          SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
+from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
@@ -18,6 +19,7 @@ from ssalmeok.core.fmt import round_price
 CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
 REMOTE_MAX_PRESSES = 1_000_000       # 같이 치는 기기에서 온 키 입력을 한 번에 반영하는 상한 (넘는 것은 다음 번에)
 REMOTE_MAX_CLICKS = 100_000          # 같이 치는 기기에서 온 클릭을 한 번에 반영하는 상한
+BATCH_SPREAD_MAX = 10.0              # 시각 없이 한 번에 많이 온 키 입력을 나눠 놓는 가장 긴 시간(초). Game.press 참고
 
 
 def _left_secs(left, elapsed, cap):
@@ -25,6 +27,17 @@ def _left_secs(left, elapsed, cap):
     if isinstance(left, bool) or not isinstance(left, (int, float)) or not math.isfinite(left):
         return 0
     return min(left - max(0.0, elapsed), cap)
+
+
+def _group_times(times):
+    """정렬된 시각 목록을 [(시각, 그 시각의 개수)] 로 묶습니다."""
+    out = []
+    for t in times:
+        if out and out[-1][0] == t:
+            out[-1][1] += 1
+        else:
+            out.append([t, 1])
+    return out
 
 
 def _advance(st, amount, steps):
@@ -50,7 +63,12 @@ class Game:
       시계를 하나만 넣으면 둘 다 그 시계를 씁니다 (테스트가 간단해짐).
     - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다.
       화면 쪽(App)이 pop_expired()로 꺼내 봐서 화면을 고칩니다.
-    - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 App이 합니다."""
+    - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 App이 합니다.
+    - 매크로 막기 (숫자는 core/balance/macro.py): 키 입력은 최근 1초(움직이는 1초 창)에 PRESS_CAP 번까지만 셉니다.
+      1초 칸(mono 의 정수 초)마다 실제 누른 횟수를 적어, FAST_RATE 를 넘은 '빠른 초'가 최근 SUSPECT_WINDOW 초 중
+      SUSPECT_SECONDS 초 이상이면 suspect(매크로 의심)가 켜지고, 켜진 동안은 하나도 세지 않습니다 (작물이 멈춤).
+      빠르지 않은 초가 CLEAR_SECONDS 초 이어지면 풀립니다. 짧게 몰아 치는 것(손바닥으로 문지르기)은 자르기만 하고 의심하지 않습니다.
+      초당 횟수·최고 기록(recent, best)은 자르기 전 실제 횟수입니다."""
 
     def __init__(self, farm, clock=None, rng=random, mono=None):
         self.farm = farm
@@ -67,6 +85,13 @@ class Game:
         self._last_press_mono = self.mono()
         self.cur_cps = 0                # 지금 초당 입력 횟수
         self.click_recent = deque()     # 최근 1초 안의 클릭 시각 (mono 기준, 초당 CLICK_CAP 제한용)
+        # 매크로 막기 (이 컴퓨터의 키 입력 상태라 기록을 바꿔도(replace) 그대로 둠, 저장 안 함)
+        self.suspect = False            # 매크로 의심 중 (의심 중에는 키 입력을 세지 않음)
+        self.suspect_pinned = False     # 디버그: 의심 상태를 붙잡아 둠 (디버그 창의 '매크로 경고 보기')
+        self._counted = deque()         # 최근 1초 안에 센 키 입력 시각 (mono 기준, 초당 PRESS_CAP 제한용)
+        self._secs = deque()            # 최근 SUSPECT_WINDOW 초의 [초(정수), 실제 누른 횟수] (누른 초만, 최대 SUSPECT_WINDOW 칸)
+        self._fast = 0                  # _secs 중 빠른 초(FAST_RATE 초과)의 수
+        self._input_t = -math.inf       # 마지막으로 받은 키 입력 시각 (mono 기준, 시각이 거꾸로 가지 않게)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -313,17 +338,110 @@ class Game:
         return True
 
     # ----- 키 입력 / 클릭 / 초기화 / 스킨·글꼴 선택 -----
-    def press(self, n, now=None):
-        """키를 새로 n번 눌렀을 때: 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장. 자동 수확한 개수를 돌려줍니다.
-        now: mono() 눈금의 시각 (생략하면 지금). 벽시계 값을 넣으면 안 됩니다."""
+    def press(self, n, now=None, times=None):
+        """키를 새로 n번 눌렀을 때. 센 횟수(매크로 막기로 자른 뒤)를 돌려줍니다.
+        센 만큼만 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장에 들어가고(count_presses), 초당 횟수·최고 기록과
+        매크로 의심 판단에는 실제로 누른 횟수가 그대로 들어갑니다.
+        now: mono() 눈금의 시각 (생략하면 지금). 벽시계 값을 넣으면 안 됩니다.
+        times: 키마다 실제로 누른 시각 (mono 눈금, n 개). Mac 처럼 다른 스레드에서 모아 두었다가 한 번에 넘기는 곳이 줍니다
+               (화면 스레드가 잠깐 멈췄다 풀리면 여러 초 동안 누른 것이 한 번에 오므로, 시각이 있어야 1초에 몰아 친 것으로 보지 않음).
+        times 없이 FAST_RATE 보다 많이 한 번에 오면 (10ms 마다 보는 Windows 에서는 거의 생기지 않음) 언제 눌렀는지 모르므로
+        지난번 입력 뒤부터 지금까지(최대 BATCH_SPREAD_MAX 초)에 고르게 나눠 놓고 봅니다. 사이가 짧으면 그대로 몰아 친 것이 됩니다."""
+        n = int(n)
+        if n <= 0:
+            return 0
         if now is None:
             now = self.mono()
-        self.recent.extend([now] * n)
+        if times is not None and len(times) == n:
+            groups = _group_times(sorted(times))
+        elif n > FAST_RATE:
+            lo = max(self._input_t, now - BATCH_SPREAD_MAX)
+            span = max(0.0, now - lo)
+            groups = _group_times([now - span + span * (i + 1) / n for i in range(n)])
+        else:
+            groups = [(now, n)]
+        counted = 0
+        for t, k in groups:
+            counted += self._take_presses(k, t)
         self.last_press = self.clock()
-        self._last_press_mono = now
+        self._last_press_mono = max(self._last_press_mono, self._input_t)
+        if counted:
+            self.count_presses(counted)
+        return counted
+
+    def count_presses(self, n):
+        """키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장.
+        자동 수확한 개수를 돌려줍니다. 이 컴퓨터의 키 입력은 press() 를 거쳐 옵니다."""
         self.total += n
         self.exp += n * self.lvl_mult()
         return self.grow(n)
+
+    def _take_presses(self, k, t):
+        """t 에 실제로 누른 키 k번을 적고, 그중 셀 수 있는 수를 돌려줍니다 (의심 중이면 0, 아니면 최근 1초에 PRESS_CAP 까지)."""
+        t = max(t, self._input_t)                       # 시각이 거꾸로 오면 마지막 시각으로
+        self._input_t = t
+        self.recent.extend([t] * k)
+        sec = math.floor(t)
+        secs = self._secs
+        if secs and secs[-1][0] == sec:
+            before = secs[-1][1]
+            secs[-1][1] += k
+        else:
+            before = 0
+            secs.append([sec, k])
+        if before <= FAST_RATE < before + k:            # 이 초가 방금 빠른 초가 됨: 의심을 켜는 것은 이때만
+            self._fast += 1
+            self._trim_secs(sec)
+            if self._fast >= SUSPECT_SECONDS:
+                self.suspect = True
+        if self.check_suspect(t):
+            return 0
+        cr = self._counted
+        while cr and t - cr[0] > 1:
+            cr.popleft()
+        take = max(0, min(k, PRESS_CAP - len(cr)))
+        cr.extend([t] * take)
+        return take
+
+    def check_suspect(self, now=None):
+        """매크로 의심을 켜거나 풉니다 (키를 누를 때와, 풀리는 것을 보려고 화면 쪽이 0.1초마다 부름). 지금 의심 중이면 True.
+        now: mono() 눈금 (생략하면 지금)."""
+        if now is None:
+            now = self.mono()
+        sec = math.floor(now)
+        self._trim_secs(sec)
+        if self.suspect_pinned:
+            self.suspect = True
+        elif self.suspect:
+            # 지난 CLEAR_SECONDS 초와 지금 초가 모두 빠르지 않으면 풀림 (의심을 켠 초는 빠른 초이므로 그 뒤로 조용한 초가 이어져야 함).
+            # 지난 기록(_secs)은 비우지 않습니다: 풀린 뒤 곧 다시 빠르게 치면 최근 SUSPECT_WINDOW 초에 빠른 초가 아직 많으므로
+            # 새 빠른 초 하나로 바로 다시 의심합니다 (잠깐 쉬었다 다시 켜는 매크로). 의심을 켜는 것은 빠른 초가 새로 생길 때만이라
+            # 쉬는 동안 다시 켜지지는 않습니다.
+            calm = True
+            for s, raw in reversed(self._secs):
+                if s < sec - CLEAR_SECONDS:
+                    break
+                if raw > FAST_RATE:
+                    calm = False
+                    break
+            if calm:
+                self.suspect = False
+        return self.suspect
+
+    def _trim_secs(self, sec):
+        """SUSPECT_WINDOW 초보다 오래된 1초 칸을 버립니다 (빠른 초 수도 같이)."""
+        secs = self._secs
+        while secs and secs[0][0] <= sec - SUSPECT_WINDOW:
+            if secs.popleft()[1] > FAST_RATE:
+                self._fast -= 1
+
+    def pin_suspect(self, on):
+        """디버그: 의심 상태를 켜서 붙잡아 두거나(True), 풀고 지난 기록을 비웁니다(False)."""
+        self.suspect_pinned = bool(on)
+        self.suspect = bool(on)
+        if not on:
+            self._secs.clear()
+            self._fast = 0
 
     def remote_input(self, presses, clicks=0):
         """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
@@ -410,7 +528,8 @@ class Game:
     def replace(self, total, farm):
         """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀). 총 횟수와 농장을 넣고,
         저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시)는 처음으로 돌립니다.
-        (창 설정은 Game 밖이라 그대로)"""
+        (창 설정은 Game 밖이라 그대로. 매크로 막기 상태도 이 컴퓨터의 키 입력 상태라 그대로: 같이 치는 기기가 20초마다
+        서버 기록으로 맞춰도 의심이 풀리지 않게)"""
         self.total = total
         self.farm = farm
         self.best = 0

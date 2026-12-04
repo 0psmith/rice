@@ -3,7 +3,9 @@
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
 상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 펫 담당·주인만 펫 관리)를 맞춥니다.
-창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다."""
+창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
+매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
+미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py)."""
 import time
 import traceback
 
@@ -18,6 +20,7 @@ from ssalmeok.ui.controller import Controller
 from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
+from ssalmeok.ui.main.macro import MacroBand
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.walkers import WalkerManager
@@ -92,6 +95,7 @@ class MainWindow(QWidget):
         self.sync_mini_crops()
         self.refit()
         self.ctl.changed.connect(self.on_changed)
+        self.ctl.suspect_changed.connect(lambda _on: self.sync_suspect())
 
         self.poller = make_poller(self.on_press, self.on_click, parent=self)    # Windows: KeyPoller, macOS: MacKeyPoller
         self.poller.start()
@@ -150,6 +154,7 @@ class MainWindow(QWidget):
         self.normal_page.setVisible(not self.mini)
         self.mini_page.setVisible(self.mini)
         self.clear_backgrounds()
+        self.band = MacroBand(self.normal_page)     # 매크로 의심 띠 (기본 화면 맨 위에 겹침, 평소에는 숨김)
         self.backdrop = Backdrop(self, self.ctl)    # 바탕·배경 그림·효과 (비, 눈)
 
     def clear_backgrounds(self):
@@ -175,6 +180,8 @@ class MainWindow(QWidget):
         self.hbar.set_colors(c["LINE"], c["HOT"])
         self.topbar.sync_dot.set_colors(c)
         self.mini_page.set_look(c, font)
+        self.band.set_font_id(font)
+        self.strip.set_look(c["PANEL"], font)
         for w in self.popups():
             w.update()                              # 별도 창들의 바탕·테두리 색
         QTimer.singleShot(0, self.refit)           # 글꼴이 바뀌면 높이가 달라질 수 있어 다시 맞춤
@@ -246,7 +253,17 @@ class MainWindow(QWidget):
             self.refresh_all()
         self.backdrop.sync()
         self.animals.set_active(shown and not self.mini)
+        self.strip.fx.set_active(shown and not self.mini)    # 경고 중 카드 흔들림·땀방울
         self.sync_movies(shown)
+
+    def sync_suspect(self):
+        """매크로 의심 경고를 controller 의 상태에 맞춥니다. 보이는 화면만 움직이며 나타나고, 안 보이는 화면은 끝 모양으로 바로."""
+        on = self.ctl.suspect
+        shown = self.rendering()
+        self.band.set_on(on, shown and not self.mini)
+        self.strip.set_suspect(on, shown and not self.mini)
+        self.topbar.set_suspect(on)
+        self.mini_page.set_suspect(on, shown and self.mini)
 
     def sync_movies(self, shown=None):
         """부스트 GIF는 창이 보이고 그 부스트가 켜져 있을 때만 재생합니다 (기본·미니가 같은 그림을 같이 씀)."""
@@ -406,8 +423,8 @@ class MainWindow(QWidget):
             self.setFixedHeight(h)
 
     # ----- 키 입력 (KeyPoller가 부름) / 시간 -----
-    def on_press(self, n):
-        self.ctl.press(n)                 # 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장
+    def on_press(self, n, times=None):
+        self.ctl.press(n, times)          # 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장 (매크로 막기로 자른 뒤). times: Mac 의 키마다 누른 시각
 
     def on_click(self):
         self.ctl.click()                       # 클릭 보석

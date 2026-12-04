@@ -19,6 +19,7 @@ from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.net.client import Client  # noqa: E402
 from ssalmeok.storage.save import parse_import  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
+from ssalmeok.ui.online import REPORT_EVERY  # noqa: E402
 from ssalmeok.view.online import CONFLICT, HELPER, OFF, OFFLINE, OUTDATED, SYNCED  # noqa: E402
 
 
@@ -231,6 +232,146 @@ class LoginTest(OnlineCase):
         st = S.load_state(self.dir)
         self.assertNotIn("user_id", st)
         self.assertEqual(self.ctl.game.total, 99)               # 이 컴퓨터 기록은 그대로
+
+
+class FlagTest(OnlineCase):
+    """서버의 '매크로 의심' 표시 읽기: 프로필을 받은 뒤 한 번, 창을 열 때만 (따로 주기적으로 묻지 않음). 못 읽으면 조용히 표시 없음"""
+
+    def flag_reads(self):
+        return [r for r in self.cloud.srv.find("GET", "/rest/v1/stats")]
+
+    def test_read_after_restore(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.flagged.add("u1")
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertTrue(svc.flagged)
+        self.assertTrue(svc.view_state()["flagged"])
+        [req] = self.flag_reads()
+        self.assertEqual(req.query, {"select": "flagged", "user_id": "eq.u1"})
+        self.assertEqual(svc.status, SYNCED)                    # 표시가 있어도 동기화·게임은 그대로
+        svc.tick()                                              # 60초마다 하는 일에서는 다시 묻지 않음
+        self.idle()
+        self.assertEqual(len(self.flag_reads()), 1)
+
+    def test_not_flagged(self):
+        self.cloud.add_user("u1", "쌀먹왕", save=server_row("u1", 10, farm_with(1, 10)))
+        svc = self.make(total=10, farm=farm_with(1, 10), token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertFalse(svc.flagged)
+        self.assertEqual(len(self.flag_reads()), 1)
+
+    def test_fetch_failure_is_quiet(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.flagged.add("u1")
+        self.cloud.stats_fail = True
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertFalse(svc.flagged)                           # 못 읽으면 표시 없음으로
+        self.assertEqual(svc.error, "")                         # 오류 글도 없음
+        self.assertTrue(svc.logged_in)
+        self.cloud.stats_fail = False
+        self.kinds.clear()
+        svc.refresh_flag()                                      # 창을 열 때 다시 읽음
+        self.idle()
+        self.assertTrue(svc.flagged)
+        self.assertIn(frozenset({"online"}), self.kinds)        # 바뀌면 알림
+        self.cloud.stats_fail = True
+        svc.refresh_flag()
+        self.idle()
+        self.assertFalse(svc.flagged)
+
+    def test_logout_clears_and_no_read_when_logged_out(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.flagged.add("u1")
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertTrue(svc.flagged)
+        svc.logout()
+        self.idle()
+        self.assertFalse(svc.flagged)
+        n = len(self.flag_reads())
+        svc.refresh_flag()
+        self.idle()
+        self.assertEqual(len(self.flag_reads()), n)            # 로그인하지 않았으면 묻지 않음
+
+    def test_refresh_user_reads_flag(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertFalse(svc.flagged)
+        self.cloud.flagged.add("u1")
+        svc.refresh_user()                                      # 계정 창을 열 때
+        self.idle()
+        self.assertTrue(svc.flagged)
+
+
+class DeviceReportTest(OnlineCase):
+    """로그인한 기기의 버전 알리기: 로그인 뒤 한 번, 그 뒤 1시간에 한 번까지 (60초 tick 이 봄). 실패는 조용히"""
+
+    def test_reported_on_start_then_hourly(self):
+        from ssalmeok.update.version import VERSION
+        self.cloud.add_user("u1", "쌀먹왕")
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        [(uid, body)] = self.cloud.devices
+        self.assertEqual(uid, "u1")
+        self.assertEqual(body["p_device_id"], svc.sync.device_id)
+        self.assertEqual(body["p_device_name"], "이 PC")
+        self.assertEqual(body["p_app_version"], VERSION)
+        self.assertEqual(body["p_edition"], "source")
+        svc.tick()                                              # 1시간이 안 지났으면 다시 보내지 않음
+        self.idle()
+        self.assertEqual(len(self.cloud.devices), 1)
+        svc._reported -= REPORT_EVERY                           # 1시간 지남
+        svc.tick()
+        self.idle()
+        self.assertEqual(len(self.cloud.devices), 2)
+
+    def test_not_sent_when_logged_out(self):
+        svc = self.make()
+        svc.start()
+        self.idle()
+        svc.report_device()
+        svc.tick()
+        self.idle()
+        self.assertEqual(self.cloud.devices, [])
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/report_device"), [])
+
+    def test_waits_for_nickname(self):
+        svc = self.make()
+        self.login("new")                                       # 닉네임을 정하기 전에는 보내지 않음
+        self.assertTrue(svc.need_profile)
+        self.assertEqual(self.cloud.devices, [])
+        svc.create_profile("새사람")
+        self.idle()
+        self.assertEqual(len(self.cloud.devices), 1)
+
+    def test_failure_is_quiet(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.devices_fail = True
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertTrue(svc.logged_in)
+        self.assertEqual(svc.status, SYNCED)                    # 상태도 오류 글도 그대로
+        self.assertEqual(svc.error, "")
+        self.assertEqual(len(self.cloud.srv.find("POST", "/rest/v1/rpc/report_device")), 1)
+
+    def test_logout_resets(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        svc.logout()
+        self.idle()
+        self.assertIsNone(svc._reported)
 
 
 class SyncDecisionTest(OnlineCase):

@@ -19,6 +19,8 @@
     30초마다 '켜 있음'을 새로 합니다(touch). 다른 기기가 이어 받았으면(touch 실패, 올리기 경쟁에서 짐) 같이 치는 기기로 바뀝니다.
   - 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 저절로 이어 받고 한 줄 안내를 남깁니다.
   - 더 새 버전이 주 기기면: 같이 치기로 바뀌어 횟수만 보냅니다 (서버 기록을 받거나 올리지 않음). 혼자이던 기기는 위처럼 멈춤.
+- 매크로 의심 표시(flagged): 서버가 사람이 치기 어려운 속도의 기록에 남긴 표시를 읽기만 합니다(refresh_flag).
+  프로필을 받은 뒤와 계정 창·친구·순위 창을 열 때만 읽고, 못 읽으면 표시 없음으로 둡니다. 게임은 막지 않습니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -36,6 +38,7 @@ from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, 
                                   can_manage_pets, helper_block_text)
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
+REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
 FAST_MS = 5 * 1000                  # 같이 치기 일(보내기·받아 맞추기·우편함 읽기·켜 있음)을 볼 간격. 각 일의 간격은 net.sync
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
@@ -95,6 +98,7 @@ class OnlineService(QObject):
         self.conflict = None            # 고르기를 기다리는 (Decision, 서버 행)
         self.helping = False            # 같이 치는 기기로 도는 중 (주 기기는 other_name)
         self.helpers = []               # 주 기기: 지금 같이 치는 다른 기기 이름
+        self.flagged = False            # 서버가 내 기록에 '매크로 의심' 표시를 함 (전체 순위에서 빠짐). 못 읽으면 False
 
         # 안쪽 상태
         self.jobs = 0                   # 돌고 있는 스레드 일 수
@@ -113,6 +117,8 @@ class OnlineService(QObject):
         self._mirror_hash = None        # 같이 치는 기기: 마지막으로 맞춘 서버 기록의 해시 (같으면 다시 맞추지 않음)
         self._was_main = False          # 이번 로그인에서 주 기기로 동기화한 적이 있음 (같이 치기로 바뀔 때 안내 글이 다름)
         self._last_push = self._last_mirror = self._last_absorb = None
+        self._flag_busy = False         # 매크로 의심 표시를 읽는 중
+        self._reported = None           # 마지막으로 기기 버전을 알린 시각 (time.monotonic, 로그인이 바뀌면 None)
         self.finished.connect(self._finished)
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_EVERY_MS)
@@ -158,7 +164,7 @@ class OnlineService(QObject):
         return {"enabled": self.enabled, "logged_in": self.logged_in, "nickname": self.nickname, "role": self.role,
                 "need_profile": self.need_profile, "status": self.status, "other_name": self.other_name,
                 "server_version": self.server_version, "login_kind": self.login_kind,
-                "helping": self.helping, "helpers": list(self.helpers)}
+                "helping": self.helping, "helpers": list(self.helpers), "flagged": self.flagged}
 
     # ---------- 같이 치기: 화면 쪽 입구 ----------
     def block_reason(self):
@@ -294,6 +300,8 @@ class OnlineService(QObject):
             return
         self.sync                                   # noqa: B018  동기화 엔진을 화면 스레드에서 만들어 둠
         self.changed()
+        self.refresh_flag()
+        self.report_device()
         self.begin_sync(ask=ask)
 
     def _reload_profile(self):
@@ -674,6 +682,8 @@ class OnlineService(QObject):
             if not self.need_profile:
                 self._reload_profile()
             return
+        if self._reported is None or time.monotonic() - self._reported >= REPORT_EVERY:
+            self.report_device()
         if not self.started:
             if self.status == OUTDATED:              # 이 앱이 바뀌지 않는 한 그대로: 서버에 다시 묻지 않음
                 return
@@ -995,6 +1005,52 @@ class OnlineService(QObject):
         self._browser(LINK, provider, lambda: self.auth.start_link(provider, self.ports),
                       lambda p: p.wait(), done)
 
+    # ---------- 매크로 의심 표시 ----------
+    def refresh_flag(self):
+        """서버가 내 기록에 '매크로 의심' 표시를 했는지 다시 읽습니다. 따로 주기적으로 묻지 않고, 프로필을 받은 뒤
+        (켤 때·로그인·닉네임 정하기), 계정 합치기 뒤, 계정 창·친구·순위 창을 열 때만 읽습니다.
+        못 읽으면(오프라인, 서버 오류) 조용히 '표시 없음'으로 둡니다 (오류 글을 띄우지 않음).
+        표시는 막는 것이 아니라 전체 순위에서만 빠진다는 뜻입니다 (supabase/migrations/20261207000000_macro_guard.sql)."""
+        if not self.enabled or self.closed or not self.logged_in or self.profile is None or self._flag_busy:
+            return
+        self._flag_busy = True
+        user = self.auth.user_id
+
+        def work():
+            try:
+                return self.account.my_flag()
+            except OnlineError:
+                return False
+
+        def done(flag, err):
+            self._flag_busy = False
+            if user != self.auth.user_id or not self.logged_in:
+                return                              # 그새 로그아웃하거나 다른 계정으로 바뀜
+            self.set_flagged(err is None and flag is True)
+        self.run(work, done, "flag")
+
+    # ---------- 기기 버전 알리기 ----------
+    def report_device(self):
+        """로그인한 이 기기의 앱 버전·운영체제·판을 서버에 알립니다 (주인이 SQL 로 보는 기록, 화면 없음).
+        프로필을 받은 뒤 한 번, 그 뒤 tick 이 1시간에 한 번까지 부릅니다. 로그인하지 않았으면 아무것도 보내지 않습니다.
+        실패는 조용히 넘깁니다 (상자·상태 변화 없음). 알린 시각은 보내기 전에 적어 실패해도 1시간 뒤에 다시 합니다."""
+        if not self.enabled or self.closed or not self.logged_in or self.profile is None:
+            return
+        self._reported = time.monotonic()
+        device_id, device_name = self.sync.device_id, self.sync.device_name
+
+        def work():
+            try:
+                self.account.report_device(device_id, device_name)
+            except OnlineError:
+                pass
+        self.run(work, None, "report-device")
+
+    def set_flagged(self, on):
+        if bool(on) != self.flagged:
+            self.flagged = bool(on)
+            self.changed()
+
     # ---------- 계정 ----------
     def _account_job(self, work, done, name="account"):
         def after(res, err):
@@ -1060,6 +1116,7 @@ class OnlineService(QObject):
                 self.profile = profile
             self.changed()
         self.run(work, done, "refresh-user")
+        self.refresh_flag()
 
     def logout(self):
         """로그아웃: 바뀐 기록을 먼저 올려 보고(실패해도 괜찮음), 로그인 정보를 지웁니다. 이 컴퓨터의 기록은 그대로."""
@@ -1125,6 +1182,8 @@ class OnlineService(QObject):
         self.conflict = None
         self.helping = False
         self.helpers = []
+        self.flagged = False
+        self._reported = None
         self._mirror_hash = None
         self._was_main = False
         self.identity_taken = None
@@ -1198,6 +1257,7 @@ class OnlineService(QObject):
             self.started = False
             self.dismissed = False
             self.changed()
+            self.refresh_flag()                     # 합친 계정의 표시가 넘어왔을 수 있음
             if keep == "secondary":
                 self.take_over()                    # 합친 계정의 기록을 이 컴퓨터로 (지금 기록은 백업으로 남김)
             else:

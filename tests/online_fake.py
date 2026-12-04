@@ -63,6 +63,10 @@ class FakeCloud:
         self.drop_push_reply = 0    # 이 수만큼 push_presses 를 받아 더한 뒤 응답 대신 오류(503)를 돌려줌 (응답 잃음 흉내)
         self.pushes = []            # 받은 push_presses 인자
         self.slow_push = 0.0        # push_presses 를 이만큼 늦게 답함 (끌 때 시간 제한 확인)
+        self.flagged = set()        # 서버가 '매크로 의심' 표시를 한 사용자 (stats.flagged)
+        self.stats_fail = False     # stats 읽기를 서버 오류(500)로 답함 (표시를 못 읽는 경우)
+        self.devices = []           # 받은 report_device (사용자, 인자)
+        self.devices_fail = False   # report_device 를 서버 오류(500)로 답함
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -75,6 +79,8 @@ class FakeCloud:
         s.on("POST", "/rest/v1/saves", self._put_save)
         s.on("PATCH", "/rest/v1/saves", self._patch_save)
         s.on("GET", "/rest/v1/press_inbox", self._get_inbox)
+        s.on("GET", "/rest/v1/stats", self._get_stats)
+        s.on("POST", "/rest/v1/rpc/report_device", self._report_device)
         s.on("POST", "/rest/v1/rpc/push_presses", self._push_presses)
         s.on("POST", "/rest/v1/rpc/touch_save", self._touch_save)
         s.on("POST", "/functions/v1/account-merge", self._merge)
@@ -190,6 +196,27 @@ class FakeCloud:
         """서버 기록의 시각을 옮김 (주 기기가 꺼진 지 오래된 것처럼)"""
         with self.lock:
             self.users[uid]["save"]["updated_at"] = iso(t)
+
+    def _get_stats(self, req):
+        """GET stats?select=flagged&user_id=eq.<나>: 본인 줄만 (RLS 흉내). 기록이 없고 표시도 없으면 빈 목록"""
+        if self.stats_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        uid = req.query.get("user_id", "")[3:]
+        if uid != self.uid_of(req) or uid not in self.users:
+            return 200, []
+        if uid not in self.flagged and not self.users[uid].get("save"):
+            return 200, []
+        return 200, [{"flagged": uid in self.flagged}]
+
+    def _report_device(self, req):
+        uid = self.uid_of(req)
+        if uid is None:
+            return err("not_logged_in")
+        if self.devices_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        with self.lock:
+            self.devices.append((uid, req.json() or {}))
+        return 204, None
 
     def _get_inbox(self, req):
         uid = req.query.get("user_id", "")[3:]

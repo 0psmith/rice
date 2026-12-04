@@ -1,9 +1,12 @@
 """쌀먹 - 내 계정 (프로필, 계정 지우기, 새 계정 정리, 계정 합치기). 화면과 무관.
-서버 약속: profiles 표와 RPC my_profile / create_profile, Edge Function account-delete / account-cleanup-new / account-merge.
+서버 약속: profiles 표, stats 표(본인 줄의 flagged 읽기)와 RPC my_profile / create_profile / report_device, Edge Function account-delete / account-cleanup-new / account-merge.
 실패는 AccountError(code) 로 바꿔 화면이 code 로 고르고 str(err) 를 그대로 보여 줄 수 있게 합니다."""
+import sys
 import unicodedata
 
 from ssalmeok.net.client import ApiError, AuthError, OnlineError, eq, friendly
+from ssalmeok.update import updater
+from ssalmeok.update.version import VERSION
 
 NICK_MIN, NICK_MAX = 2, 12
 KEEP_SAVES = ("primary", "secondary")       # 계정 합치기에서 남길 기록: 지금 로그인한 쪽 / 합쳐질 쪽
@@ -28,6 +31,12 @@ def check_nickname(nickname):
     if any(unicodedata.category(c).startswith("C") for c in nick):
         raise AccountError("nickname_invalid", "닉네임에 쓸 수 없는 글자가 있어요.")
     return nick
+
+
+def os_name(platform=None):
+    """서버에 알릴 운영체제 이름: 'windows' / 'mac' / 그 밖은 sys.platform (16자까지)"""
+    p = sys.platform if platform is None else platform
+    return {"win32": "windows", "darwin": "mac"}.get(p, str(p)[:16])
 
 
 def _map(e):
@@ -67,6 +76,22 @@ class Account:
             return _one(self.client.rpc("my_profile"))
         except ApiError as e:
             raise _map(e) from e
+
+    def my_flag(self):
+        """서버가 내 기록에 '매크로 의심' 표시를 했는지 (True 면 전체 순위에서 빠짐, 친구 순위에는 나옴).
+        순위 요약(stats)의 본인 줄 flagged 를 읽습니다 (RLS 로 본인 줄은 늘 보임). 기록을 올린 적이 없으면 False.
+        표시는 서버 트리거만 정하고, 앱은 읽기만 합니다 (supabase/migrations/20261207000000_macro_guard.sql)."""
+        self._need_login()
+        row = _one(self.client.select("stats", "flagged", {"user_id": eq(self.auth.user_id)}))
+        return bool(row and row.get("flagged") is True)
+
+    def report_device(self, device_id, device_name, app_version=VERSION, os=None, edition=None):
+        """이 기기의 앱 버전·운영체제·판을 서버(devices 표)에 알립니다 (로그인했을 때만 부름, 화면은 없음).
+        os / edition 을 주지 않으면 지금 실행 중인 것 (os_name(), updater.edition())."""
+        self._need_login()
+        self.client.rpc("report_device", {"p_device_id": device_id, "p_device_name": device_name,
+                                          "p_app_version": app_version, "p_os": os or os_name(),
+                                          "p_edition": edition or updater.edition()})
 
     def create_profile(self, nickname):
         """처음 로그인한 사람의 프로필을 만듭니다. 만든 프로필"""

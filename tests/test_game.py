@@ -40,19 +40,19 @@ def make(clock=None, rng=None, **farm):
 class GrowTest(unittest.TestCase):
     def test_press_counts_and_grows(self):
         g = make()
-        g.press(69, 1.0)
+        g.count_presses(69)
         daisy, rice = g.crop_state("데이지"), g.crop_state("쌀")
         self.assertEqual((daisy["stage"], daisy["progress"]), (0, 69))
-        g.press(1, 1.0)
+        g.count_presses(1)
         self.assertEqual((daisy["stage"], daisy["progress"]), (1, 0))
-        g.press(230, 1.0)                              # 데이지 70+100+130 = 300 이면 다 자람
+        g.count_presses(230)                              # 데이지 70+100+130 = 300 이면 다 자람
         self.assertEqual((daisy["stage"], daisy["progress"]), (3, 0.0))
         self.assertEqual((rice["stage"], rice["progress"]), (2, 50))    # 쌀 100+150 뒤 50
         self.assertEqual((g.total, g.exp), (300, 300))
 
     def test_ripe_crop_stops_growing(self):
         g = make()
-        g.press(1000, 1.0)
+        g.count_presses(1000)
         self.assertEqual(g.crop_state("데이지")["stage"], 3)
         self.assertEqual(g.crop_state("데이지")["progress"], 0.0)
 
@@ -60,14 +60,14 @@ class GrowTest(unittest.TestCase):
         g = make()
         self.assertIsNone(g.harvest("데이지"))          # 아직 안 자람
         self.assertIsNone(g.harvest("호두"))            # 없는 작물
-        g.press(300, 1.0)
+        g.count_presses(300)
         self.assertEqual(g.harvest("데이지"), 10)
         self.assertEqual(g.farm["coins"], 10)
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
     def test_auto_harvest(self):
         g = make(auto=True)
-        self.assertEqual(g.press(300, 1.0), 1)          # 데이지만 다 자라 바로 수확
+        self.assertEqual(g.count_presses(300), 1)          # 데이지만 다 자라 바로 수확
         self.assertEqual(g.farm["coins"], 10)
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
@@ -227,7 +227,7 @@ class RemoteInputTest(unittest.TestCase):
                 b.start_level_boost(lb)
             n = r.randint(1, 2000)
             for _ in range(n):
-                a.press(1)
+                a.count_presses(1)
             res = b.remote_input(n)
             with self.subTest(trial=trial, n=n, auto=f["auto"]):
                 self.assertEqual((a.total, a.exp, a.farm), (b.total, b.exp, b.farm))
@@ -512,3 +512,150 @@ class CarryStateTest(unittest.TestCase):
         a.buy("boost", "b2")
         self.assertEqual(b.restore_carry(a.carry_state()), [])
         self.assertEqual(b.boost["id"], "b5")
+
+
+class MacroTest(unittest.TestCase):
+    """매크로 막기 (core/balance/macro.py): 최근 1초에 PRESS_CAP 번까지만 세고, 빠른 초가 오래 이어질 때만 의심.
+    가짜 단조 시계로 시각을 직접 넣습니다."""
+
+    def setUp(self):
+        from ssalmeok.core.balance import macro
+        self.m = macro
+        self.mono = Clock(1000.0)
+        self.g = Game(new_farm(), clock=Clock(10_000.0), mono=self.mono, rng=FakeRng(0.99))
+
+    def type_at(self, rate, secs, start=None, g=None):
+        """start 부터 secs 초 동안 초당 rate 번 고르게 누름. 센 횟수의 합"""
+        g = g or self.g
+        start = self.mono.t if start is None else start
+        n = int(rate * secs)
+        counted = 0
+        for i in range(n):
+            t = start + i / rate
+            self.mono.t = t
+            counted += g.press(1, t)
+        self.mono.t = start + secs
+        return counted
+
+    def test_cap_within_one_second(self):
+        g = self.g
+        got = [g.press(1, 5.0 + i * 0.01) for i in range(90)]      # 0.9초 안에 90번
+        self.assertEqual(sum(got), self.m.PRESS_CAP)
+        self.assertEqual(got[:self.m.PRESS_CAP], [1] * self.m.PRESS_CAP)
+        self.assertEqual(g.total, self.m.PRESS_CAP)
+        self.assertEqual(g.exp, self.m.PRESS_CAP)
+        self.assertEqual(g.update_cps(5.9), 90)                    # 초당 횟수·최고 기록은 실제 누른 횟수 그대로
+        self.assertEqual(g.best, 90)
+        self.assertFalse(g.suspect)
+
+    def test_sliding_window(self):
+        g = self.g
+        cap = self.m.PRESS_CAP
+        self.assertEqual(g.press(cap, 10.0, times=[10.0] * cap), cap)      # 10.0 에 한꺼번에 (시각이 그렇다고 함)
+        self.assertEqual(g.press(5, 10.9), 0)                      # 아직 1초 안
+        self.assertEqual(g.press(5, 11.05), 5)                     # 10.0 의 것이 1초 창에서 빠짐
+
+    def test_palm_rub_burst_capped_not_suspected(self):
+        """손바닥으로 문지르기: 30초 동안 초당 250번 -> 초당 60번만 세고 의심하지 않음"""
+        counted = self.type_at(250, 30)
+        self.assertEqual(counted, self.m.PRESS_CAP * 30)
+        self.assertFalse(self.g.suspect)
+
+    def test_long_macro_suspected_then_zero(self):
+        g = self.g
+        counted = self.type_at(30, 155)                            # 초당 30번(빠른 초)을 쉬지 않고 155초
+        self.assertTrue(g.suspect)
+        self.assertLess(counted, 30 * 155)
+        before = g.total
+        self.assertEqual(self.type_at(30, 10), 0)                  # 의심 중에는 하나도 안 셈
+        self.assertEqual(g.total, before)
+        self.assertGreater(g.update_cps(self.mono.t), 20)          # 초당 횟수는 실제 그대로
+
+    def test_suspected_only_after_enough_fast_seconds(self):
+        g = self.g
+        self.type_at(30, self.m.SUSPECT_SECONDS - 1)
+        self.assertFalse(g.suspect)
+        self.type_at(30, 1)
+        self.assertTrue(g.suspect)
+
+    def test_clears_after_calm_seconds_and_resume_suspects_again(self):
+        g = self.g
+        self.type_at(30, 160)
+        self.assertTrue(g.suspect)
+        end = self.mono.t
+        self.assertTrue(g.check_suspect(end + self.m.CLEAR_SECONDS - 0.5))     # 아직 덜 쉼
+        self.assertFalse(g.check_suspect(end + self.m.CLEAR_SECONDS + 0.01))   # 조용한 초가 이어짐 -> 풀림
+        self.mono.t = end + self.m.CLEAR_SECONDS + 1
+        self.assertEqual(self.type_at(10, 3), 30)                  # 보통 빠르기는 다시 다 셈
+        self.assertFalse(g.suspect)
+        self.type_at(30, 2)                                        # 곧바로 다시 매크로: 최근 3분 기록이 남아 있어 바로 의심
+        self.assertTrue(g.suspect)
+
+    def test_calm_typing_while_suspected_clears(self):
+        g = self.g
+        self.type_at(30, 160)
+        self.type_at(10, self.m.CLEAR_SECONDS + 1)                 # 사람 빠르기로 치면 그것도 '조용한 초'
+        self.assertFalse(g.check_suspect(self.mono.t))
+
+    def test_human_typing_never_suspected(self):
+        counted = self.type_at(12, 600)                            # 초당 12번을 10분
+        self.assertEqual(counted, 12 * 600)
+        self.assertEqual(self.g.total, 12 * 600)
+        self.assertFalse(self.g.suspect)
+
+    def test_remote_input_not_capped(self):
+        g = self.g
+        g.remote_input(5000)
+        self.assertEqual(g.total, 5000)
+        self.assertFalse(g.suspect)
+        self.assertEqual(g.update_cps(self.mono.t), 0)             # 다른 기기 것은 이 컴퓨터의 초당 횟수가 아님
+
+    def test_replace_keeps_suspect(self):
+        """같이 치는 기기가 서버 기록으로 맞춰도(replace) 의심은 그대로"""
+        g = self.g
+        self.type_at(30, 160)
+        g.replace(5, new_farm())
+        self.assertTrue(g.suspect)
+        self.assertEqual(g.press(1, self.mono.t), 0)
+
+    def test_pin_for_debug(self):
+        g = self.g
+        g.pin_suspect(True)
+        self.assertTrue(g.check_suspect(self.mono.t + 100))        # 조용해도 붙잡아 둠
+        self.assertEqual(g.press(1, self.mono.t + 100), 0)
+        g.pin_suspect(False)
+        self.assertFalse(g.suspect)
+        self.assertEqual(g.press(1, self.mono.t + 101), 1)
+
+    # ----- 시각을 모아서 넘기는 곳 (Mac 의 이벤트 탭) -----
+    def test_batched_times_spread_fully_counted(self):
+        """화면 스레드가 3초 멈췄다가 초당 12번 친 36번을 한 번에 넘겨도 시각대로 봐서 다 셈"""
+        g = self.g
+        times = [50.0 + i / 12 for i in range(36)]
+        self.assertEqual(g.press(36, 53.0, times=times), 36)
+        self.assertFalse(g.suspect)
+        self.assertEqual(g.update_cps(53.0), 12)                   # 초당 횟수도 실제 빠르기 (36 이 아님)
+
+    def test_batched_times_real_burst_capped(self):
+        g = self.g
+        times = [70.0 + i / 200 for i in range(100)]               # 0.5초 안에 100번
+        self.assertEqual(g.press(100, 70.6, times=times), self.m.PRESS_CAP)
+
+    def test_long_stall_batches_not_suspected(self):
+        """Mac 에서 화면 스레드가 자주 멈춰도 시각이 있으면 사람 빠르기는 의심하지 않음"""
+        g = self.g
+        counted = 0
+        for k in range(200):                                       # 3초마다 몰아서 200번 = 600초
+            start = 100.0 + 3 * k
+            times = [start + i / 12 for i in range(36)]
+            counted += g.press(36, start + 3, times=times)
+        self.assertEqual(counted, 36 * 200)
+        self.assertFalse(g.suspect)
+
+    def test_timeless_batch_after_gap_spread(self):
+        """시각 없이 한 번에 많이 와도 지난 입력 뒤로 오래 지났으면 몰아 친 것으로 보지 않음"""
+        g = self.g
+        g.press(1, 200.0)
+        self.assertEqual(g.press(50, 205.0), 50)                   # 5초 동안 50번 = 초당 10번
+        self.assertFalse(g.suspect)
+        self.assertEqual(g.press(100, 205.01), self.m.PRESS_CAP - 10)   # 바로 뒤 0.01초에 100번: 몰아 친 것 (지난 1초의 10번 + 50)

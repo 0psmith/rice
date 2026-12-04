@@ -1,6 +1,7 @@
 """쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼, 온라인 동기화 표시(작은 동그라미).
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
-글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임)."""
+글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임).
+매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect)."""
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
@@ -12,6 +13,7 @@ from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_bar_value, set_tip
 from ssalmeok.ui.widgets.outline import OutlineLabel
+from ssalmeok.view.macro import LOCK
 from ssalmeok.view.progress import exp_tip_text, level_progress
 
 # 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼.
@@ -99,9 +101,22 @@ class TopBar(QWidget):
         tl = QVBoxLayout(tbox)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(0)
+        total_row = QHBoxLayout()
+        total_row.setContentsMargins(0, 0, 0, 0)
+        total_row.setSpacing(2)
         self.total_lbl = OutlineLabel("0")
         self.total_lbl.setObjectName("total")
-        tl.addWidget(self.total_lbl)
+        total_row.addWidget(self.total_lbl)
+        self.lock_lbl = QLabel(LOCK)               # 매크로 의심 중에만 보임 (숫자가 멈췄다는 표시)
+        self.lock_lbl.setObjectName("clear")
+        self.lock_lbl.setStyleSheet("font-size: 18px;")
+        sp = self.lock_lbl.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)           # 숨겨도 자리는 그대로 (나타날 때 옆의 레벨 표시가 밀리지 않게)
+        self.lock_lbl.setSizePolicy(sp)
+        self.lock_lbl.setVisible(False)
+        total_row.addWidget(self.lock_lbl, 0, Qt.AlignVCenter)
+        total_row.addStretch(1)
+        tl.addLayout(total_row)
         exp_row = QWidget()
         er = QHBoxLayout(exp_row)
         er.setContentsMargins(0, 0, 0, 0)
@@ -248,6 +263,11 @@ class TopBar(QWidget):
         if self._last.get(key) != text:
             self._last[key] = text
             widget.setText(text)
+
+    def set_suspect(self, on):
+        """매크로 의심 중이면 큰 숫자 옆에 🔒"""
+        if bool(on) == self.lock_lbl.isHidden():
+            self.lock_lbl.setVisible(bool(on))
 
     # ----- 갱신 (바뀐 것만 고침) -----
     def update_total(self, game):

@@ -175,15 +175,16 @@ ui/                      Qt 화면
   - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
+  - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`).
-- `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
+- `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
 - `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
-- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
+- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
@@ -197,7 +198,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다(Mac은 저장 폴더 `~/Library/Application Support/쌀먹/`). exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
 - `mac/` (macOS 전용, pyobjc는 함수 안에서만 import하므로 Windows에서도 import·테스트 가능):
   - `events.py`: 이벤트 종류만 보고 키/클릭/탭 다시 켜기/무시를 고르는 순수 규칙과 횟수 카운터. 키 코드는 읽지 않고, 길게 눌러 생긴 반복(autorepeat)은 세지 않습니다.
-  - `keys.py`: `MacKeyPoller`. Quartz 이벤트 탭(듣기만)을 따로 만든 스레드의 CFRunLoop에서 돌리고, 화면 스레드의 `timer`(20ms)가 모인 횟수를 `on_press`/`on_click`으로 넘깁니다. 입력 모니터링 권한이 없으면 3초마다 다시 확인합니다.
+  - `keys.py`: `MacKeyPoller`. Quartz 이벤트 탭(듣기만)을 따로 만든 스레드의 CFRunLoop에서 돌리고, 화면 스레드의 `timer`(20ms)가 모인 횟수를 `on_press(n, times)`/`on_click`으로 넘깁니다. `times`는 키마다 누른 시각(`time.monotonic`)이라, 화면 스레드가 늦어 한 번에 많이 넘어가도 매크로 막기가 실제 빠르기로 봅니다. 입력 모니터링 권한이 없으면 3초마다 다시 확인합니다.
   - `permission.py`: 입력 모니터링 권한 확인·요청(`CGPreflightListenEventAccess`/`CGRequestListenEventAccess`)과 시스템 설정 주소. 안내 창은 `ui/windows/permission.py`.
   - `single.py`: 한 번만 실행. 저장 폴더의 `ssalmeok.lock`(`QLockFile`, `setStaleLockTime(0)`)과 이미 켜진 창 부르기(`QLocalServer`).
   - `launch_agent.py`: 로그인 시 자동 실행 `~/Library/LaunchAgents/com.ssalmeok.app.plist`(`open -a <앱>`). 설정 창 스위치는 이 파일을 그대로 보여 줍니다.
@@ -206,7 +207,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 ## Qt 화면 (`ui/`)
 
 - `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다. Mac에서는 창 부르기 서버를 열고, 입력 모니터링 권한이 없으면 안내 창을 띄웁니다.
-- `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `online`(로그인·닉네임·권한·동기화 상태, 저장할 것 없음), `all`(초기화·불러오기·서버 기록 받기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
+- `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `online`(로그인·닉네임·권한·동기화 상태, 저장할 것 없음), `all`(초기화·불러오기·서버 기록 받기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 매크로 의심이 켜지고 풀릴 때는 `changed`가 아니라 `suspect_changed(bool)`을 보냅니다(키 입력·`tick`에서 확인, 디버그 창 '매크로 경고 보기'는 `debug_toggle_suspect`). 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
 - `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면의 틀, 기본/미니 전환, 별도 창 열기를 맡고 `ctl.changed`를 받아 화면을 고칩니다. 바탕·배경 그림·효과는 `ui/main/backdrop.py`가 그립니다. `restart_for_update(exe)`와 `updates`(업데이트 관리)는 `update.py`가 씁니다.
 - `ui/online.py`의 `OnlineService`(`ctl.online`, `Controller.start_online`이 만듦): 온라인 기능(계정, 기록 동기화, 친구·순위, 권한)의 입구입니다. 통신은 `net/`이 하고, 여기서는 스레드에서 부른 결과를 `finished` 시그널로 받아 상태(`status`: `off`/`synced`/`syncing`/`offline`/`conflict`/`outdated`/`helper`, `profile`, `error`, `notice`, 같이 치기 `helping`/`helpers`)를 바꾸고 `changed({"online"})`를 알립니다.
   - 켤 때 기억해 둔 로그인(`platform/secret_store.py`)을 되살리고, 프로필을 받고, 동기화 시작 판단(`SyncEngine.check_start`)을 합니다. 서버에 닿지 않으면 `offline`만 보이고 오류 상자는 띄우지 않습니다. 60초마다 바뀐 기록이 있을 때만 올리고, 창을 닫을 때 최대 약 2.5초 한 번 더 올립니다(`shutdown`).
@@ -219,7 +220,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 꼭 `set_tip`으로 정합니다(그 위젯에만 이벤트 필터를 붙이므로, `setToolTip`만 쓰면 이 말풍선이 안 뜸). 상단 바·미니 화면 글자는 `ui/widgets/outline.py`의 `OutlineLabel`로, 배경 그림 스킨에서 테두리를 그립니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
-- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
+- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다. `macro.py`는 매크로 의심 경고(시안 C-2)를 그립니다: 기본 화면 맨 위 빨간 띠(`MacroBand`, 두껍게 내려와 번쩍인 뒤 얇게), 카드 덧칠·?!·땀방울·'멈춤'(`CardOverlay`, `CardFx`), 미니 화면의 작은 띠. 상단 🔒는 `topbar.py`. 띠 애니메이션은 나타나고 사라질 때만, 카드 타이머는 의심 중이고 기본 화면이 보일 때만 돕니다.
 - `ui/debug/`: 디버그 창. 소스로 실행하면 늘 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 

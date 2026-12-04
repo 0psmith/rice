@@ -3,6 +3,7 @@
 키 코드는 읽지도 저장하지도 않습니다. 키 이벤트에서 읽는 것은 '길게 눌러 생긴 반복인지' 하나뿐입니다.
 숫자는 macOS CGEventTypes.h 의 값입니다 (Apple 이 바꾸지 않는 공개 값)."""
 import threading
+import time
 
 KEY_DOWN = 10                       # kCGEventKeyDown
 LEFT_MOUSE_DOWN = 1                 # kCGEventLeftMouseDown
@@ -37,25 +38,39 @@ def classify(etype, is_repeat=lambda: False):
 
 
 class Counter:
-    """탭 스레드가 더하고 화면 스레드가 가져가는 횟수 (키, 클릭). 몇 번 눌렀는지만 있고 무엇을 눌렀는지는 없습니다."""
+    """탭 스레드가 더하고 화면 스레드가 가져가는 횟수 (키, 클릭). 몇 번 눌렀는지와 언제 눌렀는지만 있고 무엇을 눌렀는지는 없습니다.
+    키는 누른 시각(clock, 기본 time.monotonic = Game.mono 와 같은 눈금)도 같이 적어 둡니다. 화면 스레드가 잠깐 멈췄다 풀리면
+    여러 초 동안 누른 키가 한 번에 넘어가는데, 시각이 있어야 게임이 그것을 1초에 몰아 친 것(매크로)으로 잘못 보지 않습니다.
+    시각은 MAX_TIMES 개까지만 적고, 넘으면 마지막 시각에 개수만 더합니다 (오래 멈춰도 메모리가 끝없이 늘지 않게)."""
 
-    def __init__(self):
+    MAX_TIMES = 100_000
+
+    def __init__(self, clock=time.monotonic):
         self._lock = threading.Lock()
-        self._keys = 0
+        self.clock = clock
+        self._times = []                # [시각, 그 시각에 누른 키 수]
         self._clicks = 0
 
     def add(self, kind):
         if kind not in (KEY, CLICK):
             return
+        t = self.clock() if kind == KEY else None
         with self._lock:
             if kind == KEY:
-                self._keys += 1
+                tm = self._times
+                if tm and (tm[-1][0] == t or len(tm) >= self.MAX_TIMES):
+                    tm[-1][1] += 1
+                else:
+                    tm.append([t, 1])
             else:
                 self._clicks += 1
 
     def take(self):
-        """(키, 클릭) 횟수를 돌려주고 0으로 되돌립니다."""
+        """(키마다 누른 시각 목록, 클릭 횟수)를 돌려주고 비웁니다. 키 횟수는 목록의 길이입니다."""
         with self._lock:
-            out = (self._keys, self._clicks)
-            self._keys = self._clicks = 0
-        return out
+            tm, clicks = self._times, self._clicks
+            self._times, self._clicks = [], 0
+        times = []
+        for t, n in tm:
+            times.extend([t] * n)
+        return times, clicks

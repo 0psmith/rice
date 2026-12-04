@@ -48,6 +48,9 @@ npx supabase db push                                    # migrations 폴더의 S
 
 나중에 `migrations` 폴더에 새 파일이 생기면 `npx supabase db push`만 다시 하면 됩니다.
 
+> **다음 새 버전을 게시하기 전에** `20261207000000_macro_guard.sql`(매크로 막기)과 `20261207000001_devices.sql`(기기 버전 기록)을 실제 서버에 올려야 합니다(방법 A의 5번, 또는 `npx supabase db push`).
+> 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
+
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
 
 프로젝트 폴더에서 실행합니다. 1번 방법 B를 했다면 `login`과 `link`는 이미 된 상태입니다.
@@ -185,7 +188,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 ## 8. 잘 됐는지 확인
 
-- [ ] **Table Editor**에 `profiles`, `saves`, `stats`, `friendships`, `pets`, `press_inbox` 표가 있고, 모두 "RLS enabled"입니다.
+- [ ] **Table Editor**에 `profiles`, `saves`, `stats`, `friendships`, `pets`, `press_inbox`, `devices` 표가 있고, 모두 "RLS enabled"입니다.
 - [ ] **Storage**에 `pets` 버킷이 있고 "Public"입니다.
 - [ ] **Edge Functions**에 `account-delete`, `account-cleanup-new`, `account-merge`가 있습니다.
 - [ ] 앱에서 Google로 로그인이 됩니다. 카카오로도 로그인이 됩니다.
@@ -198,8 +201,10 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
   - 그동안 앱은 오프라인처럼 동작합니다. 게임은 그대로 할 수 있습니다.
 - 계정을 지우면 서버의 그 사람 기록, 닉네임, 친구 관계, 순위가 모두 지워집니다.
   - 그 사람이 펫 담당으로 올린 펫과 그림은 모두가 쓰는 것이라 남습니다.
-- 서버에 올라가는 것은 농장 기록(키를 누른 **횟수** 포함)과 닉네임뿐입니다. 어떤 키를 눌렀는지는 어디에도 저장하지 않습니다.
+- 서버에 올라가는 것은 농장 기록(키를 누른 **횟수** 포함)과 닉네임, 로그인한 기기의 이름·쌀먹 버전·운영체제뿐입니다. 어떤 키를 눌렀는지는 어디에도 저장하지 않습니다.
   - 여러 기기에서 같이 칠 때도 같이 치는 기기는 누른 **횟수**만 `press_inbox`에 보냅니다.
+- 로그인한 앱은 그 컴퓨터의 쌀먹 버전·운영체제·판(설치판/포터블/소스/Mac)과 컴퓨터 이름을 `devices` 표에 알립니다(켤 때 한 번, 켜 있으면 1시간에 한 번까지). 로그인하지 않은 앱은 아무것도 보내지 않습니다.
+  - 누가 어떤 버전을 쓰는지 보려면 **SQL Editor**에서: `select p.nickname, d.device_name, d.app_version, d.os, d.edition, d.last_seen from public.devices d left join public.profiles p using (user_id) order by d.last_seen desc;`
 - 로그인 이메일은 Supabase 로그인 기록에만 있고, 다른 사용자에게는 닉네임만 보입니다.
 
 ---
@@ -227,7 +232,8 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`pet_admin`/`owner`), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
 | `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`는 객체, 16KB 이하 |
 | `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
-| `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` | 읽기만(본인, 수락된 친구, `public_rank`인 사람). 쓰기는 `saves` 트리거 |
+| `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` (+ 읽을 수 없는 `day_start`, `day_base`, `day_allow`) | 위 열만 읽기(본인, 수락된 친구, `public_rank`인 사람). `select=*`는 `42501`이므로 열 이름을 적어서 읽음. 쓰기는 `saves` 트리거뿐 |
+| `devices` | `user_id`, `device_id`(1~100자, `sync.json`의 기기 id), `device_name`(100자), `app_version`(32자), `os`(16자: `windows`/`mac`/그 밖은 `sys.platform`), `edition`(16자: `installed`/`portable`/`source`/`mac`), `first_seen`, `last_seen` | 본인 줄 읽기만. 쓰기는 `report_device`. 한 사람당 20줄 |
 | `friendships` | `id bigint`, `requester`, `addressee`, `status`(`pending`/`accepted`), `created_at` | 당사자만 읽기·지우기. 요청·수락은 RPC |
 | `pets` | `id text`(`^[a-z0-9_]{1,32}$`), `name`(1~40자), `weight double precision`(0 초과 1000 이하), `status`(`active`/`hidden`), `fps int`(1~60, null 가능), `motions jsonb`, `rev int`, `created_by`, `updated_at` | 모두(익명 포함) 읽기. pet_admin/owner만 만들기·고치기(upsert `on_conflict=id` 가능). 지우기 없음 |
 
@@ -254,12 +260,19 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `remove_friend(other uuid)` | 없음. 보낸 요청 취소도 이것으로 하고, 관계가 없어도 오류가 나지 않음 |
 | `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
 | `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
-| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열). 기록이 없으면 `null` |
+| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열, `day_*` 칸은 뺌). 기록이 없으면 `null` |
 | `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null)` | `{presses, clicks, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고 `applied: false`. 한 번에 키 입력 200000, 클릭 20000까지 |
+| `report_device(p_device_id text, p_device_name text, p_app_version text, p_os text, p_edition text)` | 없음. 이 기기 줄을 넣거나 고치고 `last_seen`을 지금으로. `null`로 보낸 칸은 전 값을 그대로 둠. 이름은 100자로 자름. 새 기기가 21번째면 가장 오래 보지 못한 줄을 지움 |
 | `touch_save(p_device_id text)` | 이 기기가 `saves.device_id`면 `updated_at`을 새로 하고 그 시각, 아니면 `null`. 기록 내용·순위 요약은 그대로 |
 
 - 같이 치기 (2.5): 같이 치는 기기는 `push_presses`로 횟수만 보내고 `saves`를 쓰지 않습니다. 주 기기는 `press_inbox`를 읽어 `누적 - saves.absorbed[기기]`만큼 반영하고, 새 반영 위치를 농장과 같은 PATCH로 올립니다. 설계는 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 여러 기기에서 같이 치기".
 - 순위 요약 트리거는 농장·총 입력·레벨이 그대로인 쓰기를 건너뛰고, 치트 한도에 이번 쓰기에서 늘어난 반영 위치(우편함 누적까지만)를 더합니다.
+- **매크로 의심 표시 (`stats.flagged`, `20261207000000_macro_guard.sql`)**: 표시만 하고 막지 않습니다.
+  - `saves` 쓰기와 `push_presses`는 기준을 넘어도 **오류 없이 그대로 성공**합니다. 새 오류 코드는 없습니다.
+  - 기준: 지난번 이후 초당 60 + 1000(+ 같이 친 횟수), 그리고 한국 시각 하루에 총 입력 500000(며칠 만에 올리면 흐른 날 수만큼 더 줌). 처음 올린 기록은 판단하지 않습니다. 한 번 켜진 표시는 남습니다.
+  - 표시된 사람은 `leaderboard('global')`에서만 빠지고 `friends`에는 나옵니다.
+  - 앱은 본인 표시를 `GET /rest/v1/stats?select=flagged&user_id=eq.<나>`로 읽습니다(줄이 없으면 표시 없음). 못 읽으면 표시 없음으로 봅니다.
+  - 화면 글과 오류 글에는 기준 숫자를 쓰지 않습니다(숫자를 알려 주면 그 바로 아래로 맞춰 칠 수 있음).
 - `leaderboard`의 `scope`
   - `global`: `public_rank`를 켜고 치트 표시가 없는 사람
   - `friends`: 나와 수락된 친구. 치트 표시가 있어도 나옴
@@ -298,7 +311,8 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `scope_invalid` | `leaderboard` | `global`/`friends`가 아님 |
 | `pet_invalid` | pets 쓰기 | `motions` 모양이 틀림 |
 | `pet_id_immutable` | pets 고치기 | `id`를 바꾸려 함 |
-| `device_invalid` | `push_presses` | 기기 id가 없거나 1~100자가 아님 |
+| `device_invalid` | `push_presses`, `report_device` | 기기 id가 없거나 1~100자가 아님 |
+| `device_info_invalid` | `report_device` | 버전이 32자, 운영체제나 판이 16자를 넘음 |
 | `presses_invalid` | `push_presses` | 횟수가 없거나 음수, 또는 묶음 번호가 1보다 작음 |
 | `presses_too_many` | `push_presses` | 한 번에 키 입력 200000 또는 클릭 20000을 넘음 |
 

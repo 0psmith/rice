@@ -1,7 +1,8 @@
 """쌀먹 Qt - 미니 화면: 시계, 총 횟수, 레벨, 부스트 표시, 작물 칸(6열 x 2줄, 넘으면 휠로 한 줄씩).
 Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / update_mini_arrows / fit_total_font 자리입니다.
 다 자란 칸을 누르면 수확합니다 (클릭 처리는 MainWindow가 함). 게임 상태는 읽기만 합니다.
-배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼, x2)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리)."""
+배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼, x2)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리).
+매크로 의심 중에는 맨 위에 작은 빨간 띠(ui/main/macro.py 의 MacroBand)를 띄우고 작물 칸을 빨갛게 덧칠합니다 (set_suspect)."""
 import time
 
 from PySide6.QtCore import Qt
@@ -13,6 +14,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import (BOOST_ROWS, MINI_ARROW_H, MINI_CELL, MINI_CLOCK_OVERLAP, MINI_CLOCK_TOP, MINI_COLS,
                        MINI_GAP, MINI_PAD, MINI_ROW_H, MINI_ROWS, MINI_TOTAL_PAD, MINI_W, TABLE_IMG)
+from ssalmeok.ui.main.macro import MINI_TINT_ALPHA, MacroBand, red
 from ssalmeok.ui.theme.images import crop_pixmap, get_movie
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.tips import hide_if_within
@@ -34,6 +36,12 @@ class MiniCell(QFrame):
         self.colors = ("#1d2618", "#2f3d27", "#9ccc5a", "#92a384")      # PANEL, LINE, HOT, SUB
         self.font = None
         self.sig = None                # (작물, 단계): 바뀔 때만 그림을 새로 고르려는 표시
+        self.suspect = False           # 매크로 의심 중: 빨간 덧칠과 테두리
+
+    def set_suspect(self, on):
+        if bool(on) != self.suspect:
+            self.suspect = bool(on)
+            self.update()
 
     def set_colors(self, panel, line, hot, sub, font):
         self.colors = (panel, line, hot, sub)
@@ -49,8 +57,8 @@ class MiniCell(QFrame):
         w, h = self.width(), self.height()
         p = QPainter(self)
         p.fillRect(0, 0, w, h, panel)
-        b = 2 if self.ripe else 1
-        edge = hot if self.ripe else line
+        b = 2 if self.ripe or self.suspect else 1
+        edge = red(1.0) if self.suspect else hot if self.ripe else line
         p.fillRect(0, 0, w, b, edge)
         p.fillRect(0, h - b, w, b, edge)
         p.fillRect(0, 0, b, h, edge)
@@ -62,6 +70,8 @@ class MiniCell(QFrame):
             if self.font is not None:
                 p.setFont(self.font)
             p.drawText(self.rect(), Qt.AlignCenter, self.letter)
+        if self.suspect:
+            p.fillRect(b, b, w - 2 * b, h - 2 * b, red(MINI_TINT_ALPHA))
         p.end()
 
 
@@ -166,6 +176,15 @@ class MiniPage(QWidget):
                 lb.setObjectName("mboost")
             lb.setVisible(False)
             self.boost[kind] = {"lbl": lb, "movie": mv, "on": False}
+        self.band = MacroBand(self, mini=True)              # 매크로 의심 띠 (평소에는 숨김, 시계 위에 겹침)
+        self.suspect = False
+
+    def set_suspect(self, on, animate=True):
+        """매크로 의심이 켜지면 작은 띠와 작물 칸 덧칠, 풀리면 치움. animate 가 거짓이면 띠가 움직임 없이 바로."""
+        self.suspect = bool(on)
+        self.band.set_on(self.suspect, animate)
+        for c in self._cells:
+            c.set_suspect(self.suspect)
 
     def set_crops_shown(self, on):
         """미니의 작물 칸(▲, 칸, ▼)을 보이거나 숨깁니다. 창 높이는 그대로 (숨기면 아래가 빈 자리로 남음)."""
@@ -197,6 +216,7 @@ class MiniPage(QWidget):
         self.total_lbl.setStyleSheet("")
         self._total_len = -1
         self.vbar.set_colors(colors["LINE"], colors["HOT"])
+        self.band.set_font_id(font_id)
         cell_font = qfont(font_spec(font_id, 9))
         for c in self._cells:
             c.set_colors(colors["PANEL"], colors["LINE"], colors["HOT"], colors["SUB"], cell_font)
@@ -217,6 +237,8 @@ class MiniPage(QWidget):
             else:
                 lb.move(MINI_W // 2 - half - lb.width(), MINI_CLOCK_TOP)
             lb.raise_()
+        if not self.band.isHidden():
+            self.band.raise_()                               # 경고 띠는 시계·부스트보다 위
 
     def update_clock(self):
         """윈도우 시각(24시간제 HH:MM). 같은 글자면 건드리지 않음."""
@@ -308,6 +330,7 @@ class MiniPage(QWidget):
                 c = self.colors
                 cell.set_colors(c["PANEL"], c["LINE"], c["HOT"], c["SUB"], cell_font)
             make_clickable(cell, lambda n=st["id"]: self.harvest_action(n))
+            cell.set_suspect(self.suspect)
             self.grid.addWidget(cell, i // MINI_COLS, i % MINI_COLS)
             cell.show()                  # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
             self._cells.append(cell)

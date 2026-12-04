@@ -1,7 +1,9 @@
 """쌀먹 Qt - macOS 키·마우스 클릭 세기. Windows 의 platform/keys.py KeyPoller 와 같은 모양(on_press, on_click, start, stop, timer)입니다.
 Quartz 이벤트 탭(듣기만 하는 탭, kCGEventTapOptionListenOnly)을 따로 만든 스레드의 CFRunLoop 에서 돌립니다.
-- 탭 스레드: 이벤트가 올 때마다 종류만 보고(events.classify) 횟수를 하나 더합니다. 키 코드는 읽지 않고, 길게 눌러 생긴 반복은 세지 않습니다.
-- 화면 스레드: timer 가 DRAIN_MS 마다 모인 횟수를 가져가 on_press(n) / on_click() 을 부릅니다 (Windows 처럼 화면 스레드에서만 게임을 바꿈).
+- 탭 스레드: 이벤트가 올 때마다 종류만 보고(events.classify) 횟수를 하나 더합니다 (키는 누른 시각도). 키 코드는 읽지 않고,
+  길게 눌러 생긴 반복은 세지 않습니다.
+- 화면 스레드: timer 가 DRAIN_MS 마다 모인 것을 가져가 on_press(n, times) / on_click() 을 부릅니다 (Windows 처럼 화면 스레드에서만
+  게임을 바꿈). times 는 키마다 누른 시각이라, 화면 스레드가 늦어 한 번에 많이 넘어가도 게임의 매크로 막기가 실제 빠르기로 봅니다.
 입력 모니터링 권한이 없으면 탭을 만들지 않고, RETRY_MS 마다 권한이 생겼는지 다시 봅니다 (안내 창은 app.py 가 띄움).
 Quartz 는 탭 스레드 안에서만 import 합니다 (Windows 에서도 이 모듈은 import 됨)."""
 import sys
@@ -107,7 +109,7 @@ class EventTap:
 
 
 class MacKeyPoller(QObject):
-    """on_press(n): 그동안 새로 누른 키 n개 / on_click(): 마우스 버튼 누름 1번 (Windows KeyPoller 와 같음).
+    """on_press(n, times): 그동안 새로 누른 키 n개와 키마다 누른 시각 (time.monotonic 눈금) / on_click(): 마우스 버튼 누름 1번.
     has_access / tap_factory 는 테스트용 (생략하면 진짜 권한 확인과 Quartz 탭)."""
 
     def __init__(self, on_press, on_click, parent=None, has_access=None, tap_factory=None):
@@ -155,9 +157,9 @@ class MacKeyPoller(QObject):
         return True
 
     def drain(self):
-        keys, clicks = self.counter.take()
-        if keys:
-            self.on_press(keys)
+        times, clicks = self.counter.take()
+        if times:
+            self.on_press(len(times), times)
         for _ in range(clicks):
             self.on_click()
         if self.tap is not None and not self.tap.alive():   # 탭 스레드가 끝났으면 다시 만들기 시작

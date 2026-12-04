@@ -1,7 +1,10 @@
 """쌀먹 - 온라인 화면(계정, 친구·순위, 권한, 동기화 표시)에 보일 글자 계산 (Qt 없음).
 상태 값은 ui/online.py 의 OnlineService.view_state() 가 만드는 dict 입니다:
-{enabled, logged_in, nickname, role, need_profile, status, other_name, server_version, login_kind, helping, helpers}.
-helping: 이 컴퓨터가 같이 치는 기기 (주 기기 이름은 other_name), helpers: 주 기기일 때 같이 치는 다른 기기 이름들."""
+{enabled, logged_in, nickname, role, need_profile, status, other_name, server_version, login_kind, helping, helpers,
+flagged}.
+helping: 이 컴퓨터가 같이 치는 기기 (주 기기 이름은 other_name), helpers: 주 기기일 때 같이 치는 다른 기기 이름들.
+flagged: 서버가 '매크로 의심' 표시를 함 (전체 순위에서 빠짐). 화면 글에는 기준 숫자(초당·하루 몇 번)를 쓰지 않습니다
+(숫자를 알려 주면 그 바로 아래로 맞춰 칠 수 있어서)."""
 import datetime
 
 from ssalmeok.core import animals as animal_list
@@ -19,8 +22,15 @@ STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED, HEL
 ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "owner": "주인"}
 PET_ROLES = ("pet_admin", "owner")      # 펫 관리 창을 열 수 있는 권한
 
-PRIVACY_NOTE = ("서버에는 농장 기록(키를 누른 횟수 포함)과 닉네임만 올라가요. 어떤 키를 눌렀는지는 어디에도 저장하지 않아요. "
+# 매크로 의심 표시 (계정 창 맨 위 / 순위 창 순위표 위)
+FLAG_TITLE = "🚨 전체 순위에서 빠졌어요"
+FLAG_DESC = ("사람이 치기 어려운 속도의 기록이 있어서 '매크로 의심'으로 표시됐어요. 친구 순위에는 그대로 나오고, "
+             "게임은 평소처럼 할 수 있어요. 잘못된 것 같으면 쌀먹 주인에게 말해 주세요.")
+FLAG_RANK_NOTE = "🚨 매크로 의심으로 전체 순위에서 빠져 있어요 (친구 순위에는 나와요)"
+
+PRIVACY_NOTE = ("서버에는 농장 기록(키를 누른 횟수 포함)과 닉네임이 올라가요. 어떤 키를 눌렀는지는 어디에도 저장하지 않아요. "
                 "로그인한 이메일은 다른 사람에게 보이지 않아요. 여러 컴퓨터에서 이어 할 때 구분하려고 컴퓨터 이름도 함께 저장해요(나만 볼 수 있음). "
+                "로그인한 컴퓨터의 쌀먹 버전과 운영체제(Windows·Mac)도 문제를 고칠 때 보려고 저장해요(다른 사람에게는 보이지 않음). "
                 "여러 컴퓨터에서 같이 칠 때도 보내는 것은 누른 횟수뿐이에요.")
 
 

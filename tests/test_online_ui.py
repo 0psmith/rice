@@ -531,6 +531,87 @@ class SocialWindowTest(OnlineUICase):
         self.assertEqual(win.social_win.ranks, {})
 
 
+class FlagNoticeTest(OnlineUICase):
+    """서버가 '매크로 의심' 표시를 했을 때 계정 창 맨 위와 순위 창 순위표 위의 빨간 안내"""
+
+    def flagged_window(self, flagged=True, fail=False):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.leaders = [
+            {"rank": 1, "user_id": "u2", "nickname": "친구1", "level": 12, "total": 12345, "animal_count": 5}]
+        if flagged:
+            self.cloud.flagged.add("u1")
+        self.cloud.stats_fail = fail
+        win = self.window()
+        self.login_as("u1")
+        return win
+
+    @staticmethod
+    def warn_rows(widget):
+        from PySide6.QtWidgets import QFrame
+        return [f for f in widget.findChildren(QFrame, "warnrow") if f.isVisibleTo(widget)]
+
+    def test_texts_have_no_numbers(self):
+        """기준 숫자(초당·하루 몇 번)는 화면 글 어디에도 쓰지 않음"""
+        for text in (V.FLAG_TITLE, V.FLAG_DESC, V.FLAG_RANK_NOTE):
+            self.assertFalse(any(c.isdigit() for c in text), text)
+
+    def test_account_flagged(self):
+        win = self.flagged_window()
+        self.assertTrue(self.svc.flagged)
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        [row] = self.warn_rows(acc)
+        t = texts(row)
+        self.assertEqual(t, [V.FLAG_TITLE, V.FLAG_DESC])
+        lay = acc.scroll.widget().layout()
+        self.assertIs(lay.itemAt(0).widget(), row)              # 맨 위
+        self.assertIn("빠졌어요", V.FLAG_TITLE)
+        self.shot(acc, "account_flagged")
+
+    def check_no_notice(self, win):
+        win.open_account()
+        self.idle()
+        self.assertFalse(self.svc.flagged)
+        self.assertEqual(self.warn_rows(win.account_win), [])
+        self.assertNotIn(V.FLAG_TITLE, texts(win.account_win))
+        self.assertEqual(self.svc.error, "")
+
+    def test_account_not_flagged(self):
+        self.check_no_notice(self.flagged_window(flagged=False))
+
+    def test_account_fetch_failed(self):
+        self.check_no_notice(self.flagged_window(flagged=True, fail=True))
+
+    def test_ranks_flagged(self):
+        win = self.flagged_window()
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        [row] = self.warn_rows(sw)
+        self.assertEqual(texts(row), [V.FLAG_RANK_NOTE])
+        self.assertIn("친구1", texts(sw))                       # 순위표는 그대로 보임
+        self.shot(sw, "social_ranks_flagged")
+        sw.set_scope("friends")
+        self.idle()
+        self.assertEqual(len(self.warn_rows(sw)), 1)
+
+    def test_ranks_not_flagged_or_failed(self):
+        win = self.flagged_window(flagged=True, fail=True)
+        win.open_social()
+        self.idle()
+        self.assertEqual(self.warn_rows(win.social_win), [])
+        self.assertEqual(win.social_win.msg, "")                # 못 읽어도 오류 안내 없음
+        self.cloud.stats_fail = False
+        win.social_win.reload()                                 # [새로 고침]으로 다시 읽음
+        self.idle()
+        self.assertEqual(len(self.warn_rows(win.social_win)), 1)
+        self.cloud.flagged.clear()
+        win.social_win.reload()
+        self.idle()
+        self.assertEqual(self.warn_rows(win.social_win), [])
+
+
 class RolesWindowTest(OnlineUICase):
     def test_owner_sets_pet_admin(self):
         self.cloud.add_user("u1", "주인장", role="owner")

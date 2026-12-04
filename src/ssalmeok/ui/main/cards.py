@@ -1,6 +1,7 @@
 """쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다.
 설정 '작물 칸 반투명'(card_translucent)을 켜면 카드에 glass 표시를 붙이고, 배경 그림이 있는 스킨이면 스타일시트
-(ui.theme.style.look_rules)가 카드 바탕을 반투명하게 칠합니다."""
+(ui.theme.style.look_rules)가 카드 바탕을 반투명하게 칠합니다.
+매크로 의심 중에는 카드마다 경고 모양(ui/main/macro.py 의 CardOverlay)을 겹치고, 카드 줄의 CardFx 가 흔들림·땀방울을 움직입니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -9,6 +10,7 @@ from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
+from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_bar_value, set_tip
 from ssalmeok.view.progress import crop_pct, crop_stage_text
@@ -79,6 +81,7 @@ class CropCard(QFrame):
         lay.addStretch(1)
         if on_name_click is not None:         # 이름을 (드래그 없이) 클릭하면 그 작물의 레벨 표
             make_clickable(self.name, lambda: on_name_click(self.crop_id))
+        self.overlay = CardOverlay(self)      # 매크로 의심 경고 (평소에는 숨김)
 
     @staticmethod
     def _label(object_name, lay):
@@ -117,12 +120,14 @@ class CropCard(QFrame):
             if self._mode != "ripe":
                 self.stack.setCurrentIndex(1)
                 self._mode = "ripe"
+                self.overlay.update()
             self._text("btn", self.btn, f"수확 +{fmt(coins)}")
         else:
             pct = crop_pct(st)
             if self._mode != "grow":
                 self.stack.setCurrentIndex(0)
                 self._mode = "grow"
+                self.overlay.update()             # '멈춤' 글자는 진행 바가 있을 때만
             if self._last.get("bar") != pct:
                 self._last["bar"] = pct
                 set_bar_value(self.bar, pct)          # 바로 다시 그리지 않고 모아서 (카드 줄 전체가 한 번에 그려짐)
@@ -160,6 +165,26 @@ class CardStrip(QScrollArea):
         self.cards = []
         self.glass = False                        # 설정 '작물 칸 반투명' (bind 한 controller 에서 읽음)
         self._ctl = None
+        self.fx = CardFx(self)                    # 매크로 의심 경고의 흔들림·땀방울 (의심 중이고 보일 때만 돎)
+        self.look = ("#1d2618", "default")        # 경고 '멈춤' 글자 받침색(PANEL)과 글꼴 (set_look)
+        self._shake = 0
+
+    # ----- 매크로 의심 경고 -----
+    def set_suspect(self, on, animate=True):
+        """매크로 의심이 켜지면 모든 카드에 경고를 겹치고 (animate 면 흔들림부터), 풀리면 치웁니다."""
+        self.fx.set_on(on, animate)
+
+    def set_look(self, panel, font_id):
+        self.look = (panel, font_id)
+        for c in self.cards:
+            c.overlay.set_look(panel, font_id)
+
+    def shake_to(self, dx):
+        """카드 줄을 좌우로 dx 픽셀 밉니다 (|dx| <= STRIP_SIDE). 줄 너비는 그대로라 스크롤 범위가 변하지 않음."""
+        dx = max(-STRIP_SIDE, min(STRIP_SIDE, int(dx)))
+        if dx != self._shake:
+            self._shake = dx
+            self.row.setContentsMargins(STRIP_SIDE + dx, 4, STRIP_SIDE - dx, 4)
 
     # ----- 설정 '작물 칸 반투명' -----
     def bind(self, ctl):
@@ -207,8 +232,10 @@ class CardStrip(QScrollArea):
         for st in crops:
             card = CropCard(st["id"], on_name_click, glass=self.glass)
             card.harvest_clicked.connect(on_harvest)
+            card.overlay.set_look(*self.look)
             self.row.addWidget(card)
             card.show()                       # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
+            card.overlay.set_on(self.fx.on, self.fx.frame)   # 경고 중에 새로 만든 카드도 같은 모양
             self.cards.append(card)
         self.inner.setFixedSize(inner_width(len(self.cards)), CARD_H + 8)
 

@@ -1,19 +1,22 @@
 """쌀먹 Qt - 계정 창. 로그인(Google·카카오·디스코드), 처음 로그인의 닉네임 정하기, 닉네임·순위 공개, 기록 동기화 상태,
 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제를 한 목록(구역별 카드)으로 보여 줍니다.
-일은 모두 ctl.online(ui/online.py 의 OnlineService)이 하고, 이 창은 changed 'online' 을 받아 다시 그립니다."""
+일은 모두 ctl.online(ui/online.py 의 OnlineService)이 하고, 이 창은 changed 'online' 을 받아 다시 그립니다.
+서버가 '매크로 의심' 표시를 했으면(svc.flagged) 맨 위에 빨간 테두리 안내 줄을 보여 줍니다 (warn_row, 순위 창도 같이 씀)."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.net import config
 from ssalmeok.net.account import NICK_MAX
 from ssalmeok.ui.online import LINK, LOGIN, MERGE
 from ssalmeok.ui.theme.consts import ACCOUNT_LIST_H
+from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.sync_choice import summary_card
-from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED, SYNCING,
-                                  names_text, outdated_text, provider_name, role_name, status_text)
+from ssalmeok.view.online import (CONFLICT, FLAG_DESC, FLAG_TITLE, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED,
+                                  SYNCING, names_text, outdated_text, provider_name, role_name, status_text)
 
 STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
                SYNCING: "서버와 기록을 맞추고 있어요.",
@@ -24,6 +27,38 @@ HELPER_DESC = ("같은 계정으로 켜 둔 다른 기기의 농장에 여기서
                "사기·수확·뽑기·꾸미기는 주 기기에서만 할 수 있어요.")
 HELPER_OFFLINE_DESC = "서버에 연결하지 못했어요. 친 횟수는 이 컴퓨터에 모아 두었다가 연결되면 보내요."
 MAIN_DESC = "다른 기기에서 친 횟수도 이 컴퓨터의 농장에 더해져요. 바뀐 것은 바로 서버에 올려요."
+WARN_RED = "#e5534b"            # 경고 줄 테두리 (스킨 색에 빨강이 없어 여기서 정함)
+
+
+def _mix(a, b, t):
+    """색 a 에 색 b 를 t 만큼 섞은 '#rrggbb'"""
+    ca, cb = QColor(a), QColor(b)
+    return QColor(round(ca.red() + (cb.red() - ca.red()) * t), round(ca.green() + (cb.green() - ca.green()) * t),
+                  round(ca.blue() + (cb.blue() - ca.blue()) * t)).name()
+
+
+def warn_row(ctl, title, desc=""):
+    """빨간 테두리 안내 줄 (매크로 의심 표시). 바탕은 지금 스킨의 판 색에 빨강을 조금 섞고, 제목은 빨강
+    (밝은 스킨이면 진하게, 어두운 스킨이면 연하게). 계정 창 맨 위와 순위 창 순위표 위에 씁니다."""
+    c = skin_colors(ctl.look_ids()[0])
+    light = QColor(c["PANEL"]).lightness() > 128
+    fr = QFrame()
+    fr.setObjectName("warnrow")
+    fr.setStyleSheet(f"QFrame#warnrow {{ background: {_mix(c['PANEL'], WARN_RED, 0.10 if light else 0.14)}; "
+                     f"border: 1px solid {WARN_RED}; border-radius: 8px; }}")
+    vl = QVBoxLayout(fr)
+    pad = 10 if desc else 6
+    vl.setContentsMargins(12, pad, 12, pad)
+    vl.setSpacing(2)
+    t = label(title, "rname" if desc else "rdesc")
+    t.setWordWrap(True)
+    t.setStyleSheet(f"color: {'#c0392b' if light else '#ff8a80'};")
+    vl.addWidget(t)
+    if desc:
+        d = label(desc, "rdesc")
+        d.setWordWrap(True)
+        vl.addWidget(d)
+    return fr
 
 
 class AccountWindow(RowsMixin, PopupWindow):
@@ -73,6 +108,8 @@ class AccountWindow(RowsMixin, PopupWindow):
             ml, _ = self.card(lay)
             self.text_block(ml, "온라인 기능을 쓸 수 없어요", "이 버전에는 서버 설정이 없어요. 게임은 그대로 할 수 있어요.")
             return
+        if svc.flagged and svc.logged_in and svc.profile is not None:
+            lay.addWidget(warn_row(self.ctl, FLAG_TITLE, FLAG_DESC))       # 맨 위에 (스크롤하지 않아도 보이게)
         self.fill_messages(lay)
         if svc.login_kind is not None:
             self.fill_waiting(lay)

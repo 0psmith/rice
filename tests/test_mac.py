@@ -98,8 +98,32 @@ class EventsTest(unittest.TestCase):
         c.add(events.CLICK)
         c.add(events.REENABLE)
         c.add(None)
-        self.assertEqual(c.take(), (4000, 1))
-        self.assertEqual(c.take(), (0, 0))
+        times, clicks = c.take()
+        self.assertEqual((len(times), clicks), (4000, 1))
+        self.assertEqual(times, sorted(times))                 # 누른 시각 순서
+        self.assertEqual(c.take(), ([], 0))
+
+    def test_counter_keeps_key_times(self):
+        """화면 스레드가 늦게 가져가도 키마다 누른 시각이 남음 (게임의 매크로 막기가 실제 빠르기로 보게)"""
+        now = [100.0]
+        c = events.Counter(clock=lambda: now[0])
+        for i in range(36):                                  # 3초 동안 초당 12번
+            now[0] = 100.0 + i / 12
+            c.add(events.KEY)
+        c.add(events.KEY)                                    # 같은 시각은 묶어 둠
+        times, clicks = c.take()
+        self.assertEqual(len(times), 37)
+        self.assertEqual((times[0], times[-1], times[-2]), (100.0, now[0], now[0]))
+        self.assertEqual(clicks, 0)
+
+    def test_counter_time_list_is_bounded(self):
+        c = events.Counter(clock=iter(range(10**6)).__next__)
+        with mock.patch.object(events.Counter, "MAX_TIMES", 5):
+            for _ in range(20):
+                c.add(events.KEY)
+            self.assertEqual(len(c._times), 5)
+        times, _ = c.take()
+        self.assertEqual(len(times), 20)                     # 횟수는 그대로
 
 
 # ---------- 키 세기 (가짜 탭) ----------
@@ -128,10 +152,15 @@ class MacKeyPollerTest(unittest.TestCase):
         FakeTap.made = []
         self.access = False
         self.presses = []
+        self.times = []
         self.clicks = 0
-        self.poller = MacKeyPoller(self.presses.append, self.click, has_access=lambda: self.access,
+        self.poller = MacKeyPoller(self.press, self.click, has_access=lambda: self.access,
                                    tap_factory=FakeTap)
         self.addCleanup(self.poller.stop)
+
+    def press(self, n, times):
+        self.presses.append(n)
+        self.times.append(times)
 
     def click(self):
         self.clicks += 1
@@ -155,7 +184,8 @@ class MacKeyPollerTest(unittest.TestCase):
         tap.add(events.CLICK)
         tap.add(events.CLICK)
         self.poller.drain()
-        self.assertEqual(self.presses, [3])                 # 한 번에 모아서 on_press(3)
+        self.assertEqual(self.presses, [3])                 # 한 번에 모아서 on_press(3, 시각들)
+        self.assertEqual(len(self.times[0]), 3)
         self.assertEqual(self.clicks, 2)
         self.poller.drain()
         self.assertEqual(self.presses, [3])                 # 새로 누른 것이 없으면 안 부름
@@ -184,6 +214,30 @@ class MacKeyPollerTest(unittest.TestCase):
         self.poller.stop()
         self.assertTrue(tap.stopped)
         self.assertFalse(self.poller.timer.isActive())
+
+
+class MacBatchToGameTest(unittest.TestCase):
+    """Mac 의 모아서 넘기기 -> Game.press: 화면 스레드가 멈췄다 풀려도 실제 빠르기로 셈"""
+
+    def test_stalled_drain_fully_counted(self):
+        from ssalmeok.core.farm import new_farm
+        from ssalmeok.core.game import Game
+        now = [500.0]
+        game = Game(new_farm(), clock=lambda: now[0])
+        poller = MacKeyPoller(lambda n, times: game.press(n, now[0], times=times), lambda: None,
+                              has_access=lambda: True, tap_factory=FakeTap)
+        self.addCleanup(poller.stop)
+        poller.counter.clock = lambda: now[0]
+        poller.start()
+        tap = poller.tap
+        for i in range(48):                                  # 4초 동안 초당 12번, 화면 스레드는 멈춰 있음
+            now[0] = 500.0 + i / 12
+            tap.add(events.KEY)
+        now[0] = 504.0
+        poller.drain()                                       # 한 번에 48번
+        self.assertEqual(game.total, 48)
+        self.assertFalse(game.suspect)
+        self.assertEqual(game.update_cps(now[0]), 12)
 
 
 # ---------- Dock 위 동물 ----------

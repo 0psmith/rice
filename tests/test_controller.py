@@ -366,3 +366,70 @@ class RefreshTest(WindowCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeCounter:
+    """controller.online 대신: 같이 치기로 보낼 횟수만 모음"""
+
+    def __init__(self, helping=True):
+        self.helping = helping
+        self.sent = [0, 0]
+
+    def count(self, presses=0, clicks=0):
+        self.sent[0] += presses
+        self.sent[1] += clicks
+
+
+class MacroControllerTest(unittest.TestCase):
+    """매크로 의심: suspect_changed 는 바뀔 때만, 같이 치기로 보내는 것은 센 횟수만"""
+
+    def setUp(self):
+        from ssalmeok.core.balance.macro import CLEAR_SECONDS, PRESS_CAP
+        self.cap, self.clear = PRESS_CAP, CLEAR_SECONDS
+        self.mono = Clock(1000.0)
+        self.game = Game(new_farm(), clock=Clock(5000.0), mono=self.mono, rng=FakeRng(0.99))
+        self.ctl = Controller(self.game, {})
+        self.online = self.ctl.online = FakeCounter()
+        self.events = []
+        self.ctl.suspect_changed.connect(self.events.append)
+        p = mock.patch("ssalmeok.ui.controller.save", return_value=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def macro(self, secs, rate=30):
+        for i in range(int(secs * rate)):
+            self.mono.t += 1 / rate
+            self.ctl.press(1)
+
+    def test_helper_sends_counted_only(self):
+        for _ in range(100):                                  # 같은 순간에 100번 (몰아 침)
+            self.ctl.press(1)
+        self.assertEqual(self.online.sent, [self.cap, 0])
+        self.assertEqual(self.game.total, self.cap)
+
+    def test_mac_batch_with_times(self):
+        times = [self.mono.t - 3 + i / 12 for i in range(36)]
+        self.ctl.press(36, times)
+        self.assertEqual(self.online.sent, [36, 0])
+
+    def test_signal_on_transitions_only(self):
+        self.macro(155)
+        self.assertEqual(self.events, [True])
+        sent = self.online.sent[0]
+        self.macro(5)
+        self.assertEqual(self.online.sent[0], sent)           # 의심 중에는 보내지 않음
+        self.assertEqual(self.events, [True])                 # 계속 의심 중이어도 다시 알리지 않음
+        for _ in range(self.clear * 10 + 20):                 # 조용히 있으면 tick 이 풀림을 알림
+            self.mono.t += 0.1
+            self.ctl.tick()
+        self.assertEqual(self.events, [True, False])
+        self.ctl.tick()
+        self.assertEqual(self.events, [True, False])
+
+    def test_debug_toggle(self):
+        self.assertTrue(self.ctl.debug_toggle_suspect())
+        self.ctl.tick()
+        self.mono.t += 60
+        self.ctl.tick()                                        # 붙잡아 두어 풀리지 않음
+        self.assertFalse(self.ctl.debug_toggle_suspect())
+        self.assertEqual(self.events, [True, False])

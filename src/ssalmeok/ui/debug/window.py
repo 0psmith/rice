@@ -71,6 +71,7 @@ class GameTab(QWidget):
         row("부스트 (값 없이 켬)", [(f"작물 {b['name']}", lambda b=b: ctl.debug_boost("crop", b["id"])) for b in BOOSTS]
             + [(lb["name"], lambda lb=lb: ctl.debug_boost("level", lb["mult"])) for lb in LEVEL_BOOSTS])
         row("동물", [("모든 동물 주기", self.grant_animals)])
+        row("매크로", [("매크로 경고 보기", self.toggle_macro)])
         row("창", [("가짜 업데이트 창", self.fake_update), ("지금 저장", self.save_now)])
         lay.addSpacing(4)
         self.msg = label("", "lgold")
@@ -90,6 +91,11 @@ class GameTab(QWidget):
     def grant_animals(self):
         n = self.dw.ctl.debug_grant_animals()
         return f"동물 {n}종을 새로 줬어요" if n else "이미 모든 동물이 있어요"
+
+    def toggle_macro(self):
+        """매크로 의심 경고를 켜고 끕니다 (켜면 다시 누를 때까지 그대로. 켜진 동안은 키 입력이 세지지 않음)."""
+        on = self.dw.ctl.debug_toggle_suspect()
+        return "매크로 경고를 켰어요 (한 번 더 누르면 꺼져요)" if on else "매크로 경고를 껐어요"
 
     def fake_update(self):
         """가짜 새 버전 정보로 업데이트 창을 띄웁니다. 소스 실행에서는 [업데이트] 가 눌리지 않아 받기는 일어나지 않습니다."""

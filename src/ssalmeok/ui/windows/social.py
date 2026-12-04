@@ -2,6 +2,7 @@
 - 순위: 전체 / 친구 순위표 (순위, 닉네임, 레벨, 총 입력, 동물 수). 내 줄은 강조. 줄을 누르면 그 사람의 농장 요약
 - 친구: 닉네임으로 찾아 친구 요청, 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기)
 농장 요약은 레벨·총 입력·스킨과 가진 동물 그림(그림이 없으면 이름)입니다. 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
+서버가 '매크로 의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다.
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
@@ -10,7 +11,8 @@ from ssalmeok.ui.theme.consts import FARM_ANIMAL, SOCIAL_LIST_H, SOCIAL_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
-from ssalmeok.view.online import animal_name, farm_lines, rank_cells
+from ssalmeok.ui.windows.account import warn_row
+from ssalmeok.view.online import FLAG_RANK_NOTE, animal_name, farm_lines, rank_cells
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
 FARM_ANIMALS_MAX = 40           # 농장 요약에 보여 줄 동물 수
@@ -85,9 +87,10 @@ class SocialWindow(RowsMixin, PopupWindow):
             self.loading.clear()
 
     def reload(self):
-        """지금 탭의 자료를 서버에서 다시 받습니다 (창을 열 때, 탭을 바꿀 때)."""
+        """지금 탭의 자료를 서버에서 다시 받습니다 (창을 열 때, 탭을 바꿀 때). 매크로 의심 표시도 이때 다시 읽습니다."""
         self._check_user()
         if self.ready():
+            self.svc.refresh_flag()
             if self.tab == 0:
                 self.load_ranks(self.scope)
             self.load_friends()
@@ -260,6 +263,8 @@ class SocialWindow(RowsMixin, PopupWindow):
         bl.addStretch(1)
         bl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()))
         lay.addWidget(bar)
+        if self.svc.flagged:
+            lay.addWidget(warn_row(self.ctl, FLAG_RANK_NOTE))
         rows = self.ranks.get(self.scope)
         if rows is None:
             self.note(lay, "불러오는 중..." if self.scope in self.loading else "순위를 불러오지 못했어요.")

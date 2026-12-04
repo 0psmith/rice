@@ -60,6 +60,42 @@ class AccountTest(Base):
         self.assertIsNone(self.acc.my_profile())
         self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
 
+    def test_my_flag(self):
+        """매크로 의심 표시: stats 의 본인 줄 flagged 만 읽음. 줄이 없거나(기록을 올린 적 없음) 모양이 이상하면 False"""
+        self.srv.on("GET", "/rest/v1/stats", (200, [{"flagged": True}]), (200, [{"flagged": False}]), (200, []),
+                    (200, [{"flagged": "true"}]), (200, None))
+        self.assertTrue(self.acc.my_flag())
+        for _ in range(4):
+            self.assertFalse(self.acc.my_flag())
+        q = self.srv.requests[0].query
+        self.assertEqual(q, {"select": "flagged", "user_id": "eq.me"})
+        self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
+
+    def test_my_flag_errors(self):
+        self.srv.on("GET", "/rest/v1/stats", (500, {"message": "boom"}))
+        with self.assertRaises(ApiError):
+            self.acc.my_flag()
+        self.auth.user_id = None
+        with self.assertRaises(AuthError):
+            self.acc.my_flag()
+
+    def test_report_device(self):
+        from ssalmeok.net.account import os_name
+        from ssalmeok.update.version import VERSION
+        self.srv.on("POST", "/rest/v1/rpc/report_device", (204, None))
+        self.assertIsNone(self.acc.report_device("dev-1", "회사PC", os="mac", edition="mac"))
+        self.assertEqual(self.srv.requests[0].json(), {"p_device_id": "dev-1", "p_device_name": "회사PC",
+                                                       "p_app_version": VERSION, "p_os": "mac", "p_edition": "mac"})
+        self.acc.report_device("dev-1", "회사PC")                 # 주지 않으면 지금 실행 중인 운영체제와 판
+        body = self.srv.requests[1].json()
+        self.assertEqual(body["p_os"], os_name())
+        self.assertEqual(body["p_edition"], "source")             # 테스트는 소스로 실행
+        self.assertEqual((os_name("win32"), os_name("darwin"), os_name("linux")), ("windows", "mac", "linux"))
+        self.auth.user_id = None
+        with self.assertRaises(AuthError):
+            self.acc.report_device("dev-1", "회사PC")
+        self.assertEqual(len(self.srv.requests), 2)               # 로그인하지 않았으면 보내지 않음
+
     def test_create_profile(self):
         self.srv.on("POST", "/rest/v1/rpc/create_profile", (200, {"user_id": "me", "nickname": "쌀먹"}))
         self.assertEqual(self.acc.create_profile(" 쌀먹 ")["nickname"], "쌀먹")

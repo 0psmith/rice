@@ -14,7 +14,12 @@
 같이 치기 (여러 기기, ui/online.py): 같은 계정의 다른 기기가 주 기기인 동안 이 컴퓨터는 '같이 치는 기기'입니다.
 농장을 바꾸는 동작(사기, 수확, 뽑기, 동물 칸, 스킨·글꼴 고르기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
 하지 않고 blocked(이유) 시그널만 보냅니다 (OnlineService 가 받아 안내 상자와 [여기를 주 기기로]를 보여 줌).
-키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다."""
+키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다.
+키 입력은 매크로 막기(Game.press, 숫자는 core/balance/macro.py)로 자른 뒤 '센 횟수'만 보냅니다.
+
+매크로 의심(game.suspect)이 켜지거나 풀리면 suspect_changed(bool) 시그널을 보냅니다 (changed 종류가 아님: 저장할 것이 없고,
+경고 애니메이션은 바뀌는 순간에만 시작하므로). 키를 누를 때와 tick()(0.1초마다)에서 확인합니다.
+기본 화면의 빨간 띠·작물 카드·상단 🔒, 미니 화면의 작은 띠는 ui/main/macro.py 와 각 화면이 그립니다."""
 import copy
 import os
 import time
@@ -49,6 +54,7 @@ SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": 
 class Controller(QObject):
     changed = Signal(object)                    # frozenset: 바뀐 종류 (위 docstring)
     blocked = Signal(str)                       # 같이 치기 중이라 농장을 바꾸는 동작을 막음 (막은 이유 글)
+    suspect_changed = Signal(bool)              # 매크로 의심이 켜짐(True) / 풀림(False)
 
     def __init__(self, game, settings, parent=None):
         super().__init__(parent)
@@ -64,6 +70,7 @@ class Controller(QObject):
         self.online = None                      # 온라인 기능 (ui/online.py 의 OnlineService, start_online 이 만듦)
         self.guard = None                       # () -> 농장을 바꾸지 못하게 막는 이유 글 또는 None (같이 치기 중)
         self._clicks = deque()                  # 최근 1초 안에 센 클릭 시각 (같이 치기로 보낼 클릭도 초당 CLICK_CAP 까지)
+        self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
         self.fix_looks()
 
     @classmethod
@@ -191,13 +198,16 @@ class Controller(QObject):
         self.emit(_mirror_kinds(old, g.farm), save_now=True)
 
     # ----- 키 입력 / 클릭 / 시간 -----
-    def press(self, n):
-        """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서.
-        로그인해 동기화 중이면 횟수를 온라인 쪽에도 셉니다 (같이 치기로 보내거나, 주 기기를 넘길 때 보낼 몫)."""
-        self.game.press(n)
-        self.unsaved = True
-        self._pending.add("money")
-        self._count(n, 0)
+    def press(self, n, times=None):
+        """키를 새로 n번 눌렀을 때 (KeyPoller). times: 키마다 누른 시각 (Mac 처럼 모아서 넘길 때, Game.press 참고).
+        화면 갱신은 flush()에서 모아서. 매크로 막기로 자른 '센 횟수'만 기록에 들어가고,
+        로그인해 동기화 중이면 그 센 횟수를 온라인 쪽에도 셉니다 (같이 치기로 보내거나, 주 기기를 넘길 때 보낼 몫)."""
+        counted = self.game.press(n, times=times)
+        if counted:
+            self.unsaved = True
+            self._pending.add("money")
+            self._count(counted, 0)
+        self.sync_suspect()
         self.check_expired()
 
     def click(self):
@@ -212,9 +222,18 @@ class Controller(QObject):
             self._pending.add("money")
 
     def tick(self):
-        """0.1초마다: 초당 입력 수 계산, 끝난 부스트 확인"""
+        """0.1초마다: 초당 입력 수 계산, 매크로 의심이 풀렸는지, 끝난 부스트 확인"""
         self.game.update_cps()
+        self.game.check_suspect()
+        self.sync_suspect()
         self.check_expired()
+
+    def sync_suspect(self):
+        """매크로 의심 상태가 마지막으로 알린 것과 다르면 suspect_changed 로 알립니다."""
+        on = bool(self.game.suspect)
+        if on != self.suspect:
+            self.suspect = on
+            self.suspect_changed.emit(on)
 
     def check_expired(self):
         """시간이 다 돼 끝난 부스트가 있으면 알립니다 (상점·뽑기 창의 '사용 중' 표시)."""
@@ -452,9 +471,7 @@ class Controller(QObject):
         g.gems = max(0, g.gems + int(gems))
         kinds = {"money"}
         if presses > 0:
-            g.total += int(presses)
-            g.exp += int(presses)
-            g.grow(int(presses))
+            g.count_presses(int(presses))       # 매크로 막기 없이 그대로 (레벨 부스터 중이면 경험치는 배로)
             kinds.add("crops")                  # 레벨이 오르면 새 작물이 열림
         self.emit(kinds, save_now=True)
 
@@ -488,6 +505,13 @@ class Controller(QObject):
                 given += 1
         self.emit({"animals"}, save_now=True)
         return given
+
+    def debug_toggle_suspect(self):
+        """매크로 의심 경고를 켜거나 끕니다 (켜면 풀리지 않게 붙잡아 둠). 켜졌으면 True."""
+        on = not self.game.suspect
+        self.game.pin_suspect(on)
+        self.sync_suspect()
+        return on
 
     def debug_animals_reloaded(self):
         """동물 목록(animals.json)을 다시 읽은 뒤: 모든 화면을 처음부터 다시 그리게 알립니다 (저장할 것은 없음)."""
