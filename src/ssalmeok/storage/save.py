@@ -1,4 +1,4 @@
-"""쌀먹 - 저장 파일 읽기/쓰기 (%APPDATA%\\쌀먹\\data.json). 화면과 무관.
+"""쌀먹 - 저장 파일 읽기/쓰기 (Windows: %APPDATA%\\쌀먹\\data.json, macOS: ~/Library/Application Support/쌀먹/data.json). 화면과 무관.
 - 저장은 원자적으로 합니다: data.json.tmp 에 다 쓰고 디스크에 내린 뒤 이름만 바꿉니다. 바꾸기 전의 멀쩡한 파일은 data.json.bak 으로 남습니다.
 - 읽다가 깨진 파일을 만나면 백업에서 되살리고, 백업도 깨졌으면 새로 시작합니다. 깨진 파일은 지우지 않고
   data.json.broken-<시각> 으로 옮겨 둡니다. 무슨 일이 있었는지는 last_load_kind / last_load_note 에 남깁니다 (화면이 안내).
@@ -11,8 +11,22 @@ import time
 from ssalmeok.core.farm import clean_farm_report, new_farm
 
 # ---------- 저장 ----------
-_APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
-SAVE_DIR = os.path.join(_APPDATA, "쌀먹")
+SAVE_FOLDER = "쌀먹"
+
+
+def default_save_dir(platform=None, environ=None, home=None):
+    """저장 폴더. Windows 는 %APPDATA%\\쌀먹 (APPDATA 가 없으면 사용자 폴더 아래),
+    macOS 는 ~/Library/Application Support/쌀먹 (Mac 앱이 설정·기록을 두는 표준 위치).
+    platform / environ / home 은 테스트용 (생략하면 지금 컴퓨터 값)."""
+    platform = sys.platform if platform is None else platform
+    environ = os.environ if environ is None else environ
+    home = os.path.expanduser("~") if home is None else home
+    if platform == "darwin":
+        return os.path.join(home, "Library", "Application Support", SAVE_FOLDER)
+    return os.path.join(environ.get("APPDATA", home), SAVE_FOLDER)
+
+
+SAVE_DIR = default_save_dir()
 SAVE_PATH = os.path.join(SAVE_DIR, "data.json")
 
 # 마지막 load() 에서 일어난 일: "" 보통 / "backup" 백업에서 되살림 / "broken" 깨진 파일을 남기고 새로 시작

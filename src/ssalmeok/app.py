@@ -2,7 +2,8 @@
 python -m ssalmeok 과 exe 는 __main__.py 를 거쳐 여기 main() 을 부릅니다.
 업데이트로 다시 켜질 때는 --after-update <이전 pid> 를 받아 (포터블은 이전 프로그램이, 설치판은 설치 파일이 넘겨 줌), 이전 프로그램이 끝나기를 기다린 뒤 지난 exe를 지우고 공지(패치노트)를 엽니다.
 이때 이전 프로그램이 carry.json 에 적어 둔 부스트 남은 시간도 이어 받습니다 (storage/save.py).
-이미 켜져 있으면 새로 켜지 않고 켜진 창을 앞으로 가져옵니다 (platform/single_instance.py).
+이미 켜져 있으면 새로 켜지 않고 켜진 창을 앞으로 가져옵니다 (Windows: platform/single_instance.py, macOS: platform/mac/single.py).
+macOS 에서는 입력 모니터링 권한이 없으면 안내 창(ui/windows/permission.py)을 띄웁니다. 설계는 docs/adr/0003-macOS.md.
 소스로 실행하면(2_run.bat) 늘 디버그 모드입니다: 우클릭 메뉴의 '디버그'와 F12 로 디버그 창(ui/debug/)을 엽니다.
 사용자 화면 그대로 보려면 --no-debug 를 줍니다. exe 는 늘 디버그 모드가 아닙니다 (디버그 모듈은 빌드에서 빠져 있음)."""
 import ctypes
@@ -20,6 +21,8 @@ from ssalmeok.ui.widgets.tips import install as install_tips
 from ssalmeok.update import updater
 
 SINGLE_WAIT_AFTER_UPDATE = 8.0      # 업데이트로 다시 켜질 때 이전 프로그램이 뮤텍스를 놓기를 기다리는 시간(초)
+MAC = sys.platform == "darwin"
+PERMISSION_DELAY_MS = 800           # macOS: 창이 뜬 뒤 권한 안내를 띄우기까지
 
 
 def debug_requested(argv, frozen=None):
@@ -29,21 +32,31 @@ def debug_requested(argv, frozen=None):
     return not frozen and "--no-debug" not in argv[1:]
 
 
+def single_module():
+    """한 번만 실행을 맡는 모듈 (acquire(wait=...) / activate_existing() 이 같은 모양)"""
+    if MAC:
+        from ssalmeok.platform.mac import single
+        return single
+    return single_instance
+
+
 def main():
-    if os.name != "nt":
-        raise SystemExit("이 프로그램은 Windows에서만 실행됩니다.")
-    try:        # 작업표시줄이 python.exe 가 아닌 이 프로그램 고유의 아이콘을 쓰게 함
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("쌀먹.Qt")
-    except Exception:
-        pass
+    if os.name != "nt" and not MAC:
+        raise SystemExit("이 프로그램은 Windows와 macOS에서만 실행됩니다.")
+    if os.name == "nt":
+        try:        # 작업표시줄이 python.exe 가 아닌 이 프로그램 고유의 아이콘을 쓰게 함
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("쌀먹.Qt")
+        except Exception:
+            pass
     prev_pid = updater.after_update_pid(sys.argv)
     if prev_pid:
         updater.wait_for_exit(prev_pid)    # 업데이트 전 프로그램이 저장을 마치고 끝날 때까지 (같은 저장 파일을 동시에 쓰지 않게)
-    log.setup(SAVE_DIR)                # 오류를 %APPDATA%\쌀먹\qt_log.txt, crash.log 에 남김 (콘솔을 숨긴 exe에서도 원인을 볼 수 있게)
+    log.setup(SAVE_DIR)                # 오류를 저장 폴더의 qt_log.txt, crash.log 에 남김 (콘솔을 숨긴 exe에서도 원인을 볼 수 있게)
     # 한 번만 실행 (두 프로그램이 같은 저장 파일을 덮어쓰지 않게). 업데이트 뒤라면 이전 프로그램이 뮤텍스를 놓을 때까지 조금 더 기다림
-    if not single_instance.acquire(wait=SINGLE_WAIT_AFTER_UPDATE if prev_pid else 0):
+    single = single_module()
+    if not single.acquire(wait=SINGLE_WAIT_AFTER_UPDATE if prev_pid else 0):
         print("이미 켜져 있어 그 창을 앞으로 가져오고 끝냅니다.", file=sys.stderr)
-        single_instance.activate_existing()
+        single.activate_existing()
         return
     qInstallMessageHandler(log.qt_message)
     app = QApplication(sys.argv)
@@ -55,6 +68,13 @@ def main():
     else:
         win.ctl.discard_carry()                 # 보통 시작: 남은 넘김 파일은 쓸 수 없으니 지움
     win.show()
+    if MAC:
+        single.listen(lambda: single.bring_to_front(win))      # 두 번째로 켜면 이 창을 앞으로
+        from ssalmeok.ui.windows.permission import ask_if_needed
+
+        def ask():
+            win.permission_box = ask_if_needed(win)     # 입력 모니터링 권한이 없으면 안내 (상자를 붙들어 둠)
+        QTimer.singleShot(PERMISSION_DELAY_MS, ask)
     if updater.can_self_update():           # 지난 업데이트에서 남은 exe 정리 (이전 프로그램이 아직 파일을 잡고 있으면 조금 뒤 다시)
         updater.cleanup_old(sys.executable)
         updater.cleanup_setup()             # 설치판 업데이트로 받아 둔 설치 파일 (설치 파일이 아직 끝나지 않았으면 조금 뒤 다시)

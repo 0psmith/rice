@@ -1,11 +1,13 @@
 [project]
 name = "ssalmeok"
 version = "2.3"
-description = "쌀먹(키보드 농장) - Windows 전용 키보드 방치형 게임"
+description = "쌀먹(키보드 농장) - Windows·macOS 키보드 방치형 게임"
 requires-python = ">=3.13,<3.16"
 dependencies = [
     # QtCore / QtGui / QtWidgets 만 쓰므로 PySide6 전체(Addons, WebEngine 등) 대신 essentials 만 설치
     "pyside6-essentials>=6.10",
+    # macOS 에서만: 키 입력 세기(Quartz 이벤트 탭)와 입력 모니터링 권한 확인. Windows 에는 설치되지 않음 (docs/adr/0003-macOS.md)
+    "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
 ]
 
 [project.gui-scripts]
@@ -21,6 +23,8 @@ build-backend = "uv_build"
 # exe 빌드용 (1_build.bat). 기본으로 함께 설치됨
 build = [
     "pyinstaller>=6.16",
+    # macOS 빌드에서만: PyInstaller 가 resources/icon.ico 를 .app 아이콘(.icns)으로 바꿀 때 씀 (1_build_mac.command)
+    "pillow>=11; sys_platform == 'darwin'",
 ]
 
 [tool.uv]

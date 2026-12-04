@@ -38,6 +38,7 @@ def rel(tag, portable=True, setup=True):
     return {"tag_name": tag, "body": tag, "assets": a, "draft": False, "prerelease": False, "html_url": f"http://x/{tag}"}
 
 
+@unittest.skipUnless(os.name == "nt", "Windows 전용 (Mac 의 exe 는 늘 MAC 판, tests/test_mac.py)")
 class EditionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -113,6 +114,7 @@ class SetupCommandTest(unittest.TestCase):
                          ["C:\\t\\ssalmeok_setup.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/oldpid=1234"])
         self.assertEqual(updater.setup_command("s.exe")[-1], f"/oldpid={os.getpid()}")
 
+    @unittest.skipUnless(os.name == "nt", "Windows 전용 (Windows 경로를 씀)")
     def test_run_setup_detached_with_clean_env(self):
         with mock.patch.object(subprocess, "Popen") as popen, \
                 mock.patch.dict(os.environ, {"_PYI_APPLICATION_HOME_DIR": "x"}):

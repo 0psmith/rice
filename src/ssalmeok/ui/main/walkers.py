@@ -1,8 +1,12 @@
 """쌀먹 Qt - 작업표시줄 위를 걷는 동물. Tk 버전의 list_monitors / current_monitor / work_area / sync_walkers /
 make_walker_window / make_click_through / check_walker_window / check_walker_fullscreen 자리입니다.
 투명하고 클릭이 통과하는 창 하나에 동물을 그립니다. 움직임 규칙(view/sprites.py)과 모니터 고르기(view/monitors.py)는 화면 없이 계산합니다.
-모니터 정보는 Qt 화면 정보(QScreen)로 읽습니다 (이름이 윈도우 장치 이름과 같아서 Tk가 저장한 walk_monitor도 그대로 맞음)."""
+모니터 정보는 Qt 화면 정보(QScreen)로 읽습니다 (이름이 윈도우 장치 이름과 같아서 Tk가 저장한 walk_monitor도 그대로 맞음).
+macOS 에서는 Dock 위를 걷습니다: availableGeometry 가 메뉴 막대와 Dock 을 뺀 영역이라 같은 계산(walker_geo)이 Dock 바로 위가 됩니다.
+클릭 통과·맨 위는 Qt 창 속성으로 하고, 아래의 Windows 직접 호출과 전체 화면 숨기기는 Windows 에서만 합니다."""
 import ctypes
+import os
+import sys
 import time
 
 from PySide6.QtCore import QTimer, Qt
@@ -35,6 +39,8 @@ def read_screens():
 # ---------- 윈도우 직접 호출 (실패해도 조용히 넘어감) ----------
 def apply_click_through(hwnd):
     """동물 창이 마우스 클릭을 가로채지 않게(클릭이 뒤의 창·작업표시줄로 통과) 하고 포커스도 받지 않게 함."""
+    if os.name != "nt":
+        return
     try:
         GWL_EXSTYLE = -20
         WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED = 0x20, 0x80, 0x08000000, 0x80000
@@ -53,6 +59,8 @@ def apply_click_through(hwnd):
 
 def assert_topmost(hwnd):
     """다른 창이 위로 올라왔어도 다시 맨 위로 (포커스는 안 가져감)"""
+    if os.name != "nt":
+        return
     try:
         u = ctypes.windll.user32
         u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
@@ -65,6 +73,8 @@ def assert_topmost(hwnd):
 
 def native_monitor_rect(hwnd):
     """hwnd 창이 있는 모니터의 전체 영역(실제 픽셀). 못 구하면 None."""
+    if os.name != "nt":
+        return None
     try:
         from ctypes import wintypes
 
@@ -87,7 +97,10 @@ def native_monitor_rect(hwnd):
 
 
 def fullscreen_app_active(hwnd):
-    """지금 맨 앞에 전체 화면 프로그램(게임·영상 등)이 있으면 True. 기준은 동물 창(hwnd)이 있는 모니터."""
+    """지금 맨 앞에 전체 화면 프로그램(게임·영상 등)이 있으면 True. 기준은 동물 창(hwnd)이 있는 모니터.
+    macOS 는 늘 False (전체 화면 앱은 따로 데스크톱(Spaces)을 쓰고, 동물 창은 그곳에 나오지 않음)."""
+    if os.name != "nt":
+        return False
     try:
         from ctypes import wintypes
         u = ctypes.windll.user32
@@ -119,6 +132,8 @@ class WalkerWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        if sys.platform == "darwin":                # Mac 의 도구 창은 다른 앱을 쓰는 동안 숨겨지는데, 동물은 늘 보이게
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow, True)
         self.sprites = {}
 
     def hwnd(self):
@@ -209,6 +224,9 @@ class WalkerManager:
             hwnd = win.hwnd()
             apply_click_through(hwnd)
             assert_topmost(hwnd)
+            if sys.platform == "darwin":            # 모든 데스크톱(Spaces)에 보이게 (Mac 화면일 때만, 실패해도 그대로 걸음)
+                from ssalmeok.platform.mac.windows import float_on_all_spaces
+                float_on_all_spaces(win)
         except Exception:
             return False
         self.win = win

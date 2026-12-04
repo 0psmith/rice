@@ -97,7 +97,7 @@
 
 ## 프로그램 소개
 
-쌀먹(키보드 농장)은 **Windows 전용** 데스크톱 방치형 게임입니다. 어느 창을 쓰고 있든 키를 누른 횟수를 세고, 그 횟수로 작물을 키워 코인·보석을 얻고, 레벨을 올리고, 동물 뽑기를 합니다. 저장하는 건 키를 누른 *횟수*뿐이고, 어떤 키를 어떤 순서로 눌렀는지는 저장하지 않습니다. 이 원칙은 앞으로도 지켜야 합니다.
+쌀먹(키보드 농장)은 **Windows와 macOS(Apple Silicon)** 데스크톱 방치형 게임입니다(Mac은 아래 "macOS"). 어느 창을 쓰고 있든 키를 누른 횟수를 세고, 그 횟수로 작물을 키워 코인·보석을 얻고, 레벨을 올리고, 동물 뽑기를 합니다. 저장하는 건 키를 누른 *횟수*뿐이고, 어떤 키를 어떤 순서로 눌렀는지는 저장하지 않습니다. 이 원칙은 앞으로도 지켜야 합니다.
 
 코드 주석, docstring, 화면에 나오는 글은 모두 한국어입니다. 고칠 때도 같은 말투로 맞춥니다.
 
@@ -110,19 +110,21 @@
   - 설계, 수정 이력, 조사 결과도 `docs/` 아래에 둡니다.
 - **`.ai/`**: 에이전트가 만드는 임시 산출물은 모두 여기에 둡니다(스크래치 스크립트, 스크린샷, 로그, 중간 분석, 테스트용 빌드). `.gitignore`에 들어 있어 커밋되지 않습니다. 오래 남길 내용은 정리해서 `docs/`로 옮깁니다.
 - **`releases/`**: 공지와 패치노트입니다. 문서지만 앱이 읽는 데이터이기도 해서 따로 둡니다(아래 "공지와 패치노트").
-- 루트에는 실행 파일(`1_build.bat`, `2_run.bat`)과 설정·문서만 둡니다.
+- 루트에는 실행 파일(`1_build.bat`, `2_run.bat`, Mac용 `1_build_mac.command`, `2_run_mac.command`)과 설정·문서만 둡니다.
 
 ## 폴더 구조
 
 ```
 1_build.bat  2_run.bat           exe 빌드 / 소스로 실행
+1_build_mac.command              Mac .app 빌드·서명·zip (bash, 줄바꿈 LF, 실행 권한 필요)
+2_run_mac.command                Mac 소스로 실행
 src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패키지 구조")
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
 installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
 scripts/                         bump_version.py (버전 올리기), check.py (CI 확인)
 tests/                           단위 테스트 (unittest)
-docs/                            계획, ADR, 릴리스 절차
+docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내)
 .github/workflows/build.yml      빌드·릴리스 CI
 ```
 
@@ -140,18 +142,21 @@ storage/save.py          저장 파일
 update/                  version.py, updater.py
 devtools/pets.py         펫(동물) 관리 도구 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors
-platform/                Windows API: keys, single_instance, log, autostart
+platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
+  mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
   widgets/               common, tips, popup
   main/                  topbar, cards, mini, animals, walkers, backdrop
-  windows/               shop, gacha, settings, info, update
+  windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내)
   debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭), pets(목록·편집기), frames(미리보기)
 ```
 
 **층 규칙:** `core`, `storage`, `update`, `view`, `devtools`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
+
+**macOS 라이브러리 규칙:** pyobjc(`Quartz`, `AppKit`, `Foundation`, `CoreFoundation`, `objc`, `PyObjCTools`)는 어느 파일이든 **함수 안에서만** import합니다. Windows에는 설치되지 않으므로, 모듈 맨 위에서 import하면 Windows에서 그 모듈을 import할 수 없습니다. `scripts/check.py`가 검사합니다.
 
 ## 핵심 코드 (Qt 없음)
 
@@ -166,30 +171,39 @@ ui/                      Qt 화면
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
-- `storage/save.py`: `%APPDATA%\쌀먹\data.json` 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
+- `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
-- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스)은 `edition()`이 exe 옆의 `installed.txt`로 구분합니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`에 있습니다.
+- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
 - `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
-## Windows API (`platform/`)
+## 운영체제 API (`platform/`)
 
-- `keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다.
+Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다. 운영체제는 `sys.platform == "darwin"`으로 고르며, 공용 입구는 `keys.make_poller`, `app.single_module`, `autostart.state`/`set_enabled`입니다.
+
+- `keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다. `make_poller`가 운영체제에 맞는 폴러를 만듭니다.
 - `single_instance.py`: 뮤텍스(`Local\ssalmeok`)로 두 번 실행을 막고, 이미 켜진 창을 앞으로 가져옵니다. 설치 파일(`AppMutex`)도 이 이름으로 앱이 켜져 있는지 봅니다.
 - `autostart.py`: `HKCU\...\Run`의 값 `ssalmeok`으로 윈도우 시작 시 자동 실행을 켜고 끕니다. 설정 창 스위치는 저장한 설정이 아니라 이 레지스트리 값을 보여 줍니다.
-- `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다. exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
+- `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다(Mac은 저장 폴더 `~/Library/Application Support/쌀먹/`). exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
+- `mac/` (macOS 전용, pyobjc는 함수 안에서만 import하므로 Windows에서도 import·테스트 가능):
+  - `events.py`: 이벤트 종류만 보고 키/클릭/탭 다시 켜기/무시를 고르는 순수 규칙과 횟수 카운터. 키 코드는 읽지 않고, 길게 눌러 생긴 반복(autorepeat)은 세지 않습니다.
+  - `keys.py`: `MacKeyPoller`. Quartz 이벤트 탭(듣기만)을 따로 만든 스레드의 CFRunLoop에서 돌리고, 화면 스레드의 `timer`(20ms)가 모인 횟수를 `on_press`/`on_click`으로 넘깁니다. 입력 모니터링 권한이 없으면 3초마다 다시 확인합니다.
+  - `permission.py`: 입력 모니터링 권한 확인·요청(`CGPreflightListenEventAccess`/`CGRequestListenEventAccess`)과 시스템 설정 주소. 안내 창은 `ui/windows/permission.py`.
+  - `single.py`: 한 번만 실행. 저장 폴더의 `ssalmeok.lock`(`QLockFile`, `setStaleLockTime(0)`)과 이미 켜진 창 부르기(`QLocalServer`).
+  - `launch_agent.py`: 로그인 시 자동 실행 `~/Library/LaunchAgents/com.ssalmeok.app.plist`(`open -a <앱>`). 설정 창 스위치는 이 파일을 그대로 보여 줍니다.
+  - `windows.py`: Dock 위 동물 창을 모든 데스크톱(Spaces)에 보이게 합니다(진짜 Mac 화면일 때만).
 
 ## Qt 화면 (`ui/`)
 
-- `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다.
+- `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다. Mac에서는 창 부르기 서버를 열고, 입력 모니터링 권한이 없으면 안내 창을 띄웁니다.
 - `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `all`(초기화·불러오기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
 - `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면의 틀, 기본/미니 전환, 별도 창 열기를 맡고 `ctl.changed`를 받아 화면을 고칩니다. 바탕·배경 그림·효과는 `ui/main/backdrop.py`가 그립니다. `restart_for_update(exe)`와 `updates`(업데이트 관리)는 `update.py`가 씁니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`.
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
-- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다. 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
+- `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
 - `ui/debug/`: 디버그 창. 소스로 실행하면 늘 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 
@@ -223,11 +237,11 @@ ui/                      Qt 화면
 2. `releases/<새 버전>.md`를 씁니다.
 3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`와 설치 파일 `ssalmeok_setup.exe`, 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
-가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)뿐입니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
+가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)뿐입니다. macOS에서만 `pyobjc-framework-Quartz`(키 세기·권한)와 빌드용 `pillow`(아이콘 변환)가 더 설치됩니다(`sys_platform == 'darwin'`). `uv.lock`은 두 운영체제를 함께 맞추므로 의존성을 바꾼 뒤에는 `uv lock`을 합니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
 
 ```powershell
 uv sync                                   # .venv 만들기/맞추기
@@ -239,6 +253,23 @@ uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import
 uv run python -m unittest discover tests  # 단위 테스트만
 ```
 
-빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요). 반대로 디버그 전용 패키지(`ssalmeok.ui.debug`, `ssalmeok.devtools`)는 `--exclude-module`로 뺍니다.
+Mac(터미널, 프로젝트 폴더에서):
 
-단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 설치판, 부스트 넘김, 버전, 공지 읽기, 한 번만 실행, 로그, 화면 결함 회귀, 오프스크린 창, 펫 관리 도구, 디버그 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+```bash
+./2_run_mac.command                       # 소스로 실행 (= uv run python -m ssalmeok, 디버그 모드). nodebug 인자로 사용자 화면
+./1_build_mac.command                     # .app 빌드 -> dist/쌀먹.app, dist/ssalmeok_mac.zip (ad-hoc 서명)
+uv run python scripts/check.py            # Windows와 같은 확인
+```
+
+빌드 설정의 기준은 `1_build.bat`(Mac은 `1_build_mac.command`)입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요). 반대로 디버그 전용 패키지(`ssalmeok.ui.debug`, `ssalmeok.devtools`)는 `--exclude-module`로 뺍니다. Windows 빌드는 Mac 전용 모듈(`ssalmeok.platform.mac`, `ssalmeok.ui.windows.permission`)도 뺍니다.
+
+단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 설치판, 부스트 넘김, 버전, 공지 읽기, 한 번만 실행, 로그, 화면 결함 회귀, 오프스크린 창, 펫 관리 도구, 디버그 창, macOS 지원). Windows 전용 테스트(뮤텍스, 레지스트리, 인스톨러 경로)는 다른 운영체제에서 건너뛰고(`skipUnless(os.name == "nt")`), Mac 순수 로직(`tests/test_mac.py`)은 어느 운영체제에서나 돕니다. 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+
+## macOS
+
+- 사용자 안내(설치, 우클릭 → 열기, 입력 모니터링 권한, 서명 인증서와 GitHub secret)는 `docs/mac.md`, 설계는 `docs/adr/0003-macOS.md`에 있습니다.
+- 이 PC가 Windows여도 Mac 순수 로직 테스트는 돕니다. 실제 Mac 동작(이벤트 탭, 권한, Dock 위치, `ditto`/`open`/`codesign`, 자동 실행)은 GitHub의 `build-mac` job과 사용자의 Mac에서만 확인할 수 있습니다. 이것을 사용자에게 분명히 말합니다.
+- Windows 동작·빌드·설치판·자산 이름·업데이트 경로는 Mac 작업으로 바뀌면 안 됩니다. Mac 분기는 `sys.platform == "darwin"`으로만 고릅니다.
+- `*.command` 파일은 줄바꿈이 LF여야 하고(`.gitattributes`), 실행 권한이 있어야 Finder에서 두 번 눌러 켜집니다. 새로 만들면 `git update-index --chmod=+x <파일>`로 권한을 기록합니다.
+- 서명: secret `MAC_CERT_P12`(base64 p12), `MAC_CERT_PASSWORD`가 있으면 그 셀프 서명 인증서로, 없으면 ad-hoc 서명입니다. ad-hoc이면 업데이트 뒤 입력 모니터링 권한을 다시 줘야 할 수 있습니다. 유료 Apple 개발자 계정과 공증은 쓰지 않습니다(사용자 결정).
+- Mac에서 시험할 때도 진짜 기록(`~/Library/Application Support/쌀먹`)은 건드리지 않습니다. 임시 `HOME`으로 켭니다.

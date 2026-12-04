@@ -2,7 +2,8 @@
 HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run 의 값 VALUE_NAME("ssalmeok")에 지금 exe 경로(따옴표로 감쌈)를 적으면
 로그인할 때 Windows가 켜 줍니다. 설정 창의 스위치는 저장한 설정이 아니라 이 레지스트리 값을 그대로 읽어 보여 줍니다.
 인스톨러(installer/ssalmeok.iss)의 "윈도우 시작 시 자동 실행" 작업도 같은 값 이름을 쓰고, 제거할 때 그 설치 폴더를 가리키는 값을 지웁니다.
-관리자 권한이 필요 없고(사용자 단위), 포터블·설치판 모두 씁니다. py로 실행 중이면 쓸 수 없습니다(python.exe 가 켜지므로)."""
+관리자 권한이 필요 없고(사용자 단위), 포터블·설치판 모두 씁니다. py로 실행 중이면 쓸 수 없습니다(python.exe 가 켜지므로).
+macOS 에서는 같은 함수가 ~/Library/LaunchAgents 의 plist 를 씁니다 (platform/mac/launch_agent.py)."""
 import os
 import sys
 
@@ -12,8 +13,13 @@ ON, OFF, OTHER, UNSUPPORTED = "on", "off", "other", "unsupported"     # OTHER: �
 
 
 def supported():
-    """exe(PyInstaller)로 실행 중인 Windows 에서만 켤 수 있습니다."""
-    return os.name == "nt" and bool(getattr(sys, "frozen", False))
+    """exe(PyInstaller)로 실행 중인 Windows, 또는 .app 으로 실행 중인 macOS 에서만 켤 수 있습니다."""
+    return (os.name == "nt" or sys.platform == "darwin") and bool(getattr(sys, "frozen", False))
+
+
+def unsupported_text():
+    """py 실행 등으로 켤 수 없을 때 보여 줄 글"""
+    return "앱으로 실행할 때만 쓸 수 있어요" if sys.platform == "darwin" else "exe로 실행할 때만 쓸 수 있어요"
 
 
 def command(exe=None):
@@ -52,6 +58,9 @@ def state(exe=None, key=RUN_KEY, name=VALUE_NAME):
         if not supported():
             return UNSUPPORTED
         exe = sys.executable
+    if sys.platform == "darwin":
+        from ssalmeok.platform.mac import launch_agent
+        return launch_agent.state(exe)
     value = read(key, name)
     if value is None:
         return OFF
@@ -63,8 +72,11 @@ def set_enabled(on, exe=None, key=RUN_KEY, name=VALUE_NAME):
     성공하면 None, 실패하면 사용자에게 보여 줄 이유 글."""
     if exe is None:
         if not supported():
-            return "exe로 실행할 때만 쓸 수 있어요"
+            return unsupported_text()
         exe = sys.executable
+    if sys.platform == "darwin":
+        from ssalmeok.platform.mac import launch_agent
+        return launch_agent.set_enabled(on, exe)
     import winreg
     try:
         if on:

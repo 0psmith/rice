@@ -2,6 +2,7 @@
 테두리 없는 별도 창(ui.widgets.popup.PopupWindow)이고, 바꾼 값은 controller(set_switch, set_skin, set_font, set_effect_on,
 reset, import_data ...)가 저장하고 알립니다. 이 창은 controller.changed 를 받아 다시 그립니다."""
 import os
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
@@ -127,16 +128,18 @@ class SettingsWindow(PopupWindow):
         self.fill_update(lay)
 
     def fill_autostart(self, lay):
-        """윈도우 시작 시 자동 실행: 스위치는 레지스트리(HKCU Run) 값을 그대로 보여 줌 (열 때마다 다시 읽음)"""
+        """윈도우 시작 시 자동 실행: 스위치는 레지스트리(HKCU Run) 값을 그대로 보여 줌 (열 때마다 다시 읽음).
+        macOS 는 로그인 시 자동 실행이고 스위치는 LaunchAgents 의 plist 를 보여 줌 (platform/mac/launch_agent.py)."""
         st = self.ctl.autostart_state()
         desc = {autostart.ON: "컴퓨터를 켜고 로그인하면 쌀먹이 바로 켜져요",
                 autostart.OFF: "컴퓨터를 켜고 로그인하면 쌀먹이 바로 켜져요",
                 autostart.OTHER: "다른 위치의 쌀먹이 자동 실행되도록 되어 있어요 · 켜면 지금 이 쌀먹으로 바뀌어요",
-                autostart.UNSUPPORTED: "exe로 실행할 때만 쓸 수 있어요"}[st]
+                autostart.UNSUPPORTED: autostart.unsupported_text()}[st]
         if self.autostart_err:
             desc = self.autostart_err
         self.section(lay, "시작")
-        self.toggle(lay, "윈도우 시작 시 자동 실행", desc, st == autostart.ON, self.set_autostart,
+        title = "로그인 시 자동 실행" if sys.platform == "darwin" else "윈도우 시작 시 자동 실행"
+        self.toggle(lay, title, desc, st == autostart.ON, self.set_autostart,
                     st != autostart.UNSUPPORTED)
 
     def set_autostart(self, on):

@@ -28,7 +28,8 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view.info import release_notes
 
 TABS = ["펫", "게임", "정보"]
-EDITION_NAMES = {updater.SOURCE: "소스 (python)", updater.PORTABLE: "포터블 exe", updater.INSTALLED: "설치판 exe"}
+EDITION_NAMES = {updater.SOURCE: "소스 (python)", updater.PORTABLE: "포터블 exe", updater.INSTALLED: "설치판 exe",
+                 updater.MAC: "Mac 앱"}
 
 
 def debug_css(c):

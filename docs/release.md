@@ -30,11 +30,18 @@
      - 포터블 exe 빌드(`1_build.bat`)
      - 설치 파일 빌드(`1_build.bat setup`). 러너에 Inno Setup이 없거나 `Korean.isl`이 없는 버전이면 `choco upgrade innosetup`으로 먼저 설치한다.
      - 결과물 4개를 아티팩트로 올리기
-   - `release` job: `build`가 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.4`를 만들고 다음 4개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
+   - `build-mac` job(`macos-latest`, Apple Silicon): `build`와 함께 돈다. 읽기 권한만 가진다.
+     - 확인: `build`와 같은 `check.py`(Mac에서 도는 테스트 포함)
+     - `.app` 빌드·서명·zip(`1_build_mac.command`). secret `MAC_CERT_P12`/`MAC_CERT_PASSWORD`가 있으면 그 인증서로, 없으면 ad-hoc 서명. PR 빌드에는 secret을 넘기지 않는다.
+     - 빌드한 앱을 화면 없이 15초 켜 보기(꺼지거나 로그에 오류가 있으면 실패)
+     - 결과물 2개를 아티팩트로 올리기
+   - `release` job: `build`와 `build-mac`이 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.4`를 만들고 다음 6개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
      - `ssalmeok_qt.exe`, `ssalmeok_qt.exe.sha256`: 포터블
      - `ssalmeok_setup.exe`, `ssalmeok_setup.exe.sha256`: 설치 파일
+     - `ssalmeok_mac.zip`, `ssalmeok_mac.zip.sha256`: Mac 앱
 
-   실행 중인 앱은 켤 때나 6시간마다 이 릴리스를 찾아 업데이트 창을 띄웁니다. 포터블은 exe를 받아 바꾸고, 설치판은 설치 파일을 받아 조용히 설치한 뒤 다시 켜집니다([ADR 0002](adr/0002-인스톨러.md)).
+   실행 중인 앱은 켤 때나 6시간마다 이 릴리스를 찾아 업데이트 창을 띄웁니다. 포터블은 exe를 받아 바꾸고, 설치판은 설치 파일을 받아 조용히 설치한 뒤 다시 켜집니다([ADR 0002](adr/0002-인스톨러.md)). Mac 앱은 zip을 받아 `.app`을 바꾼 뒤 다시 켜집니다([ADR 0003](adr/0003-macOS.md)).
+   `build-mac`이 실패하면 릴리스가 만들어지지 않습니다(Windows 자산도 함께 멈춤).
 
 ## 로컬에서 설치 파일 만들기
 
@@ -50,14 +57,25 @@ winget install --id JRSoftware.InnoSetup -e --scope user
 
 설치 파일 설정은 `installer/ssalmeok.iss`에 있습니다. 버전은 `1_build.bat`이 `version.py`에서 읽어 `/DAppVersion=`으로 넘기므로 `.iss`에는 적지 않습니다. `AppId`는 바꾸지 않습니다.
 
+## 로컬에서 Mac 앱 만들기 (Mac에서)
+
+```bash
+./1_build_mac.command      # dist/쌀먹.app, dist/ssalmeok_mac.zip (ad-hoc 서명)
+MAC_SIGN_IDENTITY="쌀먹 코드 서명" ./1_build_mac.command   # 키체인에 있는 셀프 서명 인증서로
+```
+
+Apple Silicon Mac과 uv가 필요합니다. 서명 인증서를 만들고 GitHub secret에 넣는 방법은 [mac.md](mac.md)의 "서명 인증서"에 있습니다.
+
 ## 주의
 
 - 태그를 올린 뒤에는 버전을 바꾸지 않습니다. 고칠 것이 있으면 다음 버전(`2.4.1`)으로 냅니다.
 - 릴리스 자산 이름은 두 곳에 따로 적혀 있고, 서로 같아야 합니다. 어긋나면 `scripts/check.py`가 실패합니다.
   - 포터블 `ssalmeok_qt.exe`: `src/ssalmeok/update/updater.py`의 `ASSET_NAME`, `.github/workflows/build.yml`의 `ASSET`
   - 설치 파일 `ssalmeok_setup.exe`: `SETUP_ASSET_NAME`, `SETUP_ASSET`(그리고 `installer/ssalmeok.iss`의 `OutputBaseFilename`)
+  - Mac 앱 `ssalmeok_mac.zip`: `MAC_ASSET_NAME`, `MAC_ASSET`
 
   이름을 바꾸면 그 전 버전 앱은 새 릴리스를 찾지 못합니다. 포터블 자산은 예전 포터블 앱이 찾으므로 설치판이 생긴 뒤에도 계속 올립니다.
 - 초안(draft)과 사전 공개(prerelease) 릴리스는 앱이 무시합니다. 미리 시험하려면 prerelease로 올립니다.
 - 설치판 업데이트를 확인할 때는 가짜 릴리스 JSON에 `ssalmeok_setup.exe`와 `.sha256` 자산을 넣습니다. 설치판은 설치 파일 자산이 없는 릴리스를 건너뜁니다. 확인 순서는 [ADR 0002](adr/0002-인스톨러.md)의 "결과"에 있습니다.
+- Mac 업데이트를 확인할 때는 가짜 릴리스 JSON에 `ssalmeok_mac.zip`과 `.sha256` 자산을 넣습니다. Mac 앱은 Mac 자산이 없는 릴리스를 건너뜁니다. 실제 교체(`ditto`, `open -n`)는 Mac에서만 확인할 수 있습니다.
 - 업데이트 동작은 가짜 서버로 확인할 수 있습니다. 환경 변수 `SSALMEOK_UPDATE_API`에 GitHub API와 같은 모양의 JSON 주소를 넣고 켭니다. 소스(`2_run.bat`)로 켤 때는 이것만 있으면 되고, **exe로 켤 때는 `SSALMEOK_UPDATE_TEST=1`도 함께 넣어야** 따릅니다. 이 값이 없으면 exe는 환경 변수를 무시하고 GitHub 주소를 씁니다(남아 있던 환경 변수 하나로 사용자의 exe가 다른 주소를 보지 않게). 설계는 [ADR 0001](adr/0001-자동-업데이트.md)에 있습니다.

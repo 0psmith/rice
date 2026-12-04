@@ -6,13 +6,19 @@
   새로 켜진 exe는 wait_for_exit 로 이전 프로그램이 끝나기를 기다리고, cleanup_old 로 지난 exe를 지웁니다.
 - 설치판(인스톨러로 설치, exe 옆에 INSTALLED_MARKER): pick_update 가 설치 파일 자산을 고름 -> download(임시 폴더, sha256 확인)
   -> run_setup(/VERYSILENT ... /oldpid=<pid>) 로 띄우고 이 프로그램은 끝남. 설치 파일이 이 프로그램이 끝나기를 기다려 설치하고
-  --after-update <pid> 로 다시 켭니다 (installer/ssalmeok.iss)."""
+  --after-update <pid> 로 다시 켭니다 (installer/ssalmeok.iss).
+- Mac 앱(<이름>.app, edition() == MAC): pick_update 가 zip 자산을 고름 -> download(임시 폴더, sha256 확인)
+  -> install_mac(.app 옆 임시 폴더에 ditto 로 풀고, 지금 .app 을 <이름>.app.old 로 비킨 뒤 새 .app 을 그 자리로. 실패하면 되돌림)
+  -> restart(open -n <앱> --args --after-update <pid>). 새 앱은 wait_for_exit(os.kill 로 확인)로 기다리고 cleanup_old 로 .app.old 를 지웁니다.
+  설계는 docs/adr/0003-macOS.md 에 있습니다."""
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 from ssalmeok.update.version import VERSION, is_newer, parse_version
@@ -24,15 +30,21 @@ ASSET_NAME = "ssalmeok_qt.exe"          # 포터블 릴리스 자산 이름 (한
 SHA_NAME = ASSET_NAME + ".sha256"
 SETUP_ASSET_NAME = "ssalmeok_setup.exe"  # 설치판 릴리스 자산 이름 (Inno Setup 설치 파일)
 SETUP_SHA_NAME = SETUP_ASSET_NAME + ".sha256"
+MAC_ASSET_NAME = "ssalmeok_mac.zip"     # Mac 앱 릴리스 자산 이름 (.app 을 ditto 로 묶은 zip, build.yml 의 MAC_ASSET)
+MAC_SHA_NAME = MAC_ASSET_NAME + ".sha256"
 INSTALLED_MARKER = "installed.txt"      # 인스톨러가 exe 옆에 두는 설치판 표시 (installer/installed.txt, 제거할 때 같이 지워짐)
-PORTABLE, INSTALLED, SOURCE = "portable", "installed", "source"
+PORTABLE, INSTALLED, SOURCE, MAC = "portable", "installed", "source", "mac"
 SETUP_ARGS = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")     # 앱이 띄우는 조용한 설치 (설치 파일이 끝나면 앱을 다시 켬)
 SETUP_PID_ARG = "/oldpid="              # 설치 파일이 기다릴 이 프로그램의 pid. 설치 뒤 --after-update <pid> 로 넘김
 UPDATE_DIR_NAME = "ssalmeok_update"     # 설치 파일을 받아 둘 임시 폴더 (%TEMP% 아래)
 USER_AGENT = "ssalmeok-updater"
 AFTER_UPDATE_ARG = "--after-update"
 NEW_SUFFIX = ".new"                     # 받는 중 / 받은 새 exe
-OLD_SUFFIX = ".old"                     # 바꾸기 전 exe (새로 켜진 프로그램이 지움)
+OLD_SUFFIX = ".old"                     # 바꾸기 전 exe (새로 켜진 프로그램이 지움). Mac 은 <이름>.app.old 폴더
+MAC_STAGE_NAME = ".ssalmeok_update"     # Mac: 받은 zip 을 푸는 임시 폴더 (.app 옆, 같은 디스크라야 이름 바꾸기로 옮길 수 있음)
+MAC_OPEN = "/usr/bin/open"
+MAC_DITTO = "/usr/bin/ditto"
+WAIT_STEP = 0.1                         # Mac: 이전 프로그램이 끝났는지 확인하는 간격(초)
 
 
 class UpdateError(Exception):
@@ -44,13 +56,16 @@ def can_self_update():
     return bool(getattr(sys, "frozen", False))
 
 
-def edition(exe_path=None, frozen=None):
-    """지금 실행 중인 판: SOURCE(py), INSTALLED(exe 옆에 INSTALLED_MARKER 가 있음), PORTABLE(그 밖의 exe).
-    설치판 표시는 인스톨러만 놓는 파일 하나로 정합니다 (폴더 위치로 추측하지 않음, docs/adr/0002-인스톨러.md)."""
+def edition(exe_path=None, frozen=None, platform=None):
+    """지금 실행 중인 판: SOURCE(py), MAC(macOS 의 .app), INSTALLED(exe 옆에 INSTALLED_MARKER 가 있음), PORTABLE(그 밖의 exe).
+    설치판 표시는 인스톨러만 놓는 파일 하나로 정합니다 (폴더 위치로 추측하지 않음, docs/adr/0002-인스톨러.md).
+    platform 은 테스트용 (생략하면 sys.platform)."""
     if frozen is None:
         frozen = can_self_update()
     if not frozen:
         return SOURCE
+    if (sys.platform if platform is None else platform) == "darwin":
+        return MAC
     exe_path = exe_path or sys.executable
     if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(exe_path)), INSTALLED_MARKER)):
         return INSTALLED
@@ -61,6 +76,8 @@ def asset_names(ed):
     """그 판이 받을 (파일 자산 이름, sha256 자산 이름). 소스 실행은 확인·노트만 하므로 포터블 자산을 기준으로 봄"""
     if ed == INSTALLED:
         return SETUP_ASSET_NAME, SETUP_SHA_NAME
+    if ed == MAC:
+        return MAC_ASSET_NAME, MAC_SHA_NAME
     return ASSET_NAME, SHA_NAME
 
 
@@ -133,12 +150,14 @@ def check(current=VERSION, timeout=10):
 
 def download_path(info, exe_path=None):
     """받은 파일을 둘 곳. 포터블은 exe 옆 <exe>.new (이름 바꾸기로 교체), 설치판은 %TEMP%\\ssalmeok_update\\ssalmeok_setup.exe
-    (설치 폴더는 설치 파일이 바꾸므로 그 안에 두지 않음). 폴더가 없으면 만듭니다."""
+    (설치 폴더는 설치 파일이 바꾸므로 그 안에 두지 않음), Mac 은 임시 폴더의 ssalmeok_update/ssalmeok_mac.zip
+    (install_mac 이 .app 옆에 풀어서 옮김). 폴더가 없으면 만듭니다."""
     exe_path = exe_path or sys.executable
-    if info.get("edition") == INSTALLED:
+    ed = info.get("edition")
+    if ed in (INSTALLED, MAC):
         d = os.path.join(tempfile.gettempdir(), UPDATE_DIR_NAME)
         os.makedirs(d, exist_ok=True)
-        return os.path.join(d, SETUP_ASSET_NAME)
+        return os.path.join(d, SETUP_ASSET_NAME if ed == INSTALLED else MAC_ASSET_NAME)
     return exe_path + NEW_SUFFIX
 
 
@@ -236,7 +255,13 @@ def clean_env(env=None):
 
 
 def restart(exe_path):
-    """새 exe를 띄웁니다. 새 프로그램은 이 프로세스가 끝나기를 기다렸다가 저장 파일을 읽습니다 (호출한 쪽은 바로 끝나야 함)."""
+    """새 exe를 띄웁니다. 새 프로그램은 이 프로세스가 끝나기를 기다렸다가 저장 파일을 읽습니다 (호출한 쪽은 바로 끝나야 함).
+    macOS 에서 .app 안의 실행 파일이면 open 으로 그 .app 을 새로 띄웁니다 (mac_restart_command)."""
+    if sys.platform == "darwin":
+        app = app_bundle(exe_path)
+        if app:
+            subprocess.Popen(mac_restart_command(app), env=clean_env(), close_fds=True)
+            return
     flags = 0
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -265,9 +290,10 @@ def run_setup(setup_path, pid=None):
 
 
 def cleanup_setup():
-    """지난 설치판 업데이트에서 받아 둔 설치 파일을 지웁니다 (아직 실행 중이면 다음에)."""
+    """지난 설치판 업데이트에서 받아 둔 설치 파일(Mac 은 받은 zip)을 지웁니다 (아직 실행 중이면 다음에)."""
     d = os.path.join(tempfile.gettempdir(), UPDATE_DIR_NAME)
     _remove(os.path.join(d, SETUP_ASSET_NAME))
+    _remove(os.path.join(d, MAC_ASSET_NAME))
     try:
         os.rmdir(d)
     except OSError:
@@ -283,8 +309,35 @@ def after_update_pid(argv):
         return None
 
 
+def pid_alive(pid):
+    """macOS: 그 pid 의 프로세스가 아직 있는지 (신호 0 은 확인만 하고 아무것도 보내지 않음).
+    Windows 에서는 부르지 않습니다 (Windows 의 os.kill 은 신호 0 이어도 프로세스를 끝내 버림)."""
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:                         # 있지만 다른 사용자의 프로세스
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def wait_posix(pid, timeout_ms=20000, alive=pid_alive, sleep=time.sleep, clock=time.monotonic):
+    """macOS: 그 프로세스가 끝나거나 timeout_ms 가 지날 때까지 WAIT_STEP 마다 확인합니다. 끝났으면 True."""
+    end = clock() + timeout_ms / 1000
+    while alive(pid):
+        if clock() >= end:
+            return False
+        sleep(WAIT_STEP)
+    return True
+
+
 def wait_for_exit(pid, timeout_ms=20000):
-    """그 프로세스가 끝날 때까지 기다립니다 (Windows). 이미 끝났거나 못 찾으면 바로 돌아옴"""
+    """그 프로세스가 끝날 때까지 기다립니다 (Windows: 프로세스 핸들, macOS: os.kill 로 확인). 이미 끝났거나 못 찾으면 바로 돌아옴"""
+    if pid and sys.platform == "darwin":
+        wait_posix(pid, timeout_ms)
+        return
     if os.name != "nt" or not pid:
         return
     import ctypes
@@ -301,6 +354,103 @@ def wait_for_exit(pid, timeout_ms=20000):
 
 def cleanup_old(exe_path, new=True):
     """지난 업데이트에서 남은 <exe>.old 와 (new 면) 받다 만 <exe>.new 를 지웁니다 (아직 잠겨 있으면 다음에).
-    켜진 뒤 받기를 시작했을 수 있는 때에는 new=False 로 .old 만 지웁니다."""
+    켜진 뒤 받기를 시작했을 수 있는 때에는 new=False 로 .old 만 지웁니다.
+    macOS 의 .app 이면 <이름>.app.old 폴더와 (new 면) 풀다 만 임시 폴더를 지웁니다."""
+    if sys.platform == "darwin":
+        app = app_bundle(exe_path)
+        if app:
+            _rmtree(app + OLD_SUFFIX)
+            if new:
+                _rmtree(os.path.join(os.path.dirname(app), MAC_STAGE_NAME))
+            return
     for suffix in (OLD_SUFFIX, NEW_SUFFIX) if new else (OLD_SUFFIX,):
         _remove(exe_path + suffix)
+
+
+# ---------- macOS (.app) ----------
+
+def app_bundle(exe_path):
+    """실행 파일이 <이름>.app/Contents/MacOS/ 안에 있으면 그 .app 폴더 경로, 아니면 None (py 실행 등)."""
+    if not exe_path:
+        return None
+    macos = os.path.dirname(os.path.abspath(exe_path))
+    contents = os.path.dirname(macos)
+    app = os.path.dirname(contents)
+    if (os.path.basename(macos) == "MacOS" and os.path.basename(contents) == "Contents"
+            and app.lower().endswith(".app")):
+        return app
+    return None
+
+
+def mac_restart_command(app_path, pid=None):
+    """Mac: 새 .app 을 띄우는 명령줄. -n 이 없으면 아직 끝나지 않은 이 프로그램이 앞으로 나오기만 하고 새로 켜지지 않습니다."""
+    pid = os.getpid() if pid is None else int(pid)
+    return [MAC_OPEN, "-n", app_path, "--args", AFTER_UPDATE_ARG, str(pid)]
+
+
+def _rmtree(path):
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"[업데이트] 지우지 못함 {path}: {e!r}", file=sys.stderr)
+
+
+def ditto_extract(zip_path, dest):
+    """macOS 의 ditto 로 zip 을 dest 에 풉니다 (zipfile 과 달리 .app 안의 링크·실행 권한·서명을 그대로 살림)."""
+    r = subprocess.run([MAC_DITTO, "-x", "-k", zip_path, dest], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise UpdateError(f"받은 파일을 풀지 못했어요 ({(r.stderr or '').strip()[:120] or r.returncode})")
+
+
+def find_app(folder):
+    """풀린 폴더 바로 아래의 .app 하나. 없거나 둘 이상이면 UpdateError."""
+    apps = [n for n in sorted(os.listdir(folder))
+            if n.lower().endswith(".app") and os.path.isdir(os.path.join(folder, n))]
+    if len(apps) != 1:
+        raise UpdateError("받은 파일 안에 앱이 없어요" if not apps else "받은 파일 안에 앱이 여러 개예요")
+    return os.path.join(folder, apps[0])
+
+
+def swap_app(new_app, app_path):
+    """실행 중인 .app 을 <이름>.app.old 로 비키고 new_app 을 그 자리로 옮깁니다 (macOS 는 실행 중인 앱도 이름을 바꿀 수 있음).
+    중간에 실패하면 원래대로 되돌리고 UpdateError."""
+    old = app_path + OLD_SUFFIX
+    _rmtree(old)                                     # 지난번에 남은 것
+    try:
+        os.rename(app_path, old)
+    except OSError as e:
+        raise UpdateError(f"지금 앱을 비키지 못했어요. 앱이 있는 폴더에 쓸 수 있는지 확인해 주세요 ({e.strerror})") from e
+    try:
+        os.rename(new_app, app_path)
+    except OSError as e:
+        try:
+            os.rename(old, app_path)                 # 되돌림
+        except OSError:
+            pass
+        raise UpdateError(f"새 앱으로 바꾸지 못했어요 ({e.strerror})") from e
+
+
+def install_mac(zip_path, app_path, extract=ditto_extract):
+    """Mac: 받은 zip(sha256 확인을 마친 것)을 .app 옆 임시 폴더(MAC_STAGE_NAME)에 풀고, 지금 .app 과 바꿉니다.
+    끝나면(성공이든 실패든) 임시 폴더와 zip 을 지웁니다. 실패하면 지금 앱은 그대로이고 UpdateError.
+    extract(zip, 폴더) 는 테스트용 (생략하면 ditto)."""
+    try:
+        if not app_path or not os.path.isdir(app_path):
+            raise UpdateError("지금 앱(.app) 위치를 찾지 못했어요")
+        if "/AppTranslocation/" in app_path:
+            raise UpdateError("앱을 '응용 프로그램' 폴더로 옮긴 뒤 다시 켜 주세요 (다운로드 폴더에서 바로 켜면 바꿀 수 없어요)")
+        stage = os.path.join(os.path.dirname(app_path), MAC_STAGE_NAME)
+        _rmtree(stage)
+        try:
+            os.makedirs(stage)
+        except OSError as e:
+            raise UpdateError(f"앱이 있는 폴더에 쓰지 못했어요 ({e.strerror})") from e
+        try:
+            extract(zip_path, stage)
+            swap_app(find_app(stage), app_path)
+        finally:
+            _rmtree(stage)
+    finally:
+        _remove(zip_path)

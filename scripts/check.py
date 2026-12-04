@@ -1,4 +1,5 @@
-"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 릴리스 자산 이름, 모든 모듈이 import 되는지, 층 규칙, 단위 테스트.
+"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 릴리스 자산 이름, 모든 모듈이 import 되는지, 층 규칙,
+pyobjc(macOS 전용)를 함수 안에서만 import 하는지, 단위 테스트. Windows 와 macOS 에서 같은 내용으로 돕니다.
 사용법:  uv run python scripts/check.py [태그]      예: scripts/check.py v2.3  (태그를 주면 태그와 버전이 같은지도 봄)
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
@@ -15,7 +16,7 @@ VERSION_FILE = "src/ssalmeok/update/version.py"
 WORKFLOW_FILE = ".github/workflows/build.yml"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from ssalmeok.update.updater import ASSET_NAME, SETUP_ASSET_NAME  # noqa: E402
+from ssalmeok.update.updater import ASSET_NAME, MAC_ASSET_NAME, SETUP_ASSET_NAME  # noqa: E402
 from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
 
 # 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
@@ -24,6 +25,9 @@ PURE = ("core", "storage", "update", "view", "devtools", "paths.py")
 FORBIDDEN = ("PySide6", "ssalmeok.ui", "ssalmeok.platform")
 # 알고 있는 예외 (파일, import 하는 모듈). 지금은 없음. 꼭 필요할 때만 적고, 고치면 여기서도 지움
 ALLOWED = set()
+# macOS 전용 라이브러리(pyobjc). Windows 에는 설치되지 않으므로 어느 파일이든 함수 안에서만 import 해야 함
+# (모듈 맨 위에서 import 하면 Windows 에서 그 모듈을 import 할 수 없게 되고, 아래 import 확인이 실패함)
+MAC_ONLY = ("Quartz", "AppKit", "Foundation", "CoreFoundation", "objc", "PyObjCTools")
 
 errors = []
 
@@ -51,12 +55,15 @@ def check_version(tag):
             fail(f"태그 {tag} 가 버전 v{VERSION} 과 달라요")
 
 
-# 릴리스 자산 두 가지: (build.yml 최상위 env 이름, updater 상수 이름, 값). 포터블 exe 와 설치 파일 (docs/adr/0002-인스톨러.md)
-ASSETS = (("ASSET", "ASSET_NAME", ASSET_NAME), ("SETUP_ASSET", "SETUP_ASSET_NAME", SETUP_ASSET_NAME))
+# 릴리스 자산 세 가지: (build.yml 최상위 env 이름, updater 상수 이름, 값). 포터블 exe, 설치 파일 (docs/adr/0002-인스톨러.md),
+# Mac 앱 zip (docs/adr/0003-macOS.md)
+ASSETS = (("ASSET", "ASSET_NAME", ASSET_NAME), ("SETUP_ASSET", "SETUP_ASSET_NAME", SETUP_ASSET_NAME),
+          ("MAC_ASSET", "MAC_ASSET_NAME", MAC_ASSET_NAME))
 
 
 def check_asset_name():
-    """릴리스 자산 이름이 updater(ASSET_NAME, SETUP_ASSET_NAME)와 build.yml 의 env(ASSET, SETUP_ASSET)에 따로 적혀 있어서 같은지 봄.
+    """릴리스 자산 이름이 updater(ASSET_NAME, SETUP_ASSET_NAME, MAC_ASSET_NAME)와 build.yml 의 env(ASSET, SETUP_ASSET, MAC_ASSET)에
+    따로 적혀 있어서 같은지 봄.
     어긋나면 릴리스는 만들어져도 앱이 파일을 못 찾아 업데이트가 조용히 멈춤 (yaml 라이브러리 없이 최상위 env 블록만 읽음)"""
     text = (ROOT / WORKFLOW_FILE).read_text(encoding="utf-8")
     m = re.search(r"^env:[ \t]*\n((?:[ \t]+[^\n]*\n?|[ \t]*\n)*)", text, re.M)
@@ -128,6 +135,33 @@ def check_layers():
         fail(f"허용 목록의 예외가 더 이상 없어요. scripts/check.py 의 ALLOWED 에서 지워 주세요: {rel} -> {mod}")
 
 
+def top_level_imports(tree):
+    """모듈을 import 할 때 바로 실행되는 import 문 (함수 안은 빼고, 클래스 몸통·if·try 안은 포함): (줄, 모듈 이름)"""
+    todo = list(tree.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                yield node.lineno, a.name
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            yield node.lineno, node.module or ""
+        else:
+            todo.extend(ast.iter_child_nodes(node))
+
+
+def check_mac_imports():
+    files = sorted(PKG.rglob("*.py"))
+    print(f"macOS 라이브러리는 함수 안에서만: {len(files)}개 파일")
+    for path in files:
+        rel = path.relative_to(PKG).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for line, mod in top_level_imports(tree):
+            if mod.split(".")[0] in MAC_ONLY:
+                fail(f"{rel}:{line} 이(가) {mod} 를 맨 위에서 import 해요 (macOS 전용이라 함수 안에서 import 해야 함)")
+
+
 def run_tests():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     res = unittest.TextTestRunner(verbosity=1).run(suite)
@@ -142,6 +176,7 @@ def main():
     check_asset_name()
     check_imports()
     check_layers()
+    check_mac_imports()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")

@@ -1,9 +1,12 @@
 # 빌드와 릴리스.
 # - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> 포터블 exe 빌드(1_build.bat) -> 설치 파일 빌드(1_build.bat setup)
 #   -> 결과물 4개(포터블 exe, 설치 파일, 각각의 sha256)를 Actions 아티팩트로 올림
-# - v* 태그 푸시: 위와 같고, 이어서 release job 이 GitHub 릴리스를 만들어 4개를 붙임 (태그와 버전이 같은지는 확인 단계에서 봄)
+#   build-mac job (macOS, 같이 돎): 확인 -> .app 빌드·서명(1_build_mac.command) -> 빌드한 앱을 화면 없이 잠깐 켜 보기
+#   -> 결과물 2개(ssalmeok_mac.zip, sha256)를 아티팩트로 올림 (docs/adr/0003-macOS.md)
+# - v* 태그 푸시: 위와 같고, 이어서 release job 이 GitHub 릴리스를 만들어 6개를 붙임 (태그와 버전이 같은지는 확인 단계에서 봄)
 #   포터블 exe 는 예전 포터블 앱이 이 이름으로 찾으므로 계속 올림. 설치판은 설치 파일을 받음 (docs/adr/0002-인스톨러.md)
-#   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build job 은 읽기 전용
+#   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build / build-mac job 은 읽기 전용
+#   Mac 서명 인증서(secret MAC_CERT_P12, MAC_CERT_PASSWORD)는 PR 빌드에는 넘기지 않음 (없으면 ad-hoc 서명)
 #   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
 name: build
 
@@ -24,6 +27,7 @@ concurrency:
 env:
   ASSET: ssalmeok_qt.exe          # 포터블 릴리스 자산 이름 (src/ssalmeok/update/updater.py 의 ASSET_NAME 과 같아야 함)
   SETUP_ASSET: ssalmeok_setup.exe # 설치 파일 릴리스 자산 이름 (updater.py 의 SETUP_ASSET_NAME, installer/ssalmeok.iss 의 OutputBaseFilename 과 같아야 함)
+  MAC_ASSET: ssalmeok_mac.zip     # Mac 앱 릴리스 자산 이름 (updater.py 의 MAC_ASSET_NAME, 1_build_mac.command 결과 dist/ssalmeok_mac.zip)
 
 jobs:
   build:
@@ -96,9 +100,78 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  build-mac:
+    runs-on: macos-latest           # Apple Silicon(arm64) 러너. Mac 판은 arm64 만 만듦
+    outputs:
+      version: ${{ steps.asset.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: 가상환경
+        run: uv sync --frozen
+
+      - name: 확인 (버전, import, 단위 테스트)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: |
+          tag=""
+          if [ "${{ github.ref_type }}" = "tag" ]; then tag="${{ github.ref_name }}"; fi
+          uv run --frozen python scripts/check.py $tag
+
+      - name: .app 빌드, 서명, zip
+        env:
+          # PR 빌드에는 인증서를 넘기지 않음 (PR 코드가 인증서를 읽지 못하게). 비어 있으면 ad-hoc 서명
+          MAC_CERT_P12: ${{ github.event_name != 'pull_request' && secrets.MAC_CERT_P12 || '' }}
+          MAC_CERT_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.MAC_CERT_PASSWORD || '' }}
+        run: bash 1_build_mac.command
+
+      - name: 빌드한 앱을 화면 없이 켜 보기
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          # 진짜 사용자 폴더 대신 임시 HOME (저장 폴더 ~/Library/Application Support/쌀먹 이 여기에 생김)
+          export HOME="$RUNNER_TEMP/smoke-home"
+          mkdir -p "$HOME"
+          app=$(ls -d dist/*.app | head -n 1)
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          "$exe" > "$RUNNER_TEMP/smoke.out" 2>&1 &
+          pid=$!
+          sleep 15
+          log="$HOME/Library/Application Support/쌀먹/qt_log.txt"
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "앱이 15초 안에 꺼졌어요"; cat "$RUNNER_TEMP/smoke.out"; cat "$log" 2>/dev/null; exit 1
+          fi
+          kill "$pid"; wait "$pid" 2>/dev/null || true
+          cat "$log" 2>/dev/null || true
+          if grep -q -- "--- 오류" "$log" 2>/dev/null; then echo "로그에 파이썬 오류가 있어요"; exit 1; fi
+
+      - name: 자산 이름, sha256
+        id: asset
+        run: |
+          mkdir -p out
+          cp dist/ssalmeok_mac.zip "out/$MAC_ASSET"
+          cd out
+          # Windows 쪽과 같은 모양 "<hash>  <이름>" (끝 줄바꿈 없음)
+          hash=$(shasum -a 256 "$MAC_ASSET" | cut -d ' ' -f 1)
+          printf '%s  %s' "$hash" "$MAC_ASSET" > "$MAC_ASSET.sha256"
+          ver=$(uv run --frozen python -c "from ssalmeok.update.version import VERSION; print(VERSION)")
+          echo "v$ver  $MAC_ASSET  $hash  $(du -h "$MAC_ASSET" | cut -f 1)"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ssalmeok-mac-v${{ steps.asset.outputs.version }}-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, build-mac]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -110,6 +183,11 @@ jobs:
           name: ssalmeok-qt-v${{ needs.build.outputs.version }}-${{ github.sha }}
           path: out/
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: ssalmeok-mac-v${{ needs.build-mac.outputs.version }}-${{ github.sha }}
+          path: out/
+
       - name: 릴리스 만들기
         shell: pwsh
         env:
@@ -118,4 +196,5 @@ jobs:
           $ver = "${{ needs.build.outputs.version }}"
           gh release create "${{ github.ref_name }}" `
             "out/$env:ASSET" "out/$env:ASSET.sha256" "out/$env:SETUP_ASSET" "out/$env:SETUP_ASSET.sha256" `
+            "out/$env:MAC_ASSET" "out/$env:MAC_ASSET.sha256" `
             --title "쌀먹 v$ver" --notes-file "releases/$ver.md" --verify-tag

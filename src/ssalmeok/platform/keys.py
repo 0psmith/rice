@@ -1,6 +1,8 @@
 """쌀먹 Qt - 키·마우스 클릭 감지. Tk 버전의 App.poll 과 같은 규칙입니다. (다른 창을 보고 있어도 동작)
-GetAsyncKeyState 를 10ms 마다 읽어 '새로 눌린 키'만 셉니다."""
+GetAsyncKeyState 를 10ms 마다 읽어 '새로 눌린 키'만 셉니다.
+macOS 는 같은 모양의 platform/mac/keys.py MacKeyPoller 를 씁니다 (make_poller 가 고름)."""
 import ctypes
+import sys
 
 from PySide6.QtCore import QObject, QTimer, Qt
 
@@ -60,3 +62,11 @@ class KeyPoller(QObject):
                 down[vk] = False
         if presses:
             self.on_press(presses)
+
+
+def make_poller(on_press, on_click, parent=None):
+    """운영체제에 맞는 키 세기: Windows 는 KeyPoller, macOS 는 MacKeyPoller (Quartz 이벤트 탭). 둘 다 start / stop / timer 가 있음."""
+    if sys.platform == "darwin":
+        from ssalmeok.platform.mac.keys import MacKeyPoller
+        return MacKeyPoller(on_press, on_click, parent=parent)
+    return KeyPoller(on_press, on_click, parent=parent)

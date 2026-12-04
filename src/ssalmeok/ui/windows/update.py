@@ -5,6 +5,8 @@
   -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남 (새 프로그램이 부스트를 이어 받음)
 - [업데이트] (설치판): 설치 파일을 임시 폴더로 받고 sha256 확인 -> carry.json -> 저장 -> 설치 파일을 조용히 띄우고 이 프로그램은 끝남
   (설치 파일이 이 프로그램이 끝나기를 기다렸다가 설치하고 --after-update <pid> 로 다시 켬, docs/adr/0002-인스톨러.md)
+- [업데이트] (Mac 앱): zip 을 임시 폴더로 받고 sha256 확인 -> .app 옆에 풀어 지금 .app 과 바꿈 -> carry.json -> 저장
+  -> open -n 으로 새 앱을 띄우고 이 프로그램은 끝남 (docs/adr/0003-macOS.md)
 - 시간을 기다리는 타이머는 모두 이 관리자(QObject)가 가진 QTimer 라서 관리자가 사라지면 같이 멈춤"""
 import sys
 import threading
@@ -164,6 +166,18 @@ class UpdateManager(QObject):
                 w.show_error(err)
             return
         exe = sys.executable
+        if self.dl_edition == updater.MAC:
+            try:
+                updater.install_mac(path, updater.app_bundle(exe))    # 실패하면 지금 앱은 그대로, 받은 zip 은 지워짐
+            except updater.UpdateError as e:
+                if w is not None:
+                    w.show_error(str(e))
+                return
+            if w is not None:
+                w.show_restarting()
+            self.exe = exe                            # .app 경로는 그대로라 같은 실행 파일 경로가 새 앱을 가리킴
+            self.restart_timer.start()
+            return
         if self.dl_edition == updater.INSTALLED:
             self.setup = path                         # 설치판: 바꾸기는 설치 파일이 함
             if w is not None:
@@ -284,7 +298,9 @@ class UpdateWindow(PopupWindow):
             self.go_btn.setEnabled(True)
             self.later_btn.setText("나중에")
         else:
-            self.msg.setText("py로 실행 중이라 자동 업데이트는 exe에서만 돼요. 소스는 git pull 로 받아 주세요.")
+            self.msg.setText("py로 실행 중이라 자동 업데이트는 앱에서만 돼요. 소스는 git pull 로 받아 주세요."
+                             if sys.platform == "darwin" else
+                             "py로 실행 중이라 자동 업데이트는 exe에서만 돼요. 소스는 git pull 로 받아 주세요.")
             self.go_btn.setEnabled(False)
             self.later_btn.setText("닫기")
 

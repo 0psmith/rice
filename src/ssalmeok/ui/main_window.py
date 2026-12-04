@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWi
 
 from ssalmeok.core.balance.cosmetics import FONTS
 from ssalmeok.paths import resource_path
-from ssalmeok.platform.keys import KeyPoller
+from ssalmeok.platform.keys import make_poller
 from ssalmeok.ui.controller import Controller
 from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
@@ -82,7 +82,7 @@ class MainWindow(QWidget):
         self.refit()
         self.ctl.changed.connect(self.on_changed)
 
-        self.poller = KeyPoller(self.on_press, self.on_click, parent=self)
+        self.poller = make_poller(self.on_press, self.on_click, parent=self)    # Windows: KeyPoller, macOS: MacKeyPoller
         self.poller.start()
         # 아래 세 타이머는 최소화 중에도 돕니다 (게임은 계속 진행). 화면 글자 갱신만 보일 때 함
         self.tick_timer = self.every(100, self.tick)            # 초당 횟수 계산, 부스트 시간·끝남 확인
