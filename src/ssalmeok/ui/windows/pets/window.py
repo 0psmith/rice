@@ -1,6 +1,6 @@
 """쌀먹 Qt - 펫 관리 창 (배포 앱, 펫 관리 권한이 있는 계정). 디버그 창의 펫 탭과 같은 목록·편집기(editor.py)를 쓰고,
 저장할 곳만 서버(net.pet_store.ServerPetStore)로 바꿉니다. 저장하면 서버 펫 확인(ui/pet_sync.PetSync)을 바로 돌려
-이 컴퓨터에도 바로 보이고, 다른 사람의 쌀먹에는 켤 때나 30분 안에 나타납니다.
+이 컴퓨터에도 바로 보이고, 다른 사람의 쌀먹에는 켤 때나 5분 안에 나타납니다.
 여는 곳: open_pet_manager(main_window, ctl, store). 메뉴 항목과 권한 확인은 계정 쪽(ui/online.py 등)이 맡습니다."""
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -66,7 +66,7 @@ class PetManagerWindow(PopupWindow):
 
     def sync_hint(self):
         if self.store.remote:
-            self.hint.setText("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 30분 안에 나타나요. "
+            self.hint.setText("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 나타나요. "
                               "펫은 지울 수 없고 숨길 수 있어요 (이미 가진 사람에게는 계속 보여요).")
         else:
             self.hint.setText(f"저장할 곳: {self.store.title}")

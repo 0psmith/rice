@@ -481,7 +481,7 @@ class Controller(QObject):
             self.game.farm["season"] = season
             self.unsaved = True
 
-    # ----- 서버 배율·시즌 (ui/pet_sync.py 가 켤 때 받아 둔 값과 30분마다 받은 값을 넣음) -----
+    # ----- 서버 배율·시즌 (ui/pet_sync.py 가 켤 때 받아 둔 값과 5분마다 받은 값을 넣음) -----
     def set_rates(self, rates):
         """서버 배율을 게임에 넣습니다 (core/balance/rates.py). 바뀌었으면 화면을 고치게 알리고 True (저장할 것은 없음)."""
         if not self.game.set_rates(rates):

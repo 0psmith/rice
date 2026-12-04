@@ -24,7 +24,7 @@
   까닭(flag_reason)도 같이 읽어, 디버그 기능·저장 파일 변경('debug' / 'edited')이면 화면이 다른 안내를 보여 줍니다.
 - 시즌 (docs/plans/2026-12-04-관리자-기능.md): 켤 때 판단이 지금 시즌을 같이 읽어(net.sync.season_plan) 이 컴퓨터 기록이
   지난 시즌이면 data.json.season-<번호>.bak 을 남기고 성장만 초기화한 기록으로 바꿔(Controller.apply_season) 올립니다.
-  서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(30분)에서 새 시즌을
+  서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(5분)에서 새 시즌을
   알게 되면(season_seen) 바로 다시 판단합니다. 화면 기록이 새 시즌으로 바뀌면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
   같이 치는 기기는 주 기기가 바꾼 기록을 받아 맞추기만 합니다. 로그인하지 않았으면 아무 일도 없습니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
@@ -496,7 +496,7 @@ class OnlineService(QObject):
         self.begin_sync(ask=not self.dismissed)
 
     def season_seen(self, season):
-        """서버 펫 확인(익명, 30분마다)에서 지금 시즌 번호를 알게 됨 (Controller.set_server_season 이 부름).
+        """서버 펫 확인(익명, 5분마다)에서 지금 시즌 번호를 알게 됨 (Controller.set_server_season 이 부름).
         주 기기로 동기화 중이고 이 기록이 지난 시즌이면 바로 켤 때 판단을 다시 합니다 (기다리면 올릴 때 거절당해 같은 길로 옴)."""
         if not isinstance(season, int) or season < 1:
             return

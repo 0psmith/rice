@@ -547,7 +547,7 @@ class WindowOfflineTest(WindowCase):
             self.assertTrue(wait_until(lambda: not win.pet_sync.busy, 15))
         self.assertEqual(win.pet_sync.last, pet_sync.OFFLINE)
         self.assertEqual(len(self.logs), 1)
-        self.assertEqual(win.pet_sync.timer.interval(), consts.PET_SYNC_EVERY_MS)     # 실패해도 간격은 그대로 (30분)
+        self.assertEqual(win.pet_sync.timer.interval(), consts.PET_SYNC_EVERY_MS)     # 실패해도 간격은 그대로 (5분)
         self.assertEqual(win.updates.timer.interval(), consts.UPDATE_EVERY_MS)
         # 키 입력·저장·내보내기
         before = win.game.total

@@ -4,7 +4,7 @@
 - apply_items(items, ctl): 표 반영(core.content.apply_server) → 그림 캐시 비우기(스킨·효과 시트 ui.theme.skinart.ART,
   작물 그림 ui.theme.images) → 새 글꼴 등록(ui.theme.style.register_fonts) → ctl.content_applied()(작물 레벨 맞춤,
   미리보기 정리, changed({"all"})). 전과 같으면 아무것도 하지 않습니다.
-- 서버 확인은 펫 확인(ui/pet_sync.py 의 PetSync)이 같은 때(켤 때·30분마다, check_now)에 같이 합니다 (타이머를 따로 두지 않음).
+- 서버 확인은 펫 확인(ui/pet_sync.py 의 PetSync)이 같은 때(켤 때·5분마다, check_now)에 같이 합니다 (타이머를 따로 두지 않음).
   관리 화면에서 저장한 뒤에는 pet_sync.ensure(ctl).check_now() 로 바로 받아 반영합니다.
 - 고른 스킨·글꼴이 표에서 빠져도 기록은 그대로이고 화면만 기본 모양으로 보입니다 (오류 없이)."""
 import sys

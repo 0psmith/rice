@@ -1,10 +1,10 @@
 """쌀먹 Qt - 서버 펫 맞추기. 켤 때 받아 둔 서버 펫을 바로 쓰고(오프라인이어도), 서버를 확인해 새로 생기거나 바뀐 펫을 받아
 앱을 다시 켜지 않고 그 자리에서 반영합니다.
-- start(): 저장 폴더의 pets/ 캐시를 내장 펫과 합쳐 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 서버 확인 → PET_SYNC_EVERY_MS(30분)마다.
+- start(): 저장 폴더의 pets/ 캐시를 내장 펫과 합쳐 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 서버 확인 → PET_SYNC_EVERY_MS(5분)마다.
 - check_now(): 지금 확인 (로그인이 바뀌었을 때, 펫 관리 창에서 저장한 뒤). 확인 중이면 끝난 뒤 한 번 더.
 - 네트워크(목록 받기, 그림 받기)는 스레드에서 하고, 반영(core.animals.apply_server, changed 알림)은 화면 스레드에서 합니다.
 - 서버가 멈췄거나 인터넷이 끊겨도(막힌 망, 프록시 차단 페이지 포함) 알림 창을 띄우지 않습니다. 로그(qt_log.txt)에
-  같은 사정은 한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 주기(30분)에 다시 합니다.
+  같은 사정은 한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 주기(5분)에 다시 합니다.
 - 반영하면 controller.changed({"animals"}) 를 보냅니다. 그림 캐시(AnimalAssets, 뽑기 창)는 core.animals.generation 을 보고
   스스로 비웁니다.
 pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py.
@@ -254,7 +254,7 @@ class PetSync(QObject):
                 _log("받지 못한 펫: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
             self._set_status(f"펫 {n}마리를 새로 받았어요" if n else UP_TO_DATE)
         elif err[0] == "offline":
-            if self._logged != "offline":           # 끊긴 동안 30분마다 같은 줄을 쌓지 않게
+            if self._logged != "offline":           # 끊긴 동안 5분마다 같은 줄을 쌓지 않게
                 _log(f"오프라인: {err[1]}".rstrip(": "))
                 self._logged = "offline"
             self._set_status(OFFLINE)
