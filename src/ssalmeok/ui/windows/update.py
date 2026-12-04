@@ -1,6 +1,7 @@
 """쌀먹 Qt - 자동 업데이트 화면. 확인·받기는 update/updater.py(화면 없음)가 하고, 여기서는 언제 확인할지, 창, 다시 켜기를 맡습니다.
 - 켠 지 UPDATE_FIRST_MS 뒤에 한 번, 그 뒤 UPDATE_EVERY_MS 마다 확인 (설정 auto_update 가 꺼져 있으면 안 함)
 - 새 버전이 있으면 업데이트 창(노트 + [업데이트] / [나중에])을 띄움. 나중에를 누른 버전은 이번 실행 동안 다시 안 띄움
+- 인터넷이 없거나 막힌 망이면 확인이 updater.CHECK_TIMEOUT 안에 조용히 실패하고, 설정 창의 상태 글만 바뀜 (창·로그 없음)
 - [업데이트] (포터블): <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 진행 중인 부스트 남은 시간을 carry.json 에 적음
   -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남 (새 프로그램이 부스트를 이어 받음)
 - [업데이트] (설치판): 설치 파일을 임시 폴더로 받고 sha256 확인 -> carry.json -> 저장 -> 설치 파일을 조용히 띄우고 이 프로그램은 끝남
@@ -63,6 +64,14 @@ class UpdateManager(QObject):
         self.dl_edition = None
         self.setup = ""                          # 설치판: 받아서 확인한 설치 파일 (다시 켜기 대신 이것을 띄움)
 
+    @staticmethod
+    def _emit(signal, *args):
+        """스레드에서 결과 알리기. 확인이 오래 걸리는 사이 앱이 끝나 이 객체가 사라졌으면 조용히 버림"""
+        try:
+            signal.emit(*args)
+        except RuntimeError:
+            pass
+
     def auto_on(self):
         return bool(self.win.settings.get("auto_update", True))
 
@@ -77,11 +86,12 @@ class UpdateManager(QObject):
 
         def work():
             try:
-                self.checked.emit(updater.check(), "", manual)
-            except updater.UpdateError as e:
-                self.checked.emit(None, str(e), manual)
+                res = (updater.check(), "")
+            except updater.UpdateError as e:         # 인터넷이 없으면 짧은 글(updater.OFFLINE_TEXT)만, 창은 띄우지 않음
+                res = (None, str(e))
             except Exception as e:                   # 예상 못 한 오류도 화면을 멈추게 하지 않음
-                self.checked.emit(None, f"확인하지 못했어요 ({e.__class__.__name__})", manual)
+                res = (None, f"확인하지 못했어요 ({e.__class__.__name__})")
+            self._emit(self.checked, res[0], res[1], manual)
 
         threading.Thread(target=work, name="update-check", daemon=True).start()
 
@@ -133,12 +143,14 @@ class UpdateManager(QObject):
 
         def work():
             try:
-                updater.download(info, dest, lambda got, total: self.progressed.emit(got, total), lambda: self.cancel)
-                self.downloaded.emit(dest, "")
+                updater.download(info, dest, lambda got, total: self._emit(self.progressed, got, total),
+                                 lambda: self.cancel)
+                res = (dest, "")
             except updater.UpdateError as e:
-                self.downloaded.emit("", str(e))
+                res = ("", str(e))
             except Exception as e:
-                self.downloaded.emit("", f"받지 못했어요 ({e.__class__.__name__})")
+                res = ("", f"받지 못했어요 ({e.__class__.__name__})")
+            self._emit(self.downloaded, *res)
 
         threading.Thread(target=work, name="update-download", daemon=True).start()
 

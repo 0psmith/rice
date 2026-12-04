@@ -12,13 +12,17 @@
   -> restart(open -n <앱> --args --after-update <pid>). 새 앱은 wait_for_exit(os.kill 로 확인)로 기다리고 cleanup_old 로 .app.old 를 지웁니다.
   설계는 docs/adr/0003-macOS.md 에 있습니다."""
 import hashlib
+import http.client
 import json
 import os
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 from ssalmeok.update.version import VERSION, is_newer, parse_version
@@ -45,10 +49,27 @@ MAC_STAGE_NAME = ".ssalmeok_update"     # Mac: 받은 zip 을 푸는 임시 폴�
 MAC_OPEN = "/usr/bin/open"
 MAC_DITTO = "/usr/bin/ditto"
 WAIT_STEP = 0.1                         # Mac: 이전 프로그램이 끝났는지 확인하는 간격(초)
+# 시간 제한 (연결과 읽기에 각각 걸림. 확인·받기는 모두 스레드에서 함). 인터넷이 없는 망에서는 확인이 이 안에 조용히 실패함
+CHECK_TIMEOUT = 5                       # 새 버전 확인(GitHub API, 응답이 작음)을 기다리는 시간(초)
+DOWNLOAD_TIMEOUT = 30                   # 받기에서 한 번 읽기를 기다리는 시간(초). 느린 망에서도 받다가 끊기지 않게 넉넉히
+OFFLINE_TEXT = "인터넷에 연결되지 않아 확인하지 못했어요."
 
 
 class UpdateError(Exception):
     """사용자에게 그대로 보여 줄 수 있는 한국어 오류"""
+
+
+def _net_reason(e, what):
+    """네트워크 실패를 화면에 보여 줄 짧은 한국어로 (네트워크 실패가 아니면 None). what: '확인하지' / '받지'
+    - 서버가 거절함(HTTP 오류, 프록시 차단 포함): 응답 번호와 함께
+    - 연결 실패(주소 못 찾음, 연결 거부·끊김, 시간 초과, 인증서): 인터넷 연결 안 됨
+    파일 쓰기 실패(권한, 디스크 가득) 같은 다른 OSError 는 None 이라 부르는 쪽이 따로 알림."""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"업데이트를 {what} 못했어요 (서버 응답 {e.code}). 회사·학교 네트워크라면 막혀 있을 수 있어요."
+    if isinstance(e, (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError,
+                      socket.gaierror, ssl.SSLError)):
+        return f"인터넷에 연결되지 않아 {what} 못했어요."
+    return None
 
 
 def can_self_update():
@@ -98,13 +119,17 @@ def _open(url, timeout):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def fetch_releases(timeout=10):
-    """릴리스 목록 (GitHub API 그대로). 실패하면 UpdateError"""
+def fetch_releases(timeout=CHECK_TIMEOUT):
+    """릴리스 목록 (GitHub API 그대로). 실패하면 UpdateError (인터넷이 없으면 OFFLINE_TEXT)"""
     try:
         with _open(api_url(), timeout) as r:
-            data = json.loads(r.read().decode("utf-8"))
+            raw = r.read()
     except Exception as e:
-        raise UpdateError(f"업데이트 정보를 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "확인하지") or f"업데이트 정보를 받지 못했어요 ({e.__class__.__name__})") from e
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:   # 프록시·로그인 페이지(HTML)가 대신 답함
+        raise UpdateError("업데이트 정보 대신 다른 페이지가 왔어요. 인터넷이 막힌 네트워크일 수 있어요.") from e
     if not isinstance(data, list):
         raise UpdateError("업데이트 정보 모양이 이상해요")
     return data
@@ -143,7 +168,7 @@ def pick_update(releases, current=VERSION, ed=None):
     return None
 
 
-def check(current=VERSION, timeout=10):
+def check(current=VERSION, timeout=CHECK_TIMEOUT):
     """새 버전 정보 또는 None (이 판이 받을 파일이 있는 릴리스만). 실패하면 UpdateError"""
     return pick_update(fetch_releases(timeout), current)
 
@@ -168,14 +193,14 @@ def _read_sha(url, timeout):
         with _open(url, timeout) as r:
             text = r.read().decode("utf-8", errors="replace")
     except Exception as e:
-        raise UpdateError(f"확인용 값(sha256)을 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "받지") or f"확인용 값(sha256)을 받지 못했어요 ({e.__class__.__name__})") from e
     word = text.strip().split()[0].lower() if text.strip() else ""
     if len(word) != 64 or any(c not in "0123456789abcdef" for c in word):
         raise UpdateError("확인용 값(sha256) 모양이 이상해요")
     return word
 
 
-def download(info, dest, progress=None, cancelled=None, timeout=30):
+def download(info, dest, progress=None, cancelled=None, timeout=DOWNLOAD_TIMEOUT):
     """새 exe를 dest 로 받고 sha256을 확인합니다. progress(받은 바이트, 전체 바이트), cancelled() -> True면 멈춤.
     실패하거나 멈추면 받던 파일을 지우고 UpdateError"""
     want = _read_sha(info["sha_url"], timeout)
@@ -204,7 +229,7 @@ def download(info, dest, progress=None, cancelled=None, timeout=30):
         raise
     except Exception as e:
         _remove(dest)
-        raise UpdateError(f"새 파일을 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "받지") or f"새 파일을 받지 못했어요 ({e.__class__.__name__})") from e
     return dest
 
 

@@ -3,7 +3,7 @@
   그림은 모션 GIF(walk/idle/rest)와 선택 시트 PNG(sheet)입니다. 받은 그림은 헤더(가로·세로, 프레임 수)와
   지문(motions 의 "sha", 있으면)을 확인하고, 펫 하나의 그림이 모두 받아졌을 때만 캐시 목록(pets/index.json)에 적습니다.
   같은 이름으로 다시 올린 그림을 예전 캐시(CDN) 대신 받도록 주소 뒤에 ?v=<지문 또는 rev> 를 붙입니다.
-- 서버에 닿지 않으면 캐시 목록 그대로 씁니다 (오프라인).
+- 서버에 닿지 않으면 캐시 목록 그대로 씁니다 (오프라인). 목록 대신 이상한 답이 오면 캐시를 건드리지 않고 PetCacheError.
 - merge_animals / gacha_pool: core.animals 의 merge / gacha_pool 과 같습니다 (예전 이름).
   hidden 펫은 "hidden": True 로 남깁니다 (이미 가진 사람에게는 보이고, 뽑기와 도감 전체 수에서만 빠짐 - core.animals).
   서버 펫 항목에는 그림 파일의 절대 경로 "files": {모션/"sheet": 경로}, 폴더 "dir", "server": True, "rev" 가 붙습니다.
@@ -302,6 +302,8 @@ class PetCache:
                 rows = self.fetch_rows()
             except NetError:
                 return {"offline": True, "updated": [], "failed": {}, "gone": []}
+        if not isinstance(rows, list):          # 목록이 아닌 답(프록시·로그인 페이지의 JSON 등): 모든 펫을 '사라짐'으로 적지 않게
+            raise PetCacheError("서버 펫 목록 모양이 이상해요")
         with _lock_for(self.root):
             return self._sync(rows, now)
 

@@ -31,6 +31,7 @@ LOGIN_TIMEOUT = 300             # 브라우저에서 로그인을 기다리는 �
 REFRESH_MARGIN = 60             # 만료까지 이보다 적게 남으면 새로 받음(초)
 HANDLER_TIMEOUT = 5             # 브라우저 연결 하나를 기다리는 시간(초). 미리 열어 둔 빈 연결이 서버를 붙잡지 않게
 LOGIN, LINK = "login", "link"
+OFFLINE_LOGIN_TEXT = "인터넷에 연결되지 않아 로그인할 수 없어요. 연결을 확인한 뒤 다시 해 주세요."
 
 
 class LoginError(OnlineError):
@@ -336,9 +337,22 @@ class Auth:
             raise LoginError(f"지원하지 않는 로그인 방법이에요: {provider}", "bad_provider")
 
     # ----- 로그인 -----
+    def check_reachable(self):
+        """서버까지 연결이 되는지 빨리 봅니다 (Client.probe, 몇 초). 안 되면 NetError(OFFLINE_LOGIN_TEXT).
+        인터넷이 없는 망에서 브라우저만 열어 두고 몇 분을 기다리지 않게 로그인 시작 전에 부릅니다."""
+        probe = getattr(self.client, "probe", None)
+        if probe is None:
+            return
+        try:
+            probe()
+        except NetError as e:
+            raise NetError(OFFLINE_LOGIN_TEXT, cause=e.cause) from e
+
     def start_login(self, provider, ports=None):
-        """브라우저 로그인을 시작합니다. PendingLogin 의 url 을 브라우저로 열고 wait() 하세요."""
+        """브라우저 로그인을 시작합니다. PendingLogin 의 url 을 브라우저로 열고 wait() 하세요.
+        서버에 닿지 않으면 브라우저를 열기 전에 NetError (check_reachable). 스레드에서 부르세요."""
         self._check_provider(provider)
+        self.check_reachable()
         verifier = make_verifier()
         server = CallbackServer(ports)
         url = self.authorize_url(provider, server.redirect_url, challenge_of(verifier))

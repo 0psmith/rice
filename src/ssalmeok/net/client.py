@@ -2,13 +2,21 @@
 - 헤더: apikey(공개용 키)는 늘 보내고, Authorization: Bearer 는 로그인해서 사용자 토큰이 있을 때만 보냅니다.
   새 공개용 키(sb_publishable_…)는 JWT 가 아니라서 Bearer 로 보내면 안 됩니다
   (https://supabase.com/docs/guides/api/api-keys).
-- 네트워크 오류(연결 안 됨, 시간 초과)와 502/503/504 는 몇 번 다시 시도합니다. 그래도 안 되면 NetError(오프라인).
+- 네트워크 오류(연결 거부·끊김)와 502/503/504 는 몇 번 다시 시도합니다. 그래도 안 되면 NetError(오프라인).
+  주소를 못 찾음(DNS 실패, 인터넷이 없는 망), 시간 초과, 인증서 오류는 다시 해도 같으므로 바로 NetError 입니다
+  (다음 주기에 다시 함). 그래서 막힌 망에서도 요청 하나가 TIMEOUT 초를 넘겨 붙잡지 않습니다 (DNS 대기 시간은 운영체제 몫).
+- 회사·학교 프록시나 로그인 페이지가 서버 대신 HTML 쪽(차단 안내 등)을 돌려주면, 상태 번호와 상관없이 NetError 로 봅니다
+  (Supabase 는 HTML 을 돌려주지 않음). 앱은 오류 상자 없이 오프라인처럼 계속합니다.
+- probe(): HTTP 요청 없이 서버(프록시를 쓰면 프록시)까지 연결만 PROBE_TIMEOUT 초 안에 되는지 봅니다 (로그인 시작 전에 씀).
 - 401 은 토큰을 한 번 새로 받아 다시 시도하고, 그래도 401 이면 AuthError.
 - 그 밖의 실패는 ApiError(status, code, message). PostgREST 의 {code, message, details, hint},
   Auth 의 {error_code, msg} / {error, error_description}, Edge Function 의 {error} 를 모두 같은 모양으로 읽습니다.
   서버가 raise exception 'nickname_taken' 으로 낸 오류는 err.matches("nickname_taken") 로 고릅니다."""
+import http.client
 import json
 import socket
+import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -18,7 +26,9 @@ from ssalmeok.net import config
 from ssalmeok.update.version import VERSION
 
 USER_AGENT = f"ssalmeok/{VERSION}"
-TIMEOUT = 10                    # 한 번 요청을 기다리는 시간(초)
+# 시간 제한은 이 세 값이 전부입니다 (인터넷이 없는 망·막힌 망에서도 오래 붙잡지 않게, docs/offline.md).
+TIMEOUT = 10                    # 한 번 요청을 기다리는 시간(초). 연결과 읽기에 각각 걸림. 모든 요청은 스레드에서 함
+PROBE_TIMEOUT = 3               # probe(): 서버까지 연결이 되는지만 보는 시간(초). 주소 찾기(DNS)까지 포함
 RETRIES = 2                     # 네트워크 오류·일시적 서버 오류에서 더 시도하는 횟수
 BACKOFF = 0.5                   # 다시 시도 전 기다림(초). 시도할 때마다 두 배
 RETRY_STATUS = (502, 503, 504)  # 잠깐 뒤 다시 하면 될 수 있는 서버 오류
@@ -28,10 +38,14 @@ class OnlineError(Exception):
     """온라인 기능의 모든 실패. str(err) 는 화면에 보여 줄 수 있는 한국어"""
 
 
-class NetError(OnlineError):
-    """서버에 닿지 않음 (인터넷 끊김, 서버 일시 정지, 시간 초과). 게임은 오프라인처럼 계속합니다."""
+OFFLINE_TEXT = "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
+BLOCKED_TEXT = "서버 대신 다른 곳(회사·학교 네트워크의 차단 안내 등)이 응답했어요. 인터넷 연결을 확인해 주세요."
 
-    def __init__(self, message="서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.", cause=None):
+
+class NetError(OnlineError):
+    """서버에 닿지 않음 (인터넷 끊김, 서버 일시 정지, 시간 초과, 프록시가 막음). 게임은 오프라인처럼 계속합니다."""
+
+    def __init__(self, message=OFFLINE_TEXT, cause=None):
         super().__init__(message)
         self.cause = cause
 
@@ -146,6 +160,43 @@ def in_(values):
     return "in.(" + ",".join(q(v) for v in values) + ")"
 
 
+def _reason(e):
+    """URLError 가 감싼 진짜 원인 (없으면 그대로)"""
+    r = getattr(e, "reason", None)
+    return r if isinstance(r, BaseException) else e
+
+
+def no_retry(e):
+    """다시 해도 같은 네트워크 오류인지: 주소 못 찾음(DNS), 시간 초과, 인증서 오류"""
+    r = _reason(e)
+    return isinstance(r, (socket.gaierror, TimeoutError, ssl.SSLCertVerificationError))
+
+
+def is_html(headers):
+    """응답이 HTML 쪽인지 (프록시·로그인 페이지가 대신 답함). headers: dict (키 대소문자 상관없음)"""
+    for k, v in (headers or {}).items():
+        if str(k).lower() == "content-type":
+            return "text/html" in str(v).lower()
+    return False
+
+
+def connect_target(url):
+    """url 로 요청할 때 urllib 이 처음 연결하는 (호스트, 포트): 시스템·환경 변수 프록시가 있으면 프록시"""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme or "https"
+    host = parts.hostname or ""
+    port = parts.port or (443 if scheme == "https" else 80)
+    try:
+        proxy = urllib.request.getproxies().get(scheme)
+        if proxy and not urllib.request.proxy_bypass(host):
+            p = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
+            if p.hostname:
+                return p.hostname, p.port or (443 if p.scheme == "https" else 80)
+    except Exception:                   # 프록시 설정을 못 읽으면 바로 연결로 봄
+        pass
+    return host, port
+
+
 class Client:
     """Supabase 한 프로젝트와 이야기하는 통로. 스레드 여러 개에서 같이 써도 됩니다 (요청마다 새 연결).
     token: 사용자 access token 을 돌려주는 함수 token(force=False) -> str 또는 None (로그인 안 함).
@@ -207,8 +258,8 @@ class Client:
                     raise AuthError(401, "not_authenticated", "not_authenticated")
             try:
                 status, rh, raw = self._once(method, full, data, self._headers(headers, bearer), timeout)
-            except (urllib.error.URLError, OSError, socket.timeout, ConnectionError) as e:
-                if attempt < self.retries:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                if attempt < self.retries and not no_retry(e):
                     self.sleep(self.backoff * (2 ** attempt))
                     attempt += 1
                     continue
@@ -217,12 +268,33 @@ class Client:
                 self.sleep(self.backoff * (2 ** attempt))
                 attempt += 1
                 continue
+            if is_html(rh):                     # 프록시·로그인 페이지가 대신 답함 (Supabase 는 HTML 을 보내지 않음)
+                raise NetError(BLOCKED_TEXT)
             if status == 401 and bearer and token is None and self.token and not forced:
                 forced = True                   # 토큰이 막 만료됐을 수 있음: 새로 받아 한 번만 더
                 continue
             if 200 <= status < 300:
                 return status, rh, raw
             raise parse_error(status, raw)
+
+    def probe(self, timeout=PROBE_TIMEOUT):
+        """서버(프록시를 쓰면 프록시)까지 연결이 되는지만 봅니다. HTTP 요청은 보내지 않습니다.
+        주소 찾기(DNS)까지 timeout 초 안에 끝나지 않거나 연결이 안 되면 NetError. 스레드에서 부르세요."""
+        target = connect_target(self.url)
+        out = {}
+
+        def work():
+            try:
+                socket.create_connection(target, timeout=timeout).close()
+                out["ok"] = True
+            except OSError as e:
+                out["err"] = e
+
+        t = threading.Thread(target=work, name="ssalmeok-probe", daemon=True)   # DNS 는 시간 제한이 없어 스레드로 감쌈
+        t.start()
+        t.join(timeout)
+        if not out.get("ok"):
+            raise NetError(cause=out.get("err"))
 
     def call(self, method, path, **kw):
         """request 와 같지만 본문을 JSON 으로 읽어 돌려줍니다 (본문이 없으면 None)"""

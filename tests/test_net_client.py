@@ -194,7 +194,7 @@ class RetryTest(Base):
 
     def test_network_error_retried(self):
         import urllib.error
-        errs = [urllib.error.URLError("down"), TimeoutError("slow")]
+        errs = [urllib.error.URLError("down"), ConnectionResetError("reset")]
 
         def once(*a):
             if errs:
