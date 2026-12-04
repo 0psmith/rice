@@ -14,6 +14,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 import ssalmeok.storage.save as store
+from ssalmeok.paths import resource_path
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net.client import Client, NetError
 from ssalmeok.net.pets import PetCache
@@ -59,7 +60,7 @@ class PetSync(QObject):
         cache: 테스트용 PetCache (생략하면 저장 폴더의 pets/ 와 익명 Client)"""
         super().__init__(ctl if isinstance(ctl, QObject) else None)
         self.ctl = ctl
-        self.cache = cache if cache is not None else PetCache(store.SAVE_DIR, Client())
+        self.cache = cache if cache is not None else PetCache(store.SAVE_DIR, Client(), bundled=resource_path("animals"))
         self.busy = False
         self._again = False
         self._offline_logged = False

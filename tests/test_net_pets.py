@@ -117,6 +117,25 @@ class CacheTest(unittest.TestCase):
     def downloads(self):
         return [r for r in self.srv.requests if r.path.startswith("/storage/")]
 
+    def test_reuse_bundled_files(self):
+        """지문이 같은 내장 파일은 내려받지 않고 복사, 다르거나 없으면 내려받음"""
+        bundled = os.path.join(self.dir, "bundled")
+        for key, data in self.gifs.items():
+            os.makedirs(os.path.join(bundled, key.split("/")[0]), exist_ok=True)
+            with open(os.path.join(bundled, *key.split("/")), "wb") as f:
+                f.write(data if key.startswith("owl/") else b"GIF89a-old")
+        for r in self.rows:
+            for m, it in r["motions"].items():
+                it["sha"] = P.sha_of(self.gifs[it["path"]])
+        cache = P.PetCache(self.dir, self.client, bundled=bundled)
+        res = cache.sync()
+        self.assertEqual(sorted(res["updated"]), ["cat", "owl"])
+        self.assertEqual(cache.reused, 3)                               # owl 3개는 내장 파일
+        self.assertEqual(sorted(r.path.rsplit("/", 1)[1] for r in self.downloads()),
+                         sorted(f"cat_{m}_32px.gif" for m in P.MOTIONS))  # cat 은 내용이 달라 내려받음
+        with open(os.path.join(self.dir, "pets", "owl", "owl_walk_32px.gif"), "rb") as f:
+            self.assertEqual(f.read(), self.gifs["owl/owl_walk_32px.gif"])
+
     def test_sync_and_cache(self):
         res = self.cache.sync()
         self.assertFalse(res["offline"])

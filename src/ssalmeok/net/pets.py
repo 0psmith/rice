@@ -224,9 +224,24 @@ def gacha_pool(animals):
 class PetCache:
     """<save_dir>/pets 아래의 서버 펫 그림과 목록. client 는 익명으로도 됩니다 (pets 표와 버킷은 공개 읽기)."""
 
-    def __init__(self, save_dir, client):
+    def __init__(self, save_dir, client, bundled=None):
+        """bundled: 앱에 들어 있는 펫 폴더 (보통 resources/animals). 서버 그림과 지문이 같은 파일이 거기 있으면
+        내려받지 않고 그 파일을 복사합니다 (2.4 첫 실행에 내장 펫을 다시 받지 않게)."""
         self.root = os.path.join(save_dir, CACHE_DIR)
         self.client = client
+        self.bundled = bundled
+        self.reused = 0                     # 내려받지 않고 내장 파일을 쓴 수 (확인용)
+
+    def _bundled_bytes(self, path, sha):
+        """지문이 같은 내장 파일의 내용, 없으면 None"""
+        if not (self.bundled and sha):
+            return None
+        try:
+            with open(os.path.join(self.bundled, *path.split("/")), "rb") as f:
+                data = f.read()
+        except OSError:
+            return None
+        return data if sha_of(data, len(sha)) == sha else None
 
     @property
     def index_path(self):
@@ -262,7 +277,11 @@ class PetCache:
         got = {}
         for m, it in p["motions"].items():
             version = it.get("sha") or str(p["rev"])
-            data = self.client.download(BUCKET, it["path"], public=True, params={"v": version})
+            data = self._bundled_bytes(it["path"], it.get("sha"))
+            if data is None:
+                data = self.client.download(BUCKET, it["path"], public=True, params={"v": version})
+            else:
+                self.reused += 1
             frames = check_file(m, data, it.get("sha"))
             got[m] = (it["path"], data, frames)
         for m, (path, data, _) in got.items():
