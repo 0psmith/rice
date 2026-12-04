@@ -1,8 +1,10 @@
 """관리자 기능 테스트용 가짜 서버: online_fake.FakeCloud 에 관리 RPC 길을 더합니다 (supabase/migrations/20261211000000_admin.sql,
 20261214000000_policy.sql 흉내). game_rates / admin_set_rates(예약: p_at, 90초~30일, 남은 예약 바꾸기, 보내지 않은 칸은 가장 늦은
 예약에서) / admin_policy_status / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
-기간 순위의 'season'. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+기간 순위의 'season', 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
+admin_arcade_void. 사용자용 arcade_* 는 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
+import json
 
 from online_fake import FakeCloud, err, iso, parse_iso
 
@@ -30,6 +32,9 @@ class AdminCloud(FakeCloud):
         s.on("POST", "/rest/v1/rpc/admin_flagged", self._flagged)
         s.on("POST", "/rest/v1/rpc/admin_clear_flag", self._clear_flag)
         s.on("POST", "/rest/v1/rpc/set_role", self._set_role_checked)
+        s.on("POST", "/rest/v1/rpc/admin_arcade_config", self._arcade_config)
+        s.on("POST", "/rest/v1/rpc/admin_arcade_top", self._arcade_top)
+        s.on("POST", "/rest/v1/rpc/admin_arcade_void", self._arcade_void)
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -139,6 +144,66 @@ class AdminCloud(FakeCloud):
         self.flag_reasons.pop(target, None)
         self.cleared.append(target)
         return 204, None
+
+    def _arcade_config(self, req):
+        """서버 admin_arcade_config: 준 칸만 바꿈 (games 는 게임·칸마다). 모르는 칸·범위 밖·소수는 arcade_config_invalid"""
+        bad = self._guard(req)
+        if bad:
+            return bad
+        p = (req.json() or {}).get("p_config")
+        if not isinstance(p, dict):
+            return err("arcade_config_invalid")
+        cur = self.arcade_cfg()
+        for ck, v in p.items():
+            if ck == "games":
+                if not isinstance(v, dict):
+                    return err("arcade_config_invalid")
+                for gk, gv in v.items():
+                    if gk not in self.ARCADE_GAMES or not isinstance(gv, dict):
+                        return err("arcade_config_invalid")
+                    for sk, sv in gv.items():
+                        spec = self.ARCADE_GAMES[gk].get(sk)
+                        n = None if spec is None else self.arcade_num(sv, spec[0], spec[1], spec[3])
+                        if n is None:
+                            return err("arcade_config_invalid")
+                        n = round(n, 2)
+                        cur["games"][gk][sk] = int(n) if n == int(n) else n
+            else:
+                spec = self.ARCADE_SPEC.get(ck)
+                n = None if spec is None else self.arcade_num(v, spec[0], spec[1], spec[3])
+                if n is None:
+                    return err("arcade_config_invalid")
+                cur[ck] = n
+        cur = self.arcade_clean(cur)
+        if len(json.dumps(cur, ensure_ascii=False)) > 4096:
+            return err("arcade_config_invalid")
+        self.arcade = cur
+        self.bump()
+        return 200, dict(cur)
+
+    def _arcade_top(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        game = (req.json() or {}).get("p_game")
+        if game not in self.ARCADE_GAMES:
+            return err("arcade_game_invalid")
+        cur = self.arcade_week(0)
+        rows = [r for r in self.arcade_runs.values() if r["game"] == game and r["week"] == cur and r["status"] == "done"
+                and self.arcade_eligible(r["user_id"])]
+        rows.sort(key=lambda r: (-r["score"], r["ended_at"], r["id"]))
+        return 200, [{"run_id": r["id"], "nickname": self.users[r["user_id"]]["profile"]["nickname"], "score": r["score"],
+                      "seconds": r["seconds"], "at": iso(r["ended_at"])} for r in rows[:10]]
+
+    def _arcade_void(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        run = self.arcade_runs.get((req.json() or {}).get("p_run_id"))
+        if run is None:
+            return err("arcade_run_invalid")
+        run.update(status="void", reason="admin")
+        return 200, True
 
     def _set_role_checked(self, req):
         """서버 set_role 과 같은 확인: 주인만, 아는 권한만, 마지막 주인은 내리지 못함"""

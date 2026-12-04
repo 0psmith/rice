@@ -18,10 +18,16 @@ keys 는 매크로 막기를 거친 '센' 키 입력, clicks 는 초당 CLICK_CA
 시즌 초기화에도 남고(SEASON_KEEP), 기록 초기화(new_farm)에서만 0이 됩니다. 늘 keys >= 총 키 입력 횟수(total)이도록
 fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 부터 시작, 클릭은 0부터).
 예전 저장 파일(항목 없음)은 0으로 읽습니다. 이 항목을 모르는 예전 앱은 읽을 때 조용히 빼므로, 예전 앱이 저장하거나
-올린 기록에는 이 항목이 없습니다 (알고 있는 빈틈: 그 뒤 새 앱에서 keys 는 total 부터, clicks 는 0부터 다시 셉니다)."""
+올린 기록에는 이 항목이 없습니다 (알고 있는 빈틈: 그 뒤 새 앱에서 keys 는 total 부터, clicks 는 0부터 다시 셉니다).
+
+'arcade' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "gems": 정수, "claimed": [정수, ...]}: 미니게임 오락실의 보석 셈.
+day 날짜에 오락실로 번 보석 수(gems, 하루 상한 계산용, 날짜가 오늘이 아니면 0으로 봄)와 이미 받은 주간 보너스 번호(claimed, 최근
+CLAIMED_KEEP 개만, 같은 보너스를 두 번 받지 않게). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값."""
 import copy
 import math
+import re
 
+from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
@@ -31,6 +37,7 @@ from ssalmeok.core.content import ID_RE
 UNKNOWN_CROP_NAME = 40              # 표에 없는 작물 이름을 남기는 최대 길이 (이보다 길면 작물 이름이 아니라고 봄)
 DEV_MARKS = ("debug", "edited")     # 농장 'dev' 표시. 뒤에 있을수록 강함 (edited > debug)
 COUNT_KEYS = ("keys", "clicks")     # 농장 'counts' 의 칸 (평생 센 키 입력·클릭)
+ARCADE_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")   # 농장 'arcade' 의 day 모양
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
 
 
@@ -75,7 +82,23 @@ def new_farm():
             "skins": [DEFAULT_SKIN], "skin": DEFAULT_SKIN, "effects": [],
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
-            "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts()}
+            "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
+            "arcade": new_arcade()}
+
+
+def new_arcade():
+    return {"day": "", "gems": 0, "claimed": []}
+
+
+def fit_arcade(farm):
+    """농장 'arcade' 가 없거나 dict 가 아니면 기본값으로 채웁니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게).
+    farm 을 그 자리에서 고치고 arcade dict 를 돌려줍니다. 안의 값은 clean_farm 이 이미 정리했다고 보고 건드리지 않습니다."""
+    a = farm.get("arcade")
+    if not isinstance(a, dict):
+        a = farm["arcade"] = new_arcade()
+    for k, v in new_arcade().items():
+        a.setdefault(k, v)
+    return a
 
 
 def new_counts():
@@ -103,7 +126,7 @@ def fit_counts(farm, total):
 # 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
 # 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)는 남깁니다.
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
-               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts")
+               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade")
 
 
 def season_of(farm):
@@ -116,7 +139,7 @@ def season_of(farm):
 
 def season_reset(farm, season):
     """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치)만 처음으로 돌리고
-    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)는 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
+    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
     out = new_farm()
     for k in SEASON_KEEP:
         if k in farm:
@@ -239,6 +262,44 @@ def _read_counts(d, problems):
     return out
 
 
+def _read_arcade(d, problems):
+    """오락실 {"day", "gems", "claimed"}. 없으면(예전 저장 파일) 기본값. 이상하면 그 칸만 기본값으로 하고 problems 에 'arcade'
+    (한 번만). day 는 'YYYY-MM-DD' 모양이거나 "", gems 는 0 이상 ARCADE_GEMS_MAX 이하의 정수, claimed 는 0 이상의 정수 목록
+    (이상한 항목은 빼고, 같은 번호는 한 번만, 뒤에서 CLAIMED_KEEP 개). 모르는 칸은 조용히 뺍니다."""
+    raw = d.get("arcade")
+    out = new_arcade()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("arcade")
+        return out
+    bad = False
+    day = raw.get("day", "")
+    if isinstance(day, str) and (day == "" or ARCADE_DAY_RE.fullmatch(day)):
+        out["day"] = day
+    else:
+        bad = True
+    gems = raw.get("gems", 0)
+    if (isinstance(gems, bool) or not isinstance(gems, (int, float)) or gems != gems or gems < 0
+            or gems > ARCADE_GEMS_MAX or gems != int(gems)):
+        bad = True
+    else:
+        out["gems"] = int(gems)
+    claimed = raw.get("claimed", [])
+    if not isinstance(claimed, list):
+        bad = True
+        claimed = []
+    for v in claimed:
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            bad = True
+        elif v not in out["claimed"]:
+            out["claimed"].append(v)
+    out["claimed"] = out["claimed"][-CLAIMED_KEEP:]
+    if bad:
+        problems.append("arcade")
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -271,6 +332,7 @@ def clean_farm_report(d):
     season = read_count(d.get("season", 1), 1, problems, "season")    # 시즌 번호 (예전 저장 파일에는 없음: 1)
     farm["season"] = max(1, season)
     farm["counts"] = _read_counts(d, problems)      # 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
+    farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

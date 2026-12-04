@@ -72,6 +72,7 @@ class Controller(QObject):
         self._clicks = deque()                  # 최근 1초 안에 센 클릭 시각 (같이 치기로 보낼 클릭도 초당 CLICK_CAP 까지)
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
         self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
+        self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
         self.fix_looks()
 
     @classmethod
@@ -500,6 +501,38 @@ class Controller(QObject):
         sid = (season or {}).get("id")
         if sid and sid != old and self.online is not None:
             self.online.season_seen(sid)
+
+    # ----- 오락실 (ui/arcade.py 의 ArcadeService 가 부름) -----
+    def start_arcade(self):
+        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤 설정·주간 1등 우편함을 확인합니다. 두 번 불러도 하나."""
+        if self.arcade is None:
+            from PySide6.QtCore import QTimer
+
+            from ssalmeok.ui import arcade
+            self.arcade = arcade.ArcadeService(self)
+            QTimer.singleShot(arcade.ARCADE_FIRST_MS, self.arcade, self.arcade.refresh)
+        return self.arcade
+
+    def _arcade_cfg(self):
+        if self.arcade is not None:
+            return self.arcade.cfg
+        from ssalmeok.core.arcade import clean_config
+        return clean_config(None)
+
+    def arcade_reward(self, n, cfg=None):
+        """오락실 보석 n개를 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다. 더했으면 알리고 바로 저장.
+        cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
+        added = self.game.arcade_reward(n, cfg if cfg is not None else self._arcade_cfg())
+        if added:
+            self.emit({"money"}, save_now=True)
+        return added
+
+    def arcade_bonus(self, reward_id, gems):
+        """주간 1등 보너스를 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
+        ok = self.game.arcade_bonus(reward_id, gems)
+        if ok:
+            self.emit({"money"}, save_now=True)
+        return ok
 
     # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
     def write_carry(self):

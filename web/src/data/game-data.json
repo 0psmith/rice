@@ -1,5 +1,5 @@
 {
- "version": "2.7.1",
+ "version": "2.8.0",
  "levels": [
   0,
   10,
@@ -1923,7 +1923,8 @@
    "walk_slots",
    "walk_on",
    "dev",
-   "counts"
+   "counts",
+   "arcade"
   ],
   "ID_RE": "^[a-z0-9_]{1,32}$"
  },

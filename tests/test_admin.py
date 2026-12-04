@@ -811,6 +811,298 @@ class SeasonRanksTest(AdminUICase):
         self.assertIn("이번 시즌 · 12월 1일부터", t)                 # 시즌 이름을 못 받으면 순위 줄의 시작일
         self.assertEqual(sw.msg, "")                                 # 조용히
 
+# ---------------------------------------------------------------------------
+# 오락실 탭 (view/admin.py 의 arcade_* + 관리 창 '오락실' 탭)
+# ---------------------------------------------------------------------------
+class ViewArcadeTest(unittest.TestCase):
+    def test_problems_ranges(self):
+        self.assertEqual(A.arcade_problems({}), [])
+        ok = {"gem_score": 100, "daily_cap": 0, "weekly_bonus": 1000, "min_seconds": 600,
+              "games": {"word_rain": {"max_lps": 30, "stage_words": 5}}}
+        self.assertEqual(A.arcade_problems(ok), [])
+        top = {"gem_score": 100000, "daily_cap": 500, "weekly_bonus": 0, "min_seconds": 0,
+               "games": {"word_rain": {"max_lps": 1, "stage_words": 100}}}
+        self.assertEqual(A.arcade_problems(top), [])
+        for key, bad in (("gem_score", 99), ("gem_score", 100001), ("daily_cap", 501), ("daily_cap", -1),
+                         ("weekly_bonus", 1001), ("min_seconds", 601)):
+            p = A.arcade_problems({key: bad})
+            self.assertEqual(len(p), 1, (key, bad))
+            self.assertIn(A.arcade_name(key), p[0])
+        for f, bad in (("max_lps", 0), ("max_lps", 31), ("stage_words", 4), ("stage_words", 101)):
+            p = A.arcade_problems({"games": {"word_rain": {f: bad}}})
+            self.assertEqual(len(p), 1, (f, bad))
+            self.assertIn(A.arcade_name("word_rain." + f), p[0])
+        self.assertEqual(len(A.arcade_problems({"gem_score": 1, "daily_cap": 999})), 2)
+
+    def test_problems_types(self):
+        for bad in (True, "100", None, 150.5, float("nan")):
+            self.assertEqual(len(A.arcade_problems({"gem_score": bad})), 1, bad)
+        self.assertEqual(A.arcade_problems({"gem_score": 200.0}), [])        # 소수점 없는 숫자는 정수로
+        self.assertEqual(len(A.arcade_problems({"nope": 1})), 1)             # 모르는 칸
+        self.assertEqual(len(A.arcade_problems({"games": {"nope": {"max_lps": 5}}})), 1)
+        self.assertEqual(len(A.arcade_problems({"games": {"word_rain": {"nope": 5}}})), 1)
+        self.assertEqual(len(A.arcade_problems({"games": 3})), 1)
+
+    def test_changed_only(self):
+        base = A.arcade_values({"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
+                                "games": {"word_rain": {"max_lps": 10, "stage_words": 15}}})
+        self.assertEqual(base["gem_score"], 500)
+        self.assertEqual(base["word_rain.max_lps"], 10)
+        self.assertEqual(A.arcade_changed(dict(base), base), {})
+        vals = dict(base, daily_cap=40, **{"word_rain.stage_words": 20})
+        self.assertEqual(A.arcade_changed(vals, base), {"daily_cap": 40, "games": {"word_rain": {"stage_words": 20}}})
+        self.assertEqual(A.arcade_changed(dict(base, gem_score=600), base), {"gem_score": 600})
+        self.assertEqual(A.arcade_changed({"gem_score": 7}, {}), {"gem_score": 7})      # 모르는 칸은 보냄
+
+    def test_top_row_text(self):
+        t = A.arcade_top_row(2, {"run_id": 7, "nickname": "빠른손", "score": 12345, "seconds": 75.4, "at": None})
+        self.assertEqual(t[0], "2등 빠른손")
+        self.assertIn("12,345점", t[1])
+        self.assertIn("1분 15초", t[1])
+        self.assertEqual(A.seconds_text(45.2), "45초")
+        self.assertEqual(A.seconds_text(60), "1분")
+        self.assertEqual(A.seconds_text(3725), "1시간 2분")
+        self.assertEqual(A.seconds_text(-3), "0초")
+        t = A.arcade_top_row(1, {"nickname": "", "score": 0, "seconds": 0, "at": 0})
+        self.assertIn(A.NO_NICK, t[0])
+
+    def test_confirm_text(self):
+        text = A.arcade_void_confirm({"nickname": "빠른손", "score": 1500, "seconds": 20.0})
+        self.assertIn("빠른손", text)
+        self.assertIn("1,500점", text)
+        self.assertIn("이미 받은 보석", text)           # 준 보석은 그대로임을 알림
+
+    def test_texts(self):
+        self.assertIn("다음에 끝나는 판", A.ARCADE_NOTE)
+        self.assertIn("1분", A.ARCADE_NOTE)
+        self.assertEqual(W.ARCADE, 4)
+        self.assertEqual(W.ADMIN_TABS[-1], "오락실")
+        self.assertEqual(len(W.ADMIN_TABS), 5)
+
+
+class AdminArcadeTest(AdminUICase):
+    def add_run(self, uid, score, seconds=60.0, game="word_rain", status="done", ago=100):
+        c = self.cloud
+        rid = len(c.arcade_runs) + 1
+        end = c.server_time() - ago
+        c.arcade_runs[rid] = {"id": rid, "user_id": uid, "game": game, "started_at": end - seconds, "ended_at": end,
+                              "seconds": seconds, "score": score, "counts": {}, "gems": 0, "week": c.arcade_week(0),
+                              "status": status, "reason": None}
+        return rid
+
+    @staticmethod
+    def arc_open(aw):
+        """고급이 접혀 있으면 True (그때는 [펼치기]가 보임)"""
+        return bool(buttons(aw, "펼치기"))
+
+    def open_arcade(self, role="admin"):
+        win, aw = self.open_admin(role)
+        self.tab(aw, W.ARCADE)
+        return win, aw
+
+    def test_tab_shows_numbers(self):
+        win, aw = self.open_arcade()
+        self.assertEqual(aw.tab, W.ARCADE)
+        t = texts(aw)
+        for name in ("오락실", "점수당 보석", "하루 상한", "1등 보상", "최소 판 시간", "적용", "고급", "펼치기", A.ARCADE_NOTE):
+            self.assertIn(name, t)
+        self.assertEqual({k: s.value() for k, s in aw.arc_spins.items()},
+                         {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})   # 고급은 접혀 있음
+        self.assertNotIn("초당 최대 글자", t)
+        self.assertEqual(len(self.calls("arcade_config")), 1)               # 설정은 로그인 없이 받는 공개 RPC
+        self.shot(aw, "arcade_admin_default")
+
+    def test_advanced_toggle(self):
+        win, aw = self.open_arcade()
+        buttons(aw, "펼치기" if self.arc_open(aw) else "접기")[0].click()
+        self.idle()
+        t = texts(aw)
+        self.assertIn("초당 최대 글자", t)
+        self.assertIn("단계당 단어", t)
+        self.assertIn("단어 소나기", t)
+        self.assertEqual(aw.arc_spins["word_rain.max_lps"].value(), 10)
+        self.assertEqual(aw.arc_spins["word_rain.stage_words"].value(), 15)
+        self.shot(aw, "arcade_admin_advanced")
+        aw.arc_spins["gem_score"].setValue(800)                              # 접어도 고친 값은 남음
+        buttons(aw, "펼치기" if self.arc_open(aw) else "접기")[0].click()
+        self.idle()
+        self.assertNotIn("초당 최대 글자", texts(aw))
+        self.assertEqual(aw.arc_spins["gem_score"].value(), 800)
+
+    def test_apply_sends_only_changed(self):
+        win, aw = self.open_arcade()
+        buttons(aw, "적용")[0].click()                                       # 바뀐 것이 없으면 보내지 않음
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"), [])
+        self.assertIn(A.ARCADE_SAME, texts(aw))
+        aw.arc_spins["gem_score"].setValue(800)
+        aw.arc_spins["weekly_bonus"].setValue(100)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"), [{"p_config": {"gem_score": 800, "weekly_bonus": 100}}])
+        cfg = self.cloud.arcade_cfg()
+        self.assertEqual((cfg["gem_score"], cfg["weekly_bonus"], cfg["daily_cap"], cfg["min_seconds"]), (800, 100, 30, 10))
+        self.assertIn(A.ARCADE_DONE, texts(aw))
+        self.assertEqual(aw.arc_spins["gem_score"].value(), 800)
+        # 다음 적용은 새로 바꾼 칸만 (이미 적용한 칸은 다시 보내지 않음)
+        aw.arc_spins["daily_cap"].setValue(0)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config")[-1], {"p_config": {"daily_cap": 0}})
+        self.assertEqual(self.cloud.arcade_cfg()["daily_cap"], 0)
+        self.assertEqual(self.cloud.arcade_cfg()["gem_score"], 800)
+
+    def test_apply_game_fields(self):
+        win, aw = self.open_arcade()
+        buttons(aw, "펼치기" if self.arc_open(aw) else "접기")[0].click()
+        self.idle()
+        aw.arc_spins["word_rain.max_lps"].setValue(12)
+        aw.arc_spins["word_rain.stage_words"].setValue(20)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"),
+                         [{"p_config": {"games": {"word_rain": {"max_lps": 12, "stage_words": 20}}}}])
+        self.assertEqual(self.cloud.arcade_cfg()["games"]["word_rain"], {"max_lps": 12, "stage_words": 20})
+        self.assertEqual(self.cloud.arcade_cfg()["gem_score"], 500)
+
+    def test_out_of_range_disables_apply(self):
+        win, aw = self.open_arcade()
+        spin = aw.arc_spins["gem_score"]
+        spin.setValue(50)                                                    # 100 보다 작음
+        [ap] = buttons(aw, "적용")
+        self.assertFalse(ap.isEnabled())
+        self.assertIn(A.arcade_problems({"gem_score": 50})[0], texts(aw))
+        self.shot(aw, "arcade_admin_problem")
+        ap.click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"), [])
+        aw.arc_spins["daily_cap"].setValue(501)
+        self.assertEqual(len([x for x in texts(aw) if "하루 상한" in x and "500" in x]), 1)
+        spin.setValue(100)
+        aw.arc_spins["daily_cap"].setValue(500)
+        self.assertTrue(buttons(aw, "적용")[0].isEnabled())
+        self.assertFalse([x for x in texts(aw) if "정해 주세요" in x])
+
+    def test_server_rejection_shown(self):
+        win, aw = self.open_arcade()
+        aw.arc_spins["gem_score"].setValue(100)
+        self.cloud.admin_fail = True
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertIn("서버에 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.", texts(aw))
+        self.assertEqual(aw.arc_spins["gem_score"].value(), 100)             # 고친 값은 그대로
+
+    def test_void_list_and_void(self):
+        c = self.cloud
+        c.add_user("p1", "빠른손")
+        c.add_user("p2", "느린손")
+        r1 = self.add_run("p1", 9000, 75.0)
+        r2 = self.add_run("p2", 4000, 30.0, ago=3600)
+        self.add_run("p1", 10, 5.0, status="rejected")                       # 순위에 안 오른 판은 안 보임
+        win, aw = self.open_arcade()
+        t = texts(aw)
+        self.assertIn("1등 빠른손", t)
+        self.assertIn("2등 느린손", t)
+        self.assertTrue(any("9,000점" in x and "1분 15초" in x for x in t), t)
+        self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 2)
+        self.assertEqual(self.calls("admin_arcade_top"), [{"p_game": "word_rain"}])
+        self.shot(aw, "arcade_admin_void_list")
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=False) as ask:
+            buttons(aw, A.VOID_TEXT)[0].click()
+            self.idle()
+        self.assertIn("빠른손", ask.call_args[0][1])
+        self.assertEqual(self.calls("admin_arcade_void"), [])
+        self.assertEqual(c.arcade_runs[r1]["status"], "done")
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=True):
+            buttons(aw, A.VOID_TEXT)[0].click()
+            self.idle()
+        self.assertEqual(self.calls("admin_arcade_void"), [{"p_run_id": r1}])
+        self.assertEqual(c.arcade_runs[r1]["status"], "void")
+        self.assertEqual(c.arcade_runs[r2]["status"], "done")
+        t = texts(aw)
+        self.assertNotIn("1등 빠른손", t)
+        self.assertIn("1등 느린손", t)                                       # 목록을 다시 받음
+        self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 1)
+        self.assertIn(A.arcade_voided_text("빠른손"), t)
+        self.assertEqual(len(self.calls("admin_arcade_top")), 2)
+
+    def test_game_switch_while_loading(self):
+        """상위 판을 받는 중에 다른 게임을 고르면, 받은 뒤 새 게임의 목록을 다시 받음"""
+        from ssalmeok.core import arcade as core_arcade
+        c = self.cloud
+        c.add_user("p1", "소나기손")
+        c.add_user("p2", "두번째손")
+        self.add_run("p1", 7000, 60.0)
+        self.add_run("p2", 3000, 60.0, game="second")
+        extra = {"id": "second", "name": "둘째 게임", "desc": "", "icon": ""}
+        games = core_arcade.GAMES + [extra]
+        with (mock.patch.object(core_arcade, "GAMES", games), mock.patch.object(A, "GAMES", games),
+              mock.patch.object(W, "GAMES", games), mock.patch.dict(core_arcade.GAME_BY_ID, {"second": extra}),
+              mock.patch.dict(type(c).ARCADE_GAMES, {"second": {}})):
+            win, aw = self.open_arcade()
+            self.assertIn("1등 소나기손", texts(aw))
+            self.assertEqual(len(buttons(aw, "둘째 게임")), 1)
+            aw.load_arcade_top()                                             # 받는 중 (결과는 아직 안 돌아옴)
+            self.assertIn("arc_top", aw.loading)
+            aw.pick_arc_game("second")                                       # 그 사이에 다른 게임을 고름
+            self.idle()
+            self.idle()
+            self.assertEqual(aw.arc_game, "second")
+            t = texts(aw)
+            self.assertIn("1등 두번째손", t)
+            self.assertNotIn("1등 소나기손", t)
+            self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "second"})
+            buttons(aw, "단어 소나기")[0].click()                            # 다시 돌아와도 맞음
+            self.idle()
+            self.idle()
+            self.assertIn("1등 소나기손", texts(aw))
+
+    def test_void_buttons_disabled_while_reloading(self):
+        self.cloud.add_user("p1", "빠른손")
+        self.add_run("p1", 9000, 75.0)
+        win, aw = self.open_arcade()
+        [b] = buttons(aw, A.VOID_TEXT)
+        self.assertTrue(b.isEnabled())
+        aw.load_arcade_top()                                                 # 무효 뒤 목록을 다시 받는 중
+        aw.refresh()
+        self.assertFalse(buttons(aw, A.VOID_TEXT)[0].isEnabled())
+        self.idle()
+        self.assertTrue(buttons(aw, A.VOID_TEXT)[0].isEnabled())
+
+    def test_apply_tip_explains_problem(self):
+        win, aw = self.open_arcade()
+        self.assertEqual(aw.arc_apply.toolTip(), "")
+        aw.arc_spins["gem_score"].setValue(50)
+        self.assertFalse(aw.arc_apply.isEnabled())
+        self.assertIn(A.arcade_problems({"gem_score": 50})[0], aw.arc_apply.toolTip())
+        aw.arc_spins["gem_score"].setValue(500)
+        self.assertEqual(aw.arc_apply.toolTip(), "")
+
+    def test_empty_top(self):
+        win, aw = self.open_arcade()
+        self.assertIn(A.ARCADE_TOP_EMPTY, texts(aw))
+        self.assertEqual(buttons(aw, A.VOID_TEXT), [])
+
+    def test_not_admin_notice(self):
+        win, aw = self.open_arcade()
+        before = len(self.calls("admin_arcade_top"))
+        self.svc.profile["role"] = "user"                                    # 권한이 내려가면 다른 탭처럼 안내 카드만
+        self.svc.changed()
+        t = texts(aw)
+        self.assertIn(A.NOT_ADMIN, t)
+        self.assertEqual(buttons(aw, "적용"), [])
+        self.assertEqual(buttons(aw, A.VOID_TEXT), [])
+        aw.reload()
+        self.idle()
+        self.assertEqual(len(self.calls("admin_arcade_top")), before)       # 서버에 묻지도 않음
+        self.shot(aw, "arcade_admin_not_admin")
+
+    def test_config_failed_note(self):
+        self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (500, {"message": "x"}))
+        win, aw = self.open_arcade()
+        self.assertIn(A.ARCADE_FAILED, texts(aw))
+        self.assertEqual(buttons(aw, "적용"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

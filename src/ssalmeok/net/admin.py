@@ -37,6 +37,11 @@ ADMIN_MESSAGES = {
     "season_name_invalid": f"시즌 이름은 1~{SEASON_NAME_MAX}자로 정해 주세요.",
     "season_confirm_mismatch": "확인으로 입력한 시즌 이름이 처음 이름과 달라요.",
     "version_invalid": "앱 버전을 읽지 못했어요.",
+    # 오락실 (net/arcade.py 의 ARCADE_MESSAGES 가 이 글을 그대로 씀)
+    "arcade_game_invalid": "아직 없는 게임이에요.",
+    "arcade_busy": "게임을 너무 자주 시작했어요. 잠시 뒤에 다시 해 주세요.",
+    "arcade_run_invalid": "이 판은 이미 끝났거나 인정되지 않아요.",
+    "arcade_config_invalid": "오락실 설정 값이 올바르지 않아요.",
 }
 
 

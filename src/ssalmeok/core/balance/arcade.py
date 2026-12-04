@@ -1,0 +1,32 @@
+"""쌀먹 - 오락실 숫자표 (바꿀 수 있는 값). 서버(관리 창)가 보내는 설정이 이상하면 여기 기본값을 씁니다.
+설정 검사와 범위는 core/arcade/__init__.py 의 clean_config 가 맡습니다."""
+
+# 오락실 공통 설정의 기본값 (서버 설정이 없거나 이상할 때)
+DEFAULT_CONFIG = {
+    "gem_score": 500,       # 점수 이만큼마다 보석 1개
+    "daily_cap": 30,        # 하루(한국 시간)에 오락실로 벌 수 있는 보석 수 (0이면 못 벎)
+    "weekly_bonus": 50,     # 주간 1등 보너스 보석 수 (보너스는 하루 상한과 따로)
+    "min_seconds": 10,      # 이 시간(초)보다 짧게 한 판은 보석 없음
+}
+
+# 설정 값의 허용 범위 (이 밖이면 기본값): 이름 -> (작은 값, 큰 값)
+CONFIG_RANGES = {
+    "gem_score": (1, 100000),
+    "daily_cap": (0, 500),
+    "weekly_bonus": (0, 1000),
+    "min_seconds": (0, 600),
+}
+
+# 게임마다 서버가 정할 수 있는 값의 기본값 (게임 id -> {이름: 값})
+GAME_DEFAULTS = {
+    "word_rain": {"max_lps": 10, "stage_words": 15},    # 초당 글자 수 한계, 단계가 오르는 단어 수
+}
+
+# 게임 설정 값의 허용 범위: 이름 -> (작은 값, 큰 값)
+GAME_RANGES = {
+    "max_lps": (1, 30),
+    "stage_words": (5, 100),
+}
+
+CLAIMED_KEEP = 20           # 농장 arcade.claimed 에 남기는 받은 보너스 번호 수 (최근 것만)
+ARCADE_GEMS_MAX = 10000     # 농장 arcade.gems(오늘 번 보석) 읽을 때 상한. 넘으면 이상한 값으로 보고 0

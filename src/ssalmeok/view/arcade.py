@@ -48,10 +48,17 @@ def result_lines(res):
     return lines
 
 
-def board_rows(board):
-    """순위표 줄: (등수, 닉네임, 점수 글자, 나인지)."""
-    return [(r["rank"], r["nickname"], _score(r["score"]), bool(r.get("me")))
-            for r in board.get("top") or []]
+def board_rows(board, nickname=None):
+    """순위표 줄: (등수, 닉네임, 점수 글자, 나인지).
+    net.arcade.clean_board 의 줄에는 '나' 표시가 없으므로, 줄의 등수가 board["me"]["rank"] 와 같고 닉네임이 nickname 과 같으면
+    내 줄로 봅니다 (동점이라 등수가 같은 다른 사람 줄은 강조하지 않게). 줄에 "me" 가 참이면 그대로 내 줄."""
+    me = board.get("me") or {}
+    my_rank = me.get("rank")
+
+    def mine(r):
+        return bool(r.get("me")) or (bool(nickname) and my_rank is not None
+                                     and r["rank"] == my_rank and r["nickname"] == nickname)
+    return [(r["rank"], r["nickname"], _score(r["score"]), mine(r)) for r in board.get("top") or []]
 
 
 def last_text(board):

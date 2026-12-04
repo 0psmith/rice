@@ -1,5 +1,7 @@
 # 빌드와 릴리스.
-# - master 푸시 / PR / 직접 실행: 확인(scripts/check.py) -> 포터블 exe 빌드(1_build.bat) -> 설치 파일 빌드(1_build.bat setup)
+# - master 푸시 / PR: check job 만 (Windows 에서 scripts/check.py). 빌드는 하지 않음 (Actions 비용: 특히 Mac 은 분당 비용이 큼)
+# - v* 태그 푸시 / 직접 실행(workflow_dispatch): 아래 빌드 전부. Mac 쪽을 크게 바꿨으면 태그 전에 직접 실행으로 한 번 빌드해 봄
+# - 빌드: 확인(scripts/check.py) -> 포터블 exe 빌드(1_build.bat) -> 설치 파일 빌드(1_build.bat setup)
 #   -> 결과물 4개(포터블 exe, 설치 파일, 각각의 sha256)를 Actions 아티팩트로 올림
 #   build-mac job (macOS, 같이 돎): 확인 -> .app 빌드·서명(1_build_mac.command) -> 빌드한 앱을 화면 없이 잠깐 켜 보기
 #   -> 결과물 2개(ssalmeok_mac.zip, sha256)를 아티팩트로 올림 (docs/adr/0003-macOS.md)
@@ -32,7 +34,27 @@ env:
   MAC_ASSET: ssalmeok_mac.zip     # Mac 앱 릴리스 자산 이름 (updater.py 의 MAC_ASSET_NAME, 1_build_mac.command 결과 dist/ssalmeok_mac.zip)
 
 jobs:
+  check:
+    if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: 가상환경
+        run: uv sync --frozen
+
+      - name: 확인 (버전, import, 단위 테스트)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONIOENCODING: utf-8
+        run: uv run --frozen python scripts/check.py
+
   build:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     outputs:
       version: ${{ steps.asset.outputs.version }}
@@ -109,6 +131,7 @@ jobs:
           if-no-files-found: error
 
   build-mac:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest           # Apple Silicon(arm64) 러너. Mac 판은 arm64 만 만듦
     outputs:
       version: ${{ steps.asset.outputs.version }}

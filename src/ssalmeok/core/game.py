@@ -5,6 +5,8 @@ import time
 from collections import deque
 
 from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
+from ssalmeok.core.arcade import kst_day
+from ssalmeok.core.balance.arcade import CLAIMED_KEEP
 from ssalmeok.core.balance.boosts import BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
@@ -14,7 +16,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import sellable
-from ssalmeok.core.farm import fit_counts, known_crops, new_crop, new_farm
+from ssalmeok.core.farm import fit_arcade, fit_counts, known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
@@ -103,6 +105,7 @@ class Game:
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
         self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
+        fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -632,6 +635,7 @@ class Game:
         self.total = total
         self.farm = farm
         fit_counts(farm, total)
+        fit_arcade(farm)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()
@@ -645,6 +649,43 @@ class Game:
     def reset(self):
         """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로."""
         self.replace(0, new_farm())
+
+    # ----- 오락실 (보석 셈. 저장과 화면 알림은 부르는 쪽(Controller)이 합니다) -----
+    def arcade_left(self, cfg):
+        """오늘(한국 시간, clock() 기준) 오락실로 더 벌 수 있는 보석 수. cfg 는 core.arcade.clean_config 를 거친 설정.
+        농장 arcade.day 가 오늘이거나 미래면(시계를 뒤로 돌려도 상한을 피하지 못하게) 번 수를 그대로 쓰고,
+        지난 날짜면 오늘은 아직 번 게 없는 것으로 봅니다(여기서는 농장을 고치지 않음)."""
+        arcade = self.farm["arcade"]
+        used = arcade["gems"] if arcade["day"] >= kst_day(self.clock()) else 0
+        return max(0, cfg["daily_cap"] - used)
+
+    def arcade_reward(self, n, cfg):
+        """오락실 보석 n개를 하루 상한 안에서 더하고, 실제로 더한 수(min(n, 오늘 남은 수))를 돌려줍니다.
+        보석과 농장 arcade(day, gems)를 바꿉니다. 저장된 날짜가 지난 날짜면 오늘로 새로 세고,
+        오늘이거나 미래면 그 기록에 더합니다(날짜를 뒤로 되돌리지 않음). 저장·알림은 하지 않습니다."""
+        add = min(max(0, int(n)), self.arcade_left(cfg))
+        if add > 0:
+            arcade = self.farm["arcade"]
+            today = kst_day(self.clock())
+            if arcade["day"] < today:
+                arcade["day"], arcade["gems"] = today, 0
+            arcade["gems"] += add
+            self.gems += add
+        return add
+
+    def arcade_bonus(self, reward_id, gems):
+        """주간 1등 보너스 보석 gems 개를 한 번만 더합니다(하루 상한과 따로). 번호(reward_id)를 이미 받았으면 False(더하지 않음).
+        받은 번호는 최근 CLAIMED_KEEP 개만 남깁니다. 번호나 보석 수가 이상해도 False. 저장·알림은 하지 않습니다."""
+        if (isinstance(reward_id, bool) or not isinstance(reward_id, int) or reward_id < 0
+                or isinstance(gems, bool) or not isinstance(gems, int) or gems < 0):
+            return False
+        claimed = self.farm["arcade"]["claimed"]
+        if reward_id in claimed:
+            return False
+        claimed.append(reward_id)
+        del claimed[:-CLAIMED_KEEP]
+        self.gems += gems
+        return True
 
     def select_skin(self, skin_id):
         """산 스킨을 고릅니다. 못 쓰는 스킨이면 None, 바뀌었으면 True, 이미 그 스킨이면 False."""
