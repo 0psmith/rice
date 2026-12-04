@@ -61,7 +61,7 @@
    7. GitHub의 자동 빌드가 끝날 때까지 지켜봅니다(`gh run watch`). 보통 몇 분 걸립니다.
    8. 끝나면 이렇게 알립니다.
       - 게시된 버전 번호와 릴리스 페이지 주소(`gh release view v<새 버전> --json url`)
-      - 이미 쌀먹을 쓰고 있는 사람은 켤 때나 6시간 안에 업데이트 안내가 뜬다는 것
+      - 이미 쌀먹을 쓰고 있는 사람은 켤 때나 1시간 안에 업데이트 안내가 뜬다는 것 (2.4.1 이하는 6시간)
 3. **게시가 실패하면:** 원인을 쉽게 설명하고 고칩니다.
    - 이미 올린 태그는 지우거나 옮기지 않습니다. 고친 내용은 다음 번호(`2.5.1` 등)로 다시 게시합니다.
    - 자세한 절차와 주의는 `docs/release.md`에 있습니다.
@@ -216,7 +216,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약), `roles.py`(주인만, 펫 담당 정하기). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 펫 담당·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
   - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`를 돌리면 창 그림을 저장합니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
-  - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
+  - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 꼭 `set_tip`으로 정합니다(그 위젯에만 이벤트 필터를 붙이므로, `setToolTip`만 쓰면 이 말풍선이 안 뜸). 상단 바·미니 화면 글자는 `ui/widgets/outline.py`의 `OutlineLabel`로, 배경 그림 스킨에서 테두리를 그립니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
 - `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.

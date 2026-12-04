@@ -198,7 +198,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         if mgr.info is not None:
             self.action(lay, f"새 버전 v{mgr.info['version']}", "업데이트 노트를 보고 업데이트할 수 있어요",
                         "노트 보기", lambda _=False: mgr.show_window(mgr.info))
-        self.toggle(lay, "자동으로 확인", "켤 때와 6시간마다 새 버전을 확인해요", mgr.auto_on(),
+        self.toggle(lay, "자동으로 확인", "켤 때와 1시간마다 새 버전을 확인해요", mgr.auto_on(),
                     lambda on: self.ctl.set_switch("auto_update", on))
 
     def fill_record(self, lay):
