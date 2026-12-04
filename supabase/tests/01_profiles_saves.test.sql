@@ -2,6 +2,8 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 select plan(25);
+-- 최소 버전 막기(09)와 상관없는 검사이므로 끔: 이 파일은 버전 없이 기록을 올림
+delete from public.app_config where key = 'min_app_version';
 
 -- 사용자 넷: A, B, C(프로필 없음), D
 insert into auth.users (id, aud, role, email, created_at, updated_at) values
