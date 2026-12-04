@@ -12,7 +12,8 @@
 # CI(환경 변수 CI 가 있음)에서는 끝에 엔터를 기다리지 않음
 cd "$(dirname "$0")" || exit 1
 
-NAME="쌀먹"
+NAME="쌀먹"          # 사용자에게 보이는 앱 이름 (.app 폴더, Finder·Dock 이름)
+BIN="ssalmeok"       # .app 안의 실행 파일 이름. 한글 이름은 codesign 이 서명 확인에서 깨짐(sealed resource) 이라 영어로 둠
 BUNDLE_ID="com.ssalmeok.app"
 ZIP="dist/ssalmeok_mac.zip"
 
@@ -48,7 +49,7 @@ uv sync --frozen || fail "가상환경을 맞추지 못했어요. 위의 오류 
 PY=".venv/bin/python"
 
 # ---------- 빌드 ----------
-OPTS=(--noconfirm --clean --windowed --onedir --name "$NAME" --paths "$PWD/src"
+OPTS=(--noconfirm --clean --windowed --onedir --name "$BIN" --paths "$PWD/src"
       --osx-bundle-identifier "$BUNDLE_ID" --target-architecture arm64)
 # 디버그 모드 모듈(디버그 창, 펫 관리 도구)은 소스 실행 전용이라 뺌. Windows 전용 모듈과 쓰지 않는 큰 모듈도 뺌
 OPTS+=(--exclude-module ssalmeok.ui.debug --exclude-module ssalmeok.devtools)
@@ -70,12 +71,12 @@ else
 fi
 
 echo ".app 만드는 중... 몇 분 걸릴 수 있어요."
-rm -rf "dist/$NAME.app" "dist/$NAME" "$ZIP"
+rm -rf "dist/$NAME.app" "dist/$BIN.app" "dist/$BIN" "$ZIP"
 "$PY" -m PyInstaller "${OPTS[@]}" src/ssalmeok/__main__.py || fail "만들기에 실패했어요. 위의 마지막 오류 줄을 알려 주세요."
-APP="dist/$NAME.app"
+APP="dist/$BIN.app"
 [ -d "$APP" ] || fail "$APP 이 만들어지지 않았어요."
 # onedir 의 중간 폴더(dist/쌀먹)는 .app 안에 그대로 들어 있으므로 지움
-rm -rf "dist/$NAME"
+rm -rf "dist/$BIN"
 # 앱 정보(Finder 의 '정보 가져오기'에 보이는 버전, 이름). 서명 전에 고쳐야 서명이 깨지지 않음
 VER="$("$PY" -c 'from ssalmeok.update.version import VERSION; print(VERSION)')" || fail "버전을 읽지 못했어요: src/ssalmeok/update/version.py"
 PLIST="$APP/Contents/Info.plist"
@@ -85,6 +86,7 @@ plist_set() {      # 키가 있으면 바꾸고 없으면 더함
 plist_set CFBundleShortVersionString "$VER" || fail "Info.plist 에 버전을 적지 못했어요."
 plist_set CFBundleVersion "$VER" || fail "Info.plist 에 버전을 적지 못했어요."
 plist_set CFBundleDisplayName "$NAME" || fail "Info.plist 에 이름을 적지 못했어요."
+plist_set CFBundleName "$NAME" || fail "Info.plist 에 이름을 적지 못했어요."
 # 다른 앱을 쓰는 동안(쌀먹이 뒤에 있을 때)에도 타이머가 느려지지 않게 App Nap 을 끔
 /usr/libexec/PlistBuddy -c "Delete :NSAppSleepDisabled" "$PLIST" 2>/dev/null
 /usr/libexec/PlistBuddy -c "Add :NSAppSleepDisabled bool true" "$PLIST" || fail "Info.plist 를 고치지 못했어요."
@@ -147,16 +149,33 @@ while IFS= read -r f; do
     sign_one "$f" || fail "서명하지 못했어요: $f"
     NSIGNED=$((NSIGNED + 1))
   fi
-done < <(find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/$NAME" | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
+done < <(find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/$BIN" | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
 while IFS= read -r d; do
   sign_one "$d" || fail "서명하지 못했어요: $d"
   NSIGNED=$((NSIGNED + 1))
 done < <(find "$APP/Contents" -type d -name "*.framework" | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
 echo "안쪽 $NSIGNED 개 서명"
 "${SIGN[@]}" "$APP" || fail "서명하지 못했어요."
-codesign --verify --deep --strict --verbose=2 "$APP" || fail "서명 확인에 실패했어요."
+VERIFY_LOG="$(mktemp)"
+if ! codesign --verify --deep --strict --verbose=2 "$APP" 2>"$VERIFY_LOG"; then
+  # 무엇이 문제인지 보이게: 검증 출력 중 문제 줄, 그리고 이름에 영어가 아닌 글자가 있는 파일
+  grep -v -E "^--(prepared|validated):" "$VERIFY_LOG"
+  codesign --verify --strict --verbose=4 "$APP" 2>&1 | grep -v -E "^--(prepared|validated):" | head -40
+  echo "영어가 아닌 이름:"; find "$APP" | LC_ALL=C grep -n "[^ -~]" | head -20
+  fail "서명 확인에 실패했어요."
+fi
+rm -f "$VERIFY_LOG"
 codesign -dv "$APP" 2>&1 | grep -E "^(Identifier|Signature|Authority|TeamIdentifier)" || true
 cleanup_keychain
+
+# 서명이 끝난 뒤 .app 폴더 이름만 한글로 바꿈 (폴더 이름은 서명에 들어가지 않음)
+FINAL="dist/$NAME.app"
+if [ "$APP" != "$FINAL" ]; then
+  rm -rf "$FINAL"
+  mv "$APP" "$FINAL" || fail "$FINAL 로 이름을 바꾸지 못했어요."
+  APP="$FINAL"
+  codesign --verify --deep --strict "$APP" || fail "이름을 바꾼 뒤 서명 확인에 실패했어요."
+fi
 
 # ---------- zip (릴리스 자산) ----------
 # ditto 는 .app 안의 링크·실행 권한·서명을 그대로 묶음 (zip 명령은 링크를 풀어 버려 서명이 깨질 수 있음)
