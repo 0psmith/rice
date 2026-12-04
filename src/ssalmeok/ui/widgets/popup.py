@@ -43,6 +43,35 @@ def clamp_pos(x, y, w, h, area):
     return max(left, min(x, left + aw - w)), max(top, min(y, top + ah - h))
 
 
+POPUP_GAP = 8               # 별도 창과 기본 창 사이 틈
+CASCADE = 28                # 다른 별도 창과 같은 자리면 이만큼 비켜 놓음
+
+
+def _overlap(a, b):
+    """두 사각형(왼쪽, 위, 너비, 높이)이 겹치는 넓이"""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return max(0, w) * max(0, h)
+
+
+def beside_pos(anchor, w, h, area, gap=POPUP_GAP):
+    """별도 창(w x h)을 기본 창(anchor: 왼쪽, 위, 너비, 높이) 옆에 가리지 않게 둘 자리.
+    오른쪽 → 왼쪽 → 위 → 아래 순서로 보고, 화면 작업 영역(area) 안에 밀어 넣었을 때 기본 창과 겹치지 않는 첫 자리를 씁니다.
+    오른쪽·왼쪽은 기본 창 윗변에, 위·아래는 기본 창 가운데에 맞춥니다. 어디에 두어도 겹치면 가장 덜 가리는 자리."""
+    ax, ay, aw, ah = anchor
+    cx = ax + (aw - w) // 2
+    tries = ((ax + aw + gap, ay), (ax - w - gap, ay), (cx, ay - h - gap), (cx, ay + ah + gap))
+    best = None
+    for x, y in tries:
+        x, y = clamp_pos(x, y, w, h, area) if area else (x, y)
+        cover = _overlap((x, y, w, h), anchor)
+        if cover == 0:
+            return x, y
+        if best is None or cover < best[0]:
+            best = (cover, x, y)
+    return best[1], best[2]
+
+
 def screen_area(widget):
     """widget(기본 창)이 있는 모니터의 작업 영역 (작업표시줄 뺀 곳): (왼쪽, 위, 너비, 높이). 못 구하면 None."""
     scr = None
@@ -147,16 +176,42 @@ class PopupWindow(QWidget):
         QTimer.singleShot(0, lambda: bar.setValue(keep))
 
     # ----- 자리 -----
-    def show_near(self, anchor, dx):
-        """기본 창(anchor) 옆(dx만큼 오른쪽 아래)에서 창을 보입니다. anchor가 있는 모니터의 작업 영역 안으로 밀어서,
-        미니 창이 화면 구석에 있어도 별도 창이 화면 밖으로 나가지 않게 합니다."""
+    def show_near(self, anchor, dx=0):
+        """기본 창(anchor) 옆에 가리지 않게 창을 보입니다 (beside_pos). anchor가 있는 모니터의 작업 영역 안으로 밀어서
+        화면 밖으로 나가지 않게 합니다. 사용자가 끌어 옮긴 적이 있으면 (이번에 켠 동안) 그 자리에 다시 엽니다.
+        다른 별도 창이 이미 같은 자리에 있으면 조금 비켜 놓습니다. dx는 예전 호출과 맞추려고 남겨 둔 것(쓰지 않음)."""
         self.ensurePolished()
         self.adjustSize()                       # 보이기 전에 크기를 정해 자리를 잡음
-        self.move(*self.fit_pos(anchor.x() + dx, anchor.y() + dx, anchor))
+        self.move(*self.start_pos(anchor))
         self.show()
         x, y = self.fit_pos(self.x(), self.y(), anchor)     # 보인 뒤 크기가 달라졌으면 다시 맞춤
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
+        self._placed = (self.x(), self.y())
+
+    def start_pos(self, anchor):
+        area = screen_area(anchor)
+        moved = getattr(self, "_user_pos", None)
+        if moved is not None and area is not None:
+            left, top, aw, ah = area
+            if left <= moved[0] < left + aw and top <= moved[1] < top + ah:     # 기본 창과 같은 모니터일 때만
+                return clamp_pos(moved[0], moved[1], self.width(), self.height(), area)
+        rect = (anchor.x(), anchor.y(), anchor.width(), anchor.height())
+        x, y = beside_pos(rect, self.width(), self.height(), area)
+        taken = {(w.x(), w.y()) for w in self.parent().findChildren(PopupWindow)
+                 if w is not self and w.isVisible()} if self.parent() is not None else set()
+        for _ in range(8):
+            if (x, y) not in taken:
+                break
+            nx, ny = x + CASCADE, y + CASCADE
+            x, y = clamp_pos(nx, ny, self.width(), self.height(), area) if area else (nx, ny)
+        return x, y
+
+    def remember_pos(self):
+        """닫힐 때: 연 자리에서 옮겨져 있으면 사용자가 끌어 놓은 자리로 기억합니다 (앱을 켠 동안만)."""
+        placed = getattr(self, "_placed", None)
+        if placed is not None and (self.x(), self.y()) != placed:
+            self._user_pos = (self.x(), self.y())
 
     def fit_pos(self, x, y, anchor):
         area = screen_area(anchor)
@@ -233,6 +288,10 @@ class PopupWindow(QWidget):
             self.close()
             return
         super().keyPressEvent(e)
+
+    def hideEvent(self, e):
+        self.remember_pos()
+        super().hideEvent(e)
 
     def closeEvent(self, e):
         hide_if_within(self)

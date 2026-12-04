@@ -29,7 +29,7 @@ from ssalmeok.ui.theme.skinart import ART, SkinArt, effect_folder, frame_key, pi
 from ssalmeok.ui.theme.style import tip_stylesheet  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.ui.widgets.common import set_tip  # noqa: E402
-from ssalmeok.ui.widgets.popup import clamp_pos  # noqa: E402
+from ssalmeok.ui.widgets.popup import beside_pos, clamp_pos  # noqa: E402
 
 A0 = ANIMALS[0]["id"]
 RAIN = ("rain", "normal", effect_folder(EFFECT_BY_ID["rain"]))      # ART.count 인자: 비 효과의 기본 화면 그림
@@ -116,6 +116,39 @@ class PopupPlaceTest(Case):
         self.assertEqual(clamp_pos(-50, -20, 480, 500, area), (0, 0))
         self.assertEqual(clamp_pos(500, 500, 1200, 900, area), (0, 0))       # 더 크면 왼쪽 위(제목줄)가 보이게
         self.assertEqual(clamp_pos(1900, 50, 300, 200, (1920, 0, 1280, 1024)), (1920, 50))   # 오른쪽 모니터
+
+    def test_beside_pos(self):
+        area = (0, 0, 1920, 1040)
+        # 기본 창이 화면 아래 가운데 (양옆 자리 없음) → 위, 가운데 맞춤
+        self.assertEqual(beside_pos((456, 690, 1008, 350), 482, 600, area), (719, 82))
+        # 넓은 화면: 오른쪽, 윗변 맞춤
+        self.assertEqual(beside_pos((100, 600, 1008, 350), 482, 600, (0, 0, 2560, 1400)), (1116, 600))
+        # 미니 창이 오른쪽 아래 구석 → 왼쪽
+        self.assertEqual(beside_pos((1704, 824, 216, 216), 482, 600, area), (1214, 440))
+        # 기본 창이 화면 위 가운데 → 아래
+        self.assertEqual(beside_pos((456, 0, 1008, 350), 482, 600, area), (719, 358))
+        # 어디에 둬도 겹치면 가장 덜 가리는 자리 (화면 밖으로는 안 나감)
+        x, y = beside_pos((0, 200, 1920, 640), 482, 600, area)
+        self.assertTrue(0 <= x <= 1920 - 482 and 0 <= y <= 1040 - 600)
+
+    def test_popup_does_not_cover_window(self):
+        win = self.window({})
+        ax, ay, aw, ah = area_of(win)
+        win.move(ax + (aw - win.width()) // 2, ay + ah - win.height())    # 화면 아래 가운데
+        APP.processEvents()
+        win.open_settings()
+        APP.processEvents()
+        s = win.settings_win
+        main, pop = win.frameGeometry(), s.frameGeometry()
+        if pop.height() + main.height() + 8 <= ah or pop.width() + main.width() + 8 <= aw:
+            self.assertFalse(main.intersects(pop))
+        s.move(s.x() - 30, s.y() + 10)                               # 사용자가 옮겨 두면
+        moved = (s.x(), s.y())
+        s.close()
+        win.open_settings()
+        APP.processEvents()
+        self.assertEqual((s.x(), s.y()), moved)                     # 다시 열 때 그 자리
+        s.close()
 
     def test_popups_inside_screen_from_corner(self):
         win = self.window({"mini": True})
