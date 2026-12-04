@@ -3,7 +3,12 @@
 
 'dev' 표시 (선택 항목, 새 농장에는 없음): 디버그 메뉴로 숫자를 바꾼 농장은 "debug", 저장 파일이 앱 밖에서 바뀐 농장은 "edited".
 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다 (supabase/migrations/20261210000000_tamper_guard.sql).
-한 번 붙으면 초기화(new_farm) 전까지 남고, "edited" 가 "debug" 보다 강합니다 (mark_dev)."""
+한 번 붙으면 초기화(new_farm) 전까지 남고, "edited" 가 "debug" 보다 강합니다 (mark_dev). 시즌 초기화(season_reset)에도 남습니다.
+
+'season' (1부터): 이 농장이 어느 시즌의 기록인지. 예전 저장 파일(항목 없음)은 1. 로그인해 동기화할 때 서버의 지금 시즌보다
+작으면 성장만 처음으로 돌립니다 (season_reset, 동물·꾸미기·보석은 남김, docs/plans/2026-12-04-관리자-기능.md).
+로그인하지 않은 기록은 바뀌지 않습니다."""
+import copy
 import math
 
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
@@ -39,7 +44,32 @@ def new_farm():
             "skins": [DEFAULT_SKIN], "skin": DEFAULT_SKIN, "effects": [],
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
-            "walk_slots": WALK_SLOT_START, "walk_on": []}
+            "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1}
+
+
+# 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
+# 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다.
+SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
+               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev")
+
+
+def season_of(farm):
+    """농장의 시즌 번호 (없거나 이상하면 1)"""
+    v = farm.get("season", 1) if isinstance(farm, dict) else 1
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        return 1
+    return v
+
+
+def season_reset(farm, season):
+    """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치)만 처음으로 돌리고
+    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시는 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
+    out = new_farm()
+    for k in SEASON_KEEP:
+        if k in farm:
+            out[k] = copy.deepcopy(farm[k])
+    out["season"] = max(1, int(season))
+    return out
 
 
 def read_count(v, default, problems, name):
@@ -162,6 +192,8 @@ def clean_farm_report(d):
             "animal_on": _read_on(d, "animal_on", animals, slots, problems),    # 화면에 나올 동물
             "walk_slots": wslots,
             "walk_on": _read_on(d, "walk_on", animals, wslots, problems)}       # 작업표시줄 위를 걸을 동물
+    season = read_count(d.get("season", 1), 1, problems, "season")    # 시즌 번호 (예전 저장 파일에는 없음: 1)
+    farm["season"] = max(1, season)
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

@@ -1,0 +1,610 @@
+"""관리자 기능 테스트: net/admin.py(배율·시즌·매크로 의심 RPC, 오류를 한국어로), view/admin.py(글자), 관리 창(배율·시즌·매크로
+의심 탭, offscreen), 권한 창의 관리자 주기, 권한별 우클릭 메뉴, 친구·순위 창의 '이번 시즌'.
+가짜 서버(admin_fake.AdminCloud, net_fake.FakeSupabase)와 임시 저장 폴더만 씁니다.
+환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 저장합니다 (예: .ai/admin)."""
+import datetime
+import os
+import unittest
+from unittest import mock
+
+import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from admin_fake import AdminCloud
+from net_fake import FakeSupabase
+from test_net_account import KEY, FakeAuth
+from test_online_ui import OnlineUICase, buttons, texts
+from test_window import APP, WindowCase
+
+from PySide6.QtWidgets import QLineEdit  # noqa: E402
+
+from ssalmeok.net import admin as N  # noqa: E402
+from ssalmeok.net import config  # noqa: E402
+from ssalmeok.net.client import ApiError, AuthError, Client  # noqa: E402
+from ssalmeok.net.social import Social, clean_season, kst_day  # noqa: E402
+from ssalmeok.ui.windows import admin as W  # noqa: E402
+from ssalmeok.ui.windows.roles import ADMIN_NOTE  # noqa: E402
+from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
+from ssalmeok.update.version import VERSION  # noqa: E402
+from ssalmeok.view import admin as A  # noqa: E402
+from ssalmeok.view import online as V  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# net/admin.py
+# ---------------------------------------------------------------------------
+class NetBase(unittest.TestCase):
+    def setUp(self):
+        self.srv = FakeSupabase()
+        self.addCleanup(self.srv.close)
+        self.auth = FakeAuth()
+        self.client = Client(self.srv.url, KEY, token=self.auth.access_token, sleep=lambda s: None)
+        self.adm = N.Admin(self.client, self.auth)
+
+    def sent(self):
+        return [(r.path.rsplit("/", 1)[-1], r.json()) for r in self.srv.requests]
+
+
+class NetAdminTest(NetBase):
+    def test_rates_parse(self):
+        self.srv.on("POST", "/rest/v1/rpc/game_rates", (200, {"exp": 2, "grow": "1.5", "coin": 99, "gem": None}))
+        self.assertEqual(self.adm.rates(), {"exp": 2.0, "grow": 1.5, "coin": 1.0, "gem": 1.0})
+        self.auth.user_id = None                                    # 배율 읽기는 로그인하지 않아도 됨
+        self.assertEqual(self.adm.rates()["exp"], 2.0)
+        self.assertEqual(N.clean_rates(None), {k: 1.0 for k in N.RATE_KEYS})
+        self.assertEqual(N.clean_rates([{"exp": 3}])["exp"], 3.0)
+        self.assertEqual(N.clean_rates({"exp": True, "gem": float("nan")}), {k: 1.0 for k in N.RATE_KEYS})
+
+    def test_set_rates_sends_checked_values(self):
+        self.srv.on("POST", "/rest/v1/rpc/admin_set_rates", (200, {"exp": 2.5, "grow": 1, "coin": 1, "gem": 1}))
+        got = self.adm.set_rates({"exp": 2.4999})
+        self.assertEqual(self.sent(), [("admin_set_rates", {"p_rates": {"exp": 2.5}})])
+        self.assertEqual(got["exp"], 2.5)
+
+    def test_set_rates_rejects_before_sending(self):
+        for bad in ({}, None, {"exp": 0.04}, {"exp": 10.01}, {"exp": "2"}, {"exp": True}, {"speed": 2},
+                    {"exp": float("inf")}, [("exp", 2)]):
+            with self.assertRaises(N.AdminError, msg=bad) as cm:
+                self.adm.set_rates(bad)
+            self.assertTrue(cm.exception.matches("rates_invalid"))
+            self.assertEqual(str(cm.exception), "배율은 0.1부터 10까지 정할 수 있어요.")
+        self.assertEqual(N.check_rates({"exp": 0.1, "gem": 10}), {"exp": 0.1, "gem": 10.0})
+        self.assertEqual(self.srv.requests, [])
+
+    def test_server_errors_in_korean(self):
+        for name, text in N.ADMIN_MESSAGES.items():
+            self.srv.on("POST", "/rest/v1/rpc/admin_flagged", (400, {"code": "P0001", "message": name}))
+            with self.assertRaises(N.AdminApiError) as cm:
+                self.adm.flagged()
+            self.assertTrue(cm.exception.matches(name))
+            self.assertIsInstance(cm.exception, ApiError)
+            self.assertEqual(str(cm.exception), text)
+        self.srv.on("POST", "/rest/v1/rpc/admin_flagged", (400, {"code": "P0001", "message": "not_found"}))
+        with self.assertRaises(ApiError) as cm:                     # 관리 오류가 아니면 원래 글 그대로
+            self.adm.flagged()
+        self.assertNotIsInstance(cm.exception, N.AdminApiError)
+        self.assertEqual(str(cm.exception), "찾지 못했어요.")
+        self.srv.on("POST", "/rest/v1/rpc/admin_flagged", (401, {"code": "PGRST301", "message": "jwt expired"}))
+        with self.assertRaises(AuthError):                          # 로그인 풀림은 그대로 (OnlineService 가 처리)
+            self.adm.flagged()
+
+    def test_not_admin_text(self):
+        self.srv.on("POST", "/rest/v1/rpc/admin_set_rates", (400, {"code": "P0001", "message": "not_admin"}))
+        with self.assertRaises(N.AdminApiError) as cm:
+            self.adm.set_rates({"coin": 2})
+        self.assertEqual(str(cm.exception), "관리자만 쓸 수 있어요.")
+
+    def test_needs_login(self):
+        self.auth.user_id = None
+        for call in (lambda: self.adm.set_rates({"exp": 2}), self.adm.flagged, lambda: self.adm.clear_flag("u"),
+                     lambda: self.adm.start_season("a", "a", "2.8.0")):
+            with self.assertRaises(AuthError):
+                call()
+        self.assertEqual(self.srv.requests, [])
+
+    def test_start_season(self):
+        self.srv.on("POST", "/rest/v1/rpc/admin_start_season", (200, {"season": 2, "name": "겨울", "archived": "12"}))
+        got = self.adm.start_season(" 겨울 ", "겨울  ", "2.8.0")
+        self.assertEqual(self.sent(), [("admin_start_season",
+                                        {"p_name": "겨울", "p_confirm": "겨울", "p_min_version": "2.8.0"})])
+        self.assertEqual(got, {"season": 2, "name": "겨울", "archived": 12})
+
+    def test_start_season_checks(self):
+        for (name, confirm), code in ((("", ""), "season_name_invalid"), (("가" * 41, "가" * 41), "season_name_invalid"),
+                                      (("겨울", "겨울!"), "season_confirm_mismatch"), ((None, None), "season_name_invalid")):
+            with self.assertRaises(N.AdminError) as cm:
+                self.adm.start_season(name, confirm, "2.8.0")
+            self.assertTrue(cm.exception.matches(code), (name, confirm))
+        with self.assertRaises(N.AdminError) as cm:
+            self.adm.start_season("겨울", "겨울", "")
+        self.assertTrue(cm.exception.matches("version_invalid"))
+        self.assertEqual(self.srv.requests, [])
+
+    def test_flagged_and_clear(self):
+        self.srv.on("POST", "/rest/v1/rpc/admin_flagged", (200, [
+            {"user_id": "a", "nickname": "가", "level": 12, "total": "12345", "flag_reason": "speed",
+             "updated_at": "2026-12-04T04:05:00+00:00"},
+            {"user_id": "b", "nickname": None, "level": None, "total": -3, "flag_reason": None},
+            {"nickname": "user_id 없음"}, "junk"]))
+        rows = self.adm.flagged()
+        self.assertEqual([r["user_id"] for r in rows], ["a", "b"])
+        self.assertEqual((rows[0]["total"], rows[0]["level"], rows[0]["flag_reason"]), (12345, 12, "speed"))
+        self.assertEqual((rows[1]["nickname"], rows[1]["level"], rows[1]["total"], rows[1]["flag_reason"]),
+                         ("", 1, 0, None))
+        self.srv.on("POST", "/rest/v1/rpc/admin_clear_flag", (204, None))
+        self.assertTrue(self.adm.clear_flag("a"))
+        self.assertEqual(self.sent()[-1], ("admin_clear_flag", {"target": "a"}))
+        with self.assertRaises(ValueError):
+            self.adm.clear_flag("")
+
+    def test_current_season(self):
+        self.srv.on("POST", "/rest/v1/rpc/current_season",
+                    (200, [{"id": 3, "name": "겨울", "started_at": "2026-11-30T15:00:00+00:00"}]))
+        self.auth.user_id = None                                    # 누구나
+        s = self.adm.current_season()
+        self.assertEqual((s["id"], s["name"], s["start_day"]), (3, "겨울", datetime.date(2026, 12, 1)))
+        self.assertEqual(Social(self.client, self.auth).current_season(), s)
+
+
+class SocialSeasonTest(NetBase):
+    def test_season_period(self):
+        soc = Social(self.client, self.auth)
+        self.srv.on("POST", "/rest/v1/rpc/period_leaderboard", (200, []))
+        soc.period_leaderboard("all", "season")
+        self.assertEqual(self.sent(), [("period_leaderboard", {"scope": "global", "period": "season", "back": 0,
+                                                               "lim": 50})])
+        with self.assertRaises(ValueError):                         # 지난 시즌은 보지 않음
+            soc.period_leaderboard("all", "season", back=1)
+
+    def test_admin_role_allowed(self):
+        soc = Social(self.client, self.auth)
+        self.srv.on("POST", "/rest/v1/rpc/set_role", (200, {"role": "admin"}))
+        soc.set_role("a", "admin")
+        self.assertEqual(self.sent(), [("set_role", {"target": "a", "new_role": "admin"})])
+
+    def test_clean_season_and_kst_day(self):
+        self.assertEqual(kst_day("2026-10-31T15:00:00+00:00"), datetime.date(2026, 11, 1))
+        self.assertEqual(kst_day("2026-10-31T15:00:00Z"), datetime.date(2026, 11, 1))
+        self.assertEqual(kst_day("2026-11-01T00:00:00"), datetime.date(2026, 11, 1))
+        self.assertEqual(kst_day("2026-11-01"), datetime.date(2026, 11, 1))
+        for bad in (None, "", "bad-date-xx", 5):
+            self.assertIsNone(kst_day(bad))
+        self.assertIsNone(clean_season([]))
+        self.assertIsNone(clean_season({"id": "x"}))
+        self.assertIsNone(clean_season({"id": True}))
+        self.assertEqual(clean_season({"id": 2, "name": " "})["name"], "시즌 2")
+        self.assertIsNone(clean_season({"id": 2})["start_day"])
+
+
+# ---------------------------------------------------------------------------
+# view/admin.py, view/online.py
+# ---------------------------------------------------------------------------
+class ViewAdminTest(unittest.TestCase):
+    def test_roles(self):
+        self.assertEqual([V.role_name(r) for r in ("owner", "admin", "pet_admin", "user", None)],
+                         ["주인", "관리자", "펫 담당", "일반", "일반"])
+        self.assertEqual([V.can_admin(r) for r in ("owner", "admin", "pet_admin", "user", None)],
+                         [True, True, False, False, False])
+        self.assertEqual([V.can_manage_pets(r) for r in ("owner", "admin", "pet_admin", "user", None)],
+                         [True, True, True, False, False])
+
+    def test_rate_texts(self):
+        self.assertEqual([A.rate_text(v) for v in (1, 1.5, 1.25, 10, "x")], ["×1", "×1.5", "×1.25", "×10", "×?"])
+        self.assertEqual(A.rate_desc("exp"), "레벨이 오르는 속도")
+        self.assertEqual(A.server_rate_text(2), "지금 서버 ×2")
+        self.assertEqual(A.server_rate_text(None), "")
+        self.assertEqual([name for _, name, _ in A.RATE_ROWS], ["경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률"])
+        self.assertEqual(A.rates_summary({"exp": 2}), "경험치 ×2 · 작물 자라는 속도 ×1 · 수확 코인 ×1 · 클릭 보석 확률 ×1")
+
+    def test_rate_rules(self):
+        self.assertEqual([A.clamp_rate(v) for v in (0, 0.1, 5, 11, "x", float("nan"))], [0.1, 0.1, 5.0, 10.0, 1.0, 1.0])
+        base = {"exp": 1.0, "grow": 1.0, "coin": 1.3, "gem": 1.0}
+        self.assertEqual(A.changed_rates(dict(base), base), {})
+        self.assertEqual(A.changed_rates(dict(base, exp=2.0, coin=1.3), base), {"exp": 2.0})
+        self.assertEqual(A.changed_rates({"exp": 20}, {}), {"exp": 10.0})
+        self.assertFalse(A.needs_confirm({"exp": 3}))
+        self.assertTrue(A.needs_confirm({"exp": 1, "gem": 3.1}))
+
+    def test_season_texts(self):
+        self.assertTrue(A.season_ready("겨울", " 겨울 "))
+        for name, confirm in (("", ""), ("  ", "  "), ("겨울", "여름"), ("가" * 41, "가" * 41), (None, None)):
+            self.assertFalse(A.season_ready(name, confirm), (name, confirm))
+        self.assertEqual(A.version_line("2.8.0"), "이 버전보다 낮은 앱은 기록을 올리지 못하게 돼요: v2.8.0")
+        for word in ("레벨·코인·작물·총 타자 수", "동물·스킨·글꼴·효과·보석은 그대로", "서버에 보관", "되돌릴 수 없어요"):
+            self.assertIn(word, A.SEASON_WARN)
+        s = {"id": 2, "name": "겨울", "start_day": datetime.date(2026, 12, 1)}
+        self.assertEqual(A.season_lines(s), ("겨울", "12월 1일 시작 · 시즌 번호 2"))
+        self.assertEqual(A.season_lines(None), (A.SEASON_UNKNOWN, ""))
+        self.assertEqual(A.season_done({"name": "겨울", "archived": 1234}),
+                         "'겨울' 시즌을 시작했어요. 지난 시즌 기록 1,234개를 서버에 보관했어요.")
+
+    def test_season_head(self):
+        s = {"id": 2, "name": "겨울", "start_day": datetime.date(2026, 12, 1)}
+        self.assertEqual(V.season_head(s), "겨울 · 12월 1일부터")
+        self.assertEqual(V.season_head(None, datetime.date(2026, 11, 1)), "이번 시즌 · 11월 1일부터")
+        self.assertEqual(V.season_head(None), "이번 시즌")
+        self.assertEqual([p for p, _ in V.PERIOD_TABS], ["total", "season", "day", "week", "month"])
+        self.assertFalse(V.has_back("season"))
+        self.assertTrue(V.has_back("week"))
+
+    def test_flag_texts(self):
+        self.assertEqual([A.reason_name(r) for r in N.FLAG_REASONS + (None, "new")],
+                         ["너무 빠름", "하루에 너무 많음", "처음부터 큰 기록", "레벨이 맞지 않음", "디버그 기능 사용",
+                          "저장 파일 변경", "예전 표시", "new"])
+        r = {"nickname": "가", "level": 12, "total": 12345, "flag_reason": "speed",
+             "updated_at": "2026-12-04T04:05:00+00:00"}
+        nick, line, when, extra = A.flag_row(r)
+        self.assertEqual((nick, line, extra), ("가", "Lv. 12 · 총 12,345회 · 너무 빠름", ""))
+        self.assertTrue(when.startswith("마지막으로 올린 때: 12월 4일"))
+        for reason in ("debug", "edited"):
+            self.assertEqual(A.flag_row(dict(r, flag_reason=reason))[3], A.FLAG_AGAIN_NOTE)
+            self.assertIn(A.FLAG_AGAIN_NOTE, A.clear_confirm(dict(r, flag_reason=reason)))
+        self.assertNotIn(A.FLAG_AGAIN_NOTE, A.clear_confirm(r))
+
+    def test_texts_have_no_threshold_numbers(self):
+        """매크로 기준 숫자를 화면 글에 쓰지 않음"""
+        from ssalmeok.core.balance import macro
+        nums = {str(getattr(macro, n)) for n in dir(macro) if n.isupper() and isinstance(getattr(macro, n), int)}
+        for text in (A.FLAG_HEAD, A.FLAG_DESC, A.FLAG_EMPTY, A.FLAG_AGAIN_NOTE, *A.REASON_NAMES.values()):
+            for n in nums:
+                self.assertNotIn(n, text)
+
+
+# ---------------------------------------------------------------------------
+# 창 (offscreen)
+# ---------------------------------------------------------------------------
+class AdminUICase(OnlineUICase):
+    def setUp(self):
+        WindowCase.setUp(self)
+        self.cloud = AdminCloud()
+        self.addCleanup(self.cloud.close)
+        for p in (mock.patch.dict(os.environ, {config.URL_ENV: self.cloud.url, config.KEY_ENV: "sb_publishable_test"}),
+                  mock.patch("ssalmeok.ui.main_window.MainWindow.start_pet_sync")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def shot(self, widget, name):
+        if os.environ.get("SSALMEOK_SHOTS"):
+            APP.processEvents()
+            os.makedirs(os.environ["SSALMEOK_SHOTS"], exist_ok=True)
+            widget.grab().save(os.path.join(os.environ["SSALMEOK_SHOTS"], f"{name}.png"))
+
+    def calls(self, name):
+        return [r.json() for r in self.cloud.srv.find("POST", f"/rest/v1/rpc/{name}")]
+
+    def open_admin(self, role="admin"):
+        self.cloud.add_user("u1", "관리왕", role=role)
+        win = self.window()
+        self.login_as("u1")
+        win.open_admin()
+        self.idle()
+        return win, win.admin_win
+
+    def tab(self, aw, i):
+        aw.select_tab(i)
+        self.idle()
+
+
+class AdminRatesTest(AdminUICase):
+    def test_rates_tab(self):
+        self.cloud.rates = {"exp": 2, "grow": 1, "coin": 1.25, "gem": 1}
+        win, aw = self.open_admin()
+        self.assertTrue(aw.isVisible())
+        t = texts(aw)
+        for name in ("배율", "시즌", "매크로 의심", "경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률", "적용"):
+            self.assertIn(name, t)
+        self.assertIn("레벨이 오르는 속도", t)
+        self.assertIn("지금 서버 ×2", t)
+        self.assertIn("지금 서버 ×1.25", t)
+        self.assertEqual(len(buttons(aw, A.RESET_TEXT)), 4)
+        self.assertEqual(aw.spins["exp"].value(), 2.0)
+        self.assertEqual((aw.spins["exp"].minimum(), aw.spins["exp"].maximum()), (0.1, 10.0))
+        self.shot(aw, "admin_rates")
+
+        [apply] = buttons(aw, "적용")
+        apply.click()                                               # 바꾼 것이 없으면 보내지 않음
+        self.idle()
+        self.assertEqual(self.calls("admin_set_rates"), [])
+        self.assertIn(A.RATES_SAME, texts(aw))
+
+        aw.spins["grow"].setValue(1.5)
+        aw.step("gem", 1)                                           # [+] 한 번 = 0.1
+        aw.reset_rate("exp")                                        # [기본값(1)]
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=True) as ask:
+            buttons(aw, "적용")[0].click()
+            self.idle()
+        ask.assert_not_called()                                     # 3 이하면 묻지 않음
+        self.assertEqual(self.calls("admin_set_rates"), [{"p_rates": {"exp": 1.0, "grow": 1.5, "gem": 1.1}}])
+        self.assertEqual(self.cloud.rates, {"exp": 1.0, "grow": 1.5, "coin": 1.25, "gem": 1.1})   # 수확 코인 1.25 그대로
+        self.assertIn(A.RATES_DONE, texts(aw))
+        self.assertEqual(texts(aw).count("지금 서버 ×1.1"), 1)
+        self.shot(aw, "admin_rates_done")
+
+    def test_spin_range_and_typing(self):
+        win, aw = self.open_admin()
+        spin = aw.spins["coin"]
+        spin.setValue(50)
+        self.assertEqual(spin.value(), 10.0)
+        spin.setValue(0)
+        self.assertEqual(spin.value(), 0.1)
+        spin.lineEdit().setText("2.5")                              # 칸에 쓰고 Enter 없이 [적용]
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_set_rates")[-1], {"p_rates": {"coin": 2.5}})
+
+    def test_big_rate_asks_first(self):
+        win, aw = self.open_admin()
+        aw.spins["exp"].setValue(5)
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=False) as ask:
+            buttons(aw, "적용")[0].click()
+            self.idle()
+        self.assertEqual(ask.call_args[0][1], A.BIG_CONFIRM)
+        self.assertEqual(self.calls("admin_set_rates"), [])          # 취소하면 보내지 않음
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=True):
+            buttons(aw, "적용")[0].click()
+            self.idle()
+        self.assertEqual(self.cloud.rates["exp"], 5)
+
+    def test_not_admin_from_server(self):
+        win, aw = self.open_admin()
+        self.cloud.users["u1"]["profile"]["role"] = "user"         # 그새 서버에서 관리자가 아니게 됨
+        aw.spins["coin"].setValue(2)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertIn("관리자만 쓸 수 있어요.", texts(aw))
+        self.assertEqual(self.cloud.rates["coin"], 1)
+        self.assertEqual(self.svc.error, "")                        # 계정 창 오류로 번지지 않음
+
+    def test_load_failed_quiet(self):
+        self.cloud.srv.on("POST", "/rest/v1/rpc/game_rates", (500, {"message": "서버 오류 흉내"}))
+        win, aw = self.open_admin()
+        t = texts(aw)
+        self.assertIn("배율을 불러오지 못했어요.", t)
+        self.assertEqual(buttons(aw, "적용"), [])                    # 서버 값을 모르면 적용하지 않음
+
+    def test_plain_user_sees_notice(self):
+        win, aw = self.open_admin("admin")
+        self.svc.profile["role"] = "pet_admin"
+        self.svc.changed()
+        self.assertIn(A.NOT_ADMIN, texts(aw))
+        self.assertEqual(buttons(aw, "적용"), [])
+
+
+class AdminSeasonTest(AdminUICase):
+    def test_season_tab_and_start(self):
+        self.cloud.add_user("u2", "친구", save={"total": 5})
+        win, aw = self.open_admin("owner")
+        self.tab(aw, W.SEASON)
+        t = texts(aw)
+        self.assertIn("시즌 1", t)
+        self.assertIn("11월 1일 시작 · 시즌 번호 1", t)
+        self.shot(aw, "admin_season")
+        with mock.patch.object(W.SeasonDialog, "ask", return_value=("겨울 시즌", "겨울 시즌")):
+            buttons(aw, A.SEASON_START)[0].click()
+            self.idle()
+        self.assertEqual(self.calls("admin_start_season"),
+                         [{"p_name": "겨울 시즌", "p_confirm": "겨울 시즌", "p_min_version": VERSION}])
+        self.assertEqual(self.cloud.min_version, VERSION)
+        t = texts(aw)
+        kept = sum(1 for u in self.cloud.users.values() if u.get("save"))        # 가짜 서버가 보관한 기록 수
+        self.assertIn(f"'겨울 시즌' 시즌을 시작했어요. 지난 시즌 기록 {kept}개를 서버에 보관했어요.", t)
+        self.assertIn("겨울 시즌", t)                                # 지금 시즌을 다시 받음
+        self.assertTrue(any(x.endswith("시즌 번호 2") for x in t))
+        self.shot(aw, "admin_season_done")
+
+    def test_cancel_sends_nothing(self):
+        win, aw = self.open_admin()
+        self.tab(aw, W.SEASON)
+        with mock.patch.object(W.SeasonDialog, "ask", return_value=None):
+            buttons(aw, A.SEASON_START)[0].click()
+            self.idle()
+        self.assertEqual(self.calls("admin_start_season"), [])
+
+    def test_dialog_needs_matching_names(self):
+        win, aw = self.open_admin()
+        dlg = W.SeasonDialog(win, VERSION)
+        self.addCleanup(dlg.deleteLater)
+        t = texts(dlg)
+        self.assertIn(A.SEASON_WARN, t)
+        self.assertIn(A.SEASON_CONFIRM_LABEL, t)
+        self.assertIn(A.version_line(VERSION), t)
+        name, confirm = dlg.findChildren(QLineEdit)
+        self.assertFalse(dlg.start_btn.isEnabled())
+        name.setText("겨울")
+        self.assertFalse(dlg.start_btn.isEnabled())
+        confirm.setText("겨")
+        self.assertFalse(dlg.start_btn.isEnabled())
+        dlg.pick("start")                                           # 꺼져 있을 때는 눌러도 닫히지 않음
+        self.assertIsNone(dlg.choice)
+        confirm.setText("겨울 ")
+        self.assertTrue(dlg.start_btn.isEnabled())
+        dlg.show()
+        self.shot(dlg, "admin_season_dialog")
+        name.setText("  ")
+        confirm.setText("  ")
+        self.assertFalse(dlg.start_btn.isEnabled())
+        name.setText("봄")
+        confirm.setText("봄")
+        with mock.patch.object(W.ChoiceDialog, "exec", lambda d: d.pick("start")):
+            self.assertEqual(dlg.ask(), ("봄", "봄"))
+
+    def test_server_mismatch_in_korean(self):
+        win, aw = self.open_admin()
+        self.tab(aw, W.SEASON)
+        def mismatched(adm, name, confirm, version):                # 앱 확인을 건너뛰고 서버가 거절하게
+            return adm._rpc("admin_start_season", {"p_name": name, "p_confirm": "여름", "p_min_version": version})
+        with mock.patch.object(W.SeasonDialog, "ask", return_value=("겨울", "겨울")), \
+                mock.patch.object(N.Admin, "start_season", mismatched):
+            buttons(aw, A.SEASON_START)[0].click()
+            self.idle()
+        self.assertIn(N.ADMIN_MESSAGES["season_confirm_mismatch"], texts(aw))
+        self.assertEqual(len(self.cloud.seasons), 1)
+
+
+class AdminFlagsTest(AdminUICase):
+    def setup_flags(self):
+        c = self.cloud
+        c.add_user("u2", "빠른손")
+        c.add_user("u3", "고친파일")
+        c.add_user("u4", "옛날표시")
+        c.flagged |= {"u2", "u3", "u4"}
+        c.flag_reasons.update({"u2": "speed", "u3": "edited"})
+        c.flag_rows = {"u2": {"level": 30, "total": 1234567}, "u3": {"level": 2, "total": 300}}
+        win, aw = self.open_admin()
+        self.tab(aw, W.FLAGS)
+        return win, aw
+
+    def test_list_and_clear(self):
+        win, aw = self.setup_flags()
+        t = texts(aw)
+        self.assertIn("빠른손", t)
+        self.assertIn("Lv. 30 · 총 1,234,567회 · 너무 빠름", t)
+        self.assertIn("Lv. 2 · 총 300회 · 저장 파일 변경", t)
+        self.assertIn("Lv. 1 · 총 0회 · 예전 표시", t)
+        self.assertEqual(t.count(A.FLAG_AGAIN_NOTE), 1)             # 디버그·파일 변경 표시에만
+        self.assertTrue(any(x.startswith("마지막으로 올린 때: ") for x in t))
+        self.assertEqual(len(buttons(aw, "풀기")), 3)
+        self.shot(aw, "admin_flags")
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=False) as ask:
+            buttons(aw, "풀기")[0].click()
+            self.idle()
+        self.assertIn("빠른손님의 매크로 의심 표시를 풀까요?", ask.call_args[0][1])
+        self.assertEqual(self.cloud.cleared, [])
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=True):
+            buttons(aw, "풀기")[0].click()
+            self.idle()
+        self.assertEqual(self.cloud.cleared, ["u2"])
+        t = texts(aw)
+        self.assertIn("빠른손님의 표시를 풀었어요.", t)
+        self.assertNotIn("빠른손", t)                                # 목록을 다시 받음
+        self.assertEqual(len(buttons(aw, "풀기")), 2)
+        self.assertEqual(len(self.calls("admin_flagged")), 2)
+
+    def test_empty(self):
+        win, aw = self.open_admin()
+        self.tab(aw, W.FLAGS)
+        self.assertIn(A.FLAG_EMPTY, texts(aw))
+        self.shot(aw, "admin_flags_empty")
+
+    def test_failed(self):
+        self.cloud.admin_fail = True
+        win, aw = self.open_admin()
+        self.tab(aw, W.FLAGS)
+        t = texts(aw)
+        self.assertIn(A.FLAG_FAILED, t)
+        self.assertIn("서버에 문제가 생겼어요. 잠시 뒤에 다시 해 주세요.", t)
+
+
+class AdminMenuAndRolesTest(AdminUICase):
+    @staticmethod
+    def menu_texts(win):
+        return [a.text() for a in win.build_menu().actions()]
+
+    def test_menu_by_role(self):
+        self.cloud.add_user("u1", "쌀먹왕", role="user")
+        win = self.window()
+        self.login_as("u1")
+        expect = {"user": (False, False, False), "pet_admin": (False, False, True), "admin": (False, True, True),
+                  "owner": (True, True, True)}
+        for role, (roles, admin, pets) in expect.items():
+            self.svc.profile["role"] = role
+            self.svc.changed()
+            t = self.menu_texts(win)
+            self.assertEqual(("권한" in t, "관리" in t, "펫 관리" in t), (roles, admin, pets), role)
+        self.svc.profile["role"] = "pet_admin"
+        win.open_admin()                                            # 관리자가 아니면 열리지 않음
+        self.assertIsNone(win.admin_win)
+        self.svc.profile["role"] = "admin"
+        next(a for a in win.build_menu().actions() if a.text() == "관리").trigger()
+        self.idle()
+        self.assertTrue(win.admin_win.isVisible())
+
+    def test_owner_gives_and_removes_admin(self):
+        self.cloud.add_user("u1", "주인장", role="owner")
+        self.cloud.add_user("u2", "관리친구", role="user")
+        win = self.window()
+        self.login_as("u1")
+        win.open_roles()
+        rw = win.roles_win
+        self.assertIn(ADMIN_NOTE, texts(rw))
+        self.assertEqual(ADMIN_NOTE, "관리자: 배율·시즌·매크로 의심 풀기와 펫 관리를 할 수 있어요.")
+        rw.edit.setText("관리")
+        buttons(rw, "찾기")[0].click()
+        self.idle()
+        self.assertTrue(buttons(rw, "펫 담당으로"))
+        buttons(rw, "관리자로")[0].click()
+        self.idle()
+        self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "admin")
+        t = texts(rw)
+        self.assertIn("지금 권한: 관리자", t)
+        self.assertIn("관리친구의 권한을 '관리자'(으)로 바꿨어요.", t)
+        self.assertTrue(buttons(rw, "펫 담당으로"))
+        self.shot(rw, "roles_admin")
+        buttons(rw, "일반으로")[0].click()
+        self.idle()
+        self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "user")
+        self.assertIn("지금 권한: 일반", texts(rw))
+
+    def test_owner_row_has_no_buttons(self):
+        self.cloud.add_user("u1", "주인장", role="owner")
+        win = self.window()
+        self.login_as("u1")
+        win.open_roles()
+        rw = win.roles_win
+        rw.edit.setText("주인")
+        buttons(rw, "찾기")[0].click()
+        self.idle()
+        self.assertIn("지금 권한: 주인", texts(rw))
+        self.assertEqual(buttons(rw, "일반으로") + buttons(rw, "관리자로"), [])
+
+
+class SeasonRanksTest(AdminUICase):
+    def setup_ranks(self):
+        c = self.cloud
+        c.add_user("u1", "쌀먹왕")
+        c.add_user("u2", "친구1")
+        c.seasons.append({"id": 2, "name": "겨울 시즌", "started_at": "2026-11-30T15:00:00+00:00"})    # 한국 시각 12월 1일
+        c.friend_rows = [{"id": 1, "user_id": "u2", "nickname": "친구1", "status": "accepted", "direction": "friend"}]
+        c.period_rows = {("global", "season", 0): [
+            {"rank": 1, "user_id": "u2", "nickname": "친구1", "presses": 54321, "level": 12},
+            {"rank": 2, "user_id": "u1", "nickname": "쌀먹왕", "presses": 1234, "level": 3}]}
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        return win, win.social_win
+
+    def test_season_period(self):
+        win, sw = self.setup_ranks()
+        t = texts(sw)
+        for name in ("누적", "이번 시즌", "오늘", "이번 주", "이번 달", "전체", "친구", "새로 고침"):
+            self.assertIn(name, t)
+        self.shot(sw, "ranks_total")
+        n = len(self.calls("current_season"))                      # (켤 때 앱이 시즌을 물을 수도 있음)
+        [b] = buttons(sw, "이번 시즌")
+        b.click()
+        self.idle()
+        t = texts(sw)
+        self.assertIn("겨울 시즌 · 12월 1일부터", t)
+        self.assertIn("54,321번", t)
+        self.assertFalse([x for x in t if x.startswith("◀") or x.endswith("▶")])     # 지난 시즌 보기 없음
+        self.assertFalse([x for x in t if x.startswith("내 기록")])
+        self.assertEqual(self.calls("period_leaderboard")[-1], {"scope": "global", "period": "season", "back": 0, "lim": 50})
+        self.assertEqual(len(self.calls("current_season")), n + 1)
+        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        self.assertEqual([r.property("me") for r in rows], [None, "true"])
+        self.shot(sw, "ranks_season")
+        # 줄이 창 너비 안에 다 들어감 (버튼이 잘리지 않음)
+        bar = buttons(sw, "새로 고침")[0]
+        self.assertLessEqual(bar.mapTo(sw, bar.rect().topRight()).x(), sw.width())
+
+    def test_season_unknown_uses_row_date(self):
+        self.cloud.season_fail = True
+        win, sw = self.setup_ranks()
+        buttons(sw, "이번 시즌")[0].click()
+        self.idle()
+        t = texts(sw)
+        self.assertIn("이번 시즌 · 12월 1일부터", t)                 # 시즌 이름을 못 받으면 순위 줄의 시작일
+        self.assertEqual(sw.msg, "")                                 # 조용히
+
+
+if __name__ == "__main__":
+    unittest.main()

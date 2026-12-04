@@ -1,0 +1,137 @@
+"""관리자 기능 테스트용 가짜 서버: online_fake.FakeCloud 에 관리 RPC 길을 더합니다 (supabase/migrations/20261211000000_admin.sql 흉내).
+game_rates / admin_set_rates / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
+기간 순위의 'season'. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+import datetime
+
+from online_fake import FakeCloud, err, iso
+
+RATE_KEYS = ("exp", "grow", "coin", "gem")
+ROLES = ("user", "pet_admin", "admin", "owner")
+
+
+class AdminCloud(FakeCloud):
+    def __init__(self):
+        super().__init__()
+        self.rates = {k: 1 for k in RATE_KEYS}
+        self.seasons = [{"id": 1, "name": "시즌 1", "started_at": "2026-10-31T15:00:00+00:00"}]   # 한국 시각 11월 1일
+        self.min_version = None
+        self.cleared = []               # 푼 사용자
+        self.admin_fail = False         # 관리 RPC 를 서버 오류(500)로 답함
+        self.season_fail = False        # current_season 을 서버 오류(500)로 답함
+        self.flag_rows = {}             # uid -> {level, total, updated_at} (admin_flagged 에 보일 값)
+        s = self.srv
+        s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
+        s.on("POST", "/rest/v1/rpc/admin_set_rates", self._set_rates)
+        s.on("POST", "/rest/v1/rpc/current_season", self._current_season)
+        s.on("POST", "/rest/v1/rpc/admin_start_season", self._start_season)
+        s.on("POST", "/rest/v1/rpc/admin_flagged", self._flagged)
+        s.on("POST", "/rest/v1/rpc/admin_clear_flag", self._clear_flag)
+        s.on("POST", "/rest/v1/rpc/set_role", self._set_role_checked)
+
+    def role(self, req):
+        u = self.users.get(self.uid_of(req)) or {}
+        return (u.get("profile") or {}).get("role")
+
+    def is_admin(self, req):
+        return self.role(req) in ("admin", "owner")
+
+    def _guard(self, req):
+        if self.uid_of(req) is None:
+            return err("not_logged_in")
+        if not self.is_admin(req):
+            return err("not_admin")
+        if self.admin_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        return None
+
+    def _set_rates(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        p = (req.json() or {}).get("p_rates")
+        if not isinstance(p, dict):
+            return err("rates_invalid")
+        cur = dict(self.rates)
+        for k, v in p.items():
+            if k not in RATE_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)):
+                return err("rates_invalid")
+            v = round(v, 2)
+            if not 0.1 <= v <= 10:
+                return err("rates_invalid")
+            cur[k] = v
+        self.rates = cur
+        return 200, dict(cur)
+
+    def _current_season(self, req):
+        if self.season_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        return 200, [dict(self.seasons[-1])]
+
+    def _start_season(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        name = str(b.get("p_name") or "").strip()
+        if not 1 <= len(name) <= 40:
+            return err("season_name_invalid")
+        if str(b.get("p_confirm") or "").strip() != name:
+            return err("season_confirm_mismatch")
+        if not b.get("p_min_version"):
+            return err("version_invalid")
+        archived = sum(1 for u in self.users.values() if u.get("save"))
+        self.seasons.append({"id": self.seasons[-1]["id"] + 1, "name": name, "started_at": iso()})
+        self.min_version = b["p_min_version"]
+        return 200, {"season": self.seasons[-1]["id"], "name": name, "archived": archived}
+
+    def _flagged(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        out = []
+        for uid in sorted(self.flagged):
+            prof = (self.users.get(uid) or {}).get("profile") or {}
+            extra = self.flag_rows.get(uid, {})
+            out.append({"user_id": uid, "nickname": prof.get("nickname"), "level": extra.get("level", 1),
+                        "total": extra.get("total", 0), "flag_reason": self.flag_reasons.get(uid),
+                        "updated_at": extra.get("updated_at", "2026-12-04T04:05:00+00:00")})
+        return 200, out
+
+    def _clear_flag(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        target = (req.json() or {}).get("target")
+        if target not in self.flagged:
+            return err("not_found")
+        self.flagged.discard(target)
+        self.flag_reasons.pop(target, None)
+        self.cleared.append(target)
+        return 204, None
+
+    def _set_role_checked(self, req):
+        """서버 set_role 과 같은 확인: 주인만, 아는 권한만, 마지막 주인은 내리지 못함"""
+        if self.role(req) != "owner":
+            return err("not_owner")
+        b = req.json() or {}
+        if b.get("new_role") not in ROLES:
+            return err("role_invalid")
+        target = self.users.get(b.get("target"))
+        if not target or not target.get("profile"):
+            return err("not_found")
+        prof = target["profile"]
+        owners = [u for u in self.users.values() if (u.get("profile") or {}).get("role") == "owner"]
+        if prof["role"] == "owner" and b["new_role"] != "owner" and len(owners) <= 1:
+            return err("last_owner")
+        prof["role"] = b["new_role"]
+        return 200, prof
+
+    def period_range(self, period, back):
+        """FakeCloud 의 기간에 'season'(지금 시즌 시작일 ~ 내일, back 0만) 더하기"""
+        if period == "season":
+            if back != 0:
+                return None
+            start = datetime.datetime.fromisoformat(self.seasons[-1]["started_at"])
+            kst = datetime.timezone(datetime.timedelta(hours=9))
+            return start.astimezone(kst).date(), self.today + datetime.timedelta(days=1)
+        return super().period_range(period, back)

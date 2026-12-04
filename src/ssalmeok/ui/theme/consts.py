@@ -96,6 +96,8 @@ ACCOUNT_LIST_H = 520                # 계정 창 목록 높이 (고정, 넘치�
 SOCIAL_LIST_H = 460                 # 친구·순위 창 목록 높이
 SOCIAL_TABS = ["순위", "친구"]       # 친구·순위 창 탭
 ROLES_LIST_H = 380                  # 권한 창 목록 높이
+ADMIN_LIST_H = 520                  # 관리 창 목록 높이
+ADMIN_TABS = ["배율", "시즌", "매크로 의심"]      # 관리 창 탭
 FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크기
 SYNC_DOT = 10                       # 상단 바 동기화 표시(동그라미) 크기
 

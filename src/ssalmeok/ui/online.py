@@ -22,6 +22,11 @@
 - 매크로 의심 표시(flagged): 서버가 사람이 치기 어려운 속도의 기록에 남긴 표시를 읽기만 합니다(refresh_flag).
   프로필을 받은 뒤와 계정 창·친구·순위 창을 열 때만 읽고, 못 읽으면 표시 없음으로 둡니다. 게임은 막지 않습니다.
   까닭(flag_reason)도 같이 읽어, 디버그 기능·저장 파일 변경('debug' / 'edited')이면 화면이 다른 안내를 보여 줍니다.
+- 시즌 (docs/plans/2026-12-04-관리자-기능.md): 켤 때 판단이 지금 시즌을 같이 읽어(net.sync.season_plan) 이 컴퓨터 기록이
+  지난 시즌이면 data.json.season-<번호>.bak 을 남기고 성장만 초기화한 기록으로 바꿔(Controller.apply_season) 올립니다.
+  서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(30분)에서 새 시즌을
+  알게 되면(season_seen) 바로 다시 판단합니다. 화면 기록이 새 시즌으로 바뀌면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
+  같이 치는 기기는 주 기기가 바꾼 기록을 받아 맞추기만 합니다. 로그인하지 않았으면 아무 일도 없습니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -29,6 +34,7 @@ import time
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
+from ssalmeok.core.farm import season_of
 from ssalmeok.net import config
 from ssalmeok.net import sync as S
 from ssalmeok.net.account import Account, AccountError
@@ -45,6 +51,8 @@ SOON_MS = 3 * 1000                  # 주 기기: 사기·뽑기·꾸미기처�
 SOON_KINDS = frozenset({"crops", "animals", "cosmetics"})   # 이 바뀜이 있으면 곧 올림 (키 입력의 money, 서버 기록 받기·초기화의 all 은 1분마다)
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
+SEASON_NOTICE = "새 시즌이 시작됐어요! 레벨·코인·작물은 처음부터 시작하고, 동물·스킨·보석은 그대로예요."
+SEASON_TRIES = 1                    # 시즌 때문에 올리기를 거절당했을 때 켤 때 판단을 다시 하는 횟수 (성공하면 다시 0)
 NORMAL, HELP, RESUME = "normal", "help", "resume"   # 켤 때 판단의 갈래: 평소 / 같이 치기로 / 같이 치던 기기가 이어 받기
 
 
@@ -123,6 +131,7 @@ class OnlineService(QObject):
         self._last_push = self._last_mirror = self._last_absorb = None
         self._flag_busy = False         # 매크로 의심 표시를 읽는 중
         self._reported = None           # 마지막으로 기기 버전을 알린 시각 (time.monotonic, 로그인이 바뀌면 None)
+        self._season_tries = 0          # 시즌 거절 뒤 다시 판단한 횟수 (SEASON_TRIES 까지)
         self.finished.connect(self._finished)
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_EVERY_MS)
@@ -353,6 +362,9 @@ class OnlineService(QObject):
         if isinstance(err, S.ServerNewerError):     # 올리기·받기 바로 전에 더 새 버전의 기록을 봄: 아무것도 안 함
             self._outdated(err.version)
             return
+        if isinstance(err, S.SeasonChangedError):   # 새 시즌: 켤 때 판단으로 기록을 새 시즌으로 바꿔 다시 올림
+            self._season_refused(err)
+            return
         if isinstance(err, S.LeaseLostError):       # 올리는 사이 다른 기기가 씀 (주 기기가 바뀌었을 수 있음): 다시 판단
             self.started = False
             self.begin_sync(ask=not self.dismissed)
@@ -384,12 +396,17 @@ class OnlineService(QObject):
             if plan == RESUME:                      # 같이 치던 기기인데 주 기기가 없음: 이어 받기
                 return plan, d, server, self._claim(server, force=False)
             got = None
+            if d.local_reset:                       # 지난 시즌 기록: 초기화하기 전에 저장 폴더에 남김
+                d.backup = self.sync.season_backup(d.old_season, total, farm, settings)
+            rec = d.record or (total, farm)
             if d.action == S.UPLOAD:
-                if self.sync.role == S.HELPER:      # 같이 치던 기기인데 서버 기록이 없음: 이 기록(화면에 더한 몫 포함)을 올림
+                if self.sync.role == S.HELPER or d.local_reset:
+                    # 같이 치던 기기인데 서버 기록이 없음: 이 기록(화면에 더한 몫 포함)을 올림 /
+                    # 새 시즌으로 초기화한 기록: 지난 시즌에 친 밀린 횟수는 더 쓸 데가 없음
                     self.sync.drop_unsent()
-                    self.sync.upload(total, farm)
+                    self.sync.upload(*rec)
                 else:
-                    self.sync.upload(total, farm, counted=counted)
+                    self.sync.upload(*rec, counted=counted)
             elif d.action == S.DOWNLOAD:
                 got = self.sync.download(server)
             return plan, d, server, got
@@ -433,6 +450,7 @@ class OnlineService(QObject):
             return
         if plan == RESUME:
             self._became_main(got)
+            self._season_notice(d, got is not None and d.stale)
             return
         self.helping = False
         if d.action == S.OUTDATED:
@@ -441,14 +459,74 @@ class OnlineService(QObject):
         if d.action in (S.UPLOAD, S.DOWNLOAD, S.NOTHING):
             if got is not None:
                 self.ctl.apply_synced(*got)
+            elif d.moved:                               # 새 시즌으로 바꾼 이 컴퓨터 기록 (방금 올린 것과 같음)
+                self._apply_record(d)
             self._synced()
+            self._season_notice(d, d.local_reset or (got is not None and d.stale))
             return
+        if d.moved:                                     # 고르기 전에 이 컴퓨터 기록부터 새 시즌으로 (고르는 두 기록이 같은 시즌)
+            self._apply_record(d)
+            self._season_notice(d, d.local_reset)
         self.started = False
         self.status = CONFLICT                       # S.CONFLICT
         self.conflict = (d, server)
         self.changed()
         if ask and not self.dismissed:
             self.ask_conflict()
+
+    # ----- 시즌 -----
+    def _apply_record(self, d):
+        """켤 때 판단이 지금 시즌으로 바꾼 이 컴퓨터 기록(d.record)을 화면에 씁니다. 성장을 초기화했으면 불러오기와 같은 길
+        (Controller.apply_season, 지난 시즌에 친 밀린 횟수도 버림), 번호만 바뀌었으면 그 번호만 고칩니다 (부스트 등은 그대로)."""
+        if d.local_reset or d.record[0] != self.ctl.game.total:
+            self.ctl.apply_season(*d.record)
+            self.sync.drop_unsent()
+        else:
+            self.ctl.set_farm_season(season_of(d.record[1]))
+
+    def _season_refused(self, err):
+        """서버가 지난 시즌 기록 올리기를 거절함: 켤 때 판단을 다시 해 새 시즌 기록으로 바꿔 올립니다 (SEASON_TRIES 번까지)."""
+        if self._season_tries >= SEASON_TRIES:
+            self.status = OFFLINE
+            self.error = message(err)
+            self.changed()
+            return
+        self._season_tries += 1
+        self.started = False
+        self.begin_sync(ask=not self.dismissed)
+
+    def season_seen(self, season):
+        """서버 펫 확인(익명, 30분마다)에서 지금 시즌 번호를 알게 됨 (Controller.set_server_season 이 부름).
+        주 기기로 동기화 중이고 이 기록이 지난 시즌이면 바로 켤 때 판단을 다시 합니다 (기다리면 올릴 때 거절당해 같은 길로 옴)."""
+        if not isinstance(season, int) or season < 1:
+            return
+        if (not self.enabled or self.closed or not self.logged_in or self.profile is None or not self.started
+                or self.helping or self.sync_busy or self.asking or self.status in (OUTDATED, CONFLICT)):
+            return
+        if season_of(self.ctl.game.farm) >= season:
+            return
+        self.started = False
+        self.begin_sync(ask=not self.dismissed)
+
+    def _season_notice(self, d, reset):
+        """화면 기록의 성장이 새 시즌으로 초기화됐으면(reset) 안내를 한 번 보여 줍니다 (시즌마다 한 번, sync.json 에 적음).
+        번호만 바뀐 것(새 계정 첫 올리기 등)은 알리지 않습니다. 계정 창의 '안내'(notice)에 남기고,
+        asker 가 season_started 를 가지면 상자 없는 알림도 띄웁니다."""
+        if not reset or not d.season or not self.sync.note_season(d.season):
+            return
+        back = ""
+        if d.backup:
+            import os
+            back = (f" 지난 시즌 기록은 저장 폴더에 {os.path.basename(d.backup)} 로 남겨 두었어요. "
+                    "설정 > 기록 > 불러오기로 볼 수 있어요.")
+        self.notice = SEASON_NOTICE + back
+        self.changed()
+        show = getattr(self.asker, "season_started", None)
+        if show is not None and not self.closed:
+            try:
+                show(SEASON_NOTICE)
+            except Exception:
+                pass
 
     # ----- 같이 치기 -----
     def _became_helper(self, server, d, path, in_session=False, quiet=False):
@@ -534,6 +612,9 @@ class OnlineService(QObject):
         """같이 치기 일이 실패: 오프라인이면 상태만, 그 밖에는 오류 글 (같은 글은 한 번만 고침)"""
         if isinstance(err, S.ServerNewerError):
             self._outdated(err.version)
+            return
+        if isinstance(err, S.SeasonChangedError):   # 이어 받기·우편함 반영 뒤 올리기가 새 시즌에 막힘
+            self._season_refused(err)
             return
         if isinstance(err, NetError):
             if self.status != OFFLINE:
@@ -654,6 +735,7 @@ class OnlineService(QObject):
         self._sync_job(self.sync.touch, done, "touch")
 
     def _synced(self):
+        self._season_tries = 0
         self._was_main = True
         self.started = True
         self.dismissed = False

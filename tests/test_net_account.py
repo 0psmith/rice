@@ -293,7 +293,7 @@ class SocialTest(Base):
                          [{"target": "a"}, {"request_id": 7, "accept": True}, {"other": "a"},
                           {"target": "a", "new_role": "pet_admin"}])
         with self.assertRaises(ValueError):
-            self.soc.set_role("a", "admin")
+            self.soc.set_role("a", "boss")
 
     def test_server_errors_pass_through(self):
         self.srv.on("POST", "/rest/v1/rpc/friend_farm", (400, {"code": "P0001", "message": "not_friend"}))

@@ -1,6 +1,7 @@
 """쌀먹 Qt - 기록 동기화에서 묻는 상자 두 가지 (앱 스킨 모양, 테두리 없는 창).
 - 충돌: 이 컴퓨터 기록과 서버 기록을 나란히 보여 주고 남길 쪽을 고름. 고르지 않은 쪽은 저장 폴더에 백업 파일로 남음
 - 같이 치는 중에 사기·뽑기 등을 누름: 막은 이유와 [여기를 주 기기로] / [닫기]
+- 새 시즌 안내: 묻지 않는 알림 상자 (모달이 아니라 게임은 그대로 진행, [확인]으로 닫음)
   (2.5부터 다른 기기가 켜 있으면 묻지 않고 같이 치기로 켜므로 "여기서 이어 할까요?" 상자는 없어졌습니다)
 OnlineService(ui/online.py)가 DialogAsker 를 통해 부릅니다. 상자는 modal() 로 감싸 떠 있는 동안 다른 창 다시 그리기를 미룹니다."""
 from PySide6.QtCore import Qt
@@ -133,11 +134,37 @@ class HelperBlockedDialog(ChoiceDialog):
         self.add_button("여기를 주 기기로", True, "buy")
 
 
+class SeasonNoticeDialog(ChoiceDialog):
+    """새 시즌 안내 (모달 아님: 떠 있어도 키 입력·다른 창은 그대로)"""
+
+    def __init__(self, win, text):
+        super().__init__(win, "새 시즌", text)
+        self.setModal(False)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.add_button("확인", True, "buy")
+
+
 class DialogAsker:
-    """OnlineService.asker: 충돌과 같이 치기 중 막힌 동작을 상자로 묻습니다."""
+    """OnlineService.asker: 충돌과 같이 치기 중 막힌 동작을 상자로 묻고, 새 시즌을 알립니다."""
 
     def __init__(self, win):
         self.win = win
+        self.season_box = None
+
+    def season_started(self, text):
+        """새 시즌 안내를 묻지 않는 상자로 띄웁니다 (이미 떠 있으면 그것을 앞으로)"""
+        box = self.season_box
+        try:
+            if box is not None and box.isVisible():
+                box.raise_()
+                return box
+        except RuntimeError:                        # 닫혀서 지워진 상자
+            pass
+        box = SeasonNoticeDialog(self.win, text)
+        self.season_box = box
+        box.show()
+        box.raise_()
+        return box
 
     def conflict(self, local, server, save_dir):
         """LOCAL / SERVER / None(나중에)"""

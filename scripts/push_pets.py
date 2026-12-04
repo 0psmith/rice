@@ -1,5 +1,5 @@
 """내장 펫(resources/animals + animals.json)을 서버(Supabase pets 표와 pets 버킷)에 처음 한 번 올립니다. 2.4부터 펫은 서버가 기준입니다.
-앱 주인(owner)이나 펫 담당(pet_admin) 계정으로 로그인해야 올릴 수 있습니다. 서버의 RLS 도 같은 권한을 다시 확인합니다.
+앱 주인(owner)·관리자(admin)·펫 담당(pet_admin) 계정으로 로그인해야 올릴 수 있습니다. 서버의 RLS 도 같은 권한을 다시 확인합니다.
 
 사용법 (프로젝트 폴더에서):
   uv run python scripts/push_pets.py                 # 미리 보기만 (기본, 로그인 없음): 무엇을 올릴지 보여 줌
@@ -26,7 +26,7 @@ from ssalmeok.net.pet_store import (CACHE_SECONDS, MAX_ID, MAX_NAME, MAX_WEIGHT,
 from ssalmeok.net.pets import BUCKET, MAX_GIF_BYTES, TABLE
 from ssalmeok.paths import resource_path
 
-ADMIN_ROLES = ("pet_admin", "owner")
+ADMIN_ROLES = ("pet_admin", "admin", "owner")
 SERVER_ID_RE = re.compile(r"^[a-z0-9_]{1,%d}$" % MAX_ID)
 
 
@@ -170,7 +170,7 @@ def check_role(client, auth):
     role = (prof or {}).get("role")
     if role not in ADMIN_ROLES:
         nick = (prof or {}).get("nickname") or "(프로필 없음)"
-        raise SystemExit(f"이 계정({nick})은 펫을 올릴 권한이 없어요 (권한: {role or '없음'}). owner 나 pet_admin 계정으로 해 주세요.")
+        raise SystemExit(f"이 계정({nick})은 펫을 올릴 권한이 없어요 (권한: {role or '없음'}). owner, admin, pet_admin 계정으로 해 주세요.")
     print(f"로그인: {prof.get('nickname')} ({role})")
 
 

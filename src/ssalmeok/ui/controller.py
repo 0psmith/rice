@@ -32,7 +32,7 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
-from ssalmeok.core.farm import mark_dev, new_farm
+from ssalmeok.core.farm import mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
@@ -71,6 +71,7 @@ class Controller(QObject):
         self.guard = None                       # () -> 농장을 바꾸지 못하게 막는 이유 글 또는 None (같이 치기 중)
         self._clicks = deque()                  # 최근 1초 안에 센 클릭 시각 (같이 치기로 보낼 클릭도 초당 CLICK_CAP 까지)
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
+        self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
         self.fix_looks()
 
     @classmethod
@@ -404,7 +405,9 @@ class Controller(QObject):
         if self._blocked():
             return False
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
-        self._replace(0, new_farm())
+        farm = new_farm()
+        farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
+        self._replace(0, farm)
         return True
 
     def import_data(self, total, imported, farm):
@@ -446,6 +449,38 @@ class Controller(QObject):
     def apply_synced(self, total, farm):
         """서버에서 받은 기록으로 바꿉니다. 불러오기와 같은 길(Game.replace, 저장, changed 'all')이고, 창 설정은 그대로 둡니다."""
         self._replace(int(total), farm)
+
+    def apply_season(self, total, farm):
+        """새 시즌으로 성장만 초기화한 기록(core.farm.season_reset)으로 바꿉니다. apply_synced 와 같은 길이고,
+        자동 수확이 없어지므로 미니 작물 칸 설정은 기본(보임)으로 돌립니다 (초기화 reset 과 같음)."""
+        if not farm.get("auto"):
+            self.settings.pop("mini_crops", None)
+        self._replace(int(total), farm)
+
+    def set_farm_season(self, season):
+        """농장의 시즌 번호만 바꿉니다 (성장은 그대로: 새 계정 첫 올리기, 새로 시작한 기록). 다음 자동 저장에서 저장"""
+        if self.game.farm.get("season") != season:
+            self.game.farm["season"] = season
+            self.unsaved = True
+
+    # ----- 서버 배율·시즌 (ui/pet_sync.py 가 켤 때 받아 둔 값과 30분마다 받은 값을 넣음) -----
+    def set_rates(self, rates):
+        """서버 배율을 게임에 넣습니다 (core/balance/rates.py). 바뀌었으면 화면을 고치게 알리고 True (저장할 것은 없음)."""
+        if not self.game.set_rates(rates):
+            return False
+        if self._hold:
+            self._held.add("money")
+        else:
+            self.changed.emit(frozenset({"money"}))
+        return True
+
+    def set_server_season(self, season):
+        """지금 시즌 {id, name, started_at} 을 알게 됨. 번호가 바뀌었으면 온라인 쪽에 알려 기록을 새 시즌으로 맞추게 합니다."""
+        old = (self.server_season or {}).get("id")
+        self.server_season = season
+        sid = (season or {}).get("id")
+        if sid and sid != old and self.online is not None:
+            self.online.season_seen(sid)
 
     # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
     def write_carry(self):

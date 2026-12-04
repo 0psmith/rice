@@ -145,21 +145,23 @@ core/                    게임 규칙과 데이터 (Qt 없음)
 storage/save.py seal.py  저장 파일, 저장 파일 봉인 (seal: 앱 밖에서 고친 파일 알아보기)
 update/                  version.py, updater.py
 net/                     온라인 (Qt 없음, 표준 라이브러리만): config, client(Supabase REST·Storage·Function),
-                         auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장)
+                         auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장),
+                         admin(관리자: 배율·시즌·매크로 의심 풀기), game(서버 배율·지금 시즌 받기, rates.json)
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
-view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online
+view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
+                         admin(관리 창 글자), rates(상단 바 배율 표시 글자)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
   online.py              OnlineService (ctl.online): 로그인, 기록 동기화, 계정 일. 네트워크는 스레드에서
-  pet_sync.py            PetSync: 켤 때·30분마다 서버 펫 확인, 바뀐 그림만 받아 바로 반영
+  pet_sync.py            PetSync: 켤 때·30분마다 서버 펫 확인, 바뀐 그림만 받아 바로 반영 (서버 배율·시즌도 같이 받음)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
   widgets/               common, tips, popup, rows (카드 줄·스위치)
   main/                  topbar, cards, mini, animals, walkers, backdrop
   windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내),
-                         account, social(친구·순위), roles(권한), sync_choice(동기화 고르기 상자),
+                         account, social(친구·순위), roles(권한), admin(관리: 배율·시즌·매크로 의심), sync_choice(동기화 고르기 상자),
                          pets/(펫 관리: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음)
   debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭). 펫 탭은 ui/windows/pets 를 LocalPetStore 로 씀
 ```
@@ -177,9 +179,12 @@ ui/                      Qt 화면
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
+  - `rates.py`: 서버 배율(`RATE_KEYS` = exp·grow·coin·gem, 기본 1, 0.1~10, `clean_rates`). 관리자가 서버에서 바꿉니다.
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.
+  `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
+  서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_earn_coins`, 손·자동 수확), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
@@ -218,8 +223,11 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - 켤 때 기억해 둔 로그인(`platform/secret_store.py`)을 되살리고, 프로필을 받고, 동기화 시작 판단(`SyncEngine.check_start`)을 합니다. 서버에 닿지 않으면 `offline`만 보이고 오류 상자는 띄우지 않습니다. 60초마다 바뀐 기록이 있을 때만 올리고, 창을 닫을 때 최대 약 2.5초 한 번 더 올립니다(`shutdown`).
   - 서버 기록을 받아 쓸 때는 불러오기와 같은 길(`Controller.apply_synced` → `Game.replace`, 저장, `changed(all)`)입니다. 충돌과 같이 치는 중 막힌 동작은 `asker`(`ui/windows/sync_choice.py`의 `DialogAsker`)로 묻고, 고르지 않은 기록은 저장 폴더에 `data.json.sync-<시각>-<local|server>.bak`으로 남습니다.
   - **여러 기기에서 같이 치기(2.5):** 같은 계정의 다른 기기가 주 기기로 켜 있으면 묻지 않고 '같이 치는 기기'(`helping`)가 됩니다. 같이 치는 기기는 키 입력·클릭 **횟수만** 우편함(`press_inbox`)에 보내고(10초마다, 끌 때도), 20초마다 서버 기록으로 화면을 맞추며(`Controller.apply_mirror`), 서버 기록을 올리지 않습니다. 농장을 바꾸는 동작은 `Controller.guard`가 막고 `blocked` 시그널 → 안내 상자([여기를 주 기기로]). 주 기기는 우편함을 읽어 `Controller.remote_input`(→ `Game.remote_input`)으로 반영하고 바로 올리며, 30초마다 '켜 있음'(`touch_save`)을 알립니다. 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 이어 받습니다. 밀린 횟수는 `sync.json`에 남아 다시 켜도 보냅니다. 정확히 한 번 세기(누적 우편함 + `saves.absorbed` 반영 위치 + 묶음 번호 + 비교해서 고치기)와 알고 있는 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 여러 기기에서 같이 치기".
-  - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다. 토큰·로그인 코드는 어디에도 적지 않습니다.
-  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 오늘·이번 주·이번 달 기간 순위를 고르고, 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 펫 담당 정하기). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 펫 담당·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
+  - **시즌:** 켤 때 판단(`SyncEngine.check_start`)이 지금 시즌(`current_season`)도 읽어 `net/sync.py`의 `season_plan`으로 맞춥니다. 이 컴퓨터 기록이 지난 시즌이면 `data.json.season-<번호>.bak`(있으면 `-2`, `-3`…, 덮어쓰지 않음)을 남기고 `season_reset`한 기록을 `Controller.apply_season`으로 쓰고 올립니다. 서버 기록이 지난 시즌이면 받을 때도 초기화하고 다시 올립니다. 올리기가 `season_changed`로 거절되면(`SeasonChangedError`) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인이 새 시즌을 알려 주면(`Controller.set_server_season` → `OnlineService.season_seen`) 바로 다시 판단합니다. 성장이 초기화되면 안내를 시즌마다 한 번(`notice`와 묻지 않는 상자 `DialogAsker.season_started`). 새 계정 첫 올리기(서버 기록 없음, 이 기기에서 맞춘 적 없음)는 초기화하지 않고 번호만 바꿉니다. 같이 치는 기기·더 새 버전 기록은 건드리지 않습니다. 시즌 함수가 없는 서버면 예전처럼 동작하고 `season` 칸도 보내지 않습니다.
+  - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다(시즌 초기화도 없음). 토큰·로그인 코드는 어디에도 적지 않습니다.
+- `ui/pet_sync.py`의 `PetSync`는 서버 펫 확인 때(켤 때·30분마다, 로그인 없이) 서버 배율·지금 시즌(`net/game.py`)도 받아 저장 폴더의 `rates.json`에 두고 `Controller.set_rates` / `set_server_season`으로 넣습니다. 켤 때는 `rates.json`(없으면 모두 1)을 바로 씁니다. 오프라인·예전 서버면 조용히 지난 값 그대로입니다. 배율이 1이 아니면 상단 바에 작은 표시(`topbar.update_rates`, 글자는 `view/rates.py`, 말풍선에 전부)가 보입니다.
+  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자·펫 담당 정하기. 권한 이름은 주인 / 관리자 / 펫 담당 / 일반), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 관리자·주인만 "관리", 펫 담당·관리자·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
+  - 관리 창 `ui/windows/admin.py`(글자·규칙은 `view/admin.py`, 통신은 `net/admin.py`의 `Admin`, 창이 `svc.client`·`svc.auth`로 그때그때 만듦): **배율** 탭은 경험치·작물 자라는 속도·수확 코인·클릭 보석 확률을 0.1~10(0.1씩)으로 정하고 [적용]은 바꾼 칸만 `admin_set_rates`로 보냄(3보다 큰 값이 있으면 한 번 더 물음). **시즌** 탭은 지금 시즌과 [새 시즌 시작](`SeasonDialog`: 이름을 두 번 같게 써야 버튼이 켜짐, 지금 앱 `VERSION`을 최소 버전으로 보냄 → `admin_start_season`). **매크로 의심** 탭은 `admin_flagged` 목록(닉네임·레벨·총 입력·까닭·마지막으로 올린 때)과 [풀기](`admin_clear_flag`, 확인 상자). 오류는 상자 없이 창 안 안내 카드로, 서버의 관리 오류 이름(`not_admin` 등)은 `net/admin.py`의 `ADMIN_MESSAGES` 한국어로 보입니다. 서버 약속은 `supabase/migrations/20261211000000_admin.sql`, 계획은 `docs/plans/2026-12-04-관리자-기능.md`. 테스트 가짜 서버는 `tests/admin_fake.py`(`FakeCloud`에 관리 RPC를 더함).
   - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`를 돌리면 창 그림을 저장합니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
@@ -234,7 +242,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - 켜기: 소스 실행(`.\2_run.bat`, `uv run python -m ssalmeok`)은 늘 디버그 모드입니다(`app.debug_requested`). 사용자 화면 그대로 보려면 `.\2_run.bat nodebug`(`--no-debug`)로 켭니다. exe(`sys.frozen`)는 늘 디버그 모드가 아니고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
 - 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다. 숫자를 바꾸는 조작(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기)은 농장에 `dev: "debug"` 표시를 남겨 그 기록은 전체 순위에서 빠집니다(매크로 경고 보기는 남기지 않음).
 - 디버그 창의 펫 탭은 `resources/animals`를 직접 고칩니다(`LocalPetStore`). GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일 규칙은 `core/petfiles.py`, json 규칙은 `devtools/pets.py`에 있습니다.
-- **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 펫 담당·주인 계정은 우클릭 메뉴 "펫 관리"로 같은 편집기를 열고, 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 30분마다 `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고, 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
+- **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 펫 담당·관리자·주인 계정은 우클릭 메뉴 "펫 관리"로 같은 편집기를 열고, 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 30분마다 `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고, 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
 - 고친 뒤에는 `core/animals.reload()`가 `ANIMALS`/`ANIMAL_BY_ID`를 그 자리에서 다시 채우고, 그림 캐시(`AnimalAssets.clear`)를 비운 뒤 `changed(all)`을 보냅니다. 앱을 다시 켤 필요가 없습니다.
 - 계획: `docs/plans/2026-12-04-디버그-모드와-펫-관리.md`
 

@@ -260,7 +260,7 @@ class PeriodViewTest(unittest.TestCase):
         self.assertEqual(online.back_button_text("week", 1), "이번 주 ▶")
         self.assertEqual(online.back_button_text("day", 0), "◀ 어제")
         self.assertEqual(online.back_button_text("month", 1), "이번 달 ▶")
-        self.assertEqual([n for _, n in online.PERIOD_TABS], ["누적", "오늘", "이번 주", "이번 달"])
+        self.assertEqual([n for _, n in online.PERIOD_TABS], ["누적", "이번 시즌", "오늘", "이번 주", "이번 달"])
 
     def test_numbers(self):
         self.assertEqual(online.presses_text(1234), "1,234번")

@@ -142,7 +142,8 @@ class RestoreTest(OnlineCase):
         self.assertEqual(body["device_name"], "이 PC")
         # 올리는 것은 농장 기록과 횟수뿐 (창 설정 같은 컴퓨터별 값은 없음)
         self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name",
-                                     "absorbed"})
+                                     "absorbed", "season"})
+        self.assertEqual((body["season"], body["farm"]["season"]), (1, 1))     # 시즌을 아는 서버: 시즌 번호도 같이
         self.assertNotIn("qt_pos", json.dumps(body))
 
     def test_refresh_rejected_means_logged_out(self):

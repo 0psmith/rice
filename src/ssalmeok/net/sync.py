@@ -26,7 +26,19 @@ last_synced_local_hash}. 올리는 것은 농장 기록(farm)과 총 입력 횟�
 - 기록 올리기는 마지막으로 본 서버 시각(updated_at)이 그대로일 때만 합니다(PATCH ... updated_at=eq.). 그 사이 다른 기기가
   썼으면 LeaseLostError 로 멈추고, 화면이 다시 판단합니다 (다른 기기가 주 기기가 됐으면 이 기기는 같이 치기로).
 - 밀린 횟수(outbox)는 sync.json 에 남아, 오프라인이거나 갑자기 꺼져도 다음에 보냅니다.
-  주 기기의 outbox 는 '이 기기에서 쳤지만 아직 올리지 않은 횟수'이고, 같이 치기로 바뀌면 그대로 우편함으로 보냅니다."""
+  주 기기의 outbox 는 '이 기기에서 쳤지만 아직 올리지 않은 횟수'이고, 같이 치기로 바뀌면 그대로 우편함으로 보냅니다.
+
+시즌 (docs/plans/2026-12-04-관리자-기능.md "시즌 초기화", 서버 supabase/migrations/20261211000000_admin.sql):
+- 농장마다 시즌 번호(farm["season"])가 있고, 올릴 때 saves.season 칸에도 같이 씁니다. 서버는 지금 시즌보다 작은 번호로 올리면
+  'season_changed'(detail = 지금 시즌 번호)로 거절합니다 -> SeasonChangedError. 화면은 켤 때 판단(check_start)을 다시 합니다.
+- check_start 는 지금 시즌(current_season)을 같이 읽어, 이 컴퓨터 기록이나 서버 기록이 지난 시즌이면 성장만 초기화한
+  기록(core.farm.season_reset)으로 바꿔 판단합니다 (season_plan). 무엇이 바뀌었는지(local_changed 등)는 바꾸기 전 기록으로 봅니다.
+  서버 기록이 지난 시즌이면 받거나 같아도 새 시즌 기록으로 다시 올립니다. 이 컴퓨터 기록을 초기화할 때는 화면이 먼저
+  data.json.season-<번호>.bak 을 남깁니다 (season_backup, 덮어쓰지 않음).
+- 다만 이 기기에서 이 계정과 맞춘 적이 없고 서버에도 기록이 없으면(새 계정 첫 올리기) 이 컴퓨터 기록을 초기화하지 않고
+  번호만 지금 시즌으로 바꿉니다 (로그인 전에 혼자 하던 새 사용자의 기록을 지우지 않게).
+- 다른 기기가 주 기기이거나(OTHER_DEVICE) 더 새 버전 기록(OUTDATED)이면 시즌은 건드리지 않습니다 (주 기기가 바꿈).
+- 시즌을 모르는 서버(시즌 함수가 없음)면 예전처럼 동작하고 saves.season 칸도 보내지 않습니다."""
 import datetime
 import hashlib
 import json
@@ -38,10 +50,11 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import clean_farm_report
+from ssalmeok.core.farm import clean_farm_report, season_of, season_reset
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
-from ssalmeok.net.client import ApiError, AuthError, OnlineError, eq
-from ssalmeok.storage.save import build_export
+from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
+from ssalmeok.net.game import current_season
+from ssalmeok.storage.save import build_export, write_season_backup
 from ssalmeok.update.version import VERSION, is_newer
 
 STATE_NAME = "sync.json"
@@ -71,6 +84,7 @@ UPLOAD, DOWNLOAD, CONFLICT, NOTHING, OTHER_DEVICE = "upload", "download", "confl
 OUTDATED = "outdated"                   # 서버 기록을 더 새 버전이 썼음: 올리지도 받지도 않음
 LOCAL, SERVER = "local", "server"       # 충돌에서 고른 쪽
 _FETCH = object()                       # upload(checked=...) 를 주지 않음: 올리기 전에 서버 행을 새로 읽음
+STALE = "season_stale"                  # season_plan 이 바꾼 서버 행 표시: 원래 지난 시즌(또는 다른 번호) 기록이라 받으면 다시 올림
 
 
 class LeaseLostError(OnlineError):
@@ -89,16 +103,39 @@ class ServerNewerError(OnlineError):
         self.version = version
 
 
+class SeasonChangedError(OnlineError):
+    """새 시즌이 시작돼 서버가 지난 시즌 기록 올리기를 거절함 ('season_changed', 번호가 더 크면 'season_invalid').
+    season: 서버의 지금 시즌 번호 (모르면 None). 화면은 켤 때 판단을 다시 해 새 시즌 기록으로 바꿔 올립니다."""
+
+    def __init__(self, season=None, invalid=False):
+        super().__init__("새 시즌이 시작됐어요. 기록을 새 시즌으로 바꿔서 다시 올릴게요.")
+        self.season = season
+        self.invalid = invalid
+
+
 @dataclass
 class Decision:
     """할 일. action: UPLOAD / DOWNLOAD / CONFLICT / NOTHING / OTHER_DEVICE / OUTDATED.
     local / server: 기록 요약 (CONFLICT 때 화면이 보여 줌), device_name: OTHER_DEVICE 일 때 그 기기 이름,
-    server_version: OUTDATED 일 때 서버 기록을 쓴 (더 새) 버전"""
+    server_version: OUTDATED 일 때 서버 기록을 쓴 (더 새) 버전
+    시즌 (season_plan 이 채움, 시즌을 모르면 기본값):
+    record: 올리거나 이 컴퓨터에 둘 (total, farm) - 지금 시즌으로 바꾼 것. None 이면 이 컴퓨터 기록 그대로
+    moved: record 가 이 컴퓨터 기록과 달라짐 (화면이 이 컴퓨터 기록을 record 로 바꿔야 함)
+    local_reset: 이 컴퓨터 기록이 지난 시즌이라 성장을 초기화함 (old_season: 그 번호, 화면이 백업을 남김)
+    stale: 서버 기록이 지난 시즌(다른 번호)이었음 (받은 기록도 초기화된 것, 받으면 다시 올림)
+    season: 서버의 지금 시즌 번호 (모르면 0). backup: 화면이 남긴 시즌 백업 경로"""
     action: str
     local: dict = None
     server: dict = None
     device_name: str = ""
     server_version: str = ""
+    record: tuple = None
+    moved: bool = False
+    local_reset: bool = False
+    old_season: int = 0
+    stale: bool = False
+    season: int = 0
+    backup: str = ""
 
 
 # ---------- 순수 규칙 ----------
@@ -191,6 +228,62 @@ def decide_start(state, local_total, local_farm, server, device_id, user_id, now
     if local_changed:
         return Decision(UPLOAD, local_sum, server_sum)
     return Decision(NOTHING, local_sum, server_sum)
+
+
+def to_season(total, farm, season):
+    """(total, farm) 을 시즌 season 의 기록으로: (total, farm, 초기화했는지).
+    지난 시즌이면 성장만 초기화((0, season_reset)), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고, 같으면 정리만."""
+    total, farm = normalize(total, farm)
+    cur = season_of(farm)
+    if cur < season:
+        return 0, season_reset(farm, season), True
+    if cur > season:
+        farm = dict(farm, season=season)
+    return total, farm, False
+
+
+def server_in_season(server, season):
+    """서버 행을 시즌 season 의 것으로 바꾼 복사본 (번호가 달랐으면 STALE 표시). server 가 없으면 그대로"""
+    if not server:
+        return server
+    farm = server.get("farm")
+    old = season_of(farm if isinstance(farm, dict) else {})
+    if old == season:
+        return server
+    total, farm, _ = to_season(server.get("total"), farm, season)
+    return dict(server, total=total, farm=farm, **{STALE: True})
+
+
+def season_plan(d, state, local_total, local_farm, server, season, user_id):
+    """켤 때 판단(decide_start 결과 d, 바꾸기 전 기록으로 낸 것)을 지금 시즌 season 에 맞춥니다: (Decision, 서버 행).
+    - OUTDATED / OTHER_DEVICE 는 그대로 (시즌은 주 기기·새 버전이 바꿈).
+    - 이 컴퓨터 기록과 서버 행을 지금 시즌 것으로 바꾸고(to_season / server_in_season), 무엇을 할지는 d 를 따릅니다.
+      서버 행이 지난 시즌인데 할 일이 NOTHING 이면 UPLOAD (서버 기록도 새 시즌으로).
+    - 새 계정 첫 올리기(이 기기에서 맞춘 적 없음, 서버 기록 없음)면 이 컴퓨터 기록은 초기화하지 않고 번호만 바꿉니다.
+    - local_reset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 True (그때만 화면이 백업을 남김)."""
+    if not season or d.action in (OUTDATED, OTHER_DEVICE):
+        return d, server
+    known = state.get("user_id") == user_id and state.get("last_synced_local_hash")
+    total, farm = normalize(local_total, local_farm)
+    old = season_of(farm)
+    if server is None and not known:
+        rec, reset = (total, dict(farm, season=season)), False
+    else:
+        n_total, n_farm, reset = to_season(total, farm, season)
+        rec = (n_total, n_farm)
+        if reset and record_hash(*rec) == record_hash(total, dict(farm, season=season)):
+            reset = False                           # 초기화해도 잃는 것이 없는 기록 (새로 시작한 기록): 백업·안내 없이 번호만
+    srv = server_in_season(server, season)
+    stale = bool(srv and srv.get(STALE))
+    action = d.action
+    if action == NOTHING and stale:
+        action = UPLOAD
+    local_sum = summary(*rec, d.local.get("time") if d.local else None)
+    server_sum = summary(srv.get("total"), srv.get("farm"), srv.get("updated_at")) if srv else d.server
+    out = Decision(action, local_sum, server_sum, d.device_name, d.server_version, record=rec,
+                   moved=record_hash(*rec) != record_hash(total, farm), local_reset=reset,
+                   old_season=old if reset else 0, stale=stale, season=season)
+    return out, srv
 
 
 def decide_periodic(state, local_total, local_farm, meta, device_id, user_id, now, app_version=VERSION):
@@ -361,6 +454,7 @@ class SyncEngine:
         self.state = load_state(save_dir)
         self.last_upload = None             # 마지막으로 올린 시각 (due 판단용)
         self.last_touch = None              # 마지막으로 '켜 있음'을 새로 한 시각
+        self.season = None                  # 서버의 지금 시즌 번호 (fetch_season / 거절 응답으로 앎, 모르면 None)
         self._saved_outbox = self._outbox_key()
 
     @property
@@ -495,20 +589,50 @@ class SyncEngine:
         rows = self.client.select(TABLE, META_COLUMNS, {"user_id": eq(self._user())}, limit=1)
         return rows[0] if rows else None
 
+    def fetch_season(self):
+        """서버의 지금 시즌 번호 (self.season 에도 적음). 시즌을 모르는 서버·이상한 답이면 지난번에 안 값(없으면 None).
+        서버에 닿지 않으면 NetError 그대로."""
+        try:
+            info = current_season(self.client)
+        except NetError:
+            raise
+        except OnlineError:
+            info = None
+        if info is not None:
+            self.season = info["id"]
+        return self.season
+
+    def season_backup(self, old_season, total, farm, settings=None):
+        """지난 시즌 기록을 저장 폴더에 data.json.season-<번호>.bak 으로 남깁니다 (있으면 -2, -3 ...). 남긴 경로"""
+        t, f = normalize(total, farm)
+        return write_season_backup(self.save_dir, old_season, t, settings, f)
+
+    def note_season(self, season):
+        """새 시즌 안내를 보여 줄지: 이 시즌을 처음 보면 sync.json 에 적고 True, 이미 안내했으면 False"""
+        with self._lock:
+            if _count(self.state.get("season_notice")) >= season:
+                return False
+            self.state["season_notice"] = season
+            self._save()
+            return True
+
     def fetch_inbox(self):
         """주 기기: 내 우편함 줄 목록 (기기마다 누적 횟수, RLS 로 내 것만)"""
         return self.client.select(INBOX, INBOX_COLUMNS, {"user_id": eq(self._user())}, order="device_id") or []
 
     # ----- 판단 -----
     def check_start(self, total, farm, local_time=None):
-        """켤 때·로그인 직후: (Decision, 서버 행). 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다."""
+        """켤 때·로그인 직후: (Decision, 서버 행). 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다.
+        지금 시즌도 읽어 season_plan 으로 맞춥니다 (그때 서버 행은 지금 시즌 것으로 바꾼 복사본일 수 있음)."""
         uid = self._user()
         self._check_owner(uid)
         server = self.fetch_server()
+        season = self.fetch_season()
         with self._lock:
             state = dict(self.state)
         d = decide_start(state, total, farm, server, self.device_id, uid, self.clock(), local_time,
                          self.app_version)
+        d, server = season_plan(d, state, total, farm, server, season, uid)
         if d.action == NOTHING and server:
             with self._lock:
                 self._mark(uid, server.get("updated_at"), record_hash(total, farm))
@@ -561,6 +685,8 @@ class SyncEngine:
         row = {"user_id": uid, "farm": farm, "level": level_of(farm["exp"]), "total": total,
                "app_version": self.app_version, "device_id": self.device_id, "device_name": self.device_name,
                "absorbed": self.absorbed()}
+        if self.season is not None or farm["season"] != 1:  # 시즌을 아는 서버에만 (예전 서버에는 이 칸이 없음)
+            row["season"] = farm["season"]
         try:
             seen = checked.get("updated_at") if isinstance(checked, dict) else None
             if seen:
@@ -573,6 +699,11 @@ class SyncEngine:
         except ApiError as e:
             if e.matches("save_version_older"):     # 확인한 뒤 올리기 전 사이에 새 버전이 씀 (서버 트리거가 막음)
                 raise ServerNewerError(str(e.details or "?")) from e
+            if e.matches("season_changed", "season_invalid"):     # 새 시즌이 시작됨 (detail = 지금 시즌 번호)
+                cur = _count(e.details) or None
+                if cur:
+                    self.season = cur
+                raise SeasonChangedError(cur, e.matches("season_invalid")) from e
             raise
         back = rows[0] if isinstance(rows, list) and rows else {}
         with self._lock:
@@ -587,7 +718,8 @@ class SyncEngine:
     def download(self, server=None):
         """서버 기록을 (total, farm) 으로 받아 동기화 상태를 고칩니다. 화면은 Game.replace 와 저장을 합니다.
         server 를 주면 다시 받지 않고 그 행을 씁니다. 서버 기록이 없으면 None.
-        반영 위치도 그 기록의 것으로 바꾸고(농장과 반영 위치는 늘 같이 다님), 이 기기에서 밀린 횟수는 지웁니다."""
+        반영 위치도 그 기록의 것으로 바꾸고(농장과 반영 위치는 늘 같이 다님), 이 기기에서 밀린 횟수는 지웁니다.
+        server 가 season_plan 이 지금 시즌으로 바꾼 행(STALE)이면 받은 기록을 바로 다시 올려 서버도 새 시즌으로 맞춥니다."""
         uid = self._user()
         server = server or self.fetch_server()
         if not server:
@@ -600,6 +732,8 @@ class SyncEngine:
             self._clear_outbox()
             self._save()
         self.last_upload = self.clock()
+        if server.get(STALE):
+            self.upload(total, farm, checked=server)
         return total, farm
 
     def resolve(self, choice, total, farm, server, settings=None, counted=None):

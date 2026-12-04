@@ -1,7 +1,7 @@
 """쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼, 온라인 동기화 표시(작은 동그라미).
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
 글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임).
-매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect)."""
+매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates)."""
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
@@ -15,6 +15,7 @@ from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, se
 from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.view.macro import LOCK
 from ssalmeok.view.progress import exp_tip_text, level_progress
+from ssalmeok.view.rates import rates_badge
 
 # 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼.
 # 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
@@ -125,8 +126,13 @@ class TopBar(QWidget):
         self.exp_lbl.setObjectName("sub")
         self.bonus_lbl = OutlineLabel("")
         self.bonus_lbl.setObjectName("gold9")
+        self.rates_lbl = OutlineLabel("")         # 서버 배율이 1이 아닐 때만 보임 (예: '🎉 경험치 ×2', 말풍선에 전부)
+        self.rates_lbl.setObjectName("gold9")
+        self.rates_lbl.setVisible(False)
         er.addWidget(self.exp_lbl)
         er.addWidget(self.bonus_lbl)
+        er.addSpacing(6)
+        er.addWidget(self.rates_lbl)
         er.addStretch(1)
         tl.addWidget(exp_row)
         lay.addWidget(tbox, 0, Qt.AlignBottom)
@@ -280,8 +286,22 @@ class TopBar(QWidget):
         set_tip(self.exp_lbl, tip)
         set_tip(self.bonus_lbl, tip)
 
+    def update_rates(self, game):
+        """서버 배율 표시 (모두 1이면 숨김)"""
+        badge = rates_badge(getattr(game, "rates", None))
+        if badge is None:
+            if not self.rates_lbl.isHidden():
+                self.rates_lbl.setVisible(False)
+            return
+        text, tip = badge
+        self._text("rates", self.rates_lbl, text)
+        set_tip(self.rates_lbl, tip)
+        if self.rates_lbl.isHidden():
+            self.rates_lbl.setVisible(True)
+
     def update_top(self, game):
-        """레벨, 레벨 진행 바, 코인, 보석"""
+        """레벨, 레벨 진행 바, 코인, 보석, 배율 표시"""
+        self.update_rates(game)
         lv, sub, ratio = level_progress(game.exp)
         self._text("lvl", self.lvl_lbl, f"Lv. {lv}")
         self._text("lvl_sub", self.lvl_sub, sub)

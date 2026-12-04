@@ -211,6 +211,9 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: tran
 QLineEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; border-radius: 6px;
              padding: 4px 8px; selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; }}
 QLineEdit:focus {{ border-color: {c['HOT']}; }}
+QAbstractSpinBox {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; border-radius: 6px;
+                    padding: 4px 6px; selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; }}
+QAbstractSpinBox:focus {{ border-color: {c['HOT']}; }}
 QFrame#shoprow[me="true"] {{ border-color: {c['HOT']}; }}
 QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 22px; background: transparent; }}

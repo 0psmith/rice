@@ -12,6 +12,7 @@ from ssalmeok.core.balance.gacha import (ANIMAL_CHANCE, DUP_GEMS, GACHA_COIN_RAT
                                          SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
+from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
@@ -68,7 +69,11 @@ class Game:
       1초 칸(mono 의 정수 초)마다 실제 누른 횟수를 적어, FAST_RATE 를 넘은 '빠른 초'가 최근 SUSPECT_WINDOW 초 중
       SUSPECT_SECONDS 초 이상이면 suspect(매크로 의심)가 켜지고, 켜진 동안은 하나도 세지 않습니다 (작물이 멈춤).
       빠르지 않은 초가 CLEAR_SECONDS 초 이어지면 풀립니다. 짧게 몰아 치는 것(손바닥으로 문지르기)은 자르기만 하고 의심하지 않습니다.
-      초당 횟수·최고 기록(recent, best)은 자르기 전 실제 횟수입니다."""
+      초당 횟수·최고 기록(recent, best)은 자르기 전 실제 횟수입니다.
+    - 배율 (rates, core/balance/rates.py, 서버에서 받음. 저장 안 함): 경험치(exp)·작물 자람(grow)·수확 코인(coin)·클릭 보석(gem).
+      총 횟수(total)는 배율과 상관없습니다. 경험치·코인은 정수라서, 배율을 곱해 생긴 소수점 아래는 따로 모았다가(_exp_frac,
+      _coin_frac) 1이 될 때 더합니다 (반올림으로 늘 1씩 덜 주거나 더 주지 않게. 모은 것은 저장하지 않아 끄면 1 미만이 사라짐).
+      배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다 (정수 그대로)."""
 
     def __init__(self, farm, clock=None, rng=random, mono=None):
         self.farm = farm
@@ -92,6 +97,9 @@ class Game:
         self._secs = deque()            # 최근 SUSPECT_WINDOW 초의 [초(정수), 실제 누른 횟수] (누른 초만, 최대 SUSPECT_WINDOW 칸)
         self._fast = 0                  # _secs 중 빠른 초(FAST_RATE 초과)의 수
         self._input_t = -math.inf       # 마지막으로 받은 키 입력 시각 (mono 기준, 시각이 거꾸로 가지 않게)
+        self.rates = dict(DEFAULT_RATES)   # 서버 배율 {exp, grow, coin, gem} (set_rates, 저장 안 함, replace 해도 그대로)
+        self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
+        self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -120,15 +128,68 @@ class Game:
                 return st
         return None
 
-    def harvest_coins(self, st):
+    def base_coins(self, st):
+        """작물 표에 적힌 수확 코인 (배율 없음). 가격 계산(부스트·뽑기 코인)은 이것을 씁니다."""
         return CROP_BY_NAME[st["id"]]["levels"][st["level"] - 1][0]
 
+    def harvest_coins(self, st):
+        """화면에 보일 수확 코인: 표의 값에 수확 코인 배율을 곱해 반올림 (배율 1이면 표의 값 그대로).
+        실제로 받는 코인은 소수점 아래를 모아 주므로 평균이 정확히 '표의 값 x 배율'입니다 (_earn_coins)."""
+        base = self.base_coins(st)
+        r = self.rates["coin"]
+        return base if r == 1 else int(math.floor(base * r + 0.5))
+
     def income_per_1000(self):
-        """가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (모든 작물 합계)."""
+        """가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (모든 작물 합계, 배율 없이 - 가격이 배율로 흔들리지 않게)."""
         total = 0.0
         for st in self.farm["crops"]:
-            total += self.harvest_coins(st) / sum(CROP_BY_NAME[st["id"]]["steps"]) * 1000
+            total += self.base_coins(st) / sum(CROP_BY_NAME[st["id"]]["steps"]) * 1000
         return total
+
+    # ----- 배율 (서버, core/balance/rates.py) -----
+    def set_rates(self, rates):
+        """배율을 바꿉니다 (이상한 값은 1). 바뀌었으면 True"""
+        new = clean_rates(rates)
+        if new == self.rates:
+            return False
+        self.rates = new
+        return True
+
+    def grow_mult(self):
+        """키 입력 1번에 자라는 양: 작물 부스트 배수 x 작물 자람 배율 (배율 1이면 부스트 배수 그대로, 정수)"""
+        r = self.rates["grow"]
+        m = self.boost_mult()
+        return m if r == 1 else m * r
+
+    def gem_chance(self):
+        """클릭 1번에 보석을 얻을 확률: GEM_CHANCE x 클릭 보석 배율 (1을 넘지 않음)"""
+        r = self.rates["gem"]
+        return GEM_CHANCE if r == 1 else min(1.0, GEM_CHANCE * r)
+
+    def _add_exp(self, n):
+        """키 입력 n번만큼 경험치를 더합니다 (레벨 부스터 배수 x 경험치 배율, 소수점 아래는 모아서)"""
+        amount = n * self.lvl_mult()
+        r = self.rates["exp"]
+        if r == 1:
+            self.exp += amount
+            return
+        self._exp_frac += amount * r
+        whole = math.floor(self._exp_frac + 1e-9)       # 0.1 * 3 이 0.29999.. 가 되는 것 같은 오차는 1로 침
+        self._exp_frac = max(0.0, self._exp_frac - whole)
+        if whole:
+            self.exp += whole
+
+    def _earn_coins(self, base):
+        """수확 코인 base(표의 값 합)에 수확 코인 배율을 곱해 더합니다 (소수점 아래는 모아서). 실제로 더한 코인"""
+        r = self.rates["coin"]
+        if r == 1:
+            self.farm["coins"] += base
+            return base
+        self._coin_frac += base * r
+        whole = math.floor(self._coin_frac + 1e-9)
+        self._coin_frac = max(0.0, self._coin_frac - whole)
+        self.farm["coins"] += whole
+        return whole
 
     def boost_price(self, bid):
         return round_price(self.income_per_1000() * BOOST_BY_ID[bid]["ratio"])
@@ -256,9 +317,9 @@ class Game:
 
     # ----- 성장 / 수확 -----
     def grow(self, presses):
-        """키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (부스트 중이면 성장만 배로).
+        """키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (부스트 중이면 성장만 배로, 작물 자람 배율도 곱함).
         자동 수확이 켜져 있으면 다 자란 작물을 수확하고, 수확한 개수를 돌려줍니다."""
-        presses = presses * self.boost_mult()
+        presses = presses * self.grow_mult()
         for st in self.farm["crops"]:
             if st["stage"] >= 3:
                 continue
@@ -278,12 +339,11 @@ class Game:
         return harvested
 
     def harvest(self, name):
-        """다 자란 작물을 수확합니다. 얻은 코인을 돌려주고, 수확할 게 없으면 None."""
+        """다 자란 작물을 수확합니다. 얻은 코인(수확 코인 배율 반영)을 돌려주고, 수확할 게 없으면 None."""
         st = self.crop_state(name)
         if st is None or st["stage"] < 3:
             return None
-        coins = self.harvest_coins(st)
-        self.farm["coins"] += coins
+        coins = self._earn_coins(self.base_coins(st))
         st["stage"] = 0           # 수확하면 바로 다시 자라기 시작합니다
         st["progress"] = 0.0
         return coins
@@ -373,7 +433,7 @@ class Game:
         """키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장.
         자동 수확한 개수를 돌려줍니다. 이 컴퓨터의 키 입력은 press() 를 거쳐 옵니다."""
         self.total += n
-        self.exp += n * self.lvl_mult()
+        self._add_exp(n)
         return self.grow(n)
 
     def _take_presses(self, k, t):
@@ -446,8 +506,8 @@ class Game:
     def remote_input(self, presses, clicks=0):
         """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
         키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 경험치(지금 켜진 레벨 부스터 배수),
-        작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 수확).
-        클릭은 클릭마다 GEM_CHANCE 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
+        작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 수확). 배율도 이 기기(주 기기)의 것을 씁니다.
+        클릭은 클릭마다 gem_chance() 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
         여기서는 보지 않고, 한 번에 받는 양만 REMOTE_MAX_PRESSES / REMOTE_MAX_CLICKS 로 자릅니다.
         초당 횟수·최고 기록·마지막 입력 시각은 이 컴퓨터에서 친 것만 보여 주므로 바꾸지 않습니다.
         반영한 양 {"presses", "clicks", "gems", "harvested"} 를 돌려줍니다."""
@@ -456,11 +516,12 @@ class Game:
         harvested = 0
         if presses:
             self.total += presses
-            self.exp += presses * self.lvl_mult()
+            self._add_exp(presses)
             harvested = self._grow_many(presses)
         gems = 0
+        chance = self.gem_chance()
         for _ in range(clicks):
-            if self.rng.random() < GEM_CHANCE:
+            if self.rng.random() < chance:
                 gems += 1
         self.gems += gems
         return {"presses": presses, "clicks": clicks, "gems": gems, "harvested": harvested}
@@ -470,7 +531,7 @@ class Game:
         if not self.farm["auto"]:
             self.grow(n)                        # 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
             return 0
-        m = self.boost_mult()
+        m = self.grow_mult()
         harvested = 0
         for st in self.farm["crops"]:
             steps = CROP_BY_NAME[st["id"]]["steps"]
@@ -490,7 +551,7 @@ class Game:
             if left:
                 _advance(st, left * m, steps)
             if h:
-                self.farm["coins"] += h * self.harvest_coins(st)
+                self._earn_coins(h * self.base_coins(st))
                 harvested += h
         return harvested
 
@@ -520,14 +581,15 @@ class Game:
         if len(cc) >= CLICK_CAP:
             return False
         cc.append(now)
-        if self.rng.random() < GEM_CHANCE:
+        if self.rng.random() < self.gem_chance():
             self.gems += 1
             return True
         return False
 
     def replace(self, total, farm):
         """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀). 총 횟수와 농장을 넣고,
-        저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시)는 처음으로 돌립니다.
+        저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로 돌립니다.
+        배율(rates)은 서버에서 받은 값이라 그대로 둡니다.
         (창 설정은 Game 밖이라 그대로. 매크로 막기 상태도 이 컴퓨터의 키 입력 상태라 그대로: 같이 치는 기기가 20초마다
         서버 기록으로 맞춰도 의심이 풀리지 않게)"""
         self.total = total
@@ -539,6 +601,8 @@ class Game:
         self.boost = None
         self.lboost = None
         self.expired = set()
+        self._exp_frac = 0.0
+        self._coin_frac = 0.0
 
     def reset(self):
         """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로."""

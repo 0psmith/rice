@@ -20,8 +20,9 @@ OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE = "off", "synced", "syncin
 OUTDATED = "outdated"           # 서버 기록을 더 새 버전이 썼음: 이 컴퓨터는 올리지도 받지도 않음 (업데이트하면 다시 이어짐)
 HELPER = "helper"               # 같이 치는 중: 다른 기기(주 기기)의 농장에 키 입력 횟수만 보냄
 STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED, HELPER)
-ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "owner": "주인"}
-PET_ROLES = ("pet_admin", "owner")      # 펫 관리 창을 열 수 있는 권한
+ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "admin": "관리자", "owner": "주인"}
+PET_ROLES = ("pet_admin", "admin", "owner")     # 펫 관리 창을 열 수 있는 권한
+ADMIN_ROLES = ("admin", "owner")                # 관리 창(배율·시즌·매크로 의심 풀기)을 열 수 있는 권한
 
 # 매크로 의심 표시 (계정 창 맨 위 / 순위 창 순위표 위)
 FLAG_TITLE = "🚨 전체 순위에서 빠졌어요"
@@ -76,6 +77,10 @@ def role_name(role):
 
 def can_manage_pets(role):
     return role in PET_ROLES
+
+
+def can_admin(role):
+    return role in ADMIN_ROLES
 
 
 def when_text(t):
@@ -214,11 +219,13 @@ def farm_lines(farm):
             ("동물", f"{int(farm.get('animal_count') or len(farm.get('animals') or []))}종")]
 
 
-# ----- 기간 순위 (오늘·이번 주·이번 달) -----
-# 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 세 기간
+# ----- 기간 순위 (이번 시즌·오늘·이번 주·이번 달) -----
+# 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 네 기간.
+# 이번 시즌은 지난번 보기가 없음 (서버 back 0만)
 TOTAL = "total"
-PERIOD_TABS = ((TOTAL, "누적"), ("day", "오늘"), ("week", "이번 주"), ("month", "이번 달"))
-PERIOD_NAMES = {"day": "오늘", "week": "이번 주", "month": "이번 달"}
+SEASON = "season"
+PERIOD_TABS = ((TOTAL, "누적"), (SEASON, "이번 시즌"), ("day", "오늘"), ("week", "이번 주"), ("month", "이번 달"))
+PERIOD_NAMES = {SEASON: "이번 시즌", "day": "오늘", "week": "이번 주", "month": "이번 달"}
 PREV_NAMES = {"day": "어제", "week": "지난주", "month": "지난달"}     # back = 1
 PERIOD_EMPTY = "아직 이 기간에 친 기록이 없어요."
 WEEKDAYS = "월화수목금토일"
@@ -295,6 +302,20 @@ def period_head(period, back, d_from, d_to):
     """순위표 위의 기간 한 줄: '이번 주 · 11월 30일(월) ~ 12월 6일(일)' (날짜를 모르면 이름만)"""
     rng = range_text(period, d_from, d_to)
     return f"{period_title(period, back)} · {rng}" if rng else period_title(period, back)
+
+
+def season_head(season, d_from=None):
+    """이번 시즌 순위표 위의 한 줄: '겨울 시즌 · 12월 1일부터'. season: net.social.clean_season 결과 (못 받았으면 None).
+    시작일은 시즌 정보 > 순위 줄의 d_from. 이름을 모르면 '이번 시즌', 날짜를 모르면 이름만"""
+    season = season or {}
+    name = season.get("name") or PERIOD_NAMES[SEASON]
+    start = _as_day(season.get("start_day")) or _as_day(d_from)
+    return f"{name} · {day_text(start)}부터" if start else name
+
+
+def has_back(period):
+    """지난번 보기 버튼이 있는 기간인지 (오늘·이번 주·이번 달)"""
+    return period in PREV_NAMES
 
 
 def back_button_text(period, back):

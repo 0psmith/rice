@@ -1,16 +1,20 @@
 """쌀먹 - 친구와 순위 (화면과 무관). 서버 약속: friendships 표와 RPC find_profiles / send_friend_request /
-respond_friend_request / remove_friend / leaderboard / period_leaderboard / my_periods / friend_farm / set_role.
+respond_friend_request / remove_friend / leaderboard / period_leaderboard / my_periods / friend_farm / set_role / current_season.
 기간 순위(오늘·이번 주·이번 달)는 supabase/migrations/20261208000000_period_stats.sql: 날짜는 한국 시각, 주는 월요일 시작,
-기간은 [d_from, d_to) (d_to 는 그 기간 다음 날).
+기간은 [d_from, d_to) (d_to 는 그 기간 다음 날). 이번 시즌('season', 지금 시즌 시작일부터, back 은 0만)과
+지금 시즌(current_season)은 supabase/migrations/20261211000000_admin.sql.
 서버가 보낸 오류(not_friend, not_owner 등)는 client.ApiError 그대로 올라가고, err.matches("not_friend") 로 고릅니다."""
 import datetime
 
 from ssalmeok.net.client import AuthError, eq, in_
 
 SCOPES = ("all", "friends")                 # 순위표: 전체 / 친구
-PERIODS = ("day", "week", "month")          # 기간 순위: 오늘 / 이번 주 / 이번 달
+PERIODS = ("day", "week", "month")          # 기간 순위: 오늘 / 이번 주 / 이번 달 (my_periods 도 이 셋)
+SEASON = "season"                           # 기간 순위: 이번 시즌 (지난 시즌은 보지 않음: back 은 0만)
+RANK_PERIODS = PERIODS + (SEASON,)
 BACK_MAX = 366                              # 기간 순위 back(몇 번 전 기간)의 서버 한도
-ROLES = ("user", "pet_admin", "owner")
+ROLES = ("user", "pet_admin", "admin", "owner")     # 일반 / 펫 담당 / 관리자 / 주인 (주는 것은 주인만)
+KST = datetime.timezone(datetime.timedelta(hours=9))
 LEADERBOARD_LIMIT = 50
 PENDING, ACCEPTED = "pending", "accepted"
 
@@ -51,6 +55,46 @@ def parse_day(value):
         return datetime.date.fromisoformat(value[:10])
     except ValueError:
         return None
+
+
+def kst_day(value):
+    """서버 시각 글자('2026-11-30T15:00:00+00:00', 'Z' 도 됨) -> 한국 시각 날짜. 시각대가 없으면 한국 시각으로 봄.
+    날짜만 있으면 그 날짜. 모르는 값이면 None"""
+    if isinstance(value, datetime.datetime):
+        t = value
+    elif isinstance(value, datetime.date):
+        return value
+    elif isinstance(value, str) and len(value) >= 10:
+        if len(value) == 10:
+            return parse_day(value)
+        try:
+            t = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=KST)
+    return t.astimezone(KST).date()
+
+
+def clean_season(rows):
+    """current_season 결과 -> {"id": int, "name": str, "started_at": 글자, "start_day": 한국 시각 date|None} (순수 함수).
+    서버는 줄 목록(표)으로 주지만 dict 하나여도 받음. 없거나 이상하면 None"""
+    if isinstance(rows, list):
+        rows = rows[0] if rows else None
+    if not isinstance(rows, dict):
+        return None
+    try:
+        sid = int(rows.get("id"))
+    except (TypeError, ValueError):
+        return None
+    if isinstance(rows.get("id"), bool) or sid < 1:
+        return None
+    name = rows.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    return {"id": sid, "name": name or f"시즌 {sid}", "started_at": rows.get("started_at"),
+            "start_day": kst_day(rows.get("started_at"))}
 
 
 def _count(value):
@@ -102,13 +146,16 @@ class Social:
 
     def period_leaderboard(self, scope="all", period="day", back=0, limit=LEADERBOARD_LIMIT):
         """기간 순위표 [{rank, user_id, nickname, presses, level, animal_count, skin, d_from, d_to}] (clean_period_row 모양).
-        period: 'day' / 'week' / 'month', back: 0 = 이번, 1 = 지난번. 그 기간에 친 수(presses) 순이고 0 인 사람은 빠집니다."""
+        period: 'day' / 'week' / 'month' / 'season'(이번 시즌), back: 0 = 이번, 1 = 지난번 (시즌은 0만).
+        그 기간에 친 수(presses) 순이고 0 인 사람은 빠집니다."""
         if scope not in SCOPES:
             raise ValueError(f"scope 는 {SCOPES} 중 하나예요")
-        if period not in PERIODS:
-            raise ValueError(f"period 는 {PERIODS} 중 하나예요")
+        if period not in RANK_PERIODS:
+            raise ValueError(f"period 는 {RANK_PERIODS} 중 하나예요")
         if isinstance(back, bool) or not isinstance(back, int) or not 0 <= back <= BACK_MAX:
             raise ValueError(f"back 은 0~{BACK_MAX} 정수예요")
+        if period == SEASON and back != 0:
+            raise ValueError("시즌 순위는 이번 시즌(back 0)만 볼 수 있어요")
         self._need_login()
         rows = self.client.rpc("period_leaderboard", {"scope": "global" if scope == "all" else scope,
                                                       "period": period, "back": back, "lim": int(limit)})
@@ -118,6 +165,11 @@ class Social:
         """내 오늘·이번 주·이번 달 친 수 {"day"|"week"|"month": {"presses", "d_from", "d_to"}} (clean_my_periods 모양)"""
         self._need_login()
         return clean_my_periods(self.client.rpc("my_periods"))
+
+    def current_season(self):
+        """지금 시즌 {"id", "name", "started_at", "start_day"} (clean_season 모양). 누구나 (로그인하지 않아도) 부를 수 있음.
+        시즌을 모르는 예전 서버면 ApiError (함수 없음)"""
+        return clean_season(self.client.rpc("current_season"))
 
     def find_profiles(self, query):
         """닉네임으로 사람 찾기 [{user_id, nickname, role}]. 빈 글이면 []"""

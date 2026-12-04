@@ -1,4 +1,4 @@
-"""쌀먹 - 펫을 서버에 저장하는 곳 (Qt 없음). 배포 앱의 펫 관리 창(ui/windows/pets/)이 pet_admin / owner 계정으로 씁니다.
+"""쌀먹 - 펫을 서버에 저장하는 곳 (Qt 없음). 배포 앱의 펫 관리 창(ui/windows/pets/)이 pet_admin / admin / owner 계정으로 씁니다.
 core.petfiles.PetStore 모양이라 디버그 창의 LocalPetStore 와 같은 화면을 그대로 씁니다.
 - 목록: pets 표 전체(숨긴 펫 포함)를 받고, 그림은 저장 폴더의 pets/ 캐시(net.pets.PetCache, 자동 확인과 같은 곳)에 받아 미리보기로 씀
 - 저장: 모션 GIF 를 버킷 pets 의 <id>/<id>_<모션>_<가로>px.gif 로 올린 뒤(image/gif) pets 행을 씁니다.

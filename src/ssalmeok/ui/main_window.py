@@ -36,7 +36,7 @@ from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.ui.widgets.popup import modal
 from ssalmeok.update import updater
-from ssalmeok.view.online import status_tip
+from ssalmeok.view.online import can_admin, status_tip
 
 
 def pick_height(hint, fixed):
@@ -66,7 +66,7 @@ class MainWindow(QWidget):
         self.settings_win = self.shop_win = self.gacha_win = None
         self.levels_win = self.crop_win = self.notice_win = self.update_win = None
         self.debug_win = None
-        self.account_win = self.social_win = self.roles_win = None
+        self.account_win = self.social_win = self.roles_win = self.admin_win = None
         self.online = self.ctl.start_online()      # 온라인 기능 (아래에서 켬. 로그인하지 않았으면 아무 일도 없음)
         self._online_key = None                     # 마지막으로 본 (로그인 여부, 권한): 바뀌면 서버 펫 확인
         self.pet_sync = None
@@ -448,7 +448,7 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.pets_win) if w is not None]
+                            self.roles_win, self.admin_win, self.pets_win) if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -526,8 +526,18 @@ class MainWindow(QWidget):
         self.roles_win.refresh()
         self.show_popup(self.roles_win, 80)
 
+    def open_admin(self):
+        """관리 창 (관리자·주인만): 배율, 시즌, 매크로 의심 풀기"""
+        if not can_admin(self.online.role):
+            return
+        if self.admin_win is None:
+            from ssalmeok.ui.windows.admin import AdminWindow
+            self.admin_win = AdminWindow(self)
+        self.admin_win.reload()
+        self.show_popup(self.admin_win, 80)
+
     def open_pet_manager(self):
-        """펫 관리 창 (펫 담당·주인만). 서버에 펫을 올립니다 (ui/windows/pets, net/pet_store.py)."""
+        """펫 관리 창 (펫 담당·관리자·주인만). 서버에 펫을 올립니다 (ui/windows/pets, net/pet_store.py)."""
         svc = self.online
         if not svc.can_manage_pets():
             return
@@ -601,6 +611,8 @@ class MainWindow(QWidget):
             menu.addAction("친구·순위", lambda: self.open_social())
             if svc.is_owner():
                 menu.addAction("권한", lambda: self.open_roles())
+            if can_admin(svc.role):
+                menu.addAction("관리", lambda: self.open_admin())
             if svc.can_manage_pets():
                 menu.addAction("펫 관리", lambda: self.open_pet_manager())
         menu.addSeparator()

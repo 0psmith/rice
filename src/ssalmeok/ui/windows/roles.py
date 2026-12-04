@@ -1,4 +1,5 @@
-"""쌀먹 Qt - 권한 창 (주인(owner)만 엶). 닉네임으로 사람을 찾아 지금 권한을 보고, 펫 담당(pet_admin)을 주거나 뺍니다.
+"""쌀먹 Qt - 권한 창 (주인(owner)만 엶). 닉네임으로 사람을 찾아 지금 권한을 보고, 관리자(admin)나 펫 담당(pet_admin)을
+주거나 뺍니다 (주인 > 관리자 > 펫 담당 > 일반). 주인 권한은 이 창에서 주거나 빼지 않습니다.
 권한 바꾸기는 서버의 set_role 이 다시 확인합니다 (주인이 아니면 not_owner, 마지막 주인을 내리면 last_owner)."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
@@ -8,6 +9,12 @@ from ssalmeok.ui.widgets.common import button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.view.online import role_name
+
+ADMIN_NOTE = "관리자: 배율·시즌·매크로 의심 풀기와 펫 관리를 할 수 있어요."
+# 지금 권한 -> 보여 줄 버튼 [(글, 바꿀 권한, 모양)]. 주인은 버튼 없이 '주인'
+ROLE_BUTTONS = {"user": (("펫 담당으로", "pet_admin", "buy"), ("관리자로", "admin", "buy")),
+                "pet_admin": (("관리자로", "admin", "buy"), ("일반으로", "user", "ghost")),
+                "admin": (("펫 담당으로", "pet_admin", "ghost"), ("일반으로", "user", "ghost"))}
 
 
 class RolesWindow(RowsMixin, PopupWindow):
@@ -58,7 +65,10 @@ class RolesWindow(RowsMixin, PopupWindow):
             self.text_block(ml, "주인만 쓸 수 있어요", "권한은 앱 주인 계정으로 로그인했을 때만 바꿀 수 있어요.")
             return
         ml, _ = self.card(lay)
-        self.text_block(ml, "펫 담당 정하기", "펫 담당은 펫 관리 창에서 서버에 펫을 올리고 고칠 수 있어요. 닉네임으로 찾아 주세요.")
+        self.text_block(ml, "권한 정하기", "펫 담당은 펫 관리 창에서 서버에 펫을 올리고 고칠 수 있어요. 닉네임으로 찾아 주세요.")
+        note = label(ADMIN_NOTE, "rdesc")
+        note.setWordWrap(True)
+        ml.addWidget(note)
         box = clear(QWidget())
         hl = QHBoxLayout(box)
         hl.setContentsMargins(0, 0, 0, 0)
@@ -86,12 +96,17 @@ class RolesWindow(RowsMixin, PopupWindow):
             ml, rl = self.card(lay)
             self.text_block(ml, p.get("nickname") or "?", f"지금 권한: {role_name(role)}")
             uid = p.get("user_id")
-            if role == "user":
-                rl.addWidget(button("펫 담당으로", "buy", lambda _=False, u=uid: self.set_role(u, "pet_admin")), 0, Qt.AlignRight)
-            elif role == "pet_admin":
-                rl.addWidget(button("일반으로", "ghost", lambda _=False, u=uid: self.set_role(u, "user")), 0, Qt.AlignRight)
-            else:
-                rl.addWidget(label("주인", "hot9"), 0, Qt.AlignRight)
+            btns = ROLE_BUTTONS.get(role)
+            if not btns:
+                rl.addWidget(label(role_name(role), "hot9"), 0, Qt.AlignRight)
+                continue
+            box = clear(QWidget())
+            bl = QHBoxLayout(box)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(4)
+            for text, new_role, obj in btns:
+                bl.addWidget(button(text, obj, lambda _=False, u=uid, r=new_role: self.set_role(u, r)))
+            rl.addWidget(box, 0, Qt.AlignRight)
 
     def _typed(self, text):
         self.query = text

@@ -1,5 +1,12 @@
 """온라인 화면 테스트용 가짜 Supabase (계정·기록·친구를 기억하는 서버). net_fake.FakeSupabase 위에 길을 정해 둡니다.
-토큰은 'acc-<사용자>' / 'ref-<사용자>', 로그인 코드는 'code-<사용자>' 모양입니다. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+토큰은 'acc-<사용자>' / 'ref-<사용자>', 로그인 코드는 'code-<사용자>' 모양입니다. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다.
+
+길 더하기 (하위 클래스, 예: tests/admin_fake.py): FakeSupabase.on(방법, 경로, 답) 은 (방법, 경로)마다 하나라서
+__init__ 에서 super().__init__() 뒤에 self.srv.on("POST", "/rest/v1/rpc/<함수>", self._내함수) 로 더하거나 덮어씁니다.
+답 함수는 req 를 받아 (상태, 몸) 을 돌려줍니다 (req.json(), req.query, self.uid_of(req) 로 보낸 사람).
+배율·시즌 상태: self.rates (dict, game_rates 가 그대로 답함), self.seasons ([{id, name, started_at}], 마지막이 지금 시즌),
+start_season(이름) 이 새 시즌을 더합니다 (서버 admin_start_season 처럼 기록은 그대로 두고 번호만). 기록 올리기(saves)는
+서버 트리거처럼 로그인한 사람이 지금 시즌보다 작은 season 으로 쓰면 'season_changed'(details=지금 번호), 크면 'season_invalid'."""
 import datetime
 import threading
 import time
@@ -43,8 +50,11 @@ class MemStore:
         self.token = None
 
 
-def err(code, status=400):
-    return status, {"code": "P0001", "message": code}
+def err(code, status=400, details=None):
+    body = {"code": "P0001", "message": code}
+    if details is not None:
+        body["details"] = details
+    return status, body
 
 
 class FakeCloud:
@@ -75,6 +85,10 @@ class FakeCloud:
         self.my_presses = {}        # period -> 내가 그 기간(이번)에 친 수
         self.period_fail = False    # period_leaderboard 를 서버 오류(500)로 답함
         self.mine_fail = False      # my_periods 를 서버 오류(500)로 답함
+        # 배율·시즌 (supabase/migrations/20261211000000_admin.sql)
+        self.rates = {"exp": 1, "grow": 1, "coin": 1, "gem": 1}     # game_rates 의 답 (그대로)
+        self.seasons = [{"id": 1, "name": "시즌 1", "started_at": "2026-10-31T15:00:00+00:00"}]   # 마지막이 지금 시즌
+        self.season_refusals = []   # 시즌 때문에 거절한 기록 올리기 (사용자, 보낸 season, 지금 시즌)
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -103,6 +117,8 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/set_role", self._set_role)
         s.on("POST", "/rest/v1/rpc/send_friend_request", (200, {"id": 9, "status": "pending"}))
         s.on("GET", "/rest/v1/pets", (200, []))                 # 서버 펫 (창이 만드는 PetSync 가 읽음): 없음
+        s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
+        s.on("POST", "/rest/v1/rpc/current_season", lambda r: (200, [dict(self.seasons[-1])]))
 
     @property
     def url(self):
@@ -177,12 +193,44 @@ class FakeCloud:
         row = self.users.get(uid, {}).get("save")
         return 200, [dict(row)] if row else []
 
+    # ----- 시즌 -----
+    @property
+    def season(self):
+        """지금 시즌 번호"""
+        return self.seasons[-1]["id"]
+
+    def start_season(self, name=None):
+        """새 시즌을 시작합니다 (서버 admin_start_season 흉내: 기록·우편함은 그대로, 번호만). 새 번호"""
+        with self.lock:
+            sid = self.season + 1
+            self.seasons.append({"id": sid, "name": name or f"시즌 {sid}", "started_at": iso()})
+        return sid
+
+    def _season_guard(self, uid, new, old=None):
+        """서버 트리거 saves_season_guard 흉내: 거절할 답 또는 None. 기록·총 입력·시즌이 그대로인 고치기는 통과"""
+        if uid is None:
+            return None
+        if old is not None and all(new.get(k) == old.get(k) for k in ("farm", "total", "season")):
+            return None
+        sent = new.get("season", 1)
+        cur = self.season
+        if not isinstance(sent, int) or sent < cur:
+            self.season_refusals.append((uid, sent, cur))
+            return err("season_changed", details=str(cur))
+        if sent > cur:
+            self.season_refusals.append((uid, sent, cur))
+            return err("season_invalid", details=str(cur))
+        return None
+
     def _put_save(self, req):
         if self.slow_save:
             time.sleep(self.slow_save)
         uid = self.uid_of(req)
         with self.lock:
-            row = dict({"absorbed": {}}, **req.json(), updated_at=iso())
+            row = dict({"absorbed": {}, "season": 1}, **req.json(), updated_at=iso())
+            bad = self._season_guard(uid, row)
+            if bad:
+                return bad
             self.users[uid]["save"] = row
         return 201, [row]
 
@@ -198,8 +246,13 @@ class FakeCloud:
             want = req.query.get("updated_at")
             if not row or (want is not None and want[3:] != row.get("updated_at")):
                 return 200, []
-            row = dict(row, **req.json(), updated_at=iso())
-            self.users[uid]["save"] = row
+            new = dict({"season": 1}, **row)
+            new = dict(new, **req.json(), updated_at=iso())
+            bad = self._season_guard(uid, new, dict({"season": 1}, **row))
+            if bad:
+                return bad
+            self.users[uid]["save"] = new
+            row = new
         return 200, [dict(row)]
 
     def set_save_time(self, uid, t):
