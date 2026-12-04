@@ -33,6 +33,7 @@
 5. `migrations` 폴더의 나머지 파일도 **이름 순서대로** 하나씩 3~4번처럼 실행합니다(새 query에 붙여 넣고 Run).
    - `20261205000000_save_version_guard.sql`: 더 새 버전 기록 보호
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
+   - `20261217000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -232,8 +233,8 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | 표 | 열 | 로그인한 사용자가 할 수 있는 것 |
 |---|---|---|
 | `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`admin`/`owner`. 예전 `pet_admin`은 20261214에 없앰), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
-| `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`는 객체, 16KB 이하 |
-| `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
+| `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `absorbed_gems jsonb`(같이 치기 보석 반영 위치 `{기기 id: 개수}`, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`·`absorbed_gems`는 객체, 16KB 이하. `absorbed_gems`는 `absorbed`와 따로 두어, 이 칸을 모르는 예전 앱이 올려도 그대로 남음 |
+| `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `gems bigint`(폰 웹이 보낸 흔들기 보석 누적, 기본 0), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
 | `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` (+ 읽을 수 없는 `day_start`, `day_base`, `day_allow`) | 위 열만 읽기(본인, 수락된 친구, `public_rank`인 사람). `select=*`는 `42501`이므로 열 이름을 적어서 읽음. 쓰기는 `saves` 트리거뿐 |
 | `devices` | `user_id`, `device_id`(1~100자, `sync.json`의 기기 id), `device_name`(100자), `app_version`(32자), `os`(16자: `windows`/`mac`/그 밖은 `sys.platform`), `edition`(16자: `installed`/`portable`/`source`/`mac`), `first_seen`, `last_seen` | 본인 줄 읽기만. 쓰기는 `report_device`. 한 사람당 20줄 |
 | `friendships` | `id bigint`, `requester`, `addressee`, `status`(`pending`/`accepted`), `created_at` | 당사자만 읽기·지우기. 요청·수락은 RPC |
@@ -263,7 +264,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
 | `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
 | `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열, `day_*` 칸은 뺌). 기록이 없으면 `null` |
-| `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null)` | `{presses, clicks, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고 `applied: false`. 한 번에 키 입력 200000, 클릭 20000까지 |
+| `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null, p_gems bigint = 0)` | `{presses, clicks, gems, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고(보석도) `applied: false`. 한 번에 키 입력 200000, 클릭 20000, 보석 100까지. `p_gems`를 모르는 예전 앱의 호출도 그대로 됨 |
 | `report_device(p_device_id text, p_device_name text, p_app_version text, p_os text, p_edition text)` | 없음. 이 기기 줄을 넣거나 고치고 `last_seen`을 지금으로. `null`로 보낸 칸은 전 값을 그대로 둠. 이름은 100자로 자름. 새 기기가 21번째면 가장 오래 보지 못한 줄을 지움 |
 | `touch_save(p_device_id text)` | 이 기기가 `saves.device_id`면 `updated_at`을 새로 하고 그 시각, 아니면 `null`. 기록 내용·순위 요약은 그대로 |
 
@@ -381,8 +382,8 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `pet_id_immutable` | pets 고치기 | `id`를 바꾸려 함 |
 | `device_invalid` | `push_presses`, `report_device` | 기기 id가 없거나 1~100자가 아님 |
 | `device_info_invalid` | `report_device` | 버전이 32자, 운영체제나 판이 16자를 넘음 |
-| `presses_invalid` | `push_presses` | 횟수가 없거나 음수, 또는 묶음 번호가 1보다 작음 |
-| `presses_too_many` | `push_presses` | 한 번에 키 입력 200000 또는 클릭 20000을 넘음 |
+| `presses_invalid` | `push_presses` | 횟수·보석이 없거나 음수, 또는 묶음 번호가 1보다 작음 |
+| `presses_too_many` | `push_presses` | 한 번에 키 입력 200000, 클릭 20000, 보석 100을 넘음 |
 
 서버 함수의 오류 코드(`{"error": ...}`)는 다음과 같습니다.
 

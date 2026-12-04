@@ -36,9 +36,9 @@ select throws_ok($$ select public.push_presses('mac', '맥북', 0, 20001, 1) $$,
 select throws_ok($$ select public.push_presses('', '맥북', 1, 0, 1) $$, 'P0001', 'device_invalid', '빈 기기 id 는 안 됨');
 
 select is(public.push_presses('mac', '맥북', 100, 5, 1),
-          '{"presses": 100, "clicks": 5, "seq": 1, "applied": true}'::jsonb, '처음 보낸 묶음을 더함');
+          '{"presses": 100, "clicks": 5, "gems": 0, "seq": 1, "applied": true}'::jsonb, '처음 보낸 묶음을 더함');
 select is(public.push_presses('mac', '맥북', 100, 5, 1),
-          '{"presses": 100, "clicks": 5, "seq": 1, "applied": false}'::jsonb, '같은 번호를 다시 보내면 더하지 않음');
+          '{"presses": 100, "clicks": 5, "gems": 0, "seq": 1, "applied": false}'::jsonb, '같은 번호를 다시 보내면 더하지 않음');
 select is(public.push_presses('mac', '맥북', 50, 0, 2) ->> 'presses', '150', '다음 번호는 누적에 더함');
 select is(public.push_presses('mac', null, 10, 1, null) -> 'applied', 'true'::jsonb, '번호 없이도 더함');
 select results_eq($$ select device_name, presses, clicks, seq from public.press_inbox $$,
