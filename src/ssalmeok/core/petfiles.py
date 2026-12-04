@@ -1,4 +1,4 @@
-"""쌀먹 - 펫 그림 파일 도우미 (Qt 없음). 디버그 창의 펫 탭과 배포 앱의 펫 관리 창(ui/windows/pets/), 서버 펫 캐시(net/pets.py),
+"""쌀먹 - 펫 그림 파일 도우미 (Qt 없음). 디버그 창의 펫 탭과 콘텐츠 관리 창의 펫 탭(ui/windows/pets/), 서버 펫 캐시(net/pets.py),
 펫 올리기 스크립트(scripts/push_pets.py)가 같이 씁니다. devtools 는 exe 에서 빠지므로 배포 앱이 쓰는 것은 여기에 둡니다.
 - GIF 헤더 읽기(가로·세로, 프레임 수), PNG 헤더 읽기(시트 그림), 내용 지문(sha256)
 - zip 풀기, 파일 이름으로 모션 짐작, 대기열과 모션 칸 배치(Board)
@@ -351,7 +351,7 @@ def missing_motions(sources):
 class PetStore:
     """펫 관리 화면(ui/windows/pets/)이 쓰는 저장할 곳의 모양. 화면은 이 함수들만 부릅니다.
     - LocalPetStore(devtools/pets.py): resources/animals 와 animals.json 을 직접 고침 (디버그 창)
-    - ServerPetStore(net/pet_store.py): 서버 pets 표와 저장소 pets 버킷 (배포 앱의 펫 관리 창)
+    - ServerPetStore(net/pet_store.py): 서버 pets 표와 저장소 pets 버킷 (배포 앱의 콘텐츠 관리 창 펫 탭)
     remote 가 True 면 화면은 함수를 스레드에서 부르고 결과를 기다립니다 (그동안 버튼을 막음).
     줄(row) 모양: {"id", "name", "weight", "hidden", "files": {"walk"/"idle"/"rest"/"sheet": 로컬 파일 경로 또는 None},
                   "note": 덧붙일 글(없으면 "")}

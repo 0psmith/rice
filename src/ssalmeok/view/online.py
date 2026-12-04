@@ -20,9 +20,8 @@ OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE = "off", "synced", "syncin
 OUTDATED = "outdated"           # 서버 기록을 더 새 버전이 썼음: 이 컴퓨터는 올리지도 받지도 않음 (업데이트하면 다시 이어짐)
 HELPER = "helper"               # 같이 치는 중: 다른 기기(주 기기)의 농장에 키 입력 횟수만 보냄
 STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED, HELPER)
-ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "admin": "관리자", "owner": "주인"}
-PET_ROLES = ("pet_admin", "admin", "owner")     # 펫 관리 창을 열 수 있는 권한
-ADMIN_ROLES = ("admin", "owner")                # 관리 창(배율·시즌·매크로 의심 풀기)을 열 수 있는 권한
+ROLE_NAMES = {"user": "일반", "admin": "관리자", "owner": "주인"}    # 이 밖의 권한(예전 'pet_admin' 등)은 '일반'으로 봄
+ADMIN_ROLES = ("admin", "owner")                # 관리 창(배율·시즌·매크로 의심 풀기)과 콘텐츠 관리 창(펫 포함)을 열 수 있는 권한
 
 # 매크로 의심 표시 (계정 창 맨 위 / 순위 창 순위표 위)
 FLAG_TITLE = "🚨 전체 순위에서 빠졌어요"
@@ -71,12 +70,13 @@ def provider_name(provider):
     return config.PROVIDER_NAMES.get(provider, provider)
 
 
+def known_role(role):
+    """서버가 준 권한을 앱이 아는 권한으로: 모르는 것(예전 펫 담당 'pet_admin' 등)과 없음은 'user'"""
+    return role if role in ROLE_NAMES else "user"
+
+
 def role_name(role):
-    return ROLE_NAMES.get(role, role or "일반")
-
-
-def can_manage_pets(role):
-    return role in PET_ROLES
+    return ROLE_NAMES[known_role(role)]
 
 
 def can_admin(role):

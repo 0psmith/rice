@@ -8,7 +8,7 @@
   hidden 펫은 "hidden": True 로 남깁니다 (이미 가진 사람에게는 보이고, 뽑기와 도감 전체 수에서만 빠짐 - core.animals).
   서버 펫 항목에는 그림 파일의 절대 경로 "files": {모션/"sheet": 경로}, 폴더 "dir", "server": True, "rev" 가 붙습니다.
 - GIF 헤더 읽기는 core/petfiles.py 의 것을 같이 씁니다 (devtools 는 exe 에서 빠지므로 core 에 둠).
-- 캐시 폴더 하나를 여러 스레드(자동 확인, 펫 관리 창)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다."""
+- 캐시 폴더 하나를 여러 스레드(자동 확인, 콘텐츠 관리 창의 펫 탭)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다."""
 import json
 import os
 import re

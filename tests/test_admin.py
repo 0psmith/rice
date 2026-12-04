@@ -179,12 +179,15 @@ class SocialSeasonTest(NetBase):
 # ---------------------------------------------------------------------------
 class ViewAdminTest(unittest.TestCase):
     def test_roles(self):
+        # 펫 담당(pet_admin)은 없앤 권한: 서버가 아직 주더라도 일반으로 보이고 아무 관리 창도 못 엶
         self.assertEqual([V.role_name(r) for r in ("owner", "admin", "pet_admin", "user", None)],
-                         ["주인", "관리자", "펫 담당", "일반", "일반"])
+                         ["주인", "관리자", "일반", "일반", "일반"])
+        self.assertEqual([V.known_role(r) for r in ("owner", "admin", "pet_admin", "user", None)],
+                         ["owner", "admin", "user", "user", "user"])
         self.assertEqual([V.can_admin(r) for r in ("owner", "admin", "pet_admin", "user", None)],
                          [True, True, False, False, False])
-        self.assertEqual([V.can_manage_pets(r) for r in ("owner", "admin", "pet_admin", "user", None)],
-                         [True, True, True, False, False])
+        self.assertFalse(hasattr(V, "can_manage_pets"))
+        self.assertNotIn("pet_admin", V.ROLE_NAMES)
 
     def test_rate_texts(self):
         self.assertEqual([A.rate_text(v) for v in (1, 1.5, 1.25, 10, "x")], ["×1", "×1.5", "×1.25", "×10", "×?"])
@@ -362,7 +365,7 @@ class AdminRatesTest(AdminUICase):
 
     def test_plain_user_sees_notice(self):
         win, aw = self.open_admin("admin")
-        self.svc.profile["role"] = "pet_admin"
+        self.svc.profile["role"] = "user"
         self.svc.changed()
         self.assertIn(A.NOT_ADMIN, texts(aw))
         self.assertEqual(buttons(aw, "적용"), [])
@@ -502,13 +505,14 @@ class AdminMenuAndRolesTest(AdminUICase):
         self.cloud.add_user("u1", "쌀먹왕", role="user")
         win = self.window()
         self.login_as("u1")
-        expect = {"user": (False, False, False), "pet_admin": (False, False, True), "admin": (False, True, True),
+        expect = {"user": (False, False, False), "pet_admin": (False, False, False), "admin": (False, True, True),
                   "owner": (True, True, True)}
-        for role, (roles, admin, pets) in expect.items():
+        for role, (roles, admin, content) in expect.items():
             self.svc.profile["role"] = role
             self.svc.changed()
             t = self.menu_texts(win)
-            self.assertEqual(("권한" in t, "관리" in t, "펫 관리" in t), (roles, admin, pets), role)
+            self.assertEqual(("권한" in t, "관리" in t, "콘텐츠 관리" in t), (roles, admin, content), role)
+            self.assertNotIn("펫 관리", t)                          # 펫은 콘텐츠 관리 창의 펫 탭에서
         self.svc.profile["role"] = "pet_admin"
         win.open_admin()                                            # 관리자가 아니면 열리지 않음
         self.assertIsNone(win.admin_win)
@@ -525,18 +529,20 @@ class AdminMenuAndRolesTest(AdminUICase):
         win.open_roles()
         rw = win.roles_win
         self.assertIn(ADMIN_NOTE, texts(rw))
-        self.assertEqual(ADMIN_NOTE, "관리자: 배율·시즌·매크로 의심 풀기와 펫 관리를 할 수 있어요.")
+        self.assertEqual(ADMIN_NOTE, "관리자: 콘텐츠 관리(스킨·효과·글꼴·작물·펫)와 배율·시즌·매크로 의심 풀기를 할 수 있어요.")
+        self.assertFalse(any("펫 담당" in t for t in texts(rw)))
         rw.edit.setText("관리")
         buttons(rw, "찾기")[0].click()
         self.idle()
-        self.assertTrue(buttons(rw, "펫 담당으로"))
+        self.assertEqual(buttons(rw, "펫 담당으로"), [])
+        self.assertEqual(buttons(rw, "일반으로"), [])                # 일반이면 [관리자로] 하나
         buttons(rw, "관리자로")[0].click()
         self.idle()
         self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "admin")
         t = texts(rw)
         self.assertIn("지금 권한: 관리자", t)
         self.assertIn("관리친구의 권한을 '관리자'(으)로 바꿨어요.", t)
-        self.assertTrue(buttons(rw, "펫 담당으로"))
+        self.assertEqual(buttons(rw, "펫 담당으로") + buttons(rw, "관리자로"), [])     # 관리자면 [일반으로] 하나
         self.shot(rw, "roles_admin")
         buttons(rw, "일반으로")[0].click()
         self.idle()

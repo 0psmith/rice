@@ -1,6 +1,6 @@
 """쌀먹 - 펫(뽑기 동물) 관리 도구 (Qt 없음). 디버그 창의 펫 탭(ui/debug/)이 씁니다.
 받은 GIF(또는 zip)를 resources/animals/<id>/<id>_<모션>_<크기>px.gif 로 옮기고 animals.json 을 고치는 일을 맡습니다.
-- GIF 헤더 읽기, zip 풀기, 모션 짐작, 대기열(Board), id·가중치 검사는 배포 앱의 펫 관리 창도 쓰므로 core/petfiles.py 에 있고,
+- GIF 헤더 읽기, zip 풀기, 모션 짐작, 대기열(Board), id·가중치 검사는 콘텐츠 관리 창의 펫 탭도 쓰므로 core/petfiles.py 에 있고,
   여기서는 예전 이름 그대로 다시 내보냅니다 (devtools 는 exe 에서 빠짐)
 - animals.json 읽고 쓰기(AnimalsJson): 항목 순서와 모양(들여쓰기 1칸, 한 줄로 쓴 항목은 한 줄로)을 그대로 둡니다
 - 추가·수정·삭제: 동물 폴더(root, 보통 resources/animals)를 인자로 받아서 테스트는 임시 폴더로 시험합니다

@@ -3,7 +3,6 @@
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
 import os
-import sys
 import time
 import unittest
 from unittest import mock
@@ -305,23 +304,24 @@ class TopBarAndMenuTest(OnlineUICase):
         self.assertIn("계정", t)
         self.assertIn("친구·순위", t)
         self.assertNotIn("권한", t)
-        self.assertNotIn("펫 관리", t)
+        self.assertNotIn("콘텐츠 관리", t)
         self.login_as("u1")
         t = self.menu_texts(win)
         self.assertNotIn("권한", t)
-        self.assertNotIn("펫 관리", t)
+        self.assertNotIn("콘텐츠 관리", t)
         win.open_roles()                                              # 주인이 아니면 열리지 않음
         self.assertIsNone(win.roles_win)
-        self.svc.profile["role"] = "pet_admin"
+        self.svc.profile["role"] = "pet_admin"                        # 없앤 권한: 일반과 같음
         self.svc.changed()
         t = self.menu_texts(win)
         self.assertNotIn("권한", t)
-        self.assertIn("펫 관리", t)
+        self.assertNotIn("콘텐츠 관리", t)
         self.svc.profile["role"] = "owner"
         self.svc.changed()
         t = self.menu_texts(win)
         self.assertIn("권한", t)
-        self.assertIn("펫 관리", t)
+        self.assertIn("콘텐츠 관리", t)
+        self.assertNotIn("펫 관리", t)                                # 펫은 콘텐츠 관리 창의 펫 탭에서
         win.ctl.set_switch("mini", True)                              # 미니 화면 메뉴도 같음
         APP.processEvents()
         self.assertIn("권한", self.menu_texts(win))
@@ -334,18 +334,9 @@ class TopBarAndMenuTest(OnlineUICase):
         self.login_as("u1")
         n = len(calls)
         self.assertGreaterEqual(n, 1)
-        self.svc.profile["role"] = "pet_admin"
+        self.svc.profile["role"] = "admin"
         self.svc.changed()
         self.assertEqual(len(calls), n + 1)
-
-    def test_pet_manager_not_ready(self):
-        self.cloud.add_user("u1", "쌀먹왕", role="pet_admin")
-        win = self.window()
-        self.login_as("u1")
-        with mock.patch.dict(sys.modules, {"ssalmeok.net.pet_store": None, "ssalmeok.ui.windows.pets": None}), \
-                mock.patch.object(QMessageBox, "exec", return_value=0) as box:
-            next(a for a in win.build_menu().actions() if a.text() == "펫 관리").trigger()
-        box.assert_called_once()
 
 
 class DialogTest(OnlineUICase):
@@ -816,9 +807,10 @@ class PeriodRanksTest(OnlineUICase):
 
 
 class RolesWindowTest(OnlineUICase):
-    def test_owner_sets_pet_admin(self):
+    def test_owner_sets_admin(self):
         self.cloud.add_user("u1", "주인장", role="owner")
         self.cloud.add_user("u2", "펫친구", role="user")
+        self.cloud.add_user("u3", "펫담당", role="pet_admin")     # 서버에 아직 남은 예전 권한: 일반으로 보임
         win = self.window()
         self.login_as("u1")
         win.open_roles()
@@ -827,11 +819,15 @@ class RolesWindowTest(OnlineUICase):
         rw.edit.setText("펫")
         buttons(rw, "찾기")[0].click()
         self.idle()
-        self.assertIn("지금 권한: 일반", texts(rw))
-        buttons(rw, "펫 담당으로")[0].click()
+        t = texts(rw)
+        self.assertEqual(t.count("지금 권한: 일반"), 2)
+        self.assertFalse(any("펫 담당" in x for x in t))
+        self.assertEqual(buttons(rw, "펫 담당으로"), [])
+        self.assertEqual(len(buttons(rw, "관리자로")), 2)
+        buttons(rw, "관리자로")[0].click()
         self.idle()
-        self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "pet_admin")
-        self.assertIn("지금 권한: 펫 담당", texts(rw))
+        self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "admin")
+        self.assertIn("지금 권한: 관리자", texts(rw))
         self.assertTrue(buttons(rw, "일반으로"))
         self.shot(rw, "roles")
         self.svc.profile["role"] = "user"                          # 주인이 아니게 되면 창 내용도 막힘
@@ -849,7 +845,7 @@ class RolesWindowTest(OnlineUICase):
         buttons(rw, "찾기")[0].click()
         self.idle()
         self.cloud.users["u1"]["profile"]["role"] = "user"         # 그새 서버에서 주인이 아니게 됨
-        buttons(rw, "펫 담당으로")[0].click()
+        buttons(rw, "관리자로")[0].click()
         self.idle()
         self.assertIn("이 일은 앱 주인만 할 수 있어요.", texts(rw))
 

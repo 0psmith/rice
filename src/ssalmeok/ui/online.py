@@ -42,7 +42,7 @@ from ssalmeok.net.auth import Auth, IdentityTakenError, LoginError
 from ssalmeok.net.client import AuthError, Client, NetError, OnlineError, eq
 from ssalmeok.net.social import Social
 from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
-                                  can_manage_pets, helper_block_text)
+                                  helper_block_text)
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
@@ -169,9 +169,6 @@ class OnlineService(QObject):
 
     def is_owner(self):
         return self.role == "owner"
-
-    def can_manage_pets(self):
-        return can_manage_pets(self.role)
 
     def identities(self):
         s = self.auth.session

@@ -1,5 +1,5 @@
 """쌀먹 디버그 - 펫 탭: resources/animals 를 직접 고치는 펫 목록과 편집기.
-화면(목록, 끌어다 놓는 편집기)은 배포 앱의 펫 관리 창과 같은 ui/windows/pets/ 의 것을 쓰고,
+화면(목록, 끌어다 놓는 편집기)은 콘텐츠 관리 창의 펫 탭과 같은 ui/windows/pets/ 의 것을 쓰고,
 저장할 곳만 devtools.pets.LocalPetStore(animals.json 과 resources/animals 폴더)로 줍니다.
 고친 뒤에는 DebugWindow.animals_changed 가 동물 목록을 다시 읽고 그림 캐시를 비운 뒤 모든 화면을 다시 그리게 합니다."""
 from PySide6.QtCore import QFile

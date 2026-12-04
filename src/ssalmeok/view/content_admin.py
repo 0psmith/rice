@@ -1,5 +1,6 @@
 """쌀먹 - 콘텐츠 관리 창(ui/windows/content/)에 보일 글자와 규칙 (Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
-탭 네 개: 스킨 / 효과 / 글꼴 / 작물. 목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
+탭: 스킨 / 효과 / 글꼴 / 작물, 그리고 펫 (펫 탭 화면은 ui/windows/pets 의 것을 그대로 쓰고 여기는 탭 이름과 안내 글만).
+목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
 편집기 입력 칸 <-> 종류별 정보(data) 바꾸기, 저장 전 검사(core.content.validate·check_file·missing_slots),
 서버에 보낼 파일 고르기, [저장]·[숨기기] 버튼을 켤지와 그 까닭, 오류를 화면 글로 바꾸기.
 콘텐츠 규칙 자체는 core/content.py 한 곳에 있고, 서버 일은 net/content.py 의 ServerContentStore 가 합니다."""
@@ -11,8 +12,11 @@ from ssalmeok.net.client import OnlineError
 from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
 from ssalmeok.net.content import ContentInvalidError, ContentPermissionError
 
-TABS = C.KINDS                                          # 탭 순서 (skin, effect, font, crop)
+TABS = C.KINDS                                          # 콘텐츠 탭 순서 (skin, effect, font, crop)
 TAB_NAMES = [C.KIND_NAMES[k] for k in TABS]
+PET_TAB = "pet"                                         # 다섯째 탭: 펫 (서버 pets 표·버킷, net/pet_store.py. 화면은 ui/windows/pets)
+WINDOW_TABS = tuple(TABS) + (PET_TAB,)                  # 창의 탭 순서 (콘텐츠 넷 + 펫)
+WINDOW_TAB_NAMES = TAB_NAMES + ["펫"]
 BUNDLED, SERVER, HIDDEN = "내장", "서버", "숨김"
 
 NOT_ADMIN = "관리자만 쓸 수 있어요."
@@ -20,6 +24,8 @@ NOT_ADMIN_DESC = "콘텐츠 관리 창은 관리자나 주인 계정으로 로�
 PERMISSION = SERVER_NOT_ADMIN                           # "관리자만 고칠 수 있어요."
 HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 바뀌어요. "
         "내장 항목은 고쳐서 저장할 때 그림과 함께 서버에 올라가요. 지울 수는 없고 숨길 수 있어요 (이미 가진 사람은 계속 써요).")
+PET_HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 나타나요. "
+            "펫은 지울 수 없고 숨길 수 있어요 (이미 가진 사람에게는 계속 보여요).")
 LOADING = "서버 목록을 불러오는 중이에요…"
 LIST_FAILED = "서버 목록을 불러오지 못했어요. 이 컴퓨터에 받아 둔 내용을 보여 줘요."
 SAVING = "서버에 저장하는 중이에요…"
@@ -79,6 +85,11 @@ def size_text(n):
     if n >= 1024:
         return f"{max(1, round(n / 1024))}KB"
     return f"{n}B"
+
+
+def hint_text(tab):
+    """창 맨 위 안내 글 (tab: WINDOW_TABS 의 하나)"""
+    return PET_HINT if tab == PET_TAB else HINT
 
 
 def kind_name(kind):

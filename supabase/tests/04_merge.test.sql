@@ -5,7 +5,7 @@ select plan(20);
 -- 최소 버전 막기(09)와 상관없는 검사이므로 끔: 이 파일은 버전 없이 기록을 올림
 delete from public.app_config where key = 'min_app_version';
 
--- 주 계정 M(user), 합칠 계정 S(pet_admin, 기록이 더 큼), 친구 X, Y, Z
+-- 주 계정 M(user), 합칠 계정 S(admin, 기록이 더 큼), 친구 X, Y, Z
 insert into auth.users (id, aud, role, email, created_at, updated_at) values
   ('00000000-0000-0000-0000-00000000000a', 'authenticated', 'authenticated', 'm@test.local', now(), now()),
   ('00000000-0000-0000-0000-00000000000b', 'authenticated', 'authenticated', 's@test.local', now(), now()),
@@ -14,7 +14,7 @@ insert into auth.users (id, aud, role, email, created_at, updated_at) values
   ('00000000-0000-0000-0000-00000000000e', 'authenticated', 'authenticated', 'z@test.local', now(), now());
 insert into public.profiles (user_id, nickname, role) values
   ('00000000-0000-0000-0000-00000000000a', 'Main', 'user'),
-  ('00000000-0000-0000-0000-00000000000b', 'Second', 'pet_admin'),
+  ('00000000-0000-0000-0000-00000000000b', 'Second', 'admin'),
   ('00000000-0000-0000-0000-00000000000c', 'Xavi', 'user'),
   ('00000000-0000-0000-0000-00000000000d', 'Yuna', 'user'),
   ('00000000-0000-0000-0000-00000000000e', 'Zed', 'user');
@@ -53,11 +53,11 @@ select throws_ok($$ select public.admin_merge_accounts('00000000-0000-0000-0000-
                    '00000000-0000-0000-0000-0000000000ff', 'primary') $$, 'P0001', 'not_found', '없는 계정');
 select is(public.admin_merge_accounts('00000000-0000-0000-0000-00000000000a',
                                       '00000000-0000-0000-0000-00000000000b', 'secondary'),
-          '{"role": "pet_admin", "kept_save": "secondary"}'::jsonb, '합치기 결과');
+          '{"role": "admin", "kept_save": "secondary"}'::jsonb, '합치기 결과');
 reset role;
 
-select is((select role from public.profiles where user_id = '00000000-0000-0000-0000-00000000000a'), 'pet_admin',
-          '권한은 높은 쪽 (pet_admin)');
+select is((select role from public.profiles where user_id = '00000000-0000-0000-0000-00000000000a'), 'admin',
+          '권한은 높은 쪽 (admin)');
 select is((select count(*) from public.profiles where user_id = '00000000-0000-0000-0000-00000000000b'), 0::bigint,
           '합친 계정의 프로필은 지워짐');
 select set_eq($$ select case when requester = '00000000-0000-0000-0000-00000000000a' then addressee else requester end,

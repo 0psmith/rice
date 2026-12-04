@@ -21,12 +21,15 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
+from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
 GACHA_DEX_TAB = 2           # 뽑기 창의 '내 동물' 탭 번호
+RECORD_TAB = SETTINGS_TABS.index("기록")     # 기록 탭 번호
 
 
 class SettingsWindow(RowsMixin, PopupWindow):
-    KINDS = frozenset({"crops", "animals", "cosmetics", "settings", "online"})      # 돈·진행 숫자(money)는 이 창에 없음
+    # 돈·진행 숫자(money)는 기록 탭의 평생 기록 한 줄만 고칩니다 (창 전체를 다시 만들지 않음, on_changed)
+    KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online"})
 
     def __init__(self, win):
         super().__init__(win, "설정", "settingswin")
@@ -34,6 +37,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.msg = ""                              # 기록 탭의 내보내기·불러오기 결과 안내
         self.autostart_err = ""                    # 자동 실행을 바꾸지 못했을 때 이유 (다음에 바꿀 때까지 보임)
         self._to_top = False
+        self.lifetime_lbl = None                   # 기록 탭의 평생 기록 글자 (키 입력·클릭마다 글자만 고침)
         self.tab_btns = self.make_tabs(SETTINGS_TABS, self.select_tab)
         self.scroll = self.make_scroll(SETTINGS_LIST_H)
         self.outer.addWidget(self.scroll)
@@ -54,7 +58,14 @@ class SettingsWindow(RowsMixin, PopupWindow):
 
     # ----- 갱신 -----
     def on_changed(self, kinds):
+        if kinds <= {"money"}:                     # 키 입력·클릭·코인만 바뀜: 평생 기록 글자만
+            self.update_lifetime()
+            return
         self.refresh()
+
+    def update_lifetime(self):
+        if self.lifetime_lbl is not None and self.tab == RECORD_TAB:
+            self.lifetime_lbl.setText(lifetime_text(self.game))
 
     def refresh(self):
         """지금 고른 탭을 지금 설정과 가진 것에 맞게 다시 만듭니다 (같은 탭이면 보던 스크롤 위치 유지).
@@ -63,6 +74,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
             self.defer({"all"})
             return
         self.take_pending()
+        self.lifetime_lbl = None
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -202,7 +214,15 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     lambda on: self.ctl.set_switch("auto_update", on))
 
     def fill_record(self, lay):
-        """기록: 내보내기 / 불러오기, 초기화"""
+        """기록: 평생 기록, 내보내기 / 불러오기, 초기화"""
+        self.section(lay, LIFETIME_TITLE)
+        ml, rl = self.card(lay)
+        self.lifetime_lbl = label(lifetime_text(self.game), "rname")
+        self.lifetime_lbl.setWordWrap(True)          # 큰 숫자·넓은 글꼴에서도 창 너비를 넘지 않게
+        ml.addWidget(self.lifetime_lbl)
+        d = label(LIFETIME_DESC, "rdesc")
+        d.setWordWrap(True)
+        ml.addWidget(d)
         self.section(lay, "저장 데이터")
         self.action(lay, "내보내기", "지금 기록을 파일로 저장해요 (다른 컴퓨터로 옮기거나 백업할 때)", "내보내기...",
                     lambda _=False: self.request_export())

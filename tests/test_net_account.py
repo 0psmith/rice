@@ -288,12 +288,13 @@ class SocialTest(Base):
         self.soc.send_friend_request("a")
         self.soc.respond_friend_request("7", True)
         self.soc.remove_friend("a")
-        self.soc.set_role("a", "pet_admin")
+        self.soc.set_role("a", "admin")
         self.assertEqual([r.json() for r in self.srv.requests],
                          [{"target": "a"}, {"request_id": 7, "accept": True}, {"other": "a"},
-                          {"target": "a", "new_role": "pet_admin"}])
-        with self.assertRaises(ValueError):
-            self.soc.set_role("a", "boss")
+                          {"target": "a", "new_role": "admin"}])
+        for bad in ("boss", "pet_admin"):                   # 펫 담당은 없앤 권한 (서버도 거절)
+            with self.assertRaises(ValueError):
+                self.soc.set_role("a", bad)
 
     def test_server_errors_pass_through(self):
         self.srv.on("POST", "/rest/v1/rpc/friend_farm", (400, {"code": "P0001", "message": "not_friend"}))

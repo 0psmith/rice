@@ -1,6 +1,7 @@
 """서버 펫 - 화면 쪽 테스트 (offscreen): 그림 파일 고르기(받아 둔 서버 그림이 먼저, 없으면 resources),
 목록이 바뀌면 그림 캐시가 스스로 비워지는지, PetSync(켤 때 캐시를 네트워크 없이 바로 반영 -> 서버 확인 -> 5분마다,
-실패는 조용히), 펫 관리 창(서버 저장할 곳, 가짜 서버)에서 새 펫 저장·수정·숨기기, 디버그 창은 그대로 resources/animals.
+실패는 조용히), 디버그 창은 그대로 resources/animals. 서버에 펫을 저장·수정·숨기는 화면(콘텐츠 관리 창의 펫 탭)은
+tests/test_content_admin.py 의 PetTabTest 에 있습니다.
 진짜 서버와 진짜 저장 폴더는 건드리지 않습니다."""
 import os
 import shutil
@@ -10,8 +11,7 @@ from unittest import mock
 
 from test_window import APP, WindowCase  # noqa: E402  (offscreen, 임시 APPDATA 를 먼저 정함)
 
-from PySide6.QtCore import QMimeData, QObject, QPointF, Qt, QUrl, Signal  # noqa: E402
-from PySide6.QtGui import QDropEvent  # noqa: E402
+from PySide6.QtCore import QObject, Signal  # noqa: E402
 
 from net_fake import closed_url  # noqa: E402
 from test_pets_server_store import FakeAuth, FakePetServer, make_gif  # noqa: E402
@@ -19,13 +19,11 @@ from test_pets_server_store import FakeAuth, FakePetServer, make_gif  # noqa: E4
 from ssalmeok.core import animals  # noqa: E402
 from ssalmeok.net import pets as P  # noqa: E402
 from ssalmeok.net.client import Client  # noqa: E402
-from ssalmeok.net.pet_store import ServerPetStore  # noqa: E402
 from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui import pet_sync  # noqa: E402
 from ssalmeok.ui.main import animals as ui_animals  # noqa: E402
 from ssalmeok.ui.main_window import MainWindow  # noqa: E402
 from ssalmeok.ui.theme import consts  # noqa: E402
-from ssalmeok.ui.windows.pets import PetManagerWindow, open_pet_manager  # noqa: E402
 
 KEY = "sb_publishable_test"
 SHIBA = resource_path(os.path.join("animals", "g_shiba"))
@@ -40,13 +38,6 @@ def wait_until(cond, timeout=8.0):
         time.sleep(0.01)
     APP.processEvents()
     return cond()
-
-
-def drop_files(widget, paths):
-    md = QMimeData()
-    md.setUrls([QUrl.fromLocalFile(p) for p in paths])
-    widget.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
-    APP.processEvents()
 
 
 class FakeCtl(QObject):
@@ -233,109 +224,6 @@ class PetSyncTest(PetServerCase):
         sync.check_now()
         self.assertTrue(wait_until(lambda: not sync.busy))
         self.assertIn("zz_owl", win.animals.sprites)
-
-
-# ---------- 펫 관리 창 (서버) ----------
-class ManagerWindowTest(PetServerCase):
-    def setUp(self):
-        super().setUp()
-        self.win = self.make_window()
-        self.win.show()
-        self.store = ServerPetStore(self.client(), FakeAuth(), save_dir=self.save_dir)
-        self.sync = self.window_sync(self.win)
-        self.add_server_pet("aa_cat", "서버 고양이")
-        self.add_server_pet("aa_old", "숨긴 펫", hidden=True, seed=3)
-        self.src = os.path.join(self.tmp, "src")
-        os.makedirs(self.src)
-        self.plain = []
-        for i, m in enumerate(P.MOTIONS):
-            p = os.path.join(self.src, f"pic{i + 1}.gif")
-            shutil.copy(os.path.join(SHIBA, f"g_shiba_{m}_32px.gif"), p)
-            self.plain.append(p)
-
-    def open(self):
-        w = open_pet_manager(self.win, self.win.ctl, self.store)
-        tab = w.pets
-        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading))
-        return w, tab
-
-    def test_list_save_edit_hide(self):
-        w, tab = self.open()
-        self.assertIsInstance(w, PetManagerWindow)
-        self.assertIs(open_pet_manager(self.win, self.win.ctl, self.store), w)        # 다시 열면 같은 창
-        self.assertTrue(wait_until(lambda: not tab.busy))
-        self.assertEqual(sorted(tab.list.rows), ["aa_cat", "aa_old"])
-        self.assertIn("숨김 1", tab.list.count.text())
-        self.assertFalse(tab.list.add_btn.isHidden())
-        self.assertTrue(tab.list.reload_btn.isVisibleTo(tab.list))
-        # 새 펫
-        tab.new_pet()
-        ed = tab.editor
-        drop_files(ed.queue, self.plain)
-        k1, k2, k3 = ed.board.queue
-        for m, k in zip(P.MOTIONS, (k1, k2, k3)):
-            ed.move(k, m)
-        ed.name_ed.setText("새 강아지")
-        ed.id_ed.setText("t_dog")
-        ed.weight_ed.setText("0.3")
-        self.assertIn("서버 pets/t_dog/", ed.plan.text())
-        self.assertTrue(ed.save())                           # 시작함 (스레드)
-        self.assertFalse(ed.save_btn.isEnabled())            # 저장하는 동안 막음
-        self.assertTrue(wait_until(lambda: not tab.busy and not tab.editing() and not tab.list.loading))
-        self.assertEqual(self.fake.rows["t_dog"]["name"], "새 강아지")
-        self.assertIn("t_dog", tab.list.rows)
-        self.assertTrue(wait_until(lambda: not self.sync.busy and "t_dog" in animals.ANIMAL_BY_ID))   # 이 컴퓨터에 바로
-        # 수정: 코드값은 못 바꿈
-        tab.edit_pet("t_dog")
-        self.assertTrue(tab.editing())
-        self.assertTrue(ed.id_ed.isReadOnly())
-        self.assertIn("지금 파일", ed.slots["walk"].info.text())
-        ed.id_ed.setText("t_cat")
-        self.assertFalse(ed.save())
-        self.assertIn("바꿀 수 없어요", ed.msg.text())
-        ed.id_ed.setText("t_dog")
-        ed.name_ed.setText("고친 강아지")
-        self.assertTrue(ed.save())
-        self.assertTrue(wait_until(lambda: not tab.busy and not tab.editing() and not tab.list.loading))
-        self.assertEqual(self.fake.rows["t_dog"]["name"], "고친 강아지")
-        # 숨기기 / 다시 보이기 (지우기 없음)
-        with mock.patch.object(tab, "ask", return_value=True):
-            self.assertTrue(tab.hide_pet("t_dog", True))
-        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading))
-        self.assertEqual(self.fake.rows["t_dog"]["status"], "hidden")
-        self.assertTrue(tab.list.data["t_dog"]["hidden"])
-        texts = [b.text() for b in tab.list.rows["t_dog"].findChildren(type(tab.list.add_btn))]
-        self.assertIn("다시 보이기", texts)
-        self.assertNotIn("삭제", texts)
-        self.assertTrue(tab.hide_pet("t_dog", False))
-        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading))
-        self.assertEqual(self.fake.rows["t_dog"]["status"], "active")
-        self.assertEqual([r.method for r in self.fake.requests if r.method == "DELETE"], [])
-
-    def test_errors_shown_in_editor(self):
-        w, tab = self.open()
-        self.fake.admin = False
-        tab.new_pet()
-        ed = tab.editor
-        drop_files(ed.queue, self.plain)
-        for m, k in zip(P.MOTIONS, list(ed.board.queue)):
-            ed.move(k, m)
-        ed.name_ed.setText("권한 없음")
-        ed.id_ed.setText("t_no")
-        ed.save()
-        self.assertTrue(wait_until(lambda: not tab.busy))
-        self.assertTrue(tab.editing())                         # 실패하면 편집기에 남음
-        self.assertEqual(ed.msg.text(), "펫 관리 권한이 없어요.")
-        self.assertTrue(ed.save_btn.isEnabled())
-        ed.cancel()
-        self.assertFalse(tab.editing())
-
-    def test_offline_list_message(self):
-        self.store = ServerPetStore(self.client(closed_url()), FakeAuth(), save_dir=self.save_dir)
-        w, tab = self.open()
-        self.assertEqual(tab.list.rows, {})
-        msgs = [lbl.text() for lbl in tab.list.scroll.widget().findChildren(type(tab.list.count))]
-        self.assertTrue(any("연결" in t for t in msgs), msgs)
 
 
 # ---------- 디버그 창은 그대로 로컬 ----------

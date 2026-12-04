@@ -49,7 +49,7 @@ npx supabase db push                                    # migrations 폴더의 S
 나중에 `migrations` 폴더에 새 파일이 생기면 `npx supabase db push`만 다시 하면 됩니다.
 
 > **다음 새 버전을 게시하기 전에** `20261207000000_macro_guard.sql`(매크로 막기)과 `20261207000001_devices.sql`(기기 버전 기록)을 실제 서버에 올려야 합니다(방법 A의 5번, 또는 `npx supabase db push`).
-> (2026-12-04: 이 둘과 `20261208000000_period_stats.sql`(일·주·월 순위 하루 칸), `20261209000000_min_version.sql`(최소 버전 막기), `20261210000000_tamper_guard.sql`(기록 변조 막기), `20261211000000_admin.sql`(관리자·배율·시즌·의심 풀기), `20261212000000_content.sql`(서버 콘텐츠)은 실제 서버에 적용했습니다.)
+> (2026-12-04: 이 둘과 `20261208000000_period_stats.sql`(일·주·월 순위 하루 칸), `20261209000000_min_version.sql`(최소 버전 막기), `20261210000000_tamper_guard.sql`(기록 변조 막기), `20261211000000_admin.sql`(관리자·배율·시즌·의심 풀기), `20261212000000_content.sql`(서버 콘텐츠)은 실제 서버에 적용했습니다. `20261213000000_press_rate.sql`(매크로 막기 초당 90)과 `20261214000000_policy.sql`(정책 예약 적용, 펫 담당 권한 없앰)은 아직 적용 여부를 확인해야 합니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -165,13 +165,14 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 3. 아래에 `Success. 1 rows affected`(1줄 바뀜)가 나와야 합니다. 0줄이면 닉네임 글자가 다른 것이니 다시 확인합니다.
    - SQL Editor는 관리자 권한으로 실행되므로 이 줄이 됩니다. 앱에서는 이렇게 권한을 바꿀 수 없습니다.
-4. 이제 앱의 "권한" 창에서 펫 담당 친구를 찾아 `pet_admin`(펫 담당)을 줄 수 있습니다.
+4. 이제 앱의 "권한" 창에서 도와줄 친구를 찾아 `admin`(관리자)을 줄 수 있습니다. 관리자는 배율·시즌·콘텐츠·펫을 관리합니다.
+   - 예전의 `pet_admin`(펫 담당)은 `20261214000000_policy.sql`부터 없습니다. 있던 펫 담당은 일반(`user`)이 됩니다.
    - owner는 여러 명이어도 됩니다.
    - 마지막 owner는 앱에서 내릴 수 없습니다.
 
 ## 7-1. 내장 펫을 서버로 처음 올리기 (2.4부터 펫은 서버에서 관리)
 
-7번까지 마쳐 내가 owner(또는 pet_admin)여야 합니다.
+7번까지 마쳐 내가 owner(또는 admin)여야 합니다.
 
 1. 미리 보기(아무것도 올리지 않음):
    ```powershell
@@ -183,9 +184,9 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
    uv run python scripts/push_pets.py --apply            # Google로 로그인
    uv run python scripts/push_pets.py --apply --provider kakao
    ```
-   - 브라우저가 열리면(또는 나온 주소를 열어) 로그인합니다. 권한이 owner/pet_admin이 아니면 멈춥니다.
+   - 브라우저가 열리면(또는 나온 주소를 열어) 로그인합니다. 권한이 owner/admin이 아니면 멈춥니다.
    - 여러 번 돌려도 됩니다. 같은 그림·같은 정보는 건너뜁니다. 서버에서 고친 펫은 `--overwrite`를 주지 않으면 그대로 둡니다.
-3. 그다음부터 펫은 앱의 우클릭 메뉴 **펫 관리**에서 추가·수정·숨기기를 합니다. 다른 사람들의 앱은 켤 때와 5분마다 바뀐 펫을 받아 옵니다.
+3. 그다음부터 펫은 앱의 우클릭 메뉴 **콘텐츠 관리** → **펫** 탭에서 추가·수정·숨기기를 합니다(관리자·주인만). 다른 사람들의 앱은 켤 때와 5분마다 바뀐 펫을 받아 옵니다.
 
 ## 8. 잘 됐는지 확인
 
@@ -201,7 +202,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
   - 멈췄다면 대시보드에서 프로젝트를 열고 **Restore**(다시 켜기)를 누릅니다.
   - 그동안 앱은 오프라인처럼 동작합니다. 게임은 그대로 할 수 있습니다.
 - 계정을 지우면 서버의 그 사람 기록, 닉네임, 친구 관계, 순위가 모두 지워집니다.
-  - 그 사람이 펫 담당으로 올린 펫과 그림은 모두가 쓰는 것이라 남습니다.
+  - 그 사람이 관리자로 올린 펫·콘텐츠와 그림은 모두가 쓰는 것이라 남습니다.
 - 서버에 올라가는 것은 농장 기록(키를 누른 **횟수** 포함)과 닉네임, 로그인한 기기의 이름·쌀먹 버전·운영체제뿐입니다. 어떤 키를 눌렀는지는 어디에도 저장하지 않습니다.
   - 여러 기기에서 같이 칠 때도 같이 치는 기기는 누른 **횟수**만 `press_inbox`에 보냅니다.
 - 로그인한 앱은 그 컴퓨터의 쌀먹 버전·운영체제·판(설치판/포터블/소스/Mac)과 컴퓨터 이름을 `devices` 표에 알립니다(켤 때 한 번, 켜 있으면 1시간에 한 번까지). 로그인하지 않은 앱은 아무것도 보내지 않습니다.
@@ -230,13 +231,13 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 | 표 | 열 | 로그인한 사용자가 할 수 있는 것 |
 |---|---|---|
-| `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`pet_admin`/`owner`), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
+| `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`admin`/`owner`. 예전 `pet_admin`은 20261214에 없앰), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
 | `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`는 객체, 16KB 이하 |
 | `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
 | `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` (+ 읽을 수 없는 `day_start`, `day_base`, `day_allow`) | 위 열만 읽기(본인, 수락된 친구, `public_rank`인 사람). `select=*`는 `42501`이므로 열 이름을 적어서 읽음. 쓰기는 `saves` 트리거뿐 |
 | `devices` | `user_id`, `device_id`(1~100자, `sync.json`의 기기 id), `device_name`(100자), `app_version`(32자), `os`(16자: `windows`/`mac`/그 밖은 `sys.platform`), `edition`(16자: `installed`/`portable`/`source`/`mac`), `first_seen`, `last_seen` | 본인 줄 읽기만. 쓰기는 `report_device`. 한 사람당 20줄 |
 | `friendships` | `id bigint`, `requester`, `addressee`, `status`(`pending`/`accepted`), `created_at` | 당사자만 읽기·지우기. 요청·수락은 RPC |
-| `pets` | `id text`(`^[a-z0-9_]{1,32}$`), `name`(1~40자), `weight double precision`(0 초과 1000 이하), `status`(`active`/`hidden`), `fps int`(1~60, null 가능), `motions jsonb`, `rev int`, `created_by`, `updated_at` | 모두(익명 포함) 읽기. pet_admin/owner만 만들기·고치기(upsert `on_conflict=id` 가능). 지우기 없음 |
+| `pets` | `id text`(`^[a-z0-9_]{1,32}$`), `name`(1~40자), `weight double precision`(0 초과 1000 이하), `status`(`active`/`hidden`), `fps int`(1~60, null 가능), `motions jsonb`, `rev int`, `created_by`, `updated_at` | 모두(익명 포함) 읽기. admin/owner만 만들기·고치기(upsert `on_conflict=id` 가능). 지우기 없음. 예약 없이 바로 바뀌고 정책 번호가 오름 |
 
 - `pets.motions` 모양: `{"walk": {"path": "<id>/<id>_walk_32px.gif", "size": 32, "frames": 8, "fps": 10}, "idle": {...}, "rest": {...}, "sheet": {"path": "<id>/<id>_sheet.png"}}`
   - 칸은 `walk`/`idle`/`rest`/`sheet`만 쓸 수 있고, 모두 선택입니다.
@@ -278,13 +279,44 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
   - `global`: `public_rank`를 켜고 치트 표시가 없는 사람
   - `friends`: 나와 수락된 친구. 치트 표시가 있어도 나옴
 
+### 정책 번호와 예약 적용 (`20261214000000_policy.sql`)
+
+자세한 규칙은 `docs/plans/2026-12-04-정책-예약-적용.md`. 시각은 모두 서버 시각입니다.
+
+| 함수 | 누가 | 돌려주는 것 |
+|---|---|---|
+| `policy_head()` | 누구나(로그인 안 해도) | `{"version", "now"}`. 앱은 1분마다 이것만 부르고, `version`이 바뀌었을 때만 나머지를 받음 |
+| `game_policy()` | 누구나 | `{"now", "version", "rates": 지금 배율, "next": {"rates", "at"} 또는 null}` |
+| `game_rates()` | 누구나 | 지금 적용 중인 배율 `{exp, grow, coin, gem, gacha_animal, gacha_coin, gacha_cost}` (예전 앱용) |
+| `current_season()` | 누구나 | `[{id, name, started_at}]` |
+| `admin_set_rates(p_rates jsonb, p_at timestamptz = null)` | admin/owner | `{"rates", "at"}` + 같은 배율 칸을 맨 위에도. 바로 바꾸지 않고 예약 (기본 2분 뒤를 분 단위로 올림, 90초~30일). 남은 예약은 새 예약으로 바뀜 |
+| `policy_seen(p_version bigint, p_app_version text)` | 로그인한 사람 | `{"version", "now"}`. 적용한 정책 번호와 앱 버전(20자까지)을 알림. 새 번호를 적용했을 때와 5분마다 |
+| `admin_policy_status()` | admin/owner | `{"version", "now", "rates_next", "content_next": [{kind, id, at}], "online", "seen", "users": [{nickname, version, app_version, seen_at}]}`. 켜 있음 = 15분 안에 알림 |
+| `admin_start_season(p_name, p_confirm, p_min_version)`, `admin_flagged()`, `admin_clear_flag(target)` | admin/owner | `docs/plans/2026-12-04-관리자-기능.md` |
+
+- 배율 칸: `exp`·`grow`·`coin`·`gem`·`gacha_coin`·`gacha_cost`는 배수(0.1~10, 기본 1), `gacha_animal`은 뽑기에서 동물이 나올 확률 그대로(0.01~1, 기본 0.2).
+- `content` 표에 `effective_at`(적용 시각), `prev`(그 전까지 쓸 모습 `{data, files, status, sort}`, null이면 아직 없음)가 있습니다.
+  - 앱은 `서버 시각 < effective_at`이면 `prev`, 아니면 지금 칸을 씁니다.
+  - 관리자는 만들기·고치기에 `effective_at`을 같이 보낼 수 있습니다(안 보내면 2분 뒤).
+  - 버킷 파일은 바꿀 때마다 새 이름으로 올립니다(`prev`가 가리키는 파일을 덮어쓰지 않게).
+- 정책 번호는 배율 예약, 콘텐츠·펫 만들기와 고치기(`rev`가 오를 때), 새 시즌, `app_config` 값이 바뀔 때 오릅니다.
+- 오류:
+
+| 코드 | 나오는 곳 | 뜻 |
+|---|---|---|
+| `not_admin` | 관리 RPC | 관리자·주인이 아님 |
+| `rates_invalid` | `admin_set_rates` | 모르는 칸, 숫자가 아님, 범위 밖 |
+| `policy_too_soon` | `admin_set_rates`, content 쓰기 | 예약 시각이 지금부터 90초 안쪽 |
+| `policy_too_late` | `admin_set_rates`, content 쓰기 | 예약 시각이 30일 넘게 뒤 |
+| `policy_invalid` | `policy_seen` | 번호가 없거나 음수이거나 지금 번호보다 큼, 또는 앱 버전이 20자 넘음 |
+
 ### 서버 함수 (`POST /functions/v1/<이름>`, `Authorization: Bearer <access_token>`)
 
 | 함수 | 본문 | 성공 응답 |
 |---|---|---|
 | `account-delete` | 없음 | `{"ok": true}` |
 | `account-cleanup-new` | 없음 | `{"ok": true}`. 프로필이 없고 만든 지 15분 안인 사용자만 |
-| `account-merge` | `{"secondary_access_token": "...", "keep_save": "primary" \| "secondary"}` | `{"ok": true, "freed_providers": ["kakao"], "role": "pet_admin", "kept_save": "secondary"}` |
+| `account-merge` | `{"secondary_access_token": "...", "keep_save": "primary" \| "secondary"}` | `{"ok": true, "freed_providers": ["kakao"], "role": "admin", "kept_save": "secondary"}` |
 
 - `account-merge`는 Authorization의 사용자가 남는 쪽(주 계정)입니다.
 - 실패하면 `{"error": "<코드>"}`와 HTTP 상태(400/401/405/409/500)가 옵니다.
@@ -301,7 +333,7 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `profile_exists` | `create_profile` | 이미 프로필이 있음 |
 | `no_profile` | `send_friend_request` | 내 프로필이 아직 없음 |
 | `not_owner` | `set_role` | owner가 아님 |
-| `role_invalid` | `set_role` | `user`/`pet_admin`/`owner`가 아님 |
+| `role_invalid` | `set_role` | `user`/`admin`/`owner`가 아님 (`pet_admin`도 거절) |
 | `last_owner` | `set_role` | 마지막 owner를 내리려 함 |
 | `not_found` | `set_role`, `send_friend_request`, `respond_friend_request` | 사람(프로필) 또는 내가 받은 대기 중 요청이 없음 |
 | `self` | `send_friend_request` | 나에게 요청 |

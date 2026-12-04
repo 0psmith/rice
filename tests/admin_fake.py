@@ -6,7 +6,7 @@ import datetime
 from online_fake import FakeCloud, err, iso
 
 RATE_KEYS = ("exp", "grow", "coin", "gem")
-ROLES = ("user", "pet_admin", "admin", "owner")
+ROLES = ("user", "admin", "owner")          # set_role 이 받는 권한 (예전 펫 담당 pet_admin 은 서버도 거절: role_invalid)
 
 
 class AdminCloud(FakeCloud):

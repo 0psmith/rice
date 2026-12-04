@@ -1,5 +1,5 @@
-"""쌀먹 Qt - 펫 관리 화면: 등록된 펫 목록(움직이는 미리보기)과 추가·수정 편집기(끌어다 놓기).
-디버그 창의 펫 탭(resources/animals 에 저장)과 배포 앱의 펫 관리 창(서버에 저장)이 같은 화면을 씁니다.
+"""쌀먹 Qt - 펫 화면: 등록된 펫 목록(움직이는 미리보기)과 추가·수정 편집기(끌어다 놓기).
+디버그 창의 펫 탭(resources/animals 에 저장)과 콘텐츠 관리 창의 펫 탭(서버에 저장)이 같은 화면을 씁니다.
 저장할 곳은 store(core.petfiles.PetStore 모양: devtools.pets.LocalPetStore / net.pet_store.ServerPetStore)가 맡고,
 여기서는 화면과 확인 상자만 맡습니다. store.remote 면 저장할 곳 일은 스레드에서 하고 그동안 버튼을 막습니다.
 고친 뒤에는 host.animals_changed() 가 게임 쪽 동물 목록을 다시 맞춥니다 (디버그: animals.json 다시 읽기, 서버: 서버 펫 확인).
@@ -27,13 +27,16 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.ui.windows.pets.frames import Anim, gif_frames, sheet_frames
 
 ITEM_MIME = "application/x-ssalmeok-pet-item"      # 편집기 안에서 끄는 항목 (내용: 항목 키)
-TAB_W = 620                     # 펫 화면 너비
+TAB_W = 620                     # 펫 화면 너비 (디버그 창. 콘텐츠 관리 창의 펫 탭은 PetTab(width=...) 로 그 창 너비)
 LIST_H = 430                    # 목록 높이
 PREVIEW = 56                    # 목록 미리보기 칸
 TILE_PREVIEW = 48               # 대기열 항목 미리보기 칸
 SLOT_PREVIEW = 64               # 모션 칸 미리보기
-QUEUE_COLS = 6
+QUEUE_COLS = 6                  # 대기열 한 줄 항목 수 (가장 많을 때. 좁은 화면이면 queue_cols 가 줄임)
 QUEUE_H = 150
+TILE_W = 92                     # 대기열 항목 너비
+SLOT_W = 196                    # 모션 칸 너비 (가장 넓을 때)
+SLOT_GAP = 8                    # 모션 칸 사이
 BUSY_TEXT = "서버와 주고받는 중이에요…"
 
 
@@ -48,6 +51,16 @@ def _gif_text(info):
 def _polish(w):
     w.style().unpolish(w)
     w.style().polish(w)
+
+
+def queue_cols(width):
+    """대기열 한 줄에 놓을 항목 수: 화면 너비에서 대기열 여백(16)과 스크롤 막대 자리(14)를 빼고 들어가는 만큼 (QUEUE_COLS 까지)"""
+    return max(1, min(QUEUE_COLS, (width - 30 + 6) // (TILE_W + 6)))
+
+
+def slot_width(width):
+    """모션 칸 세 개가 화면 너비 안에 들어가는 칸 너비 (SLOT_W 까지)"""
+    return min(SLOT_W, (width - 2 * SLOT_GAP) // 3)
 
 
 # ---------- 저장할 곳 일 돌리기 ----------
@@ -122,7 +135,7 @@ class PetList(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll.setFixedSize(TAB_W, LIST_H)
+        self.scroll.setFixedSize(tab.pane_w, tab.list_h)
         self.scroll.verticalScrollBar().setSingleStep(20)
         lay.addWidget(self.scroll)
         lay.addStretch(1)
@@ -259,7 +272,7 @@ class Tile(DragSource, QFrame):
         it = editor.items[key]
         self.setObjectName("dtile")
         self.setCursor(Qt.OpenHandCursor)
-        self.setFixedWidth(92)
+        self.setFixedWidth(TILE_W)
         vl = QVBoxLayout(self)
         vl.setContentsMargins(4, 4, 4, 4)
         vl.setSpacing(1)
@@ -332,6 +345,7 @@ class QueueArea(DropTarget, QFrame):
         self.editor = editor
         self.setObjectName("dropzone")
         self.setAcceptDrops(True)
+        self.cols = queue_cols(editor.tab.pane_w)
         vl = QVBoxLayout(self)
         vl.setContentsMargins(8, 6, 8, 8)
         vl.setSpacing(4)
@@ -346,7 +360,7 @@ class QueueArea(DropTarget, QFrame):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll.setFixedHeight(QUEUE_H)
+        self.scroll.setFixedHeight(editor.tab.queue_h)
         self.scroll.setObjectName("clear")
         self.scroll.viewport().setObjectName("clear")
         vl.addWidget(self.scroll)
@@ -361,9 +375,9 @@ class QueueArea(DropTarget, QFrame):
         for i, k in enumerate(keys):
             t = Tile(self.editor, k)
             self.tiles[k] = t
-            grid.addWidget(t, i // QUEUE_COLS, i % QUEUE_COLS, Qt.AlignLeft | Qt.AlignTop)
-        grid.setColumnStretch(QUEUE_COLS, 1)
-        grid.setRowStretch(len(keys) // QUEUE_COLS + 1, 1)
+            grid.addWidget(t, i // self.cols, i % self.cols, Qt.AlignLeft | Qt.AlignTop)
+        grid.setColumnStretch(self.cols, 1)
+        grid.setRowStretch(len(keys) // self.cols + 1, 1)
         if not keys:
             grid.addWidget(label("비어 있어요", "lsub"), 0, 0)
         PopupWindow.swap(self.scroll, content)
@@ -379,7 +393,7 @@ class SlotBox(DragSource, DropTarget, QFrame):
         self.key = None
         self.setObjectName("dslot")
         self.setAcceptDrops(True)
-        self.setFixedWidth(196)
+        self.setFixedWidth(slot_width(editor.tab.pane_w))
         vl = QVBoxLayout(self)
         vl.setContentsMargins(8, 6, 8, 8)
         vl.setSpacing(4)
@@ -437,7 +451,7 @@ class PetEditor(DropTarget, QWidget):
         self.editor = self
         self.setObjectName("clear")
         self.setAcceptDrops(True)
-        self.setFixedWidth(TAB_W)
+        self.setFixedWidth(tab.pane_w)
         self.items = {}                 # 키 -> {"path", "name", "info", "frames"}
         self.board = pets.Board()
         self.base = dict.fromkeys(MOTIONS)
@@ -453,7 +467,7 @@ class PetEditor(DropTarget, QWidget):
         self.queue = QueueArea(self)
         lay.addWidget(self.queue)
         slots = QHBoxLayout()
-        slots.setSpacing(8)
+        slots.setSpacing(SLOT_GAP)
         self.slots = {}
         for m in MOTIONS:
             box = SlotBox(self, m)
@@ -691,12 +705,14 @@ class PetEditor(DropTarget, QWidget):
 class PetTab(QStackedWidget):
     """목록과 편집기를 바꿔 보여 줍니다.
     host: game(농장 읽기)과 animals_changed()(저장한 뒤 게임 쪽 동물 목록 맞추기)를 가진 창.
-    store: 저장할 곳 (core.petfiles.PetStore 모양)."""
+    store: 저장할 곳 (core.petfiles.PetStore 모양).
+    width / list_h / queue_h: 화면 너비, 목록 높이, 편집기 대기열 높이 (디버그 창은 기본값, 콘텐츠 관리 창은 그 창 크기에 맞춤)."""
 
-    def __init__(self, host, store):
+    def __init__(self, host, store, width=TAB_W, list_h=LIST_H, queue_h=QUEUE_H):
         super().__init__()
         self.host = host
         self.store = store
+        self.pane_w, self.list_h, self.queue_h = width, list_h, queue_h
         self.busy = 0                   # 진행 중인 저장할 곳 일 수 (서버)
         self.setObjectName("clear")
         self.list = PetList(self)

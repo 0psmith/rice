@@ -9,7 +9,7 @@ insert into auth.users (id, aud, role, email, created_at, updated_at) values
   ('c3000000-0000-0000-0000-00000000000c', 'authenticated', 'authenticated', 'c12@test.local', now(), now());
 insert into public.profiles (user_id, nickname, role) values
   ('a3000000-0000-0000-0000-00000000000a', 'Cadmin', 'admin'),
-  ('b3000000-0000-0000-0000-00000000000b', 'Cpet', 'pet_admin'),
+  ('b3000000-0000-0000-0000-00000000000b', 'Cpet', 'user'),
   ('c3000000-0000-0000-0000-00000000000c', 'Cuser', 'user');
 
 -- ---------- 관리자: 만들기·고치기 ----------
@@ -50,11 +50,11 @@ select throws_ok($$ insert into public.content (kind, id, data) values ('crop', 
                  'P0001', 'crop_name_taken', '같은 이름의 작물을 또 만들지 못함');
 reset role;
 
--- ---------- 펫 담당·일반: 못 씀, 로그인 안 해도 읽음 ----------
+-- ---------- 일반: 못 씀, 로그인 안 해도 읽음 ----------
 select set_config('request.jwt.claims', '{"sub":"b3000000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 select throws_ok($$ insert into public.content (kind, id, data) values ('effect', 'petx', '{}') $$, '42501', null,
-                 '펫 담당은 콘텐츠를 못 만듦');
+                 '일반 사용자는 콘텐츠를 못 만듦');
 select is((select count(*)::int from public.content where kind = 'skin'), 1, '로그인한 사람은 읽음');
 reset role;
 set local role anon;

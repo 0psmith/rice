@@ -50,7 +50,7 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import clean_farm_report, season_of, season_reset
+from ssalmeok.core.farm import clean_farm_report, fit_counts, new_counts, season_of, season_reset
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -147,12 +147,17 @@ def normalize(total, farm):
         total = 0
     farm, _ = clean_farm_report(farm if isinstance(farm, dict) else {})
     farm["exp"] = max(farm["exp"], total)
+    fit_counts(farm, total)                     # 평생 횟수: keys 는 total 이상 (Game 과 같은 규칙)
     return total, farm
 
 
 def record_hash(total, farm):
-    """기록(total, farm)의 sha256. 같은 내용이면 어느 기기·서버를 거쳐도 같은 값"""
+    """기록(total, farm)의 sha256. 같은 내용이면 어느 기기·서버를 거쳐도 같은 값.
+    평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이면 해시에 넣지 않습니다:
+    counts 를 모르는 예전 앱이 만든 해시(sync.json)·서버 기록과 같게 보여, 업데이트만 했는데 바뀐 것으로 보지 않게."""
     total, farm = normalize(total, farm)
+    if farm["counts"] == dict(new_counts(), keys=total):
+        del farm["counts"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

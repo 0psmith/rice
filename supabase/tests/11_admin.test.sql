@@ -13,7 +13,7 @@ insert into auth.users (id, aud, role, email, created_at, updated_at) values
 insert into public.profiles (user_id, nickname, role) values
   ('a2000000-0000-0000-0000-00000000000a', 'Owner', 'owner'),
   ('b2000000-0000-0000-0000-00000000000b', 'Admin', 'user'),
-  ('c2000000-0000-0000-0000-00000000000c', 'Pet', 'pet_admin'),
+  ('c2000000-0000-0000-0000-00000000000c', 'Pet', 'user'),
   ('d2000000-0000-0000-0000-00000000000d', 'Plain', 'user');
 insert into public.saves (user_id, farm, level, total) values
   ('b2000000-0000-0000-0000-00000000000b', '{"coins": 5, "animals": {"cat": 1}}', 9, 4000),
@@ -35,22 +35,25 @@ reset role;
 
 select set_config('request.jwt.claims', '{"sub":"c2000000-0000-0000-0000-00000000000c","role":"authenticated"}', true);
 set local role authenticated;
-select ok(private.is_pet_admin(), '펫 담당은 펫 관리');
-select throws_ok($$ select public.admin_set_rates('{"exp": 2}') $$, 'P0001', 'not_admin', '펫 담당은 배율을 못 바꿈');
-select throws_ok($$ select * from public.admin_flagged() $$, 'P0001', 'not_admin', '펫 담당은 의심 목록을 못 봄');
+select ok(not private.is_pet_admin(), '일반 사용자는 펫 관리를 못 함 (펫 담당 권한은 20261214 에 없앰)');
+select throws_ok($$ select public.admin_set_rates('{"exp": 2}') $$, 'P0001', 'not_admin', '일반 사용자는 배율을 못 바꿈');
+select throws_ok($$ select * from public.admin_flagged() $$, 'P0001', 'not_admin', '일반 사용자는 의심 목록을 못 봄');
 select throws_ok($$ select public.admin_start_season('시즌 2', '시즌 2', '2.8.0') $$, 'P0001', 'not_admin',
-                 '펫 담당은 시즌을 못 시작');
+                 '일반 사용자는 시즌을 못 시작');
 reset role;
 
 -- ---------- 배율 ----------
 set local role anon;
-select is(public.game_rates(), '{"exp": 1, "grow": 1, "coin": 1, "gem": 1}'::jsonb, '로그인 안 해도 배율을 읽음 (처음 1)');
+select is(public.game_rates(), '{"exp": 1, "grow": 1, "coin": 1, "gem": 1, "gacha_animal": 0.2, "gacha_coin": 1,
+                                  "gacha_cost": 1}'::jsonb,
+          '로그인 안 해도 배율을 읽음 (처음 1, 뽑기 칸은 20261214 부터)');
 reset role;
 
 select set_config('request.jwt.claims', '{"sub":"b2000000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
-select is(public.admin_set_rates('{"exp": 2, "coin": 1.5}'), '{"exp": 2, "grow": 1, "coin": 1.5, "gem": 1}'::jsonb,
-          '관리자는 배율을 바꿈 (준 것만)');
+select is(public.admin_set_rates('{"exp": 2, "coin": 1.5}') -> 'rates',
+          '{"exp": 2, "grow": 1, "coin": 1.5, "gem": 1, "gacha_animal": 0.2, "gacha_coin": 1, "gacha_cost": 1}'::jsonb,
+          '관리자는 배율을 바꿈 (준 것만, 20261214 부터는 예약)');
 select throws_ok($$ select public.admin_set_rates('{"exp": 11}') $$, 'P0001', 'rates_invalid', '10 넘으면 거절');
 select throws_ok($$ select public.admin_set_rates('{"exp": 0.05}') $$, 'P0001', 'rates_invalid', '0.1 아래 거절');
 select throws_ok($$ select public.admin_set_rates('{"speed": 2}') $$, 'P0001', 'rates_invalid', '모르는 항목 거절');

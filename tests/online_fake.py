@@ -10,7 +10,9 @@ start_season(이름) 이 새 시즌을 더합니다 (서버 admin_start_season �
 서버 콘텐츠 (supabase/migrations/20261212000000_content.sql 흉내): self.content {(kind, id): 행}, self.content_objects
 {버킷 경로: bytes}. 누구나 읽고, 쓰기(행 insert/PATCH, 버킷 올리기)는 역할이 admin/owner 인 사용자만 (아니면 RLS 처럼 막음).
 쓰기 검사 트리거(경로·칸, 기본 스킨·글꼴 지키기, 작물 이름 못 바꿈·겹침, rev 올림)도 흉내 냅니다.
-put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본문) 이면 content 표 읽기를 그 답으로 돌려줍니다."""
+put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본문) 이면 content 표 읽기를 그 답으로 돌려줍니다.
+서버 펫 (콘텐츠 관리 창의 펫 탭, net/pet_store.py): self.pet_rows {id: 행}, self.pet_objects {버킷 경로: bytes}. 누구나 읽고,
+쓰기(행 insert/PATCH, 버킷 pets 올리기)는 역할이 admin/owner 인 사용자만 (예전 'pet_admin' 은 막힘, 서버와 같음)."""
 import datetime
 import hashlib
 import re
@@ -124,7 +126,12 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/find_profiles", self._find)
         s.on("POST", "/rest/v1/rpc/set_role", self._set_role)
         s.on("POST", "/rest/v1/rpc/send_friend_request", (200, {"id": 9, "status": "pending"}))
-        s.on("GET", "/rest/v1/pets", (200, []))                 # 서버 펫 (창이 만드는 PetSync 가 읽음): 없음
+        # 서버 펫 (표 pets, 버킷 pets): 창이 만드는 PetSync 와 콘텐츠 관리 창의 펫 탭이 씀. 처음에는 없음
+        self.pet_rows = {}          # id -> 행
+        self.pet_objects = {}       # 버킷 경로 -> bytes
+        s.on("GET", "/rest/v1/pets", self._pets_get)
+        s.on("POST", "/rest/v1/pets", self._pets_insert)
+        s.on("PATCH", "/rest/v1/pets", self._pets_patch)
         s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
         s.on("POST", "/rest/v1/rpc/current_season", lambda r: (200, [dict(self.seasons[-1])]))
         # 서버 콘텐츠 (표 content, 버킷 content)
@@ -145,6 +152,14 @@ class FakeCloud:
                                                                           "message": "Object not found"}, None)
             if req.method == "POST" and req.path.startswith("/storage/v1/object/content/"):
                 return self._content_upload(req)
+            if req.path.startswith("/storage/v1/object/public/pets/"):
+                key = urllib.parse.unquote(req.path.split("/storage/v1/object/public/pets/", 1)[1])
+                with self.lock:
+                    data = self.pet_objects.get(key)
+                return (200, data, None) if data is not None else (400, {"statusCode": "404", "error": "not_found",
+                                                                          "message": "Object not found"}, None)
+            if req.method == "POST" and req.path.startswith("/storage/v1/object/pets/"):
+                return self._pets_upload(req)
             return plain(req)
         s._answer = answer
 
@@ -540,6 +555,47 @@ class FakeCloud:
         with self.lock:
             self.content_objects[key] = req.body
         return 200, {"Key": f"content/{key}"}, None
+
+    # ----- 서버 펫 -----
+    def _pets_get(self, req):
+        with self.lock:
+            rows = sorted(self.pet_rows.values(), key=lambda r: r["id"])
+            want = req.query.get("id")
+            if want:
+                rows = [r for r in rows if f"eq.{r['id']}" == want]
+            return 200, [dict(r) for r in rows]
+
+    def _pets_insert(self, req):
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 403, {"code": "42501", "message": 'new row violates row-level security policy for table "pets"'}
+        with self.lock:
+            for row in req.json():
+                if row.get("id") in self.pet_rows:
+                    return 409, {"code": "23505", "message": "duplicate key value violates unique constraint"}
+                self.pet_rows[row["id"]] = dict({"status": "active", "fps": None}, **row, rev=1, updated_at=iso())
+        return 201, None
+
+    def _pets_patch(self, req):
+        aid = (req.query.get("id") or "").split(".", 1)[-1]
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 200, []                              # RLS: 고칠 수 있는 줄이 없음
+        with self.lock:
+            row = self.pet_rows.get(aid)
+            if row is None:
+                return 200, []
+            row.update(req.json())
+            row["rev"] += 1
+            row["updated_at"] = iso()
+            return 200, [dict(row)]
+
+    def _pets_upload(self, req):
+        key = urllib.parse.unquote(req.path.split("/storage/v1/object/pets/", 1)[1])
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 400, {"statusCode": "403", "error": "Unauthorized",
+                         "message": "new row violates row-level security policy"}, None
+        with self.lock:
+            self.pet_objects[key] = req.body
+        return 200, {"Key": f"pets/{key}"}, None
 
     def _friend_farm(self, req):
         other = (req.json() or {}).get("other")

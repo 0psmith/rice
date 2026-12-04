@@ -83,8 +83,7 @@ class Controller(QObject):
         from ssalmeok.ui import content_sync
         content_sync.apply_cached()             # 실패해도 내장 콘텐츠로 계속 (조용히)
         total, settings, farm = load()
-        game = Game(farm, clock=clock, mono=mono or time.monotonic)
-        game.total = total
+        game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total)
         ctl = cls(game, settings, parent)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
             ctl.unsaved = True
@@ -198,7 +197,7 @@ class Controller(QObject):
     def remote_input(self, presses, clicks):
         """주 기기: 같이 치는 기기에서 온 횟수를 반영합니다 (Game.remote_input). 화면은 키 입력처럼 flush() 에서 모아서."""
         res = self.game.remote_input(presses, clicks)
-        if res["presses"] or res["gems"]:
+        if res["presses"] or res["clicks"] or res["gems"]:      # 클릭은 보석이 없어도 평생 클릭에 들어감
             self.unsaved = True
             self._pending.add("money")
             self.check_expired()
@@ -239,7 +238,9 @@ class Controller(QObject):
             self._count(0, 1)
         if self._helping():
             return
-        if self.game.click():                  # 클릭 보석
+        before = self.game.clicks
+        self.game.click()                       # 클릭 보석
+        if self.game.clicks != before:          # 센 클릭: 평생 클릭(과 보석)이 바뀜
             self.unsaved = True
             self._pending.add("money")
 

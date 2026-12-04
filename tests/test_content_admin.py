@@ -1,6 +1,7 @@
 """콘텐츠 관리 창 테스트: view/content_admin.py(목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지)와
 관리자로 로그인한 창(offscreen, 가짜 서버 online_fake.FakeCloud): 탭마다 내장 목록, 새 스킨 저장, 크기가 틀린 그림은 저장 못 함,
-내장 작물 가격 바꾸기, 작물 이름 잠금, 숨기기 / 다시 보이기, 관리자가 아니면 메뉴에 없음.
+내장 작물 가격 바꾸기, 작물 이름 잠금, 숨기기 / 다시 보이기, 관리자가 아니면 메뉴에 없음,
+펫 탭(예전 '펫 관리' 창: 서버 펫 목록(숨긴 것 포함), 새 펫 저장·수정, 숨기기 / 다시 보이기, 권한 없음·오프라인 안내, 창 크기 그대로).
 진짜 서버와 진짜 저장 폴더는 쓰지 않습니다. SSALMEOK_SHOTS=<폴더> 로 돌리면 창 그림을 그 폴더에 저장합니다
 (예: .ai/content_admin)."""
 import os
@@ -9,16 +10,25 @@ import time
 import unittest
 from unittest import mock
 
+import shutil
+
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from content_files import FONT_FILE, make_png, restore_content
+from net_fake import closed_url
 from test_debug import drop, url_mime
 from test_online_ui import OnlineUICase, buttons, texts
+from test_pets_server_store import make_gif
 from test_window import APP
 
+from ssalmeok.core import animals  # noqa: E402
 from ssalmeok.core import content as C  # noqa: E402
-from ssalmeok.net.client import NetError  # noqa: E402
+from ssalmeok.core.petfiles import MOTIONS, sha_of  # noqa: E402
+from ssalmeok.net.client import Client, NetError  # noqa: E402
 from ssalmeok.net.content import ContentInvalidError, ContentPermissionError  # noqa: E402
+from ssalmeok.net.pet_store import NO_PERMISSION, ServerPetStore  # noqa: E402
+from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui import content_sync, pet_sync  # noqa: E402
+from ssalmeok.ui.theme.consts import CONTENT_W  # noqa: E402
 from ssalmeok.view import content_admin as A  # noqa: E402
 
 SHOTS = os.environ.get("SSALMEOK_SHOTS")
@@ -43,6 +53,9 @@ class ViewTest(unittest.TestCase):
 
     def test_texts(self):
         self.assertEqual(A.TAB_NAMES, ["스킨", "효과", "글꼴", "작물"])
+        self.assertEqual(A.WINDOW_TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "펫"])
+        self.assertEqual(A.WINDOW_TABS, tuple(A.TABS) + (A.PET_TAB,))
+        self.assertEqual((A.hint_text("skin"), A.hint_text(A.PET_TAB)), (A.HINT, A.PET_HINT))
         self.assertEqual((A.price_text(0), A.price_text(1500)), ("무료", "1,500코인"))
         self.assertEqual((A.josa("스킨", "을", "를"), A.josa("효과", "을", "를")), ("을", "를"))
         self.assertEqual(A.size_text(2048), "2KB")
@@ -507,6 +520,189 @@ class FontEffectTest(ContentAdminCase):
         self.assertTrue(ed.save())
         self.idle()
         self.assertEqual(self.cloud.content[("effect", "snow2")]["data"]["fps"], 12)
+
+
+# ---------------------------------------------------------------------------
+# 펫 탭 (예전 '펫 관리' 창: ui/windows/pets 의 PetTab 을 서버 저장할 곳으로)
+# ---------------------------------------------------------------------------
+SHIBA = resource_path(os.path.join("animals", "g_shiba"))
+
+
+def restore_animals():
+    animals.apply_server([])
+    animals.reload()
+
+
+class PetTabTest(ContentAdminCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(restore_animals)
+        self.put_pet("aa_cat", "서버 고양이")
+        self.put_pet("aa_old", "숨긴 펫", hidden=True, seed=3)
+        self.plain = []                                                 # 이름에 모션 낱말이 없는 GIF 셋
+        for i, m in enumerate(MOTIONS):
+            p = os.path.join(self.tmp, f"pic{i + 1}.gif")
+            shutil.copy(os.path.join(SHIBA, f"g_shiba_{m}_32px.gif"), p)
+            self.plain.append(p)
+
+    def put_pet(self, aid, name, hidden=False, seed=0):
+        """가짜 서버에 펫 하나를 바로 넣습니다 (그림 + 행)"""
+        motions = {}
+        for i, m in enumerate(MOTIONS):
+            data = make_gif(frames=i + 2, seed=seed + i)
+            path = f"{aid}/{aid}_{m}_32px.gif"
+            self.cloud.pet_objects[path] = data
+            motions[m] = {"path": path, "size": 32, "frames": i + 2, "sha": sha_of(data)}
+        self.cloud.pet_rows[aid] = {"id": aid, "name": name, "weight": 1, "status": "hidden" if hidden else "active",
+                                    "fps": None, "motions": motions, "rev": 1, "updated_at": "t"}
+
+    def open_pets(self, role="admin", live=False):
+        win, cw = self.open_content(role, live)
+        self.size = cw.size()                                           # 콘텐츠 탭일 때 창 크기
+        cw.select_tab(A.WINDOW_TABS.index(A.PET_TAB))
+        tab = cw.pets
+        self.assertIsNotNone(tab)
+        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading))
+        return win, cw, tab
+
+    def wait_tab(self, tab):
+        self.assertTrue(wait_until(lambda: not tab.busy and not tab.editing() and not tab.list.loading, 10))
+
+    def fill_new(self, tab, aid="t_dog", name="새 강아지"):
+        tab.new_pet()
+        ed = tab.editor
+        drop(ed.queue, url_mime(self.plain))
+        for m, k in zip(MOTIONS, list(ed.board.queue)):
+            ed.move(k, m)
+        ed.name_ed.setText(name)
+        ed.id_ed.setText(aid)
+        ed.weight_ed.setText("0.3")
+        return ed
+
+    def test_list_save_edit_hide(self):
+        win, cw, tab = self.open_pets(live=True)
+        self.assertEqual([b.text() for b in cw.tab_btns], A.WINDOW_TAB_NAMES)
+        self.assertIs(cw.stack.currentWidget(), tab)
+        self.assertEqual(cw.hint.text(), A.PET_HINT)
+        self.assertIsInstance(tab.store, ServerPetStore)
+        self.assertTrue(tab.store.remote and tab.store.hide_only)
+        self.assertEqual(sorted(tab.list.rows), ["aa_cat", "aa_old"])   # 숨긴 펫도 목록에
+        self.assertIn("숨김 1", tab.list.count.text())
+        self.assertIn("다시 보이기", [b.text() for b in buttons(tab.list.rows["aa_old"], "다시 보이기")])
+        self.assertEqual(cw.size(), self.size)                          # 펫 탭이 들어와도 창 크기 그대로 (잘리지 않음)
+        self.assertLessEqual(tab.list.scroll.width(), CONTENT_W)
+        self.shot(cw, "content_tab_pet")
+        # 새 펫: 끌어다 놓기 -> 모션 칸 -> 서버에 저장
+        ed = self.fill_new(tab)
+        self.assertIn("서버 pets/t_dog/", ed.plan.text())
+        APP.processEvents()
+        self.assertEqual(cw.size(), self.size)                          # 편집기도 창 안에
+        for box in ed.slots.values():
+            self.assertLessEqual(box.geometry().right(), ed.width())
+        self.assertLessEqual(ed.save_btn.mapTo(cw, ed.save_btn.rect().bottomRight()).y(), cw.height())
+        self.shot(cw, "content_pet_editor")
+        self.assertTrue(ed.save())                                      # 시작함 (스레드)
+        self.assertFalse(ed.save_btn.isEnabled())                       # 저장하는 동안 막음
+        self.assertTrue(cw.busy())
+        cw.select_tab(0)                                                # 서버 일 중에는 탭을 바꾸지 않음
+        self.assertTrue(cw.on_pet_tab())
+        self.wait_tab(tab)
+        row = self.cloud.pet_rows["t_dog"]
+        self.assertEqual((row["name"], row["weight"]), ("새 강아지", 0.3))
+        self.assertEqual(set(row["motions"]), set(MOTIONS))
+        self.assertIn("t_dog/t_dog_walk_32px.gif", self.cloud.pet_objects)
+        self.assertIn("t_dog", tab.list.rows)
+        self.assertTrue(wait_until(lambda: "t_dog" in animals.ANIMAL_BY_ID, 10))   # 이 컴퓨터에 바로
+        sync = pet_sync.find(win.ctl)
+        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+        # 수정: 코드값은 못 바꿈
+        tab.edit_pet("t_dog")
+        self.assertTrue(tab.editing())
+        self.assertTrue(ed.id_ed.isReadOnly())
+        self.assertIn("지금 파일", ed.slots["walk"].info.text())
+        self.shot(cw, "content_pet_edit")
+        ed.id_ed.setText("t_cat")
+        self.assertFalse(ed.save())
+        self.assertIn("바꿀 수 없어요", ed.msg.text())
+        ed.id_ed.setText("t_dog")
+        ed.name_ed.setText("고친 강아지")
+        self.assertTrue(ed.save())
+        self.wait_tab(tab)
+        self.assertEqual(self.cloud.pet_rows["t_dog"]["name"], "고친 강아지")
+        # 숨기기 / 다시 보이기 (지우기 없음)
+        with mock.patch.object(tab, "ask", return_value=True):
+            self.assertTrue(tab.hide_pet("t_dog", True))
+        self.wait_tab(tab)
+        self.assertEqual(self.cloud.pet_rows["t_dog"]["status"], "hidden")
+        self.assertTrue(tab.list.data["t_dog"]["hidden"])
+        row_texts = [b.text() for b in tab.list.rows["t_dog"].findChildren(type(tab.list.add_btn))]
+        self.assertIn("다시 보이기", row_texts)
+        self.assertNotIn("삭제", row_texts)
+        self.assertTrue(tab.hide_pet("t_dog", False))
+        self.wait_tab(tab)
+        self.assertEqual(self.cloud.pet_rows["t_dog"]["status"], "active")
+        self.assertEqual(self.cloud.srv.find("DELETE"), [])
+        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+
+    def test_server_refusal_shown_in_editor(self):
+        win, cw, tab = self.open_pets()
+        self.cloud.users["u1"]["profile"]["role"] = "user"              # 그새 서버에서 관리자가 아니게 됨
+        ed = self.fill_new(tab, "t_no", "권한 없음")
+        ed.save()
+        self.assertTrue(wait_until(lambda: not tab.busy))
+        self.assertTrue(tab.editing())                                  # 실패하면 편집기에 남음
+        self.assertEqual(ed.msg.text(), NO_PERMISSION)
+        self.assertTrue(ed.save_btn.isEnabled())
+        self.assertNotIn("t_no", self.cloud.pet_rows)
+        ed.cancel()
+        self.assertFalse(tab.editing())
+
+    def test_offline_list_message(self):
+        win, cw, tab = self.open_pets()
+        client = Client(closed_url(), "sb_publishable_test", token=lambda force=False: "acc-u1", retries=0,
+                        sleep=lambda s: None, timeout=2)
+        tab.set_store(ServerPetStore(client, self.svc.auth))
+        tab.refresh()
+        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading))
+        self.assertEqual(tab.list.rows, {})
+        msgs = [lbl.text() for lbl in tab.list.scroll.widget().findChildren(type(tab.list.count))]
+        self.assertTrue(any("연결" in t for t in msgs), msgs)
+
+    def test_role_lost_and_back(self):
+        win, cw, tab = self.open_pets()
+        tab.new_pet()
+        self.assertTrue(tab.editing())
+        drop(tab.editor.queue, url_mime(self.plain * 3))                # 대기열이 넘치면 스크롤 (한 줄 5개, 창 너비 안)
+        self.assertEqual(len(tab.editor.board.queue), 9)
+        self.assertEqual(tab.editor.queue.cols, 5)
+        for tile in tab.editor.queue.tiles.values():
+            self.assertLessEqual(tile.mapTo(tab.editor.queue, tile.rect().topRight()).x(), tab.editor.queue.width())
+        self.assertEqual(cw.size(), self.size)
+        self.shot(cw, "content_pet_queue")
+        self.svc.profile["role"] = "user"                               # 앱에서 권한이 빠지면 안내만 (고치던 것은 버림)
+        self.svc.changed()
+        APP.processEvents()
+        self.assertIs(cw.stack.currentWidget(), cw.list_page)
+        self.assertIn(A.NOT_ADMIN, texts(cw))
+        self.assertFalse(tab.editing())
+        self.svc.profile["role"] = "owner"
+        self.svc.changed()
+        APP.processEvents()
+        self.assertIs(cw.stack.currentWidget(), tab)
+        cw.close()                                                      # 다시 열면 목록을 새로 받음
+        self.cloud.pet_rows.pop("aa_old")
+        win.open_content_admin()
+        self.assertTrue(cw.on_pet_tab())
+        self.assertTrue(wait_until(lambda: not tab.busy and not tab.list.loading and "aa_old" not in tab.list.rows))
+        self.assertEqual(sorted(tab.list.rows), ["aa_cat"])
+
+    def test_other_tabs_unchanged(self):
+        win, cw, tab = self.open_pets()
+        self.tab(cw, "crop")
+        self.assertIs(cw.stack.currentWidget(), cw.list_page)
+        self.assertEqual(cw.hint.text(), A.HINT)
+        self.assertEqual(list(cw.row_widgets), [b["id"] for b in C.bundled("crop")])
+        self.assertEqual(cw.size(), self.size)
 
 
 if __name__ == "__main__":

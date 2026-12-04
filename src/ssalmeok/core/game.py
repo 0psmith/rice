@@ -14,7 +14,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import sellable
-from ssalmeok.core.farm import known_crops, new_crop, new_farm
+from ssalmeok.core.farm import fit_counts, known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
@@ -76,7 +76,7 @@ class Game:
       _coin_frac) 1이 될 때 더합니다 (반올림으로 늘 1씩 덜 주거나 더 주지 않게. 모은 것은 저장하지 않아 끄면 1 미만이 사라짐).
       배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다 (정수 그대로)."""
 
-    def __init__(self, farm, clock=None, rng=random, mono=None):
+    def __init__(self, farm, clock=None, rng=random, mono=None, total=0):
         self.farm = farm
         self.clock = clock or time.time
         self.mono = mono or clock or time.monotonic
@@ -84,7 +84,7 @@ class Game:
         self.boost = None               # 진행 중인 부스트 {"id","mult","until"} (until 은 mono() 기준)
         self.lboost = None              # 레벨 부스터 {"mult","until"} (until 은 mono() 기준)
         self.expired = set()
-        self.total = 0                  # 총 키 입력 횟수 (저장됨)
+        self.total = total              # 총 키 입력 횟수 (저장됨, 시즌 초기화 때 0)
         self.best = 0                   # 초당 최고 입력 횟수 (저장 안 함)
         self.recent = deque()           # 최근 1초 안의 키 입력 시각 (mono 기준)
         self.last_press = self.clock()  # 마지막으로 키를 누른 시각 (벽시계. 동물이 쉬는지 볼 때 화면이 clock() 과 비교함)
@@ -101,6 +101,7 @@ class Game:
         self.rates = dict(DEFAULT_RATES)   # 서버 배율 {exp, grow, coin, gem} (set_rates, 저장 안 함, replace 해도 그대로)
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
         self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
+        fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -118,6 +119,21 @@ class Game:
     @gems.setter
     def gems(self, v):
         self.farm["gems"] = v
+
+    @property
+    def keys(self):
+        """평생 센 키 입력 횟수 (농장 'counts', 시즌이 바뀌어도 줄지 않음)"""
+        return self.farm["counts"]["keys"]
+
+    @property
+    def clicks(self):
+        """평생 센 클릭 횟수 (농장 'counts', 초당 CLICK_CAP 안에서 센 것. 보석이 나왔는지와 상관없음)"""
+        return self.farm["counts"]["clicks"]
+
+    def _add_counts(self, keys=0, clicks=0):
+        c = self.farm["counts"]
+        c["keys"] += keys
+        c["clicks"] += clicks
 
     def pop_expired(self):
         out, self.expired = self.expired, set()
@@ -443,9 +459,10 @@ class Game:
         return counted
 
     def count_presses(self, n):
-        """키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 경험치(레벨 부스터 중이면 배로), 작물 성장.
+        """키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 평생 키 입력, 경험치(레벨 부스터 중이면 배로), 작물 성장.
         자동 수확한 개수를 돌려줍니다. 이 컴퓨터의 키 입력은 press() 를 거쳐 옵니다."""
         self.total += n
+        self._add_counts(keys=n)
         self._add_exp(n)
         return self.grow(n)
 
@@ -518,9 +535,9 @@ class Game:
 
     def remote_input(self, presses, clicks=0):
         """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
-        키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 경험치(지금 켜진 레벨 부스터 배수),
+        키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 평생 키 입력, 경험치(지금 켜진 레벨 부스터 배수),
         작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 수확). 배율도 이 기기(주 기기)의 것을 씁니다.
-        클릭은 클릭마다 gem_chance() 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
+        클릭은 평생 클릭에 더하고, 클릭마다 gem_chance() 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
         여기서는 보지 않고, 한 번에 받는 양만 REMOTE_MAX_PRESSES / REMOTE_MAX_CLICKS 로 자릅니다.
         초당 횟수·최고 기록·마지막 입력 시각은 이 컴퓨터에서 친 것만 보여 주므로 바꾸지 않습니다.
         반영한 양 {"presses", "clicks", "gems", "harvested"} 를 돌려줍니다."""
@@ -531,6 +548,7 @@ class Game:
             self.total += presses
             self._add_exp(presses)
             harvested = self._grow_many(presses)
+        self._add_counts(keys=presses, clicks=clicks)
         gems = 0
         chance = self.gem_chance()
         for _ in range(clicks):
@@ -584,8 +602,8 @@ class Game:
         return cps
 
     def click(self, now=None):
-        """마우스 클릭 1번: 1초에 CLICK_CAP번까지만 세고, 클릭마다 확률로 보석 1개를 얻습니다. 보석을 얻었으면 True.
-        now: mono() 눈금의 시각 (생략하면 지금)."""
+        """마우스 클릭 1번: 1초에 CLICK_CAP번까지만 세고(센 클릭은 평생 클릭에 더함), 클릭마다 확률로 보석 1개를 얻습니다.
+        보석을 얻었으면 True (센 클릭인지는 clicks 가 늘었는지로 봄). now: mono() 눈금의 시각 (생략하면 지금)."""
         if now is None:
             now = self.mono()
         cc = self.click_recent
@@ -594,6 +612,7 @@ class Game:
         if len(cc) >= CLICK_CAP:
             return False
         cc.append(now)
+        self._add_counts(clicks=1)
         if self.rng.random() < self.gem_chance():
             self.gems += 1
             return True
@@ -604,9 +623,11 @@ class Game:
         저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로 돌립니다.
         배율(rates)은 서버에서 받은 값이라 그대로 둡니다.
         (창 설정은 Game 밖이라 그대로. 매크로 막기 상태도 이 컴퓨터의 키 입력 상태라 그대로: 같이 치는 기기가 20초마다
-        서버 기록으로 맞춰도 의심이 풀리지 않게)"""
+        서버 기록으로 맞춰도 의심이 풀리지 않게)
+        평생 횟수(farm 'counts')는 없으면 0으로 만들고, keys 는 total 이상으로 맞춥니다."""
         self.total = total
         self.farm = farm
+        fit_counts(farm, total)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()

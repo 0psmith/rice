@@ -13,7 +13,7 @@ PERIODS = ("day", "week", "month")          # 기간 순위: 오늘 / 이번 주
 SEASON = "season"                           # 기간 순위: 이번 시즌 (지난 시즌은 보지 않음: back 은 0만)
 RANK_PERIODS = PERIODS + (SEASON,)
 BACK_MAX = 366                              # 기간 순위 back(몇 번 전 기간)의 서버 한도
-ROLES = ("user", "pet_admin", "admin", "owner")     # 일반 / 펫 담당 / 관리자 / 주인 (주는 것은 주인만)
+ROLES = ("user", "admin", "owner")     # 일반 / 관리자 / 주인 (주는 것은 주인만. 예전 펫 담당 'pet_admin' 은 없앰)
 KST = datetime.timezone(datetime.timedelta(hours=9))
 LEADERBOARD_LIMIT = 50
 PENDING, ACCEPTED = "pending", "accepted"

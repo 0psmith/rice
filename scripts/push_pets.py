@@ -1,5 +1,5 @@
 """내장 펫(resources/animals + animals.json)을 서버(Supabase pets 표와 pets 버킷)에 처음 한 번 올립니다. 2.4부터 펫은 서버가 기준입니다.
-앱 주인(owner)·관리자(admin)·펫 담당(pet_admin) 계정으로 로그인해야 올릴 수 있습니다. 서버의 RLS 도 같은 권한을 다시 확인합니다.
+앱 주인(owner)·관리자(admin) 계정으로 로그인해야 올릴 수 있습니다. 서버의 RLS 도 같은 권한을 다시 확인합니다.
 
 사용법 (프로젝트 폴더에서):
   uv run python scripts/push_pets.py                 # 미리 보기만 (기본, 로그인 없음): 무엇을 올릴지 보여 줌
@@ -10,7 +10,7 @@
 - 펫마다 모션 GIF(<id>/<id>_<모션>_<가로>px.gif)와 시트 그림(<id>/<id>_sheet.png, 있으면)을 올리고 pets 행을 씁니다(upsert).
   이름·가중치는 animals.json, 시트의 frames / fps 도 animals.json 에서 가져옵니다.
 - 여러 번 돌려도 됩니다: 서버 행의 그림 지문(sha)이 같은 파일은 다시 올리지 않고, 내용이 같은 펫은 건너뜁니다.
-- 서버에 이미 있고 내용이 다른 펫(펫 관리 창에서 고친 펫 등)은 --overwrite 가 없으면 건드리지 않습니다. 숨김 상태는 늘 그대로 둡니다.
+- 서버에 이미 있고 내용이 다른 펫(콘텐츠 관리 창의 펫 탭에서 고친 펫 등)은 --overwrite 가 없으면 건드리지 않습니다. 숨김 상태는 늘 그대로 둡니다.
 - 다른 Supabase 프로젝트에 시험하려면 환경 변수 SSALMEOK_SUPABASE_URL / SSALMEOK_SUPABASE_KEY 를 정합니다."""
 import argparse
 import os
@@ -26,7 +26,7 @@ from ssalmeok.net.pet_store import (CACHE_SECONDS, MAX_ID, MAX_NAME, MAX_WEIGHT,
 from ssalmeok.net.pets import BUCKET, MAX_GIF_BYTES, TABLE
 from ssalmeok.paths import resource_path
 
-ADMIN_ROLES = ("pet_admin", "admin", "owner")
+ADMIN_ROLES = ("admin", "owner")
 SERVER_ID_RE = re.compile(r"^[a-z0-9_]{1,%d}$" % MAX_ID)
 
 
@@ -170,7 +170,7 @@ def check_role(client, auth):
     role = (prof or {}).get("role")
     if role not in ADMIN_ROLES:
         nick = (prof or {}).get("nickname") or "(프로필 없음)"
-        raise SystemExit(f"이 계정({nick})은 펫을 올릴 권한이 없어요 (권한: {role or '없음'}). owner, admin, pet_admin 계정으로 해 주세요.")
+        raise SystemExit(f"이 계정({nick})은 펫을 올릴 권한이 없어요 (권한: {role or '없음'}). owner, admin 계정으로 해 주세요.")
     print(f"로그인: {prof.get('nickname')} ({role})")
 
 
