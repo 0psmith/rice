@@ -313,6 +313,7 @@ class RefreshTest(WindowCase):
         btn.click()
         self.assertEqual(win.gacha_win.tab, 2)
 
+    @mock.patch("ssalmeok.ui.windows.shop.SHOP_FLASH_MS", 60_000)   # 느린 컴퓨터(CI)에서 확인 전에 반짝임이 끝나지 않게
     def test_u12_flash_for_cosmetics(self):
         """U12: 스킨·글꼴·효과를 사도 산 줄이 반짝임"""
         win = self.window(coins=10**6)
