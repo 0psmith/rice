@@ -24,7 +24,7 @@
    git tag v2.4
    git push origin master v2.4
    ```
-5. GitHub Actions(`build`)가 다음을 합니다.
+5. GitHub Actions(`build`)가 다음을 합니다. 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
    - `build` job: 읽기 권한(`contents: read`)만 가진다. 다음 순서로 진행한다.
      - 확인: 태그와 버전이 같은지, 노트가 있는지, 자산 이름이 맞는지, import, 단위 테스트
      - 포터블 exe 빌드(`1_build.bat`)

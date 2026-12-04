@@ -37,7 +37,8 @@
 1. 바꾼 내용을 확인합니다(아래 "명령어"의 `scripts/check.py`). 실패하면 고친 뒤에 넘어갑니다.
 2. **기록(커밋)은 묻지 않고 바로 합니다.** 커밋 메시지는 한국어로, 무엇을 왜 바꿨는지 짧게 씁니다.
 3. **GitHub 저장(`git push`)도 묻지 않고 바로 합니다**(주인 결정, 2026-12-04). "GitHub에 저장해 둘까요?"라고 묻지 않습니다.
-4. 저장한 뒤 GitHub의 자동 빌드가 성공했는지 확인합니다(`gh run watch`). 실패하면 원인을 쉽게 설명하고 고칩니다.
+4. 저장한 뒤 GitHub의 자동 점검이 성공했는지 확인합니다(`gh run watch`). 실패하면 원인을 쉽게 설명하고 고칩니다.
+   - 저장할 때마다 GitHub 비용이 들므로, 작은 기록을 여러 번 따로 올리지 말고 한 작업이 끝났을 때 모아서 올립니다(주인 결정, 2026-12-05: 빌드 비용 초과).
    - 새 버전 게시(태그)는 지금처럼 3절을 따릅니다.
 
 ### 3. 큰 작업이 끝나면: 새 버전 게시를 제안
@@ -309,7 +310,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 2. `releases/<새 버전>.md`를 씁니다.
 3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. master 푸시·PR에서는 `check` job(Windows에서 `check.py`)만 돌고, 빌드는 새 버전 게시(태그)와 직접 실행(workflow_dispatch)에서만 합니다(비용, 주인 결정 2026-12-05). Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
