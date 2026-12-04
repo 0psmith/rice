@@ -18,6 +18,7 @@ capped 는 하루 상한 때문에 점수만큼 받지 못했을 때 True 입니
 from PySide6.QtCore import QObject, Signal
 
 from ssalmeok.core.arcade import GAME_BY_ID, clean_config, gems_for
+from ssalmeok.core.balance.arcade import CLAIMED_KEEP
 from ssalmeok.view.arcade import bonus_text
 
 ARCADE_FIRST_MS = 10_000        # 앱을 켠 뒤 처음 설정·우편함을 확인할 때까지 (Controller.start_arcade)
@@ -113,12 +114,13 @@ class ArcadeService(QObject):
         """우편함 항목: 처음 보는 번호면 보석을 더해 저장하고 안내, 그다음 받은 번호를 모두 서버에 '받음'으로"""
         if self._helping():                     # 그 사이 같이 치는 기기가 됨: 주 기기가 받음
             return
+        rows = rows[:CLAIMED_KEEP]              # claimed 는 최근 CLAIMED_KEEP 개만 남으므로, 한 번에 그보다 많이 받으면 밀려난 번호를 다시 줄 수 있음
         for r in rows:
             gems = min(r["gems"], self.cfg["weekly_bonus"])
             if self.ctl.arcade_bonus(r["id"], gems) and gems > 0:
                 game = GAME_BY_ID.get(r["game"])
                 self.bonus.emit(bonus_text(game["name"] if game else r["game"], gems))
-        if self.ctl.unsaved:                    # 저장하지 못함: 다음 확인 때 (claimed 에 남아 보석은 다시 더하지 않음)
+        if self.ctl.unsaved and not self.ctl.save_now():    # 저장하지 못함: 다음 확인 때 (claimed 에 남아 보석은 다시 더하지 않음)
             return
         claimed = set(self.ctl.game.farm["arcade"]["claimed"])
         ids = [r["id"] for r in rows if r["id"] in claimed]
@@ -175,7 +177,9 @@ class ArcadeService(QObject):
         api = self._api()
 
         def done(fin, err):
-            if err is not None or fin is None:  # 끊김·시간 초과·arcade_run_invalid: 앱 규칙으로 한 번만, 다시 보내지 않음
+            if self._helping():                 # 기다리는 사이 같이 치는 기기가 됨: 농장은 주 기기의 것이라 주지 않음
+                self._send(self._result(score, seconds, 0, HELPER))
+            elif err is not None or fin is None:  # 끊김·시간 초과·arcade_run_invalid: 앱 규칙으로 한 번만, 다시 보내지 않음
                 self._grant_local(score, seconds, OFFLINE)
             else:
                 self._grant_server(score, seconds, fin)

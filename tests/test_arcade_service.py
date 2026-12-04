@@ -139,6 +139,20 @@ class RunTest(ArcadeCase):
         self.assertEqual(self.arcade_calls("start") + self.arcade_calls("finish"), [])
         self.assertIsNone(arc.run)
 
+    def test_became_helper_while_finishing(self):
+        """끝을 보낸 뒤 답이 오기 전에 같이 치는 기기가 됨: 보석을 주지 않고 helper"""
+        arc = self.service("u1")
+        gems = self.ctl.game.gems
+        arc.begin(GAME)
+        self.idle()
+        self.cloud.time_shift += 60
+        arc.end(GAME, SCORE, COUNTS, 60.0)
+        self.ctl.online.helping = True
+        self.idle()
+        [res] = self.results
+        self.assertEqual((res["mode"], res["gems"]), ("helper", 0))
+        self.assertEqual(self.ctl.game.gems, gems)
+
     def test_local_left_smaller_than_server(self):
         """다른 기기에서 받은 뒤 동기화돼 앱 쪽 남은 수(2)가 서버(30)보다 적음 -> 작은 쪽만큼만"""
         farm = new_farm()
@@ -232,6 +246,46 @@ class BonusTest(ArcadeCase):
         self.arc.refresh()                                   # 우편함이 비면 더 묻지 않음
         self.idle()
         self.assertEqual(len(self.arcade_calls("claim")), 2)
+
+    def test_claim_sent_even_with_unsaved_typing(self):
+        """다시 켠 뒤 키를 쳐서 저장할 것이 남아 있어도(보통 상황) 저장하고 '받음'을 알림. 보석은 한 번만"""
+        self.mail()
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", (500, {"message": "boom"}))
+        self.arc.refresh()
+        self.idle()
+        self.assertFalse(self.cloud.arcade_mail[0]["claimed"])
+        total, _settings, farm = load()
+        self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", self.cloud._arcade_claim)
+        self.service("u1", farm=farm, total=total)
+        self.ctl.press(3)
+        self.assertTrue(self.ctl.unsaved)
+        self.arc.refresh()
+        self.idle()
+        self.assertTrue(self.cloud.arcade_mail[0]["claimed"])
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+        self.assertEqual(self.bonuses, [])
+        self.assertFalse(self.ctl.unsaved)
+
+    def test_many_mail_at_most_claimed_keep_per_refresh(self):
+        """우편함이 CLAIMED_KEEP(20)보다 많으면 한 번에 20개만: 밀려난 번호를 두 번 주지 않음"""
+        for i in range(1, 26):
+            self.mail(rid=i)
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.arc.refresh()
+        self.idle()
+        self.assertEqual(self.ctl.game.gems, gems + 20 * 50)
+        self.assertEqual(sum(m["claimed"] for m in self.cloud.arcade_mail), 20)
+        self.arc.refresh()
+        self.idle()
+        self.assertEqual(self.ctl.game.gems, gems + 25 * 50)
+        self.assertTrue(all(m["claimed"] for m in self.cloud.arcade_mail))
+        self.arc.refresh()
+        self.idle()
+        self.assertEqual(self.ctl.game.gems, gems + 25 * 50)
+        self.assertEqual(len(self.bonuses), 25)
 
     def test_bonus_clamped_to_weekly_bonus(self):
         self.mail(gems=500)
