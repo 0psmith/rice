@@ -13,6 +13,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
 
+from ssalmeok.core import content
 from ssalmeok.core.balance.cosmetics import FONTS
 from ssalmeok.paths import resource_path
 from ssalmeok.platform.keys import make_poller
@@ -60,7 +61,8 @@ class MainWindow(QWidget):
         self.load_box = None            # 저장 파일을 되살렸거나 새로 시작했으면 켠 뒤 한 번 알려 줌
         self.normal_h = 0               # 기본 / 미니 화면 고정 높이 (모든 글꼴로 재서 가장 큰 값, 시작할 때 한 번 정함)
         self.mini_h = 0
-        self._look = None               # 지금 입힌 (스킨, 글꼴)
+        self._look = None               # 지금 입힌 ((스킨, 글꼴), 콘텐츠 판). 서버 콘텐츠가 바뀌면 같은 스킨이어도 다시 입힘
+        self._crops_gen = None          # 작물 칸을 만든 때의 콘텐츠 판 (바뀌면 그림·이름을 다시 만듦)
         self._stale = False             # 최소화 중이라 미뤄 둔 화면 갱신이 있음 (돌아오면 한 번에 그림)
         self.drag = WindowDrag(self)    # 빈 곳을 끌면 창 이동, 거의 안 움직이면 클릭
         self.settings_win = self.shop_win = self.gacha_win = None
@@ -170,7 +172,8 @@ class MainWindow(QWidget):
         return (0, 0, 0, 0) if self.mini else (1, 1, 1, 1)
 
     def apply_style(self):
-        skin, font = self._look = self.ctl.look_ids()
+        self._look = (self.ctl.look_ids(), content.generation())
+        skin, font = self._look[0]
         self.setStyleSheet(build_stylesheet(skin, font))
         apply_look(tip_stylesheet(skin, font))      # 말풍선 창은 따로 입힘
         c = skin_colors(skin)
@@ -190,7 +193,7 @@ class MainWindow(QWidget):
     def on_changed(self, kinds):
         full = "all" in kinds
         if full or "cosmetics" in kinds:
-            if self.ctl.look_ids() != self._look:
+            if (self.ctl.look_ids(), content.generation()) != self._look:
                 self.apply_style()                  # 스킨·글꼴이 바뀜 (효과도 같이)
             else:
                 self.backdrop.sync_fx()             # 효과만 바뀜
@@ -214,8 +217,13 @@ class MainWindow(QWidget):
     def refresh_all(self):
         """보이는 화면(기본/미니)만 전부 새로 그립니다. 작물이 늘거나 초기화됐을 때만 칸을 새로 만듭니다."""
         g = self.game
-        crops = g.farm["crops"]
+        crops = g.crops()                           # 표에 있는 작물만 (서버 작물을 아직 못 받았으면 기록에만 남음)
         ids = [st["id"] for st in crops]
+        gen = content.generation()
+        if gen != self._crops_gen:                  # 서버 콘텐츠가 바뀜: 작물 그림·이름을 처음부터
+            self._crops_gen = gen
+            self.strip.rebuild(crops, self.ctl.harvest, self.open_crop_info)
+            self.mini_page.rebuild(crops)
         if self.mini:
             mp = self.mini_page
             mp.update_clock()
@@ -601,7 +609,7 @@ class MainWindow(QWidget):
         menu.addAction("공지·패치노트", lambda: self.open_notice())
         menu.addAction("레벨 표", lambda: self.open_levels())
         crops = menu.addMenu("작물 레벨 표")              # 가진 작물마다 (기본 화면에서는 카드 이름을 눌러도 열림)
-        for st in self.game.farm["crops"]:
+        for st in self.game.crops():
             crops.addAction(st["id"]).triggered.connect(lambda _=False, n=st["id"]: self.open_crop_info(n))
         menu.addAction("설정", lambda: self.open_settings())
         svc = self.online

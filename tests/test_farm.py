@@ -43,6 +43,7 @@ class CleanFarmTest(unittest.TestCase):
                       {"id": "쌀", "level": 2}, {"id": "호두", "level": 0, "stage": -1, "progress": -3}]
         c = clean_farm(f)
         self.assertEqual(c["crops"], [
+            {"id": "없는 작물", "level": 1, "stage": 0, "progress": 0.0},  # 표에 없는 작물도 지우지 않음 (서버 콘텐츠)
             {"id": "쌀", "level": 20, "stage": 3, "progress": 0.0},       # 최고 레벨로, 다 자랐으면 진행 0
             {"id": "호두", "level": 1, "stage": 0, "progress": 0.0},
             {"id": "데이지", "level": 1, "stage": 0, "progress": 0.0},    # 빠진 기본 작물은 뒤에 채움
@@ -50,15 +51,15 @@ class CleanFarmTest(unittest.TestCase):
 
     def test_ids_and_lists_cleanup(self):
         f = rich_farm()
-        f.update({"skins": ["blue", "nope", "blue"], "skin": "pink", "fonts": ["gaegu", "nope"], "font": "nope",
-                  "effects": ["rain", "nope", "rain"], "animals": {"cat": 2, "dog": 0},
+        f.update({"skins": ["blue", "Nope!", "blue"], "skin": "pink", "fonts": ["gaegu", "nope"], "font": "nope",
+                  "effects": ["rain", "nope", "rain", "비 효과"], "animals": {"cat": 2, "dog": 0},
                   "animal_slots": 1, "animal_on": ["cat", "dog", "cat"], "walk_slots": 99, "walk_on": ["cat", "fox"]})
         c = clean_farm(f)
-        self.assertEqual(c["skins"], ["green", "blue"])
-        self.assertEqual(c["skin"], "green")
-        self.assertEqual(c["fonts"], ["default", "gaegu"])
-        self.assertEqual(c["font"], "default")
-        self.assertEqual(c["effects"], ["rain"])
+        self.assertEqual(c["skins"], ["green", "blue"])         # id 모양이 아닌 것은 뺌
+        self.assertEqual(c["skin"], "green")                    # 가지지 않은 스킨은 고를 수 없음
+        self.assertEqual(c["fonts"], ["default", "gaegu", "nope"])   # 표에 없어도 id 모양이면 남김 (서버 콘텐츠)
+        self.assertEqual(c["font"], "nope")                     # 가진 것이면 고른 것도 그대로 (화면만 기본 글꼴)
+        self.assertEqual(c["effects"], ["rain", "nope"])
         self.assertEqual(c["animals"], {"cat": 2})
         self.assertEqual((c["animal_slots"], c["animal_on"]), (3, ["cat"]))
         self.assertEqual((c["walk_slots"], c["walk_on"]), (10, ["cat"]))
@@ -136,12 +137,15 @@ class FieldDefenseTest(unittest.TestCase):
         self.assertIn("crops[3]", str(cm.exception))
         self.assertEqual(clean_farm(rich_farm(), strict=True), rich_farm())   # 멀쩡하면 그대로
 
-    def test_strict_ignores_unknown_ids(self):
-        """다른 버전의 작물·스킨 id 는 문제로 보지 않음 (조용히 뺌)"""
+    def test_strict_keeps_unknown_ids(self):
+        """다른 버전·서버 콘텐츠의 작물·스킨 id 는 문제로 보지 않고 그대로 남김 (산 것이 사라지지 않게)"""
         d = rich_farm()
         d["skins"].append("future_skin")
-        d["crops"].append({"id": "미래 작물", "level": 1, "stage": 0, "progress": 0})
-        self.assertEqual(clean_farm(d, strict=True), rich_farm())
+        d["crops"].append({"id": "미래 작물", "level": 30, "stage": 2, "progress": 4.0})
+        c = clean_farm(d, strict=True)
+        self.assertEqual(c["skins"], rich_farm()["skins"] + ["future_skin"])
+        self.assertEqual(c["crops"][-1], {"id": "미래 작물", "level": 30, "stage": 2, "progress": 4.0})
+        self.assertEqual(clean_farm(json.loads(json.dumps(c)), strict=True), c)
 
 
 class FmtTest(unittest.TestCase):

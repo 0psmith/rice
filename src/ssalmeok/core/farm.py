@@ -7,15 +7,21 @@
 
 'season' (1부터): 이 농장이 어느 시즌의 기록인지. 예전 저장 파일(항목 없음)은 1. 로그인해 동기화할 때 서버의 지금 시즌보다
 작으면 성장만 처음으로 돌립니다 (season_reset, 동물·꾸미기·보석은 남김, docs/plans/2026-12-04-관리자-기능.md).
-로그인하지 않은 기록은 바뀌지 않습니다."""
+로그인하지 않은 기록은 바뀌지 않습니다.
+
+서버 콘텐츠(core/content.py): 지금 표에 없는 작물·스킨·글꼴·효과(서버에서 받기 전, 다른 버전에서 생김 등)도 기록에서
+지우지 않고 그대로 둡니다 (산 것이 사라지지 않게). 작물은 known_crops 로 표에 있는 것만 보이고 자라며,
+스킨·글꼴은 고른 것이 표에 없으면 화면만 기본 모양으로 보입니다. 표가 바뀌면 fit_crops 로 작물 레벨을 표에 맞춥니다."""
 import copy
 import math
 
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
+from ssalmeok.core.content import ID_RE
 
 
+UNKNOWN_CROP_NAME = 40              # 표에 없는 작물 이름을 남기는 최대 길이 (이보다 길면 작물 이름이 아니라고 봄)
 DEV_MARKS = ("debug", "edited")     # 농장 'dev' 표시. 뒤에 있을수록 강함 (edited > debug)
 
 
@@ -33,6 +39,22 @@ def mark_dev(farm, kind):
 
 def new_crop(name):
     return {"id": name, "level": 1, "stage": 0, "progress": 0.0}
+
+
+def known_crops(farm):
+    """농장 작물 중 지금 표(CROP_BY_NAME)에 있는 것만 (보이고 자라는 작물). 표에 없는 작물은 기록에만 남아 있음"""
+    return [st for st in farm["crops"] if st.get("id") in CROP_BY_NAME]
+
+
+def fit_crops(farm):
+    """표가 바뀐 뒤(서버 콘텐츠) 작물 레벨을 표의 최고 레벨 안으로 맞춥니다. 바꾼 게 있으면 True"""
+    changed = False
+    for st in known_crops(farm):
+        top = len(CROP_BY_NAME[st["id"]]["levels"])
+        if st["level"] > top:
+            st["level"] = top
+            changed = True
+    return changed
 
 
 def starter_names():
@@ -106,28 +128,31 @@ def _read_list(d, key, problems):
 
 
 def _read_ids(d, key, known, first, problems):
-    """id 목록 (스킨·글꼴·효과): first(기본으로 가진 것)로 시작해, 아는 id만 한 번씩. 글자가 아닌 항목은 problems 에."""
+    """id 목록 (스킨·글꼴·효과): first(기본으로 가진 것)로 시작해 한 번씩. 글자가 아닌 항목은 problems 에.
+    표에 없는 id 도 콘텐츠 id 모양(영문 소문자·숫자·밑줄)이면 남깁니다 (서버 콘텐츠를 아직 받지 않았어도 산 것이 사라지지 않게).
+    그 모양도 아니면 조용히 뺍니다."""
     out = list(first)
     for i, v in enumerate(_read_list(d, key, problems)):
         if not isinstance(v, str):
             problems.append(f"{key}[{i}]")
-        elif v in known and v not in out:      # 모르는 id(다른 버전에서 생긴 것)는 조용히 뺌
+        elif (v in known or ID_RE.match(v)) and v not in out:
             out.append(v)
     return out
 
 
 def _read_crops(d, problems):
-    """작물 목록. 이상한 작물 하나는 그 작물만 빼고, 빠진 기본 작물은 뒤에 채웁니다."""
+    """작물 목록. 이상한 작물 하나는 그 작물만 빼고, 빠진 기본 작물은 뒤에 채웁니다.
+    표에 없는 작물(서버 작물을 아직 받지 않음, 숨김 등)도 지우지 않고 그대로 남깁니다 (레벨은 표가 없어 위를 자르지 않음)."""
     crops, seen = [], set()
     for i, st in enumerate(_read_list(d, "crops", problems)):
         if not isinstance(st, dict):
             problems.append(f"crops[{i}]")
             continue
         name = st.get("id")
-        if not isinstance(name, str) or name not in CROP_BY_NAME or name in seen:
+        if not isinstance(name, str) or not name.strip() or len(name) > UNKNOWN_CROP_NAME or name in seen:
             continue
         seen.add(name)
-        top = len(CROP_BY_NAME[name]["levels"])
+        top = len(CROP_BY_NAME[name]["levels"]) if name in CROP_BY_NAME else 10 ** 9
         stage = min(3, read_count(st.get("stage", 0), 0, problems, f"crops[{i}].stage"))
         progress = _read_float(st.get("progress", 0), 0.0, problems, f"crops[{i}].progress")
         crops.append({"id": name,
@@ -202,7 +227,7 @@ def clean_farm_report(d):
 def clean_farm(d, strict=False):
     """저장된 농장 데이터를 읽되, 설정표가 바뀌어도 깨지지 않게 정리합니다.
     strict=True(기록 불러오기)면 값이 이상한 항목이 하나라도 있을 때 조용히 고치지 않고 ValueError(항목 이름들)를 냅니다.
-    모르는 id(다른 버전의 작물·스킨 등)는 어느 쪽이든 조용히 뺍니다."""
+    지금 표에 없는 작물·스킨 등(서버 콘텐츠, 다른 버전)은 문제로 보지 않고 그대로 남깁니다."""
     farm, problems = clean_farm_report(d)
     if strict and problems:
         raise ValueError(", ".join(problems))

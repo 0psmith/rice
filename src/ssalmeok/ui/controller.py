@@ -32,7 +32,7 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
-from ssalmeok.core.farm import mark_dev, new_farm, season_of
+from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
@@ -77,7 +77,11 @@ class Controller(QObject):
     @classmethod
     def from_disk(cls, clock=None, parent=None, mono=None):
         """저장 파일을 읽어 만듭니다. (controller, 켤 때 알려 줄 안내 글자)
-        clock 은 벽시계(생략하면 time.time). 부스트와 초당 입력·클릭 제한은 단조 시계(mono, 기본 time.monotonic)로 잽니다."""
+        clock 은 벽시계(생략하면 time.time). 부스트와 초당 입력·클릭 제한은 단조 시계(mono, 기본 time.monotonic)로 잽니다.
+        농장을 읽기 전에 받아 둔 서버 콘텐츠(저장 폴더의 content/)를 먼저 표에 반영합니다 (ui/content_sync.py).
+        서버 작물·스킨이 표에 있어야 산 것이 바로 보이기 때문입니다 (표에 없어도 기록에서 지우지는 않음, core/farm.py)."""
+        from ssalmeok.ui import content_sync
+        content_sync.apply_cached()             # 실패해도 내장 콘텐츠로 계속 (조용히)
         total, settings, farm = load()
         game = Game(farm, clock=clock, mono=mono or time.monotonic)
         game.total = total
@@ -87,12 +91,26 @@ class Controller(QObject):
         return ctl, store.last_load_note
 
     def fix_looks(self):
-        """고른 스킨·글꼴이 없는 것이면(다른 버전의 기록 등) 기본으로"""
+        """고른 스킨·글꼴이 가진 것도 아니고 표에도 없으면 기본으로. 가진 것이면 표에 없어도(서버 콘텐츠를 아직 못 받음) 그대로 두고
+        화면만 기본 모양으로 보입니다 (ui/theme/style.py 가 모르는 스킨·글꼴은 기본으로 그림)."""
         farm = self.game.farm
-        if farm["skin"] not in SKIN_BY_ID:
+        if farm["skin"] not in SKIN_BY_ID and farm["skin"] not in farm.get("skins", []):
             farm["skin"] = SKINS[0]["id"]
-        if farm["font"] not in FONT_BY_ID:
+        if farm["font"] not in FONT_BY_ID and farm["font"] not in farm.get("fonts", []):
             farm["font"] = FONTS[0]["id"]
+
+    def content_applied(self):
+        """서버 콘텐츠(스킨·효과·글꼴·작물 표)가 바뀐 뒤 부릅니다 (ui/content_sync.py, 그림 캐시는 거기서 비움).
+        작물 레벨을 바뀐 레벨표 안으로 맞추고, 더는 팔지 않는 것(숨김)의 상점 미리보기를 끄고, 모든 화면을 다시 그리게
+        changed({"all"}) 를 보냅니다. 기록이 바뀌었을 때만(작물 레벨) 저장할 것으로 표시합니다."""
+        farm = self.game.farm
+        if fit_crops(farm):
+            self.unsaved = True
+        for k in PREVIEW_KINDS:
+            if self.pv[k] is not None and not can_preview(farm, k, self.pv[k]):
+                self.pv[k] = None
+        self.fix_looks()
+        self.changed.emit(ALL)
 
     # ----- 알리기 -----
     def emit(self, kinds, save_now=False):
@@ -522,7 +540,7 @@ class Controller(QObject):
     def debug_grow_all(self):
         """가진 작물을 모두 다 자란 상태로 만듭니다."""
         self._mark_debug()
-        for st in self.game.farm["crops"]:
+        for st in self.game.crops():
             st["stage"] = 3
             st["progress"] = 0.0
         self.emit({"money"}, save_now=True)

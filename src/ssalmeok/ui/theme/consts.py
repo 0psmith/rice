@@ -1,4 +1,6 @@
-"""쌀먹 Qt - 화면 크기와 그림 이름 (Tk 버전 TA.py 의 2부 상수와 같은 값). 규칙·확률·가격은 core/balance/ 에 있습니다."""
+"""쌀먹 Qt - 화면 크기와 그림 이름 (Tk 버전 TA.py 의 2부 상수와 같은 값). 규칙·확률·가격은 core/balance/ 에 있습니다.
+스킨·효과·글꼴·작물 그림 파일이 어디 있는지는 core/content.py 가 정합니다 (내장 resources/ 또는 받아 둔 서버 콘텐츠)."""
+from ssalmeok.core.content import CROP_IMG, EFFECT_DIR, SKIN_DIR  # noqa: F401  (예전 import 자리: 정하는 곳은 core/content.py)
 
 # ---------- 창·칸 크기 ----------
 NORMAL_W = 1008                # 기본 화면 너비 (고정, 작물 카드가 정확히 6장 보임). 높이는 내용에 맞춰 자동
@@ -10,10 +12,7 @@ WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 �
 # ---------- 그림 파일 이름 ----------
 # images 폴더(프로젝트 폴더 안, exe에서는 exe 안)의 PNG. 없는 그림은 글자만 보입니다.
 IMG_DIR = "images"
-CROP_IMG = {"데이지": "daisy", "쌀": "rice", "호두": "walnut", "밤": "chestnut", "딸기": "strawberry",
-            "인삼": "ginseng", "고추": "pepper", "배": "pear", "사과": "apple", "마늘": "garlic",
-            "고구마": "sweetpotato", "별": "star"}
-STAGE_IMG = ["{c}_1_seed", "sprout", "{c}_3_growing", "{c}_4_harvest"]    # 단계 0~3
+# 작물 그림(단계 0~3)은 core.content.crop_file 이 찾습니다 (내장 작물: images/<CROP_IMG 이름>_1_seed.png 등, 새싹은 sprout.png)
 MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.png, gem_16px.png)이 없을 때 쓰는 글자
 MONEY_IMG = 16                                    # 재화 그림 크기
 BTN_IMG = 32                   # 상단 버튼 그림 크기 (btn_shop / btn_gacha / btn_notice / btn_settings / btn_minimize / btn_close .png)
@@ -102,13 +101,13 @@ FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크�
 SYNC_DOT = 10                       # 상단 바 동기화 표시(동그라미) 크기
 
 # ---- 배경 그림 (스킨 시트) ----
-SKIN_DIR = "skins"             # skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트)
+# 내장 스킨 그림: skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트). SKIN_DIR 는 core/content.py
 ART_NORMAL_ASPECT = NORMAL_W / 400    # 기본 화면 그림 프레임의 가로/세로 비율 (프레임 수를 세는 기준)
 ART_MINI_ASPECT = 1.0                 # 미니 화면 그림 프레임 비율 (216 x 216)
 BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
-EFFECT_DIR = "effects"          # effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png)
+# 내장 효과 그림: effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png). EFFECT_DIR 는 core/content.py
 SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭
 
 # ---- 별도 창 ----

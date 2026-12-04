@@ -6,11 +6,19 @@ __init__ 에서 super().__init__() 뒤에 self.srv.on("POST", "/rest/v1/rpc/<함
 답 함수는 req 를 받아 (상태, 몸) 을 돌려줍니다 (req.json(), req.query, self.uid_of(req) 로 보낸 사람).
 배율·시즌 상태: self.rates (dict, game_rates 가 그대로 답함), self.seasons ([{id, name, started_at}], 마지막이 지금 시즌),
 start_season(이름) 이 새 시즌을 더합니다 (서버 admin_start_season 처럼 기록은 그대로 두고 번호만). 기록 올리기(saves)는
-서버 트리거처럼 로그인한 사람이 지금 시즌보다 작은 season 으로 쓰면 'season_changed'(details=지금 번호), 크면 'season_invalid'."""
+서버 트리거처럼 로그인한 사람이 지금 시즌보다 작은 season 으로 쓰면 'season_changed'(details=지금 번호), 크면 'season_invalid'.
+서버 콘텐츠 (supabase/migrations/20261212000000_content.sql 흉내): self.content {(kind, id): 행}, self.content_objects
+{버킷 경로: bytes}. 누구나 읽고, 쓰기(행 insert/PATCH, 버킷 올리기)는 역할이 admin/owner 인 사용자만 (아니면 RLS 처럼 막음).
+쓰기 검사 트리거(경로·칸, 기본 스킨·글꼴 지키기, 작물 이름 못 바꿈·겹침, rev 올림)도 흉내 냅니다.
+put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본문) 이면 content 표 읽기를 그 답으로 돌려줍니다."""
 import datetime
+import hashlib
+import re
+import struct
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from net_fake import FakeSupabase, token_response
@@ -119,6 +127,26 @@ class FakeCloud:
         s.on("GET", "/rest/v1/pets", (200, []))                 # 서버 펫 (창이 만드는 PetSync 가 읽음): 없음
         s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
         s.on("POST", "/rest/v1/rpc/current_season", lambda r: (200, [dict(self.seasons[-1])]))
+        # 서버 콘텐츠 (표 content, 버킷 content)
+        self.content = {}           # (kind, id) -> 행
+        self.content_objects = {}   # 버킷 경로 -> bytes
+        self.content_fail = None    # (상태, 본문): content 표 읽기를 이 답으로 (이상한 답·서버 오류 흉내)
+        s.on("GET", "/rest/v1/content", self._content_get)
+        s.on("POST", "/rest/v1/content", self._content_insert)
+        s.on("PATCH", "/rest/v1/content", self._content_patch)
+        plain = s._answer
+
+        def answer(req):            # 버킷 경로는 파일마다 달라서 앞부분으로 고름
+            if req.path.startswith("/storage/v1/object/public/content/"):
+                key = urllib.parse.unquote(req.path.split("/storage/v1/object/public/content/", 1)[1])
+                with self.lock:
+                    data = self.content_objects.get(key)
+                return (200, data, None) if data is not None else (400, {"statusCode": "404", "error": "not_found",
+                                                                          "message": "Object not found"}, None)
+            if req.method == "POST" and req.path.startswith("/storage/v1/object/content/"):
+                return self._content_upload(req)
+            return plain(req)
+        s._answer = answer
 
     @property
     def url(self):
@@ -397,6 +425,121 @@ class FakeCloud:
             f, t = self.period_range(p, 0)
             out.append({"period": p, "presses": self.my_presses.get(p, 0), "d_from": f.isoformat(), "d_to": t.isoformat()})
         return 200, out
+
+    # ----- 서버 콘텐츠 -----
+    CONTENT_SLOTS = {"skin": ("normal", "mini"), "effect": ("normal", "mini"), "font": ("font",),
+                     "crop": ("seed", "growing", "harvest")}
+    CONTENT_PATH = re.compile(r"^(skin|effect|font|crop)/[a-z0-9_]{1,32}/[a-z0-9_.-]{1,80}\.(png|gif|ttf|otf)$")
+
+    def content_admin(self, req):
+        u = self.users.get(self.uid_of(req)) or {}
+        return (u.get("profile") or {}).get("role") in ("admin", "owner")
+
+    @staticmethod
+    def file_entry(path, data):
+        """버킷 파일 하나의 files 칸 값 (PNG 면 가로·세로)"""
+        w = h = 0
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = struct.unpack_from(">II", data, 16)
+        return {"path": path, "sha": hashlib.sha256(data).hexdigest(), "w": w, "h": h, "bytes": len(data)}
+
+    def put_content(self, kind, iid, data, files=None, status="active", sort=0, rev=1, names=None):
+        """행과 파일을 바로 넣습니다. files: {칸: bytes}, names: {칸: 파일 이름} (생략하면 <칸>.png / font.ttf). 넣은 행"""
+        entries = {}
+        for slot, blob in (files or {}).items():
+            name = (names or {}).get(slot) or (f"{slot}.ttf" if kind == "font" else f"{slot}.png")
+            path = f"{kind}/{iid}/{name}"
+            self.content_objects[path] = bytes(blob)
+            entries[slot] = self.file_entry(path, bytes(blob))
+        row = {"kind": kind, "id": iid, "data": dict(data), "files": entries, "status": status, "sort": sort,
+               "rev": rev, "updated_at": iso()}
+        with self.lock:
+            self.content[(kind, iid)] = row
+        return row
+
+    def _content_rows(self, req):
+        rows = sorted(self.content.values(), key=lambda r: (r["kind"], r["sort"], r["id"]))
+        for col in ("kind", "id"):
+            want = req.query.get(col)
+            if want:
+                rows = [r for r in rows if f"eq.{r[col]}" == want]
+        return rows
+
+    def _content_get(self, req):
+        if self.content_fail is not None:
+            return self.content_fail
+        with self.lock:
+            return 200, [dict(r) for r in self._content_rows(req)]
+
+    def _content_check(self, new, old=None):
+        """서버 content_before_write 흉내: 거절할 답 또는 None"""
+        kind, iid = new.get("kind"), new.get("id")
+        if kind not in self.CONTENT_SLOTS or not re.fullmatch(r"[a-z0-9_]{1,32}", str(iid)):
+            return 400, {"code": "23514", "message": "new row violates check constraint"}
+        if not isinstance(new.get("data"), dict) or not isinstance(new.get("files"), dict):
+            return err("content_invalid")
+        for slot, it in new["files"].items():
+            path = it.get("path") if isinstance(it, dict) else None
+            if slot not in self.CONTENT_SLOTS[kind] or not isinstance(path, str) or not self.CONTENT_PATH.match(path) \
+                    or path.split("/")[0] != kind or path.split("/")[1] != iid:
+                return err("content_invalid")
+        if (kind, iid) in (("skin", "green"), ("font", "default")):
+            if new.get("status") != "active" or str(new["data"].get("price", 0)) != "0":
+                return err("content_protected")
+        if kind == "crop":
+            name = new["data"].get("name")
+            if not isinstance(name, str) or not 1 <= len(name) <= 20:
+                return err("content_invalid")
+            if old is not None and old["data"].get("name") != name:
+                return err("crop_name_immutable")
+            if any(k == "crop" and i != iid and r["data"].get("name") == name for (k, i), r in self.content.items()):
+                return err("crop_name_taken")
+        return None
+
+    def _content_insert(self, req):
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 403, {"code": "42501", "message": 'new row violates row-level security policy for table "content"'}
+        with self.lock:
+            for row in req.json():
+                if (row.get("kind"), row.get("id")) in self.content:
+                    return 409, {"code": "23505", "message": "duplicate key value violates unique constraint"}
+                new = dict({"status": "active", "sort": 0, "data": {}, "files": {}}, **row, rev=1, updated_at=iso())
+                bad = self._content_check(new)
+                if bad:
+                    return bad
+                self.content[(new["kind"], new["id"])] = new
+        return 201, None
+
+    def _content_patch(self, req):
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 200, []                              # RLS: 고칠 수 있는 줄이 없음
+        with self.lock:
+            rows = self._content_rows(req)
+            out = []
+            for old in rows:
+                new = dict(old, **req.json())
+                bad = self._content_check(new, old)
+                if bad:
+                    return bad
+                if any(new[k] != old[k] for k in ("data", "files", "status", "sort")):
+                    new["rev"] = old["rev"] + 1
+                    new["updated_at"] = iso()
+                self.content[(old["kind"], old["id"])] = new
+                out.append(dict(new))
+        return 200, out
+
+    def _content_upload(self, req):
+        key = urllib.parse.unquote(req.path.split("/storage/v1/object/content/", 1)[1])
+        if self.uid_of(req) is None or not self.content_admin(req):
+            return 400, {"statusCode": "403", "error": "Unauthorized",
+                         "message": "new row violates row-level security policy"}, None
+        if not self.CONTENT_PATH.match(key):
+            return 400, {"statusCode": "400", "error": "invalid", "message": "bad path"}, None
+        if len(req.body) > 10 * 1024 * 1024:
+            return 400, {"statusCode": "413", "error": "Payload too large", "message": "too large"}, None
+        with self.lock:
+            self.content_objects[key] = req.body
+        return 200, {"Key": f"content/{key}"}, None
 
     def _friend_farm(self, req):
         other = (req.json() or {}).get("other")

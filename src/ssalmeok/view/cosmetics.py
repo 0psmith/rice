@@ -1,6 +1,7 @@
 """쌀먹 - 스킨·글꼴·효과의 보유 상태와 견본 (화면 없이 계산만). 상점(view/shop.py)과 설정 창이 같이 씁니다.
 farm 은 core/farm.py 의 농장 데이터이고, 읽기만 합니다."""
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
+from ssalmeok.core.content import sellable
 
 PREVIEW_KINDS = ("skin", "font", "effect")       # 상점에서 미리보기할 수 있는 종류
 
@@ -32,14 +33,14 @@ def skin_swatch(skin):
 
 
 def can_preview(farm, act, arg):
-    """상점 미리보기를 할 수 있는지: 아직 안 산 스킨·글꼴(파일이 있는 것)·효과만"""
+    """상점 미리보기를 할 수 있는지: 아직 안 산 스킨·글꼴(파일이 있는 것)·효과 중 파는 것(숨기지 않음)만"""
+    if act not in PREVIEW_KINDS or not sellable(act, arg):
+        return False
     if act == "skin":
-        return arg in SKIN_BY_ID and arg not in farm["skins"]
+        return arg not in farm["skins"]
     if act == "font":
-        return arg in FONT_BY_ID and FONT_BY_ID[arg]["ok"] and arg not in farm["fonts"]
-    if act == "effect":
-        return arg in EFFECT_BY_ID and not effect_owned(farm, arg)
-    return False
+        return FONT_BY_ID[arg]["ok"] and arg not in farm["fonts"]
+    return not effect_owned(farm, arg)
 
 
 def preview_names(preview):

@@ -3,19 +3,19 @@
 프레임 수는 시트의 가로/세로 비율로 자동 계산합니다. 맞춤: 비율 유지 + 넘치는 부분은 가운데 기준으로 자름.
 파일이 없거나 못 읽으면 그 화면은 단색 배경입니다. 순수 계산(frame_count, cover_rect)은 화면 없이 테스트할 수 있습니다.
 창 크기로 맞춘 프레임은 캐시해 둡니다. 기본 화면 그림 하나가 10MB가 넘어서, 오래 안 쓴 것부터 지우는 LRU로 크기를 묶고
-지금 그리는 그림(pin으로 알려 준 것)은 지우지 않습니다."""
+지금 그리는 그림(pin으로 알려 준 것)은 지우지 않습니다.
+시트 파일은 core.content.file_of 가 찾습니다 (내장 resources/ 또는 받아 둔 서버 콘텐츠). 서버 콘텐츠가 바뀌면 ART.clear()."""
 import os
 from collections import OrderedDict
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
-from ssalmeok.paths import resource_path
+from ssalmeok.core import content
 from ssalmeok.ui.theme.consts import ART_CACHE_BYTES, ART_MINI_ASPECT, ART_NORMAL_ASPECT, EFFECT_DIR, SKIN_DIR
 
 KINDS = ("normal", "mini")
 KIND_ASPECT = {"normal": ART_NORMAL_ASPECT, "mini": ART_MINI_ASPECT}
-EXTS = ("png", "jpg", "jpeg", "webp")
 
 
 def frame_count(w, h, aspect):
@@ -37,17 +37,15 @@ def cover_rect(fw, fh, tw, th):
 
 
 def effect_folder(effect):
-    """효과(core.balance.cosmetics.EFFECTS 항목)의 그림 폴더: effects\\<folder> (folder가 없으면 묶음 이름)"""
+    """효과(core.balance.cosmetics.EFFECTS 항목)의 캐시 구역 이름: effects\\<folder> (folder가 없으면 묶음 이름).
+    skins 가 아니면 효과로 봅니다 (sheet_path). 파일 자리는 core.content 가 정함"""
     return os.path.join(EFFECT_DIR, effect.get("folder") or effect.get("group", ""))
 
 
 def sheet_path(skin_id, kind, folder=SKIN_DIR):
-    """시트 파일 경로 (확장자는 png / jpg / jpeg / webp 모두 가능). 없으면 None. 스킨은 skins 폴더, 효과는 effects\\<묶음> 폴더."""
-    for ext in EXTS:
-        path = resource_path(os.path.join(folder, f"{skin_id}_{kind}_sheet.{ext}"))
-        if os.path.exists(path):
-            return path
-    return None
+    """시트 파일 경로 (core.content.file_of: 내장 그림 또는 받아 둔 서버 그림). 없으면 None.
+    folder 가 skins 면 스킨, 그 밖(effects\\<묶음>)이면 효과의 그림."""
+    return content.file_of("skin" if folder == SKIN_DIR else "effect", skin_id, kind)
 
 
 def frame_key(skin_id, kind, tw, th, folder=SKIN_DIR):
@@ -71,6 +69,14 @@ class SkinArt:
         self.pinned = {}                # 이름 -> 지금 그리는 그림의 열쇠들 (예: 'backdrop' -> 배경 + 효과)
         self.counts = {}     # (폴더, id, 종류) -> 프레임 수 (0이면 그림 없음)
         self.thumbs = {}     # (스킨, 너비, 높이) -> QPixmap 또는 None
+
+    def clear(self):
+        """모든 캐시를 비웁니다 (서버 콘텐츠로 그림이 바뀌었을 때, ui/content_sync.py). pin 은 그대로"""
+        self.scaled.clear()
+        self.sizes.clear()
+        self.bytes = 0
+        self.counts.clear()
+        self.thumbs.clear()
 
     def count(self, skin_id, kind, folder=SKIN_DIR):
         """프레임 수. 그림이 없거나 못 읽으면 0. (그림 크기만 읽음)"""

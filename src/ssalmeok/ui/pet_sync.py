@@ -12,7 +12,12 @@ pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니
 서버 배율·지금 시즌 (net/game.py)도 같은 확인에서 같이 받습니다 (타이머를 따로 두지 않음, 로그인 없이):
 - start(): 저장 폴더의 rates.json(지난번에 받은 값, 없으면 모두 1)을 바로 Controller.set_rates 로 넣습니다.
 - 서버 펫 목록을 받은 뒤(오프라인이 아닐 때만) 배율·시즌을 받아 rates.json 에 쓰고 Controller.set_rates /
-  set_server_season 으로 넣습니다. 실패하면 아무것도 적지 않고(로그도 없이) 지난 값을 그대로 씁니다."""
+  set_server_season 으로 넣습니다. 실패하면 아무것도 적지 않고(로그도 없이) 지난 값을 그대로 씁니다.
+
+서버 콘텐츠(스킨·효과·글꼴·작물, net/content.py)도 같은 확인에서 같이 받습니다 (로그인 없이, 타이머를 따로 두지 않음):
+- start(): 받아 둔 콘텐츠 캐시를 바로 반영합니다 (켤 때는 Controller.from_disk 가 농장을 읽기 전에 이미 반영해서 보통 그대로).
+- 서버 펫 목록을 받은 뒤(오프라인이 아닐 때만) 콘텐츠 표를 받고 바뀐 파일만 받아, 화면 스레드에서 ui/content_sync.apply_items 로
+  반영합니다 (표 바꿔 끼우기 → 그림 캐시 비우기 → 새 글꼴 등록 → changed({"all"})). 실패는 펫과 따로 한 줄만 로그에 남깁니다."""
 import os
 import sys
 import threading
@@ -25,7 +30,9 @@ from ssalmeok.paths import resource_path
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net import game as net_game
 from ssalmeok.net.client import Client, NetError
+from ssalmeok.net.content import ContentCache
 from ssalmeok.net.pets import PetCache
+from ssalmeok.ui import content_sync
 from ssalmeok.ui.theme.consts import PET_SYNC_EVERY_MS, PET_SYNC_FIRST_MS
 
 CHECKING = "확인 중"
@@ -63,15 +70,19 @@ class PetSync(QObject):
     status = Signal(str)            # 지금 상태 글자 (CHECKING / UP_TO_DATE / OFFLINE / FAILED / "펫 N마리를 새로 받았어요")
     _finished = Signal(object)      # 스레드 -> 화면 스레드 (결과 dict)
 
-    def __init__(self, ctl, cache=None, game_dir=None):
+    def __init__(self, ctl, cache=None, game_dir=None, content_cache=None):
         """ctl: Controller (changed 시그널). 부모를 ctl 로 두어 앱이 끝날 때까지 남습니다 (find(ctl) 로 찾음).
         cache: 테스트용 PetCache (생략하면 저장 폴더의 pets/ 와 익명 Client)
-        game_dir: rates.json 을 둘 폴더 (생략하면 cache 의 저장 폴더)"""
+        game_dir: rates.json 을 둘 폴더 (생략하면 cache 의 저장 폴더)
+        content_cache: 테스트용 net.content.ContentCache (생략하면 같은 저장 폴더의 content/ 와 cache 의 Client)"""
         super().__init__(ctl if isinstance(ctl, QObject) else None)
         self.ctl = ctl
         self.cache = cache if cache is not None else PetCache(store.SAVE_DIR, Client(), bundled=resource_path("animals"))
         root = getattr(self.cache, "root", None)
         self.game_dir = game_dir or (os.path.dirname(root) if root else store.SAVE_DIR)
+        self.content_cache = content_cache
+        self.content_result = None      # 마지막 ContentCache.sync 결과 (확인용)
+        self._content_logged = None     # 콘텐츠 확인 실패를 로그에 한 번만 적으려고
         self.game_result = None         # 마지막으로 받은 (배율, 시즌) (확인용)
         self.busy = False
         self._again = False
@@ -87,6 +98,7 @@ class PetSync(QObject):
     def start(self):
         """받아 둔 펫·배율을 바로 반영하고, 잠시 뒤 서버 확인을 시작합니다 (그 뒤 주기적으로). self 를 돌려줌."""
         self.apply_cached_game()
+        self.apply_cached_content()
         self.apply_cached()
         self.timer.start(PET_SYNC_EVERY_MS)
         first = PET_SYNC_FIRST_MS
@@ -105,6 +117,57 @@ class PetSync(QObject):
             return 0
         return self._apply(server)
 
+    # ----- 서버 콘텐츠 -----
+    def _content(self):
+        """콘텐츠 캐시 (처음 쓸 때 만듦: 펫 캐시와 같은 저장 폴더·Client)"""
+        if self.content_cache is None:
+            client = getattr(self.cache, "client", None) or Client()
+            self.content_cache = ContentCache(self.game_dir, client)
+        return self.content_cache
+
+    def apply_cached_content(self):
+        """받아 둔 콘텐츠만 반영합니다 (네트워크 없음). 바뀐 (kind, id) 수"""
+        try:
+            return len(content_sync.apply_cached(ctl=self.ctl, cache=self._content()))
+        except Exception as e:
+            _log(f"콘텐츠 캐시를 반영하지 못했어요: {e!r}")
+            return 0
+
+    def _fetch_content(self):
+        """콘텐츠 확인 (스레드). {"result", "items", "error"} (error: None / ("offline" | "failed", 글))"""
+        out = {"result": None, "items": None, "error": None}
+        try:
+            cache = self._content()
+            out["result"] = cache.sync()
+            out["items"] = cache.items()
+        except NetError as e:
+            out["error"] = ("offline", str(e))
+        except Exception as e:                      # 이상한 응답·디스크 오류: 받아 둔 것 그대로
+            out["error"] = ("failed", f"{e.__class__.__name__}: {e}")
+        return out
+
+    def _finish_content(self, got, quiet=False):
+        """콘텐츠 확인 결과를 화면 스레드에서 반영합니다. quiet: 펫 확인이 이미 실패를 로그에 적었음 (같은 사정을 두 줄로 적지 않게)"""
+        if got is None:
+            return
+        self.content_result = got.get("result")
+        if got.get("items") is not None:
+            content_sync.apply_items(got["items"], self.ctl)
+        err = got.get("error")
+        failed = (got.get("result") or {}).get("failed") or {}
+        if err is None and (got.get("result") or {}).get("offline"):
+            err = ("offline", "")
+        if err is not None:
+            if quiet:
+                pass
+            elif self._content_logged != err[0] + err[1]:
+                _log(f"콘텐츠 확인 실패: {err[1] or err[0]}")
+                self._content_logged = err[0] + err[1]
+        else:
+            self._content_logged = None
+            if failed:
+                _log("받지 못한 콘텐츠: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
+
     # ----- 확인 -----
     def check_now(self):
         """지금 서버를 확인합니다 (스레드). 이미 확인 중이면 끝난 뒤 한 번 더. 시작했으면 True."""
@@ -117,7 +180,7 @@ class PetSync(QObject):
         return True
 
     def _work(self):
-        out = {"error": None, "result": None, "server": None, "game": None}
+        out = {"error": None, "result": None, "server": None, "game": None, "content": None}
         try:
             out["result"] = self.cache.sync()
             out["server"] = self.cache.animals()
@@ -127,6 +190,7 @@ class PetSync(QObject):
             out["error"] = ("failed", f"{e.__class__.__name__}: {e}")
         if not (out["error"] and out["error"][0] == "offline") and not (out["result"] or {}).get("offline"):
             out["game"] = self._fetch_game()        # 서버에 닿을 때만 (오프라인이면 한 번 더 기다리지 않음)
+            out["content"] = self._fetch_content()
         try:
             self._finished.emit(out)
         except RuntimeError:                        # 앱이 끝나며 이 객체가 먼저 사라짐
@@ -178,6 +242,10 @@ class PetSync(QObject):
         n = 0
         if out.get("server") is not None:           # 오프라인이어도 캐시 목록(지난번 것)은 반영해 둠
             n = self._apply(out["server"])
+        try:
+            self._finish_content(out.get("content"), quiet=err is not None)
+        except Exception as e:                      # 콘텐츠가 안 돼도 펫·게임은 그대로
+            _log(f"콘텐츠를 반영하지 못했어요: {e!r}")
         if err is None:
             self.checked_at = time.time()
             self._logged = None

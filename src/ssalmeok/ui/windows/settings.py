@@ -7,7 +7,7 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
 
-from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, SKINS
+from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
@@ -122,7 +122,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         """스킨 목록 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함."""
         ctl = self.ctl
         farm = self.game.farm
-        for s in SKINS:
+        for s in listed("skin", farm["skins"]):            # 숨긴 스킨은 가진 것만
             sid = s["id"]
             if bool(ART.has_art(sid)) != with_art:
                 continue
@@ -150,7 +150,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     "배경 그림이 작물 칸 뒤로 비쳐 보여요. 글씨가 잘 안 보이면 꺼 주세요.")
         self.skin_rows(lay, True)
         self.section(lay, "효과")
-        for e in EFFECTS:
+        for e in listed("effect", farm.get("effects", [])):
             eid = e["id"]
             if effect_owned(farm, eid):
                 self.toggle(lay, e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요",
@@ -163,7 +163,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         ctl = self.ctl
         farm = self.game.farm
         self.section(lay, "글꼴")
-        for f in FONTS:
+        for f in listed("font", farm["fonts"]):
             fid = f["id"]
             state = font_state(farm, f)
             if state == "missing":

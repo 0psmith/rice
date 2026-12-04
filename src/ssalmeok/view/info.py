@@ -22,7 +22,7 @@ def level_rows(exp):
         mark = " ◀" if lv == cur else (" ✓" if lv < cur else "")
         out.append({"lv": lv, "text": f"Lv. {lv}{mark}", "need": f"{need:,}",
                     "gap": f"+{LEVELS[i] - LEVELS[i - 1]:,}" if i > 0 else "-",
-                    "unlock": [c["name"] for c in CROPS if c["unlock"] == lv and lv > 1],
+                    "unlock": [c["name"] for c in CROPS if c["unlock"] == lv and lv > 1 and not c.get("hidden")],
                     "state": "cur" if lv == cur else ("past" if lv < cur else "future")})
     return out
 

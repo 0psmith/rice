@@ -139,14 +139,16 @@ docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사�
 __main__.py  app.py      python -m ssalmeok / exe 진입점, main()
 paths.py                 APP_ROOT, resource_path, release_path
 core/                    게임 규칙과 데이터 (Qt 없음)
-  balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표
+  balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표 (crops·cosmetics 는 내장 기본값, 서버 콘텐츠와 합쳐 씀)
+  content.py             서버 콘텐츠 규칙: 스킨·효과·글꼴·작물 검사, 파일 검사, 내장 목록, 내장 + 서버 합치기, 파일 자리 찾기
   animals.py farm.py game.py fmt.py
   petfiles.py            펫 파일 규칙: GIF/PNG 머리 읽기, zip 풀기, 모션 짐작, PetStore 인터페이스 (배포 앱도 씀)
 storage/save.py seal.py  저장 파일, 저장 파일 봉인 (seal: 앱 밖에서 고친 파일 알아보기)
 update/                  version.py, updater.py
 net/                     온라인 (Qt 없음, 표준 라이브러리만): config, client(Supabase REST·Storage·Function),
                          auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장),
-                         admin(관리자: 배율·시즌·매크로 의심 풀기), game(서버 배율·지금 시즌 받기, rates.json)
+                         admin(관리자: 배율·시즌·매크로 의심 풀기), game(서버 배율·지금 시즌 받기, rates.json),
+                         content(서버 콘텐츠 캐시 ContentCache, 서버에 저장 ServerContentStore)
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자)
@@ -155,7 +157,8 @@ platform/                운영체제 API: keys, single_instance, log, autostart
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
   online.py              OnlineService (ctl.online): 로그인, 기록 동기화, 계정 일. 네트워크는 스레드에서
-  pet_sync.py            PetSync: 켤 때·30분마다 서버 펫 확인, 바뀐 그림만 받아 바로 반영 (서버 배율·시즌도 같이 받음)
+  pet_sync.py            PetSync: 켤 때·30분마다 서버 펫 확인, 바뀐 그림만 받아 바로 반영 (서버 배율·시즌, 서버 콘텐츠도 같이 받음)
+  content_sync.py        서버 콘텐츠 반영: 표 바꿔 끼우기 → 그림 캐시 비우기 → 새 글꼴 등록 → changed(all)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
   widgets/               common, tips, popup, rows (카드 줄·스위치)
@@ -173,6 +176,7 @@ ui/                      Qt 화면
 ## 핵심 코드 (Qt 없음)
 
 - `core/balance/`: 바꿀 수 있는 숫자와 표 전부입니다. 밸런스 조정은 여기서 합니다.
+  작물(`crops.py`)과 스킨·효과·글꼴(`cosmetics.py`) 표는 **앱에 들어 있는 기본값**이고, 실제로 쓰는 표는 이것과 서버 콘텐츠를 합친 것입니다(`core/content.py`, 아래). 서버에서 관리자가 고친 값이 이깁니다.
   - `levels.py`: 레벨표(`LEVELS`)와 `level_of`, `next_level_info`
   - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`), `STAGE_NAMES`, `AUTO_PRICE`
   - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
@@ -180,8 +184,15 @@ ui/                      Qt 화면
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
   - `rates.py`: 서버 배율(`RATE_KEYS` = exp·grow·coin·gem, 기본 1, 0.1~10, `clean_rates`). 관리자가 서버에서 바꿉니다.
+- `core/content.py`: 서버 콘텐츠(스킨·효과·글꼴·작물, `docs/plans/2026-12-04-서버-콘텐츠.md`) 규칙을 한 곳에 둡니다.
+  - 처음 import 할 때 `core/balance` 표를 내장 목록(`bundled(kind)`)으로 복사해 두고, 서버 항목과 합친 결과로 그 표(`SKINS`/`SKIN_BY_ID`, `EFFECTS`/`EFFECT_BY_ID`, `FONTS`/`FONT_BY_ID`, `CROPS`/`CROP_BY_NAME`)를 **그 자리에서** 다시 채웁니다(`apply_server`, `reload`, `core/animals.py`와 같은 방식). 같은 kind·id면 서버가 이기고, 서버에만 있는 것은 내장 뒤에 `sort` 순서로 붙습니다.
+  - 표 항목에는 `id`, `hidden`, `server`, `rev`, `files`({칸: 파일 절대 경로 또는 None})가 붙습니다. 작물 id는 그림 이름(`rice` 등, 내장 작물은 `CROP_IMG`), 작물 `name`은 농장 저장 키입니다.
+  - **그림·글꼴 파일 경로를 직접 만들지 않습니다.** `file_of(kind, id, 칸)`, `crop_file(작물 이름, 단계)`로 찾습니다(내장 `resources/` 또는 받아 둔 서버 파일). `ui/theme/skinart.py`(스킨·효과 시트), `images.py`(작물 그림), `style.py`(글꼴 등록)가 이것을 씁니다.
+  - 숨긴(`hidden`) 항목은 표에 남아 가진 사람은 계속 쓰고, 상점·설정 목록에서는 가진 것만 보입니다(`listed`, 살 수 있는지는 `sellable`, `Game.price_for`).
+  - 검사: `validate(kind, data, id)`(한국어 문제 글 목록), `check_file(kind, 칸, info)`(그림 크기·PNG/TTF/OTF), `sniff`/`file_info`. 지킬 것: 기본 스킨 `green`·기본 글꼴 `default`는 숨기지 못하고 가격 0, 처음부터 가진 작물(가격 0, 해금 1)은 숨기지 못함(`hide_error`), 작물 이름은 못 바꿈(`locked_name`). 서버 값이 어겨도 합칠 때 지킵니다.
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.
+  지금 표에 없는 작물·스킨·글꼴·효과(서버 콘텐츠를 아직 못 받음, 다른 버전)도 **기록에서 지우지 않습니다**(id 모양인 것만). 작물은 `known_crops`(= `Game.crops()`)로 표에 있는 것만 보이고 자라며, 표가 바뀌면 `fit_crops`가 레벨을 표 안으로 맞춥니다. 고른 스킨·글꼴이 표에 없으면 기록은 그대로이고 화면만 기본 모양입니다.
   `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
   서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_earn_coins`, 손·자동 수확), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
@@ -228,13 +239,14 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - `ui/pet_sync.py`의 `PetSync`는 서버 펫 확인 때(켤 때·30분마다, 로그인 없이) 서버 배율·지금 시즌(`net/game.py`)도 받아 저장 폴더의 `rates.json`에 두고 `Controller.set_rates` / `set_server_season`으로 넣습니다. 켤 때는 `rates.json`(없으면 모두 1)을 바로 씁니다. 오프라인·예전 서버면 조용히 지난 값 그대로입니다. 배율이 1이 아니면 상단 바에 작은 표시(`topbar.update_rates`, 글자는 `view/rates.py`, 말풍선에 전부)가 보입니다.
   - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자·펫 담당 정하기. 권한 이름은 주인 / 관리자 / 펫 담당 / 일반), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 관리자·주인만 "관리", 펫 담당·관리자·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
   - 관리 창 `ui/windows/admin.py`(글자·규칙은 `view/admin.py`, 통신은 `net/admin.py`의 `Admin`, 창이 `svc.client`·`svc.auth`로 그때그때 만듦): **배율** 탭은 경험치·작물 자라는 속도·수확 코인·클릭 보석 확률을 0.1~10(0.1씩)으로 정하고 [적용]은 바꾼 칸만 `admin_set_rates`로 보냄(3보다 큰 값이 있으면 한 번 더 물음). **시즌** 탭은 지금 시즌과 [새 시즌 시작](`SeasonDialog`: 이름을 두 번 같게 써야 버튼이 켜짐, 지금 앱 `VERSION`을 최소 버전으로 보냄 → `admin_start_season`). **매크로 의심** 탭은 `admin_flagged` 목록(닉네임·레벨·총 입력·까닭·마지막으로 올린 때)과 [풀기](`admin_clear_flag`, 확인 상자). 오류는 상자 없이 창 안 안내 카드로, 서버의 관리 오류 이름(`not_admin` 등)은 `net/admin.py`의 `ADMIN_MESSAGES` 한국어로 보입니다. 서버 약속은 `supabase/migrations/20261211000000_admin.sql`, 계획은 `docs/plans/2026-12-04-관리자-기능.md`. 테스트 가짜 서버는 `tests/admin_fake.py`(`FakeCloud`에 관리 RPC를 더함).
-  - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`를 돌리면 창 그림을 저장합니다.
+  - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`, 서버 콘텐츠 표·버킷도 흉내: `put_content`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`·`test_content_ui`를 돌리면 창 그림을 저장합니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 꼭 `set_tip`으로 정합니다(그 위젯에만 이벤트 필터를 붙이므로, `setToolTip`만 쓰면 이 말풍선이 안 뜸). 상단 바·미니 화면 글자는 `ui/widgets/outline.py`의 `OutlineLabel`로, 배경 그림 스킨에서 테두리를 그립니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
 - `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다(Mac은 Dock 위. `availableGeometry`가 Dock을 뺀 영역이라 같은 계산이 Dock 바로 위가 되고, Win32 호출과 전체 화면 숨기기는 Windows에서만 함). 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다. `macro.py`는 매크로 의심 경고(시안 C-2)를 그립니다: 기본 화면 맨 위 빨간 띠(`MacroBand`, 두껍게 내려와 번쩍인 뒤 얇게), 카드 덧칠·?!·땀방울·'멈춤'(`CardOverlay`, `CardFx`), 미니 화면의 작은 띠. 상단 🔒는 `topbar.py`. 띠 애니메이션은 나타나고 사라질 때만, 카드 타이머는 의심 중이고 기본 화면이 보일 때만 돕니다.
 - `ui/debug/`: 디버그 창. 소스로 실행하면 늘 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
+- `ui/content_sync.py`: 서버 콘텐츠 반영. `Controller.from_disk`가 **농장을 읽기 전에** `apply_cached()`로 받아 둔 캐시(`<저장 폴더>/content/`)를 표에 넣습니다(서버 작물로 산 것이 바로 보이게). 서버 확인은 `PetSync`가 펫과 같은 때(켤 때·30분마다·`check_now`) 같이 하고(`net/content.py`의 `ContentCache`, 로그인 없이), 바뀌면 `apply_items` → 그림 캐시 비우기(`ART.clear`, `images.clear`) → `register_fonts()`(새 파일만 등록, 파일 내용으로 등록해 파일을 잡지 않음) → `Controller.content_applied()`(작물 레벨 맞춤, 팔지 않는 미리보기 끄기, `changed(all)`). 관리자가 서버에 저장하는 곳은 `ServerContentStore`(검사 → 바뀐 파일만 올리기 → 행 쓰기, 지우기 없이 숨기기).
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 
 ## 디버그 모드
@@ -250,8 +262,10 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 - 그림·글꼴·아이콘은 모두 `ssalmeok.paths.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `ssalmeok.paths.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
 - `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
+- 아래는 **내장** 스킨·효과·글꼴·작물 그림입니다. 서버 콘텐츠 그림은 `<저장 폴더>/content/<kind>/<id>/<파일>`에 받아 두고, 어느 쪽이든 `core/content.py`의 `file_of`/`crop_file`로 찾습니다(서버 그림 크기 규칙은 같음: 기본 화면 세로 400·가로 1008의 배수, 미니 216·216의 배수, 작물 PNG 정사각형 16~128px).
 - `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
 - `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
+- 내장 작물 그림은 `resources/images/<그림 이름>_{1_seed,3_growing,4_harvest}.png`(이름 표는 `core/content.py`의 `CROP_IMG`), 새싹은 모든 작물이 `sprout.png`를 같이 씁니다. 내장 글꼴은 `resources/fonts/<file>`.
 - 농장 저장 데이터에 항목을 추가하면 `core/farm.py`의 `new_farm()`과 `clean_farm_report()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
 
 ## 공지와 패치노트 (`releases/`)

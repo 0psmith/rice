@@ -1,8 +1,9 @@
 """쌀먹 - 상점 줄 목록 계산 (화면 없이 계산만). Tk 버전 TA.py 의 shop_entries / shop_sig 와 같은 결과입니다.
-game 은 core.game.Game 이고, 읽기만 합니다. 스킨에 배경 그림이 있는지(has_art)는 그림 파일을 아는 화면 쪽이 넘겨 줍니다."""
+game 은 core.game.Game 이고, 읽기만 합니다. 스킨에 배경 그림이 있는지(has_art)는 그림 파일을 아는 화면 쪽이 넘겨 줍니다.
+작물·스킨·효과·글꼴은 지금 표(내장 + 서버 콘텐츠, core/content.py)를 씁니다. 숨긴 것은 이미 가진 것만 보입니다(새로 팔지 않음)."""
 from ssalmeok.core.balance.boosts import BOOSTS
-from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, SKINS
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
+from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
 
@@ -33,7 +34,7 @@ def shop_entries(game, has_art):
                             "note": note, "btn": btn, "swatch": swatch, "crop": crop,
                             "sample": sample}))
 
-    new_crops = [c for c in CROPS if game.crop_state(c["name"]) is None]
+    new_crops = [c for c in CROPS if not c.get("hidden") and game.crop_state(c["name"]) is None]
     if new_crops:
         out.append(("header", "crop_new", "신규 작물"))
         for c in new_crops:
@@ -42,9 +43,9 @@ def shop_entries(game, has_art):
                 f"수확 {c['levels'][0][0]:,}코인 · 타자 {sum(c['steps']):,}번이면 다 자라요",
                 "crop", c["name"], note, crop=c["name"])
     out.append(("header", "crop_level", "작물 레벨업"))
-    for st in farm["crops"]:
+    for st in game.crops():
         levels = CROP_BY_NAME[st["id"]]["levels"]
-        cur = levels[st["level"] - 1][0]
+        cur = game.base_coins(st)
         if st["level"] >= len(levels):
             row(st["id"], f"작물 Lv. {st['level']} · 수확 {cur:,}코인", "level", st["id"], "최고 레벨",
                 crop=st["id"])
@@ -65,7 +66,7 @@ def shop_entries(game, has_art):
             "boost", b["id"], note)
 
     def skin_rows(with_art):
-        for s in SKINS:
+        for s in listed("skin", farm["skins"]):
             if bool(has_art(s["id"])) != with_art:
                 continue
             swatch = skin_swatch(s)
@@ -84,13 +85,13 @@ def shop_entries(game, has_art):
     out.append(("sub", "배경 스킨"))
     skin_rows(True)
     out.append(("sub", "효과"))                     # Qt 버전 전용
-    for e in EFFECTS:
+    for e in listed("effect", farm.get("effects", [])):
         if not effect_owned(farm, e["id"]):
             row(e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)", "effect", e["id"])
         else:
             row(e["name"], "설정의 배경 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
     out.append(("header", "font", "글꼴"))
-    for f in FONTS:
+    for f in listed("font", farm["fonts"]):
         state = font_state(farm, f)
         if state == "missing":
             row(f["name"], "글꼴 파일(fonts 폴더)을 찾지 못했어요", "font_missing", f["id"],

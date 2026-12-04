@@ -1,36 +1,62 @@
 """쌀먹 Qt - 스킨(스타일시트)과 글꼴 등록. Tk 버전의 apply_skin_globals / load_fonts / font_tuple 자리입니다.
-색과 글꼴 목록은 core/balance/cosmetics.py 의 SKINS / FONTS 를 그대로 씁니다. (Tk 버전처럼 전역 변수를 바꾸지 않고, 스타일시트 문자열을 만들어 돌려줍니다.)"""
+색과 글꼴 목록은 core/balance/cosmetics.py 의 SKINS / FONTS 를 그대로 씁니다. (Tk 버전처럼 전역 변수를 바꾸지 않고, 스타일시트 문자열을 만들어 돌려줍니다.)
+그 표는 내장 + 서버 콘텐츠를 합친 것이고(core/content.py), 글꼴 파일 자리는 항목의 files["font"] 입니다 (내장 resources/fonts
+또는 받아 둔 서버 글꼴). 서버 글꼴이 새로 오면 register_fonts() 를 다시 불러 새 파일만 등록합니다 (ui/content_sync.py)."""
 import os
 
+from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
-from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, FONT_DIR, SKINS, SKIN_BY_ID
-from ssalmeok.paths import resource_path
+from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.ui.theme.skinart import ART
 
 FAMILY = {}        # 글꼴 id -> Qt에 등록된 실제 글꼴 이름 (register_fonts가 채움)
+_REGISTERED = {}   # (파일 경로, 크기, 고친 시각) -> 등록한 글꼴 이름 (등록에 실패했으면 None). 같은 파일은 한 번만 등록
 OUTLINE_PX = 3     # 배경 그림 위 글자(ui.widgets.outline.OutlineLabel)의 테두리 두께 (받침색 PANEL)
 GLASS_ALPHA = 190  # '작물 칸 반투명'을 켰을 때 작물 카드 바탕(PANEL)의 불투명도 (0~255, 약 75%)
 
 
+def register_font_file(path):
+    """글꼴 파일 하나를 이 프로그램에서만 쓰도록 등록하고 글꼴 이름(파일 안의 family)을 돌려줍니다. 못 하면 None.
+    같은 파일(경로·크기·고친 시각)은 한 번만 등록합니다. QApplication을 만든 뒤에 불러야 해요.
+    관리 화면이 새 글꼴 파일의 이름을 읽을 때도 씁니다."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    key = (os.path.normcase(os.path.abspath(path)), st.st_size, st.st_mtime_ns)
+    if key in _REGISTERED:
+        return _REGISTERED[key]
+    family = None
+    try:
+        with open(path, "rb") as f:       # 내용으로 등록: 파일을 잡고 있지 않아 서버 글꼴을 새로 받아 바꿔 쓸 수 있음 (Windows)
+            data = f.read()
+        fid = QFontDatabase.addApplicationFontFromData(QByteArray(data))
+        if fid != -1:
+            names = QFontDatabase.applicationFontFamilies(fid)
+            family = names[0] if names else None
+            if family is None:
+                QFontDatabase.removeApplicationFont(fid)
+    except Exception:
+        family = None
+    _REGISTERED[key] = family
+    return family
+
+
 def register_fonts():
-    """fonts 폴더의 글꼴 파일을 이 프로그램에서만 쓰도록 등록합니다. QApplication을 만든 뒤에 불러야 해요.
-    파일이 없거나 등록이 안 되면 그 글꼴은 ok=False가 되어 기본 글꼴로 대신 나옵니다."""
+    """글꼴 표(FONTS)의 글꼴 파일을 이 프로그램에서만 쓰도록 등록합니다. QApplication을 만든 뒤에 불러야 해요.
+    파일이 없거나 등록이 안 되면 그 글꼴은 ok=False가 되어 기본 글꼴로 대신 나옵니다. 이미 등록한 파일은 다시 하지 않으므로
+    서버 콘텐츠가 바뀐 뒤 다시 불러도 됩니다 (새로 받은 글꼴만 등록)."""
     for f in FONTS:
-        if not f["file"]:
+        if not f.get("file"):
             FAMILY[f["id"]] = f["family"]
             continue
         f["ok"] = False
-        try:
-            path = resource_path(os.path.join(FONT_DIR, f["file"]))
-            if os.path.exists(path):
-                fid = QFontDatabase.addApplicationFont(path)
-                if fid != -1:
-                    names = QFontDatabase.applicationFontFamilies(fid)
-                    FAMILY[f["id"]] = names[0] if names else f["family"]
-                    f["ok"] = True
-        except Exception:
-            f["ok"] = False
+        path = (f.get("files") or {}).get("font")
+        family = register_font_file(path) if path and os.path.exists(path) else None
+        if family:
+            FAMILY[f["id"]] = family
+            f["ok"] = True
 
 
 def font_spec(font_id, size, weight=None):

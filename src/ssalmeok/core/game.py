@@ -13,7 +13,8 @@ from ssalmeok.core.balance.gacha import (ANIMAL_CHANCE, DUP_GEMS, GACHA_COIN_RAT
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
-from ssalmeok.core.farm import new_crop, new_farm
+from ssalmeok.core.content import sellable
+from ssalmeok.core.farm import known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
@@ -122,15 +123,23 @@ class Game:
         out, self.expired = self.expired, set()
         return out
 
+    def crops(self):
+        """보이고 자라는 작물 (농장 작물 중 지금 표에 있는 것, 농장 순서). 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)은
+        기록에만 남고 자라지 않습니다 (core/farm.py)."""
+        return known_crops(self.farm)
+
     def crop_state(self, name):
-        for st in self.farm["crops"]:
+        """가진 작물 name 의 상태 (표에 없는 작물은 None)"""
+        for st in self.crops():
             if st["id"] == name:
                 return st
         return None
 
     def base_coins(self, st):
-        """작물 표에 적힌 수확 코인 (배율 없음). 가격 계산(부스트·뽑기 코인)은 이것을 씁니다."""
-        return CROP_BY_NAME[st["id"]]["levels"][st["level"] - 1][0]
+        """작물 표에 적힌 수확 코인 (배율 없음). 가격 계산(부스트·뽑기 코인)은 이것을 씁니다.
+        레벨이 표보다 높으면(서버에서 레벨표가 줄어듦) 표의 마지막 레벨 값."""
+        levels = CROP_BY_NAME[st["id"]]["levels"]
+        return levels[max(0, min(st["level"], len(levels)) - 1)][0]
 
     def harvest_coins(self, st):
         """화면에 보일 수확 코인: 표의 값에 수확 코인 배율을 곱해 반올림 (배율 1이면 표의 값 그대로).
@@ -142,7 +151,7 @@ class Game:
     def income_per_1000(self):
         """가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (모든 작물 합계, 배율 없이 - 가격이 배율로 흔들리지 않게)."""
         total = 0.0
-        for st in self.farm["crops"]:
+        for st in self.crops():
             total += self.base_coins(st) / sum(CROP_BY_NAME[st["id"]]["steps"]) * 1000
         return total
 
@@ -320,7 +329,7 @@ class Game:
         """키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (부스트 중이면 성장만 배로, 작물 자람 배율도 곱함).
         자동 수확이 켜져 있으면 다 자란 작물을 수확하고, 수확한 개수를 돌려줍니다."""
         presses = presses * self.grow_mult()
-        for st in self.farm["crops"]:
+        for st in self.crops():
             if st["stage"] >= 3:
                 continue
             steps = CROP_BY_NAME[st["id"]]["steps"]
@@ -332,7 +341,7 @@ class Game:
                 st["progress"] = 0.0
         harvested = 0
         if self.farm["auto"]:
-            for st in self.farm["crops"]:
+            for st in self.crops():
                 if st["stage"] >= 3:
                     self.harvest(st["id"])
                     harvested += 1
@@ -350,23 +359,27 @@ class Game:
 
     # ----- 상점 (코인) -----
     def price_for(self, act, arg=None):
+        """값 (살 수 없으면 None). 작물·스킨·효과·글꼴은 지금 표(내장 + 서버 콘텐츠)의 가격이고,
+        표에 없거나 숨긴 것(core/content.py 의 sellable)은 살 수 없습니다. 이미 산 것에는 가격이 바뀌어도 영향 없음."""
         f = self.farm
         if act == "crop":
-            return None if self.crop_state(arg) else CROP_BY_NAME[arg]["price"]
+            return None if self.crop_state(arg) or not sellable("crop", arg) else CROP_BY_NAME[arg]["price"]
         if act == "level":
             st = self.crop_state(arg)
+            if st is None:
+                return None
             levels = CROP_BY_NAME[arg]["levels"]
-            if st is None or st["level"] >= len(levels):
+            if st["level"] >= len(levels):
                 return None
             return levels[st["level"]][1]       # 다음 레벨로 올리는 비용
         if act == "auto":
             return None if f["auto"] else AUTO_PRICE
         if act == "skin":
-            return None if arg in f["skins"] else SKIN_BY_ID[arg]["price"]
+            return None if arg in f["skins"] or not sellable("skin", arg) else SKIN_BY_ID[arg]["price"]
         if act == "effect":
-            return None if arg in f.get("effects", []) or arg not in EFFECT_BY_ID else EFFECT_BY_ID[arg]["price"]
+            return None if arg in f.get("effects", []) or not sellable("effect", arg) else EFFECT_BY_ID[arg]["price"]
         if act == "font":
-            if arg in f["fonts"] or not FONT_BY_ID[arg]["ok"]:     # 산 글꼴 / 파일이 없는 글꼴은 못 삼
+            if arg in f["fonts"] or not sellable("font", arg) or not FONT_BY_ID[arg]["ok"]:     # 산 글꼴 / 파일이 없는 글꼴은 못 삼
                 return None
             return FONT_BY_ID[arg]["price"]
         if act == "boost":
@@ -533,7 +546,7 @@ class Game:
             return 0
         m = self.grow_mult()
         harvested = 0
-        for st in self.farm["crops"]:
+        for st in self.crops():
             steps = CROP_BY_NAME[st["id"]]["steps"]
             left, h = n, 0
             if st["stage"] >= 3:                # 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
