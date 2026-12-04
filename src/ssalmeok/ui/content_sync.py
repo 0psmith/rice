@@ -8,7 +8,9 @@
   관리 화면에서 저장한 뒤에는 pet_sync.ensure(ctl).check_now() 로 바로 받아 반영합니다.
 - 예약 적용: 캐시에는 적용 시각과 그 전 모습(prev)이 같이 있고, 어느 모습을 쓸지는 서버 시각(net/policy.py 의 server_now)으로
   고릅니다. 적용 시각이 되면 PetSync 의 타이머가 서버에 묻지 않고 apply_cached 로 다시 합칩니다.
-- 고른 스킨·글꼴이 표에서 빠져도 기록은 그대로이고 화면만 기본 모양으로 보입니다 (오류 없이)."""
+- 고른 스킨·글꼴이 표에서 빠져도 기록은 그대로이고 화면만 기본 모양으로 보입니다 (오류 없이).
+- 받아 둔 파일이 바꿔치기됐으면 ContentCache.items 가 그 항목을 빼서(내장·기본 모양) 그 파일을 읽지도, 글꼴로 등록하지도
+  않습니다. 다시 받은 뒤에는 PetSync 가 refresh() 로 그림 캐시를 비워 진짜 파일을 다시 읽게 합니다."""
 import sys
 import time
 
@@ -64,6 +66,21 @@ def apply_items(items, ctl=None):
         except Exception as e:
             _log(f"화면에 반영하지 못했어요: {e!r}")
     return changed
+
+
+def refresh(ctl=None):
+    """표는 그대로이고 파일만 바뀌었을 때(바꿔치기된 파일을 지우거나 다시 받음): 그림 캐시를 비우고 글꼴을 다시 등록한 뒤
+    화면에 알립니다 (ctl.content_applied -> changed({"all"})). 바꿔치기된 그림을 읽어 둔 것이 있어도 버리게."""
+    try:
+        refresh_assets()
+    except Exception as e:
+        _log(f"그림을 다시 읽지 못했어요: {e!r}")
+    applied = getattr(ctl, "content_applied", None)
+    if applied is not None:
+        try:
+            applied()
+        except Exception as e:
+            _log(f"화면에 반영하지 못했어요: {e!r}")
 
 
 def server_now(save_dir=None):

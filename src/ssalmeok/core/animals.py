@@ -73,6 +73,13 @@ def generation():
     return _generation
 
 
+def touch():
+    """목록은 그대로이고 그림 파일만 바뀌었을 때(바꿔치기된 서버 그림을 다시 받음) 그림 캐시가 다시 읽도록 generation 만 올립니다"""
+    global _generation
+    _generation += 1
+    return _generation
+
+
 def _clean_entry(a):
     """항목 하나를 정리합니다 (id 는 글자, 이름이 없으면 id, 가중치는 0보다 큰 수). 다른 키는 그대로. 쓸 수 없으면 None"""
     if not isinstance(a, dict) or not a.get("id"):
