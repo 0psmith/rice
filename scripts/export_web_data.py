@@ -9,7 +9,7 @@ import pathlib
 from ssalmeok.core import animals, content, farm
 from ssalmeok.core.balance import arcade as arcade_balance
 from ssalmeok.core.balance import boosts, cosmetics, crops, gacha, levels, macro, rates, shake
-from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
+from ssalmeok.core.game import BATCH_SPREAD_MAX, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
 from ssalmeok.net import pets as net_pets
 from ssalmeok.net import sync as net_sync
@@ -103,6 +103,8 @@ def build():
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김)
         "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
         "animals": plain([animals._clean_entry(a) for a in animals.BUILTIN]),
+        # Game 규칙 안의 숫자 (core/game.py 맨 위): 시각 없이 몰려 온 키 입력을 나눠 놓는 가장 긴 시간(초)
+        "game": {"BATCH_SPREAD_MAX": BATCH_SPREAD_MAX},
         "shake": _consts(shake, ("SHAKE_GAP_MIN", "SHAKE_GAP_MAX", "SHAKE_WINDOW", "SHAKE_NEED", "SHAKE_DAY_MAX",
                                  "SHAKE_TAP_NEED")),
         "sync": dict(_consts(net_sync, ("LEASE_SECS", "UPLOAD_EVERY", "PUSH_EVERY", "PRESENCE_EVERY", "MIRROR_EVERY",

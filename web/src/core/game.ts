@@ -1,0 +1,704 @@
+// 게임 상태와 규칙 (Game). 파이썬 core/game.py 의 Game 을 그대로 옮긴 것이라 같은 입력은 같은 결과가 나와야 합니다
+// (파이썬 scripts/web_golden.py 가 만든 정답 파일 test/golden/*.json 으로 점검: test/game.golden.test.ts).
+// 화면(DOM)을 전혀 모르므로 화면 없이 테스트할 수 있습니다. 숫자는 파이썬에서 뽑은 game-data.json 에서만 읽습니다 (data.ts).
+//
+// - 시계는 둘입니다 (테스트 때 가짜 시계를 넣을 수 있음).
+//   mono(): 단조 시계(초). 부스트가 끝나는 때처럼 "얼마나 지났나"를 재는 데만 씁니다.
+//   clock(): 벽시계(초). 화면에 보이는 시각 비교(마지막 키 입력 시각 lastPress, boostInfo 의 끝나는 시각)에만 씁니다.
+//   시계를 하나만 넣으면 둘 다 그 시계를 씁니다.
+// - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다. 화면 쪽이 popExpired() 로 꺼내 봅니다.
+// - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 부르는 쪽이 합니다.
+// - 매크로 막기는 macro.ts 의 MacroGuard 가 맡습니다 (센 횟수만 기록에 들어감). 초당 횟수·최고 기록(recent, best)은
+//   자르기 전 실제 횟수입니다.
+// - 배율 (rates, 서버에서 받음. 저장 안 함): 경험치·작물 자람·수확 코인·보석 확률·뽑기 값. 경험치·코인의 소수점 아래는
+//   따로 모았다가(expFrac, coinFrac) 1이 될 때 더합니다. 배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다.
+//
+// 파이썬과 다른 점:
+//  - 작물·스킨·글꼴·효과 표는 전역 표 대신 생성자로 받은 ContentTables, 펫 목록은 animals 를 씁니다 (서버 콘텐츠를 받으면 바꿔 끼움).
+//  - 웹에는 마우스 클릭(click)이 없고, 업데이트로 다시 켤 때 부스트 넘기기(carry_state / restore_carry),
+//    디버그(pin_suspect), 오락실(arcade_*)도 없습니다. 농장의 arcade 기록은 건드리지 않고 그대로 남깁니다.
+//  - addGems(n): 폰 흔들기로 얻은 보석을 확률 없이 그대로 더합니다 (웹에만 있음, 평생 클릭에는 넣지 않음).
+//  - 숫자가 아닌 인자는 파이썬처럼 오류를 내지 않고 0(또는 null)으로 봅니다.
+import { type Animal, gachaPool } from './animals'
+import type { ContentTables, CropData } from './content'
+import { DATA, GACHA } from './data'
+import { type CropState, type Farm, fitArcade, fitCounts, knownCrops, newCrop, newFarm, pyInt, pyTruthy } from './farm'
+import { roundPrice } from './fmt'
+import { levelOf, nextLevelInfo } from './levels'
+import { MacroGuard } from './macro'
+import { type Rates, DEFAULT_RATES, cleanRates, sameRates } from './rates'
+import { type Rng, defaultRng } from './rng'
+
+export type { Rng } from './rng'
+
+// ---------- 숫자 (game-data.json) ----------
+
+interface BoostRow {
+  id: string
+  name: string
+  mult: number
+  secs: number
+  ratio: number
+}
+interface LevelBoostRow {
+  name: string
+  mult: number
+  secs: number
+  gems: number
+}
+
+/** 작물 부스트 (코인으로 삼, 작물 자람만 배로) */
+export const BOOSTS: readonly BoostRow[] = DATA.boosts
+/** 레벨 부스터 (보석으로 삼, 경험치만 배로) */
+export const LEVEL_BOOSTS: readonly LevelBoostRow[] = DATA.level_boosts
+const BOOST_BY_ID = new Map(BOOSTS.map((b) => [b.id, b]))
+const GEM_CHANCE = DATA.gem_chance
+const AUTO_PRICE = DATA.auto_price
+const GACHA_COST = GACHA.GACHA_COST as number
+const GACHA_COIN_RATIO = GACHA.GACHA_COIN_RATIO as number
+const DUP_GEMS = GACHA.DUP_GEMS as number
+const SLOT_PRICES = GACHA.SLOT_PRICES as number[]
+const WALK_SLOT_PRICES = GACHA.WALK_SLOT_PRICES as number[]
+const { REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS } = DATA.sync
+
+// ---------- 작은 도우미 ----------
+
+export type BoostKind = 'crop' | 'level'
+export type PullResult = { kind: 'animal'; id: string; count: number } | { kind: 'coin'; amount: number }
+export interface RemoteResult {
+  presses: number
+  clicks: number
+  gems: number
+  harvested: number
+}
+export interface GameOptions {
+  /** 총 키 입력 횟수 (저장됨, 시즌 초기화 때 0) */
+  total?: number
+  rng?: Rng
+  /** 단조 시계(초). 없으면 clock, 그것도 없으면 performance.now() */
+  mono?: () => number
+  /** 벽시계(초). 없으면 Date.now() */
+  clock?: () => number
+  /** 지금 쓰는 콘텐츠 표 (작물·스킨·효과·글꼴) */
+  tables: ContentTables
+  /** 지금 쓰는 펫 목록 (내장 + 서버) */
+  animals: Animal[]
+}
+
+/** 작물 하나를 amount 만큼 키움: 남는 진행은 다음 단계로, 다 자라면 진행 0 */
+function advance(st: CropState, amount: number, steps: readonly number[]): void {
+  if (st.stage >= 3) return
+  st.progress += amount
+  while (st.stage < 3 && st.progress >= steps[st.stage]) {
+    st.progress -= steps[st.stage]
+    st.stage += 1
+  }
+  if (st.stage >= 3) st.progress = 0.0
+}
+
+function sum(xs: readonly number[]): number {
+  return xs.reduce((a, b) => a + b, 0)
+}
+
+/** 파이썬 int(v or 0) (숫자로 못 바꾸면 0) */
+function intOr0(v: unknown): number {
+  return pyInt(pyTruthy(v) ? v : 0) ?? 0
+}
+
+function hasOwn(o: object, k: string): boolean {
+  return Object.hasOwn(o, k)
+}
+
+// ---------- Game ----------
+
+export class Game {
+  farm: Farm
+  /** 지금 쓰는 콘텐츠 표 (서버 콘텐츠를 받으면 부르는 쪽이 같은 객체를 고침) */
+  tables: ContentTables
+  /** 지금 쓰는 펫 목록 (서버 펫을 받으면 부르는 쪽이 바꿔 끼움) */
+  animals: Animal[]
+  readonly clock: () => number
+  readonly mono: () => number
+  rng: Rng
+  /** 진행 중인 작물 부스트 (until 은 mono 기준, 저장 안 함) */
+  boost: { id: string; mult: number; until: number } | null = null
+  /** 레벨 부스터 (until 은 mono 기준, 저장 안 함) */
+  lboost: { mult: number; until: number } | null = null
+  expired = new Set<string>()
+  total: number
+  /** 초당 최고 입력 횟수 (저장 안 함) */
+  best = 0
+  /** 최근 1초 안의 키 입력 시각 (mono 눈금) */
+  private recent: number[] = []
+  /** 마지막으로 키를 누른 시각 (벽시계) */
+  lastPress: number
+  private lastPressMono: number
+  /** 지금 초당 입력 횟수 */
+  curCps = 0
+  /** 매크로 막기 (이 기기의 키 입력 상태라 replace 해도 그대로, 저장 안 함) */
+  readonly guard = new MacroGuard()
+  /** 서버 배율·뽑기 값 (저장 안 함, replace 해도 그대로) */
+  rates: Rates = { ...DEFAULT_RATES }
+  private expFrac = 0.0
+  private coinFrac = 0.0
+
+  constructor(farm: Farm, opts: GameOptions) {
+    this.farm = farm
+    this.tables = opts.tables
+    this.animals = opts.animals
+    this.clock = opts.clock ?? (() => Date.now() / 1000)
+    this.mono = opts.mono ?? opts.clock ?? (() => performance.now() / 1000)
+    this.rng = opts.rng ?? defaultRng
+    this.total = opts.total ?? 0
+    this.lastPress = this.clock()
+    this.lastPressMono = this.mono()
+    fitCounts(this.farm, this.total) // 평생 횟수: 없으면 0, keys 는 total 이상
+    fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
+  }
+
+  // ----- 자주 쓰는 값 -----
+  /** 매크로 의심 중 (의심 중에는 키 입력을 세지 않음) */
+  get suspect(): boolean {
+    return this.guard.suspect
+  }
+  get exp(): number {
+    return this.farm.exp
+  }
+  set exp(v: number) {
+    this.farm.exp = v
+  }
+  get gems(): number {
+    return this.farm.gems
+  }
+  set gems(v: number) {
+    this.farm.gems = v
+  }
+  /** 평생 센 키 입력 횟수 (시즌이 바뀌어도 줄지 않음) */
+  get keys(): number {
+    return this.farm.counts.keys
+  }
+  /** 평생 센 클릭 횟수 */
+  get clicks(): number {
+    return this.farm.counts.clicks
+  }
+
+  popExpired(): Set<string> {
+    const out = this.expired
+    this.expired = new Set()
+    return out
+  }
+
+  level(): number {
+    return levelOf(this.exp)
+  }
+
+  nextLevelInfo(): [number, number] | null {
+    return nextLevelInfo(this.exp)
+  }
+
+  /** 작물 이름의 표 정보 (표에 없으면 undefined) */
+  private cropRow(name: string): CropData | undefined {
+    return this.tables.cropByName(name)?.data
+  }
+
+  /** 보이고 자라는 작물 (농장 작물 중 지금 표에 있는 것, 농장 순서). 표에 없는 작물은 기록에만 남고 자라지 않음 */
+  crops(): CropState[] {
+    return knownCrops(this.farm, this.tables.cropRows())
+  }
+
+  /** 가진 작물 name 의 상태 (표에 없는 작물은 null) */
+  cropState(name: string): CropState | null {
+    return this.crops().find((st) => st.id === name) ?? null
+  }
+
+  /** 작물 표에 적힌 수확 코인 (배율 없음). 레벨이 표보다 높으면 표의 마지막 레벨 값 */
+  baseCoins(st: CropState): number {
+    const levels = (this.cropRow(st.id) as CropData).levels
+    return levels[Math.max(0, Math.min(st.level, levels.length) - 1)][0]
+  }
+
+  /** 화면에 보일 수확 코인: 표의 값 x 수확 코인 배율을 반올림 (배율 1이면 표의 값 그대로) */
+  harvestCoins(st: CropState): number {
+    const base = this.baseCoins(st)
+    const r = this.rates.coin
+    return r === 1 ? base : Math.floor(base * r + 0.5)
+  }
+
+  /** 가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (배율 없이 - 가격이 배율로 흔들리지 않게) */
+  incomePer1000(): number {
+    let total = 0.0
+    for (const st of this.crops()) {
+      total += (this.baseCoins(st) / sum((this.cropRow(st.id) as CropData).steps)) * 1000
+    }
+    return total
+  }
+
+  // ----- 배율 -----
+  /** 배율을 바꿉니다 (이상한 값은 기본값). 바뀌었으면 true */
+  setRates(rates: unknown): boolean {
+    const next = cleanRates(rates)
+    if (sameRates(next, this.rates)) return false
+    this.rates = next
+    return true
+  }
+
+  /** 키 입력 1번에 자라는 양: 작물 부스트 배수 x 작물 자람 배율 */
+  growMult(): number {
+    const r = this.rates.grow
+    const m = this.boostMult()
+    return r === 1 ? m : m * r
+  }
+
+  /** 클릭 1번에 보석을 얻을 확률 (1을 넘지 않음) */
+  gemChance(): number {
+    const r = this.rates.gem
+    return r === 1 ? GEM_CHANCE : Math.min(1.0, GEM_CHANCE * r)
+  }
+
+  /** 키 입력 n번만큼 경험치 (레벨 부스터 배수 x 경험치 배율, 소수점 아래는 모아서) */
+  private addExp(n: number): void {
+    const amount = n * this.lvlMult()
+    const r = this.rates.exp
+    if (r === 1) {
+      this.exp += amount
+      return
+    }
+    this.expFrac += amount * r
+    const whole = Math.floor(this.expFrac + 1e-9) // 0.1 * 3 이 0.29999.. 가 되는 것 같은 오차는 1로 침
+    this.expFrac = Math.max(0.0, this.expFrac - whole)
+    if (whole) this.exp += whole
+  }
+
+  /** 수확 코인 base 에 수확 코인 배율을 곱해 더함 (소수점 아래는 모아서). 실제로 더한 코인 */
+  private earnCoins(base: number): number {
+    const r = this.rates.coin
+    if (r === 1) {
+      this.farm.coins += base
+      return base
+    }
+    this.coinFrac += base * r
+    const whole = Math.floor(this.coinFrac + 1e-9)
+    this.coinFrac = Math.max(0.0, this.coinFrac - whole)
+    this.farm.coins += whole
+    return whole
+  }
+
+  boostPrice(bid: string): number | null {
+    const b = BOOST_BY_ID.get(bid)
+    return b === undefined ? null : roundPrice(this.incomePer1000() * b.ratio)
+  }
+
+  /** 동물 칸을 하나 늘리는 데 드는 보석 (이미 최대면 null) */
+  slotPrice(): number | null {
+    const n = this.farm.animal_slots
+    if (n >= GACHA.SLOT_MAX) return null
+    return SLOT_PRICES[Math.min(n - GACHA.SLOT_START, SLOT_PRICES.length - 1)]
+  }
+
+  /** 걷는 동물 칸을 하나 늘리는 데 드는 보석 (이미 최대면 null) */
+  walkSlotPrice(): number | null {
+    const n = this.farm.walk_slots
+    if (n >= GACHA.WALK_SLOT_MAX) return null
+    return WALK_SLOT_PRICES[Math.min(n - GACHA.WALK_SLOT_START, WALK_SLOT_PRICES.length - 1)]
+  }
+
+  dupCount(): number {
+    return sum(Object.values(this.farm.animals).map((n) => (n > 1 ? n - 1 : 0)))
+  }
+
+  /** 지금 중복 동물을 모두 바꾸면 받는 보석 수 */
+  dupReward(): number {
+    return this.dupCount() * DUP_GEMS
+  }
+
+  // ----- 부스트 -----
+  /** 작물 부스트가 켜져 있으면 true (시간이 다 됐으면 여기서 끝내고 expired 에 적음) */
+  boostActive(): boolean {
+    if (this.boost === null) return false
+    if (this.mono() >= this.boost.until) {
+      this.boost = null
+      this.expired.add('boost')
+      return false
+    }
+    return true
+  }
+
+  boostMult(): number {
+    return this.boostActive() ? (this.boost as { mult: number }).mult : 1
+  }
+
+  /** 레벨 부스터가 켜져 있으면 true (시간이 다 됐으면 여기서 끝내고 expired 에 적음) */
+  lboostActive(): boolean {
+    if (this.lboost === null) return false
+    if (this.mono() >= this.lboost.until) {
+      this.lboost = null
+      this.expired.add('lboost')
+      return false
+    }
+    return true
+  }
+
+  lvlMult(): number {
+    return this.lboostActive() ? (this.lboost as { mult: number }).mult : 1
+  }
+
+  /** 부스트가 끝나기까지 남은 초 (켜져 있지 않으면 0) */
+  boostLeft(kind: BoostKind): number {
+    const b = kind === 'crop' ? (this.boostActive() ? this.boost : null) : this.lboostActive() ? this.lboost : null
+    return b ? Math.max(0.0, b.until - this.mono()) : 0.0
+  }
+
+  /** [배수, 끝나는 시각(clock 눈금)] 또는 null */
+  boostInfo(kind: BoostKind): [number, number] | null {
+    const left = this.boostLeft(kind)
+    if (left <= 0) return null
+    const b = (kind === 'crop' ? this.boost : this.lboost) as { mult: number }
+    return [b.mult, this.clock() + left]
+  }
+
+  private startBoost(b: BoostRow): void {
+    this.boost = { id: b.id, mult: b.mult, until: this.mono() + b.secs }
+  }
+
+  /** 레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 시간을 더합니다 */
+  private startLevelBoost(lb: LevelBoostRow): void {
+    if (this.lboostActive()) (this.lboost as { until: number }).until += lb.secs
+    else this.lboost = { mult: lb.mult, until: this.mono() + lb.secs }
+  }
+
+  /** 보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / null 살 수 없음 */
+  buyLevelBoost(mult: number): 'ok' | 'blocked' | null {
+    const lb = LEVEL_BOOSTS.find((b) => b.mult === mult)
+    if (lb === undefined || this.gems < lb.gems) return null
+    if (this.lboostActive() && (this.lboost as { mult: number }).mult !== mult) return 'blocked'
+    this.gems -= lb.gems
+    this.startLevelBoost(lb)
+    return 'ok'
+  }
+
+  // ----- 성장 / 수확 -----
+  /** 키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (작물 부스트·자람 배율을 곱함).
+   * 자동 수확이 켜져 있으면 다 자란 작물을 수확하고, 수확한 개수를 돌려줍니다. */
+  grow(presses: number): number {
+    const amount = presses * this.growMult()
+    for (const st of this.crops()) advance(st, amount, (this.cropRow(st.id) as CropData).steps)
+    let harvested = 0
+    if (this.farm.auto) {
+      for (const st of this.crops()) {
+        if (st.stage >= 3) {
+          this.harvest(st.id)
+          harvested += 1
+        }
+      }
+    }
+    return harvested
+  }
+
+  /** 다 자란 작물을 수확합니다. 얻은 코인(배율 반영)을 돌려주고, 수확할 게 없으면 null */
+  harvest(name: string): number | null {
+    const st = this.cropState(name)
+    if (st === null || st.stage < 3) return null
+    const coins = this.earnCoins(this.baseCoins(st))
+    st.stage = 0 // 수확하면 바로 다시 자라기 시작
+    st.progress = 0.0
+    return coins
+  }
+
+  // ----- 상점 (코인) -----
+  /** 값 (살 수 없으면 null). 작물·스킨·효과·글꼴은 지금 표의 가격이고, 표에 없거나 숨긴 것은 살 수 없습니다 */
+  priceFor(act: string, arg: string | null = null): number | null {
+    const f = this.farm
+    const t = this.tables
+    if (act === 'auto') return f.auto ? null : AUTO_PRICE
+    if (arg === null || arg === undefined) return null
+    if (act === 'crop') {
+      if (this.cropState(arg) !== null || !t.sellable('crop', arg)) return null
+      return (this.cropRow(arg) as CropData).price
+    }
+    if (act === 'level') {
+      const st = this.cropState(arg)
+      if (st === null) return null
+      const levels = (this.cropRow(arg) as CropData).levels
+      if (st.level >= levels.length) return null
+      return levels[st.level][1] // 다음 레벨로 올리는 비용
+    }
+    if (act === 'skin') {
+      if (f.skins.includes(arg) || !t.sellable('skin', arg)) return null
+      return t.get('skin', arg)?.data.price ?? null
+    }
+    if (act === 'effect') {
+      if ((f.effects ?? []).includes(arg) || !t.sellable('effect', arg)) return null
+      return t.get('effect', arg)?.data.price ?? null
+    }
+    if (act === 'font') {
+      // 산 글꼴 / 불러오지 못한 글꼴은 못 삼
+      if (f.fonts.includes(arg) || !t.sellable('font', arg) || !t.fontOk(arg)) return null
+      return t.get('font', arg)?.data.price ?? null
+    }
+    if (act === 'boost') return this.boostActive() ? null : this.boostPrice(arg) // 사용 중엔 못 삼
+    return null
+  }
+
+  /** 코인으로 구매. 샀으면 true (코인 차감과 데이터 변경까지만) */
+  buy(act: string, arg: string | null = null): boolean {
+    const price = this.priceFor(act, arg)
+    if (price === null || this.farm.coins < price) return false
+    const id = arg as string
+    if (act === 'crop' && this.level() < (this.cropRow(id) as CropData).unlock) return false
+    this.farm.coins -= price
+    if (act === 'crop') this.farm.crops.push(newCrop(id))
+    else if (act === 'level') (this.cropState(id) as CropState).level += 1
+    else if (act === 'auto') this.farm.auto = true
+    else if (act === 'skin') this.farm.skins.push(id)
+    else if (act === 'font') this.farm.fonts.push(id)
+    else if (act === 'effect') (this.farm.effects ??= []).push(id)
+    else if (act === 'boost') this.startBoost(BOOST_BY_ID.get(id) as BoostRow)
+    return true
+  }
+
+  // ----- 키 입력 -----
+  /** 키를 새로 n번 눌렀을 때. 센 횟수(매크로 막기로 자른 뒤)를 돌려줍니다.
+   * now: mono 눈금의 시각 (생략하면 지금). times: 키마다 실제로 누른 시각 (mono 눈금, n 개).
+   * times 없이 FAST_RATE 보다 많이 한 번에 오면 지난번 입력 뒤부터 지금까지(최대 BATCH_SPREAD_MAX 초)에 고르게 나눠 놓고 봅니다. */
+  press(n: number, now: number | null = null, times: readonly number[] | null = null): number {
+    const k = pyInt(n) ?? 0
+    if (k <= 0) return 0
+    const at = now ?? this.mono()
+    let counted = 0
+    for (const [t, c] of this.guard.groups(k, at, times)) {
+      counted += this.guard.take(c, t)
+      const real = this.guard.lastInput // 거꾸로 온 시각은 마지막 시각으로 바뀜
+      for (let i = 0; i < c; i++) this.recent.push(real)
+    }
+    this.lastPress = this.clock()
+    this.lastPressMono = Math.max(this.lastPressMono, this.guard.lastInput)
+    if (counted) this.countPresses(counted)
+    return counted
+  }
+
+  /** 키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 평생 키 입력, 경험치, 작물 성장. 자동 수확한 개수 */
+  countPresses(n: number): number {
+    this.total += n
+    this.farm.counts.keys += n
+    this.addExp(n)
+    return this.grow(n)
+  }
+
+  /** 매크로 의심이 풀렸는지 봅니다 (화면 쪽이 자주 부름). 지금 의심 중이면 true. now: mono 눈금 (생략하면 지금) */
+  checkSuspect(now: number | null = null): boolean {
+    return this.guard.check(now ?? this.mono())
+  }
+
+  /** 같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'와 보석을 이 기록에 반영합니다 (주 기기만 부름).
+   * 키 입력은 이 기기에서 한 번씩 친 것과 같게 셉니다 (자동 수확도 다 자랄 때마다). 클릭은 평생 클릭에 더하고 클릭마다
+   * gemChance() 확률로 보석 1개. gems 는 확률 없이 그대로 더하고 평생 클릭에는 넣지 않습니다. 한 번에 받는 양은 상한으로 자릅니다.
+   * 반영한 양 {presses, clicks, gems, harvested} (gems = 클릭으로 나온 보석 + 받은 보석) */
+  remoteInput(presses: unknown, clicks: unknown = 0, gems: unknown = 0): RemoteResult {
+    const p = Math.max(0, Math.min(intOr0(presses), REMOTE_MAX_PRESSES))
+    const c = Math.max(0, Math.min(intOr0(clicks), REMOTE_MAX_CLICKS))
+    const sent = Math.max(0, Math.min(intOr0(gems), REMOTE_MAX_GEMS))
+    let harvested = 0
+    if (p) {
+      this.total += p
+      this.addExp(p)
+      harvested = this.growMany(p)
+    }
+    this.farm.counts.keys += p
+    this.farm.counts.clicks += c
+    let got = 0
+    const chance = this.gemChance()
+    for (let i = 0; i < c; i++) if (this.rng.random() < chance) got += 1
+    got += sent
+    this.gems += got
+    return { presses: p, clicks: c, gems: got, harvested }
+  }
+
+  /** 키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확한 개수 */
+  private growMany(n: number): number {
+    if (!this.farm.auto) {
+      this.grow(n) // 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
+      return 0
+    }
+    const m = this.growMult()
+    let harvested = 0
+    for (const st of this.crops()) {
+      const steps = (this.cropRow(st.id) as CropData).steps
+      let left = n
+      let h = 0
+      if (st.stage >= 3) {
+        // 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
+        st.stage = 0
+        st.progress = 0.0
+        h = 1
+        left -= 1
+      }
+      const need = steps[st.stage] - st.progress + sum(steps.slice(st.stage + 1, 3))
+      const k = Math.ceil(need / m) // 다 자라기까지 필요한 입력 수
+      if (left >= k) {
+        left -= k
+        h += 1
+        const cycle = Math.ceil(sum(steps) / m) // 그 뒤 한 바퀴(빈 밭 -> 수확)에 드는 입력 수
+        h += Math.floor(left / cycle)
+        left %= cycle
+        st.stage = 0
+        st.progress = 0.0
+      }
+      if (left) advance(st, left * m, steps)
+      if (h) {
+        this.earnCoins(h * this.baseCoins(st))
+        harvested += h
+      }
+    }
+    return harvested
+  }
+
+  /** 폰 흔들기로 얻은 보석 n개를 확률 없이 그대로 더합니다 (웹에만 있음). 평생 클릭·키 입력·총 횟수는 바꾸지 않습니다.
+   * 더한 수 (0 이하·숫자가 아니면 0) */
+  addGems(n: number): number {
+    const k = pyInt(n) ?? 0
+    if (k <= 0) return 0
+    this.gems += k
+    return k
+  }
+
+  /** 마지막 키 입력 뒤로 지난 초 (단조 시계) */
+  idleSecs(): number {
+    return Math.max(0.0, this.mono() - this.lastPressMono)
+  }
+
+  /** 최근 1초 안의 입력 횟수(초당 횟수)와 최고 기록을 갱신하고 돌려줍니다. now: mono 눈금 (생략하면 지금) */
+  updateCps(now: number | null = null): number {
+    const at = now ?? this.mono()
+    let drop = 0
+    while (drop < this.recent.length && at - this.recent[drop] > 1) drop++
+    this.recent.splice(0, drop)
+    const cps = this.recent.length
+    this.curCps = cps
+    this.best = Math.max(this.best, cps)
+    return cps
+  }
+
+  /** 기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기). 저장하지 않는 진행 상태(최고 기록, 최근 입력, 부스터,
+   * 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로. 배율과 매크로 막기 상태는 그대로 둡니다. */
+  replace(total: number, farm: Farm): void {
+    this.total = total
+    this.farm = farm
+    fitCounts(farm, total)
+    fitArcade(farm)
+    this.best = 0
+    this.curCps = 0
+    this.recent = []
+    this.boost = null
+    this.lboost = null
+    this.expired = new Set()
+    this.expFrac = 0.0
+    this.coinFrac = 0.0
+  }
+
+  /** 기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로 */
+  reset(): void {
+    this.replace(0, newFarm(this.tables.cropRows()))
+  }
+
+  // ----- 스킨·글꼴 고르기 -----
+  /** 산 스킨을 고릅니다. 못 쓰는 스킨이면 null, 바뀌었으면 true, 이미 그 스킨이면 false */
+  selectSkin(id: string): boolean | null {
+    if (!this.farm.skins.includes(id) || this.tables.get('skin', id) === undefined) return null
+    const changed = this.farm.skin !== id
+    this.farm.skin = id
+    return changed
+  }
+
+  /** 산 글꼴을 고릅니다. 못 쓰는 글꼴이면 null, 바뀌었으면 true, 이미 그 글꼴이면 false */
+  selectFont(id: string): boolean | null {
+    if (!this.farm.fonts.includes(id) || this.tables.get('font', id) === undefined) return null
+    const changed = this.farm.font !== id
+    this.farm.font = id
+    return changed
+  }
+
+  // ----- 뽑기 / 동물 칸 (보석) -----
+  buySlot(): boolean {
+    const price = this.slotPrice()
+    if (price === null || this.gems < price) return false
+    this.gems -= price
+    this.farm.animal_slots += 1
+    return true
+  }
+
+  buyWalkSlot(): boolean {
+    const price = this.walkSlotPrice()
+    if (price === null || this.gems < price) return false
+    this.gems -= price
+    this.farm.walk_slots += 1
+    return true
+  }
+
+  /** 뽑기 1회 가격(보석): GACHA_COST x 뽑기 가격 배율을 반올림(0.5 는 올림), 1보다 작게 하지 않음 */
+  gachaCost(): number {
+    const r = this.rates.gacha_cost
+    if (r === 1) return GACHA_COST
+    return Math.max(1, Math.floor(GACHA_COST * r + 0.5 + 1e-9))
+  }
+
+  /** 뽑기에서 동물이 나올 확률 (서버 값 그대로) */
+  animalChance(): number {
+    return this.rates.gacha_animal
+  }
+
+  /** 뽑기에서 동물이 안 나왔을 때 받는 코인: 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로) */
+  gachaCoins(): number {
+    return roundPrice(this.incomePer1000() * GACHA_COIN_RATIO * this.rates.gacha_coin)
+  }
+
+  /** 뽑기 1회. {kind: 'animal', id, count} 또는 {kind: 'coin', amount}, 보석이 모자라면 null */
+  doPull(): PullResult | null {
+    const cost = this.gachaCost()
+    if (this.gems < cost) return null
+    this.gems -= cost
+    const pool = gachaPool(this.animals) // 숨긴 펫은 뽑기에서 빠짐
+    if (pool.length && this.rng.random() < this.animalChance()) {
+      const aid = this.rng.choices(pool, pool.map((a) => a.weight ?? 1.0)).id
+      const animals = this.farm.animals
+      const n = (hasOwn(animals, aid) ? animals[aid] : 0) + 1
+      animals[aid] = n
+      return { kind: 'animal', id: aid, count: n }
+    }
+    const amount = this.gachaCoins()
+    this.farm.coins += amount
+    return { kind: 'coin', amount }
+  }
+
+  /** 중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다 (보상은 dupReward). 바꾼 중복 수 */
+  exchangeDups(): number {
+    const dup = this.dupCount()
+    if (!dup) return 0
+    const reward = this.dupReward()
+    for (const k of Object.keys(this.farm.animals)) this.farm.animals[k] = 1
+    this.gems += reward
+    return dup
+  }
+
+  /** 동물을 켜거나 끕니다. walk: true 면 걷는 칸(walk_on), false 면 화면 안 칸(animal_on).
+   * 켜져 있으면 끄고('off'), 꺼져 있으면 칸이 남았을 때만 켭니다('on', 가득 찼으면 'full'). 가지지 않은 동물은 null.
+   * 칸이 가득 찼는데 목록에 없는 동물이 칸을 차지하고 있으면 그 칸을 비우고 켭니다 (가진 기록은 그대로). */
+  toggleAnimal(walk: boolean, aid: string): 'on' | 'off' | 'full' | null {
+    const on = walk ? this.farm.walk_on : this.farm.animal_on
+    const i = on.indexOf(aid)
+    if (i >= 0) {
+      on.splice(i, 1)
+      return 'off'
+    }
+    const animals = this.farm.animals
+    if ((hasOwn(animals, aid) ? animals[aid] : 0) <= 0) return null
+    const slots = walk ? this.farm.walk_slots : this.farm.animal_slots
+    if (on.length >= slots) {
+      const known = new Set(this.animals.map((a) => a.id))
+      const keep = on.filter((k) => known.has(k))
+      on.splice(0, on.length, ...keep)
+    }
+    if (on.length >= slots) return 'full'
+    on.push(aid)
+    return 'on'
+  }
+}

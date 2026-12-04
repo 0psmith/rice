@@ -2394,6 +2394,9 @@
    "weight": 0.5
   }
  ],
+ "game": {
+  "BATCH_SPREAD_MAX": 10.0
+ },
  "shake": {
   "SHAKE_GAP_MIN": 480,
   "SHAKE_GAP_MAX": 720,

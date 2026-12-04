@@ -8,6 +8,7 @@ import importlib.util
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -223,6 +224,38 @@ def check_web_golden():
         fail(msg)
 
 
+def check_web():
+    """웹 버전(web/)의 타입 점검과 테스트: npm run typecheck, npm test (테스트에는 파이썬 정답 파일과 같은지 보는 것도 있음).
+    처음이라 web/node_modules 가 없으면 npm ci 로 먼저 설치합니다. Node 가 없으면 건너뜁니다(실패 아님).
+    환경 변수 CI 가 있으면(GitHub 의 자동 빌드) Node 가 없을 때 실패로 칩니다."""
+    web = ROOT / "web"
+    print("웹 점검: web/ (타입 점검, 테스트)")
+    npm = shutil.which("npm")         # Windows 에서는 npm.cmd 의 전체 경로 (그대로 실행할 수 있음)
+    if npm is None or shutil.which("node") is None:
+        if os.environ.get("CI"):
+            fail("Node가 없어 웹 점검을 하지 못했어요 (자동 빌드에서는 Node 가 있어야 해요)")
+        else:
+            print("  - Node가 없어 웹 점검은 건너뛰었어요")
+        return
+    steps = [] if (web / "node_modules").is_dir() else [("ci",)]
+    steps += [("run", "typecheck"), ("test",)]
+    env = dict(os.environ, FORCE_COLOR="0", NO_COLOR="1")
+    for args in steps:
+        what = "npm " + " ".join(args)
+        try:
+            r = subprocess.run([npm, *args], cwd=web, env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+        except OSError as e:
+            fail(f"웹 점검: {what} 을(를) 실행하지 못했어요: {e!r}")
+            return
+        if r.returncode != 0:
+            tail = (r.stdout + r.stderr).strip().splitlines()[-30:]
+            print("\n".join("    " + line for line in tail))
+            fail(f"웹 점검 실패: {what}")
+            return
+        print(f"  - {what}: 통과")
+
+
 def run_tests():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     res = unittest.TextTestRunner(verbosity=1).run(suite)
@@ -241,6 +274,7 @@ def main():
     check_mac_imports()
     check_web_data()
     check_web_golden()
+    check_web()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")

@@ -1,0 +1,113 @@
+// 게임 규칙(Game) 중 정답 파일(game.golden.test.ts)이 다루지 않는 웹 쪽 동작 테스트.
+import { describe, expect, it } from 'vitest'
+import { builtinAnimals } from '../src/core/animals'
+import { ContentTables } from '../src/core/content'
+import { DATA } from '../src/core/data'
+import { newFarm } from '../src/core/farm'
+import { Game } from '../src/core/game'
+import { levelOf, nextLevelInfo } from '../src/core/levels'
+import { DEFAULT_RATES, cleanRates } from '../src/core/rates'
+import { defaultRng } from '../src/core/rng'
+
+function makeGame(farm = newFarm(), total = 0): { game: Game; clock: { t: number } } {
+  const clock = { t: 100.0 }
+  const game = new Game(farm, { total, clock: () => clock.t, tables: new ContentTables(), animals: builtinAnimals() })
+  return { game, clock }
+}
+
+describe('addGems (흔들기 보석)', () => {
+  it('보석을 그대로 더하고 평생 클릭·키 입력·총 횟수는 바꾸지 않는다', () => {
+    const farm = newFarm()
+    farm.gems = 3
+    farm.counts = { keys: 50, clicks: 7 }
+    const { game } = makeGame(farm, 40)
+    game.addGems(2)
+    expect(game.gems).toBe(5)
+    expect(game.clicks).toBe(7)
+    expect(game.keys).toBe(50)
+    expect(game.total).toBe(40)
+  })
+
+  it('0 이하·숫자가 아닌 값은 더하지 않는다', () => {
+    const { game } = makeGame()
+    game.addGems(0)
+    game.addGems(-4)
+    game.addGems(Number.NaN)
+    expect(game.gems).toBe(0)
+  })
+})
+
+describe('Game 만들기', () => {
+  it('평생 횟수와 오락실 칸이 없으면 채우고, keys 는 total 이상', () => {
+    const farm = newFarm() as unknown as Record<string, unknown>
+    delete farm.counts
+    delete farm.arcade
+    const { game } = makeGame(farm as never, 123)
+    expect(game.farm.counts).toEqual({ keys: 123, clicks: 0 })
+    expect(game.farm.arcade).toEqual({ day: '', gems: 0, claimed: [] })
+  })
+
+  it('오락실 기록(arcade)은 건드리지 않고 남긴다', () => {
+    const farm = newFarm()
+    farm.arcade = { day: '2026-12-05', gems: 7, claimed: [3, 4] }
+    const { game } = makeGame(farm)
+    game.countPresses(10)
+    expect(game.farm.arcade).toEqual({ day: '2026-12-05', gems: 7, claimed: [3, 4] })
+  })
+})
+
+describe('읽기', () => {
+  it('레벨과 다음 레벨 정보 (파이썬 level_of / next_level_info)', () => {
+    expect(levelOf(0)).toBe(1)
+    expect(levelOf(10)).toBe(2)
+    expect(levelOf(49)).toBe(2)
+    expect(nextLevelInfo(0)).toEqual([0, 10])
+    expect(nextLevelInfo(DATA.levels[DATA.levels.length - 1])).toBeNull()
+    const { game } = makeGame()
+    game.countPresses(50)
+    expect(game.level()).toBe(3)
+    expect(game.nextLevelInfo()).toEqual([50, 77])
+  })
+
+  it('부스트 정보는 (배수, 끝나는 벽시계 시각), 끝나면 null 이고 expired 에 적힌다', () => {
+    const farm = newFarm()
+    farm.coins = 10 ** 9
+    farm.gems = 10
+    const { game, clock } = makeGame(farm)
+    expect(game.buy('boost', 'b5')).toBe(true)
+    expect(game.buyLevelBoost(2)).toBe('ok')
+    expect(game.boostInfo('crop')).toEqual([5, 100 + 180])
+    expect(game.boostInfo('level')).toEqual([2, 100 + 300])
+    clock.t += 200
+    expect(game.boostInfo('crop')).toBeNull()
+    expect(game.popExpired()).toEqual(new Set(['boost']))
+    expect(game.popExpired()).toEqual(new Set())
+  })
+
+  it('초당 입력 수와 최고 기록은 자르기 전 실제 횟수', () => {
+    const { game } = makeGame()
+    game.press(120, 5.5, Array.from({ length: 120 }, (_, i) => 5 + i / 240))
+    expect(game.total).toBe(90)
+    expect(game.updateCps(5.6)).toBe(120)
+    expect(game.best).toBe(120)
+    expect(game.updateCps(7)).toBe(0)
+    expect(game.best).toBe(120)
+  })
+})
+
+describe('배율', () => {
+  it('cleanRates: 이상한 값은 그 칸의 기본값', () => {
+    expect(cleanRates(null)).toEqual(DEFAULT_RATES)
+    expect(cleanRates({ exp: 2, coin: 'x', grow: true, gem: 11, gacha_animal: 0.5 })).toEqual({
+      ...DEFAULT_RATES,
+      exp: 2,
+      gacha_animal: 0.5,
+    })
+  })
+})
+
+describe('기본 난수', () => {
+  it('choices 는 가중치 0 인 항목을 고르지 않는다', () => {
+    for (let i = 0; i < 50; i++) expect(defaultRng.choices(['a', 'b', 'c'], [0, 1, 0])).toBe('b')
+  })
+})
