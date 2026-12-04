@@ -1,5 +1,5 @@
 """버전 올리기: src/ssalmeok/update/version.py, pyproject.toml, uv.lock 을 새 버전으로 맞추고, releases/<버전>.md 가 없으면 틀을 만듭니다.
-사용법 (프로젝트 폴더에서):  uv run python scripts/bump_version.py 2.4
+사용법 (프로젝트 폴더에서):  uv run python scripts/bump_version.py 2.5.0   (늘 세 자리: 주.부.수)
 그다음 releases/<버전>.md 에 바뀐 점을 쓰고 커밋한 뒤 태그를 올립니다 (docs/release.md)."""
 import pathlib
 import re
@@ -23,8 +23,8 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     new = sys.argv[1].lstrip("vV")
-    if parse_version(new) is None:
-        raise SystemExit(f"버전 모양이 아니에요: {new} (예: 2.4 또는 2.4.1)")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", new):          # 2.4.1 부터는 늘 주.부.수 세 자리
+        raise SystemExit(f"버전은 세 자리(주.부.수)로 써 주세요: {new} (예: 2.5.0, 2.5.1)")
     if parse_version(new) <= parse_version(VERSION):
         raise SystemExit(f"지금 버전 {VERSION} 보다 높아야 해요: {new}")
     replace_once(ROOT / "src" / "ssalmeok" / "update" / "version.py", r'^VERSION = "[^"]*"', f'VERSION = "{new}"')

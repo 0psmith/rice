@@ -40,8 +40,8 @@ def fail(msg):
 
 def check_version(tag):
     print(f"버전: {VERSION}")
-    if parse_version(VERSION) is None:
-        fail(f"{VERSION_FILE} 의 VERSION 이 버전 모양이 아니에요: {VERSION}")
+    if parse_version(VERSION) is None or not re.fullmatch(r"\d+\.\d+\.\d+", VERSION):
+        fail(f"{VERSION_FILE} 의 VERSION 은 세 자리(주.부.수, 예: 2.5.0)여야 해요: {VERSION}")
     m = re.search(r'^version = "([^"]*)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)
     if not m or m.group(1) != VERSION:
         fail(f"pyproject.toml 버전({m.group(1) if m else '없음'})이 {VERSION_FILE}({VERSION})와 달라요")

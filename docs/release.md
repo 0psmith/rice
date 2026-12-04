@@ -1,19 +1,19 @@
 # 릴리스 절차
 
-버전은 `src/ssalmeok/update/version.py`의 `VERSION` 한 곳에서 정합니다. 형식은 `주.부`나 `주.부.수`이고(예: `2.4`, `2.4.1`), 태그는 앞에 `v`를 붙입니다(`v2.4`). 비교는 숫자로 하므로 `2.10`이 `2.9`보다 높습니다.
+버전은 `src/ssalmeok/update/version.py`의 `VERSION` 한 곳에서 정합니다. 형식은 늘 세 자리 `주.부.수`입니다(2.4.1부터, 예: `2.5.0`, `2.5.1`). 새 기능은 가운데 숫자, 고친 것만이면 끝 숫자, 큰 변화는 첫 숫자를 올립니다. 태그는 앞에 `v`를 붙입니다(`v2.5.0`). 예전 태그(`v2.3`, `v2.4`)는 그대로 두고, 앱의 버전 비교는 `2.4`와 `2.4.0`을 같게 봅니다. 비교는 숫자로 하므로 `2.10`이 `2.9`보다 높습니다.
 
 ## 순서
 
 1. 버전 올리기
    ```powershell
-   uv run python scripts/bump_version.py 2.4
+   uv run python scripts/bump_version.py 2.5.0
    ```
    `src/ssalmeok/update/version.py`, `pyproject.toml`, `uv.lock`을 맞추고, `releases/2.4.md`가 없으면 틀을 만듭니다.
 2. `releases/2.4.md`에 바뀐 점을 씁니다. 이 파일이 세 군데에 그대로 쓰입니다.
    - 공지 창의 패치노트
    - GitHub 릴리스 본문
    - 앱 업데이트 창의 노트
-   제목은 쓰지 않습니다(`## v2.4`는 앱과 릴리스가 붙입니다). 목록(`- `)으로 쓰고, 하위 항목은 두 칸 들여 씁니다.
+   제목은 쓰지 않습니다(`## v2.5.0`는 앱과 릴리스가 붙입니다). 목록(`- `)으로 쓰고, 하위 항목은 두 칸 들여 씁니다.
 3. 로컬에서 확인합니다.
    ```powershell
    uv run python scripts/check.py v2.4
@@ -35,7 +35,7 @@
      - `.app` 빌드·서명·zip(`1_build_mac.command`). secret `MAC_CERT_P12`/`MAC_CERT_PASSWORD`가 있으면 그 인증서로, 없으면 ad-hoc 서명. PR 빌드에는 secret을 넘기지 않는다.
      - 빌드한 앱을 화면 없이 15초 켜 보기(꺼지거나 로그에 오류가 있으면 실패)
      - 결과물 2개를 아티팩트로 올리기
-   - `release` job: `build`와 `build-mac`이 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.4`를 만들고 다음 6개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
+   - `release` job: `build`와 `build-mac`이 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.5.0`를 만들고 다음 6개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
      - `ssalmeok_qt.exe`, `ssalmeok_qt.exe.sha256`: 포터블
      - `ssalmeok_setup.exe`, `ssalmeok_setup.exe.sha256`: 설치 파일
      - `ssalmeok_mac.zip`, `ssalmeok_mac.zip.sha256`: Mac 앱
@@ -68,7 +68,7 @@ Apple Silicon Mac과 uv가 필요합니다. 서명 인증서를 만들고 GitHub
 
 ## 주의
 
-- 태그를 올린 뒤에는 버전을 바꾸지 않습니다. 고칠 것이 있으면 다음 버전(`2.4.1`)으로 냅니다.
+- 태그를 올린 뒤에는 버전을 바꾸지 않습니다. 고칠 것이 있으면 다음 버전(예: `2.5.0` → `2.5.1`)으로 냅니다.
 - 릴리스 자산 이름은 두 곳에 따로 적혀 있고, 서로 같아야 합니다. 어긋나면 `scripts/check.py`가 실패합니다.
   - 포터블 `ssalmeok_qt.exe`: `src/ssalmeok/update/updater.py`의 `ASSET_NAME`, `.github/workflows/build.yml`의 `ASSET`
   - 설치 파일 `ssalmeok_setup.exe`: `SETUP_ASSET_NAME`, `SETUP_ASSET`(그리고 `installer/ssalmeok.iss`의 `OutputBaseFilename`)
