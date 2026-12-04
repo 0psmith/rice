@@ -21,7 +21,8 @@ from ssalmeok.update.version import VERSION, parse_version  # noqa: E402
 
 # 층 규칙: 이 아래의 모듈은 Qt 와 화면(ui), Windows API(platform)를 import 하지 않음 (docs/plans/2026-12-04-점검-결과와-재설계.md 3절)
 # devtools 는 디버그 모드의 개발 도구 (docs/plans/2026-12-04-디버그-모드와-펫-관리.md)
-PURE = ("core", "storage", "update", "view", "devtools", "paths.py")
+# net 은 온라인 통신 층 (docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md). 비밀 값 보관은 platform/secret_store.py 가 맡음
+PURE = ("core", "storage", "update", "view", "devtools", "net", "paths.py")
 FORBIDDEN = ("PySide6", "ssalmeok.ui", "ssalmeok.platform")
 # 알고 있는 예외 (파일, import 하는 모듈). 지금은 없음. 꼭 필요할 때만 적고, 고치면 여기서도 지움
 ALLOWED = set()

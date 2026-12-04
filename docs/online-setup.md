@@ -1,0 +1,294 @@
+# 온라인 기능 설정 안내 (Supabase)
+
+쌀먹의 로그인, 기록 공유, 친구·순위, 서버 펫은 **Supabase**라는 무료 서버 서비스를 씁니다. 이 문서는 주인이 Supabase 웹사이트에서 한 번만 해 두면 되는 설정을 순서대로 적은 것입니다.
+
+- 설계와 이유: [ADR 0004](adr/0004-온라인-Supabase.md)
+- 서버 쪽 파일: `supabase/` 폴더
+  - `migrations/`: 표와 권한을 만드는 SQL
+  - `functions/`: 계정 삭제·정리·합치기 함수
+  - `tests/`: 자동 점검
+
+> **절대 지킬 것:** Supabase 화면에는 키가 두 종류 있습니다.
+> - `sb_publishable_…`(공개 키): 앱에 넣어도 됩니다.
+> - `sb_secret_…`(비밀 키), 예전 이름 `service_role`: 누구에게도 알려 주지 말고, 파일·채팅·GitHub 어디에도 붙여 넣지 마세요. 이 키가 있으면 모든 기록을 지울 수 있습니다.
+> 서버 함수는 비밀 키를 Supabase가 알아서 넣어 주므로, 직접 넣을 일이 없습니다.
+
+## 0. 준비
+
+- Supabase 계정과 프로젝트(지역: 서울). 프로젝트 주소는 `https://<프로젝트-id>.supabase.co` 모양입니다.
+  - 지금 프로젝트의 id는 `qepvhfqbvqljtemtwfpv`입니다.
+  - 아래에 `<프로젝트-id>`가 나오면 이 값으로 바꿔 읽으세요.
+- 2번(서버 함수 올리기)에는 이 PC에 **Node.js**가 있어야 합니다(`npx` 명령을 씀). 1번은 웹사이트에서만 해도 됩니다.
+
+## 1. 표와 권한 만들기 (한 번만)
+
+둘 중 편한 방법 하나를 고르세요.
+
+### 방법 A: 웹사이트에 붙여 넣기 (가장 쉬움)
+
+1. Supabase 대시보드에서 프로젝트를 엽니다. 왼쪽 메뉴에서 **SQL Editor**를 엽니다.
+2. **New query**를 누릅니다.
+3. 저장소의 `supabase/migrations/20261204000000_init.sql` 내용을 **처음부터 끝까지 모두** 복사해 붙여 넣습니다.
+4. **Run**을 누릅니다. 아래에 `Success. No rows returned`가 나오면 됩니다.
+   - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
+   - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
+
+### 방법 B: 명령으로 올리기
+
+프로젝트 폴더에서 PowerShell을 열고 차례로 실행합니다.
+
+```powershell
+npx supabase login                                      # 브라우저가 열리면 Supabase 로그인
+npx supabase link --project-ref <프로젝트-id>            # 데이터베이스 비밀번호를 물으면 입력
+npx supabase db push                                    # migrations 폴더의 SQL을 올림
+```
+
+나중에 `migrations` 폴더에 새 파일이 생기면 `npx supabase db push`만 다시 하면 됩니다.
+
+## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
+
+프로젝트 폴더에서 실행합니다. 1번 방법 B를 했다면 `login`과 `link`는 이미 된 상태입니다.
+
+```powershell
+npx supabase login
+npx supabase functions deploy account-delete --no-verify-jwt --project-ref <프로젝트-id>
+npx supabase functions deploy account-cleanup-new --no-verify-jwt --project-ref <프로젝트-id>
+npx supabase functions deploy account-merge --no-verify-jwt --project-ref <프로젝트-id>
+```
+
+- `--no-verify-jwt`는 빼면 안 됩니다. 새 방식의 키(`sb_publishable_…`)를 쓰는 앱 요청을 Supabase 입구가 막아 버리기 때문입니다.
+  - 로그인 확인은 함수 안에서 직접 합니다.
+- 비밀 키를 따로 넣을 필요는 없습니다(Supabase가 함수에 자동으로 넣어 줌).
+- 확인: 대시보드 왼쪽 **Edge Functions**에 함수 세 개가 보이면 됩니다.
+
+## 3. 로그인 방법 켜기 (Google, 카카오)
+
+먼저 Supabase의 **콜백 주소**를 적어 둡니다. 두 서비스 모두 이 주소를 넣어야 합니다.
+
+```
+https://<프로젝트-id>.supabase.co/auth/v1/callback
+```
+
+(대시보드 **Authentication → Sign In / Providers**에서 Google이나 Kakao를 펼치면 "Callback URL"로도 보입니다.)
+
+### Google
+
+1. [Google Cloud 콘솔](https://console.cloud.google.com/)에서 프로젝트를 하나 만듭니다(이름 예: 쌀먹).
+2. **Google 인증 플랫폼(Google Auth Platform)**으로 갑니다.
+   - **브랜딩**: 앱 이름(쌀먹), 지원 이메일을 적습니다.
+   - **대상**: "외부"로 정합니다.
+     - 친구들이 바로 쓰려면 "프로덕션으로 게시"를 누릅니다.
+     - 테스트 상태로 두면, 테스트 사용자로 등록한 사람만 로그인할 수 있습니다.
+   - **데이터 액세스**: 범위에 `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`이 있는지 봅니다. 기본으로 있으면 그대로 둡니다.
+3. **클라이언트 → 클라이언트 만들기**를 누릅니다.
+   - 애플리케이션 유형은 **웹 애플리케이션**입니다(데스크톱 앱이 아닙니다).
+   - **승인된 리디렉션 URI**에 위의 콜백 주소를 넣고 만듭니다.
+4. 나오는 **클라이언트 ID**와 **클라이언트 보안 비밀번호**를 복사합니다.
+5. Supabase 대시보드에서 **Authentication → Sign In / Providers → Google**을 엽니다.
+   - 켜고, 두 값을 붙여 넣고 저장합니다.
+
+### 카카오
+
+1. [Kakao Developers](https://developers.kakao.com/)에 로그인해 **애플리케이션 추가**를 합니다(이름: 쌀먹).
+2. **앱 설정 → 앱 → 플랫폼 키**에서 **REST API 키**를 누릅니다.
+   - 이 키가 Supabase의 **Client ID**(REST API Key)입니다.
+   - 같은 화면의 **카카오 로그인 Redirect URI**에 위의 콜백 주소를 넣습니다.
+   - 같은 화면의 **카카오 로그인 Client Secret** 코드를 복사하고, **활성화**합니다. 이 값이 Supabase의 **Client Secret**입니다.
+   - 메뉴 이름은 카카오가 가끔 바꿉니다. 비슷한 이름을 찾으면 됩니다.
+3. **제품 설정 → 카카오 로그인 → 일반**에서 사용 설정을 **ON**으로 바꿉니다.
+4. **제품 설정 → 카카오 로그인 → 동의항목**에서 다음을 켭니다.
+   - **닉네임**(`profile_nickname`), **프로필 사진**(`profile_image`)
+   - **카카오계정(이메일)**(`account_email`): 이 항목은 **비즈 앱**으로 바꿔야 켤 수 있습니다.
+     - 비즈 앱 전환: **앱 설정 → 앱 → 일반**에서 사업자 정보를 채웁니다.
+     - 개인도 개인 개발자 비즈 앱으로 바꿀 수 있습니다(카카오 안내를 따르세요).
+5. Supabase 대시보드 **Authentication → Sign In / Providers → Kakao**를 켜고 두 값을 넣고 저장합니다.
+   - 이메일 동의항목을 켜지 못했다면, 같은 화면의 **Allow users without an email**을 켭니다.
+   - 이 경우 카카오로 가입한 사람은 이메일이 없습니다. Google 계정과 이메일로 자동으로 이어지지 않으므로, 앱의 "카카오 연결하기"로 직접 이어야 합니다(5번).
+
+## 4. 앱이 돌아올 주소 허용하기
+
+로그인한 뒤 브라우저는 이 PC의 쌀먹으로 돌아옵니다. 그 주소를 허용 목록에 넣습니다.
+
+1. **Authentication → URL Configuration**을 엽니다.
+2. **Redirect URLs**에 다음 세 줄을 하나씩 추가합니다. 첫 번째 칸이 다른 프로그램에 쓰이고 있으면 앱이 다음 칸을 씁니다.
+
+```
+http://localhost:53682/callback
+http://localhost:53683/callback
+http://localhost:53684/callback
+```
+
+**Site URL**은 바꾸지 않아도 됩니다.
+
+## 5. 로그인 방법 직접 연결 허용
+
+한 사람이 Google과 카카오를 둘 다 쓰더라도, 계정(기록, 친구, 닉네임)은 하나여야 합니다. 앱의 "Google 연결하기 / 카카오 연결하기"가 되도록 다음을 켭니다.
+
+- **Authentication → Sign In / Providers**(또는 **Auth Settings**)에서 **Allow manual linking**을 켜고 저장합니다.
+
+## 6. 앱에 넣을 값
+
+개발 담당에게 다음 두 가지만 알려 주면 됩니다. 둘 다 공개해도 되는 값입니다.
+
+- **Project URL**: `https://<프로젝트-id>.supabase.co`
+- **Publishable key**: `sb_publishable_…`
+  - 위치: 대시보드 **Project Settings → API Keys**
+  - `sb_secret_…`는 알려 주지 않습니다.
+
+## 7. 나를 owner(주인)로 만들기
+
+1. 앱에서 로그인하고 닉네임을 정합니다.
+2. Supabase **SQL Editor**에서 다음 한 줄을 실행합니다. `내닉네임`은 방금 정한 닉네임으로 바꿉니다.
+
+```sql
+update public.profiles set role = 'owner' where nickname = '내닉네임';
+```
+
+3. 아래에 `Success. 1 rows affected`(1줄 바뀜)가 나와야 합니다. 0줄이면 닉네임 글자가 다른 것이니 다시 확인합니다.
+   - SQL Editor는 관리자 권한으로 실행되므로 이 줄이 됩니다. 앱에서는 이렇게 권한을 바꿀 수 없습니다.
+4. 이제 앱의 "권한" 창에서 펫 담당 친구를 찾아 `pet_admin`(펫 담당)을 줄 수 있습니다.
+   - owner는 여러 명이어도 됩니다.
+   - 마지막 owner는 앱에서 내릴 수 없습니다.
+
+## 8. 잘 됐는지 확인
+
+- [ ] **Table Editor**에 `profiles`, `saves`, `stats`, `friendships`, `pets` 표가 있고, 모두 "RLS enabled"입니다.
+- [ ] **Storage**에 `pets` 버킷이 있고 "Public"입니다.
+- [ ] **Edge Functions**에 `account-delete`, `account-cleanup-new`, `account-merge`가 있습니다.
+- [ ] 앱에서 Google로 로그인이 됩니다. 카카오로도 로그인이 됩니다.
+- [ ] 같은 사람이 "연결하기"로 다른 방법을 붙이면, 계정 창의 연결된 목록에 둘 다 보입니다.
+
+## 9. 알아 둘 것
+
+- **무료 플랜은 1주일 동안 아무도 쓰지 않으면 일시 정지됩니다.** 쓰는 사람이 있으면 멈추지 않습니다.
+  - 멈췄다면 대시보드에서 프로젝트를 열고 **Restore**(다시 켜기)를 누릅니다.
+  - 그동안 앱은 오프라인처럼 동작합니다. 게임은 그대로 할 수 있습니다.
+- 계정을 지우면 서버의 그 사람 기록, 닉네임, 친구 관계, 순위가 모두 지워집니다.
+  - 그 사람이 펫 담당으로 올린 펫과 그림은 모두가 쓰는 것이라 남습니다.
+- 서버에 올라가는 것은 농장 기록(키를 누른 **횟수** 포함)과 닉네임뿐입니다. 어떤 키를 눌렀는지는 어디에도 저장하지 않습니다.
+- 로그인 이메일은 Supabase 로그인 기록에만 있고, 다른 사용자에게는 닉네임만 보입니다.
+
+---
+
+## 앱을 만드는 사람용 (클라이언트 계약)
+
+모든 요청에는 헤더 `apikey: <publishable key>`를 붙입니다. 로그인한 요청에는 `Authorization: Bearer <access_token>`도 붙입니다. RPC는 `POST /rest/v1/rpc/<이름>`에 JSON 본문(인자 이름 그대로)으로 부릅니다.
+
+### 로그인 (PKCE)
+
+- 로그인 시작: 브라우저로 `GET /auth/v1/authorize?provider=google|kakao&redirect_to=http://localhost:<port>/callback&code_challenge=<S256>&code_challenge_method=s256`를 엽니다. 콜백에 `?code=`가 옵니다.
+- 세션으로 바꾸기: `POST /auth/v1/token?grant_type=pkce`, 본문 `{"auth_code": "<code>", "code_verifier": "<verifier>"}`
+- 갱신: `POST /auth/v1/token?grant_type=refresh_token`, 본문 `{"refresh_token": "..."}`
+- 직접 연결(로그인한 상태): `GET /auth/v1/user/identities/authorize?provider=...&redirect_to=...&code_challenge=...&code_challenge_method=s256&skip_http_redirect=true`. 헤더에 `Authorization: Bearer`가 있어야 합니다.
+  - 응답 `{"url": ...}`을 브라우저로 엽니다. 돌아온 `code`는 위와 같이 바꿉니다.
+- 연결된 방법 목록: `GET /auth/v1/user`의 `identities`
+- 연결 해제: `DELETE /auth/v1/user/identities/<identity_id>`. 방법이 둘 이상일 때만 됩니다.
+
+로컬 스택에서는 이 주소들이 있는지만 확인했습니다. 실제 Google·카카오 흐름은 실제 프로젝트에서 확인해야 합니다.
+
+### 표 (`public`)
+
+| 표 | 열 | 로그인한 사용자가 할 수 있는 것 |
+|---|---|---|
+| `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`pet_admin`/`owner`), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
+| `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. upsert: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 지우기 없음. `farm`은 객체, 256KB 이하 |
+| `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` | 읽기만(본인, 수락된 친구, `public_rank`인 사람). 쓰기는 `saves` 트리거 |
+| `friendships` | `id bigint`, `requester`, `addressee`, `status`(`pending`/`accepted`), `created_at` | 당사자만 읽기·지우기. 요청·수락은 RPC |
+| `pets` | `id text`(`^[a-z0-9_]{1,32}$`), `name`(1~40자), `weight double precision`(0 초과 1000 이하), `status`(`active`/`hidden`), `fps int`(1~60, null 가능), `motions jsonb`, `rev int`, `created_by`, `updated_at` | 모두(익명 포함) 읽기. pet_admin/owner만 만들기·고치기(upsert `on_conflict=id` 가능). 지우기 없음 |
+
+- `pets.motions` 모양: `{"walk": {"path": "<id>/<id>_walk_32px.gif", "size": 32, "frames": 8, "fps": 10}, "idle": {...}, "rest": {...}, "sheet": {"path": "<id>/<id>_sheet.png"}}`
+  - 칸은 `walk`/`idle`/`rest`/`sheet`만 쓸 수 있고, 모두 선택입니다.
+  - `path`는 그 펫 폴더 안이어야 합니다.
+  - 칸 안의 다른 키(`size`, `frames`, `fps`)는 서버가 검사하지 않습니다.
+- `rev`는 내용이 바뀔 때만 1씩 오르고, `updated_at`도 그때 바뀝니다. `id`는 바꿀 수 없습니다.
+- 저장소 `pets` 버킷: 공개 주소는 `/storage/v1/object/public/pets/<id>/<파일>`입니다.
+  - 올리기: `POST /storage/v1/object/pets/<id>/<id>_….gif`. 덮어쓸 때는 헤더 `x-upsert: true`를 붙입니다.
+  - 2MB 이하, `image/gif`·`image/png`만 받습니다.
+  - 경로는 `<id>/<id>_[a-z0-9_]+.(gif|png)` 한 단계만 됩니다.
+
+### RPC (`authenticated`만)
+
+| 함수 | 돌려주는 것 |
+|---|---|
+| `my_profile()` | 프로필 JSON 객체, 없으면 `null` |
+| `create_profile(nickname text)` | 만든 `profiles` 줄(객체) |
+| `set_role(target uuid, new_role text)` | 바뀐 `profiles` 줄(객체). owner만 |
+| `find_profiles(query text)` | `[{user_id, nickname, role}]`. 닉네임 앞부분, 대소문자 무시, 최대 20개. `%`·`_`는 글자 그대로 |
+| `send_friend_request(target uuid)` | `friendships` 줄(객체). 상대가 먼저 보낸 요청이 있으면 `status: "accepted"` |
+| `respond_friend_request(request_id bigint, accept boolean)` | 없음. 거절은 지움 |
+| `remove_friend(other uuid)` | 없음. 보낸 요청 취소도 이것으로 하고, 관계가 없어도 오류가 나지 않음 |
+| `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
+| `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
+| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열). 기록이 없으면 `null` |
+
+- `leaderboard`의 `scope`
+  - `global`: `public_rank`를 켜고 치트 표시가 없는 사람
+  - `friends`: 나와 수락된 친구. 치트 표시가 있어도 나옴
+
+### 서버 함수 (`POST /functions/v1/<이름>`, `Authorization: Bearer <access_token>`)
+
+| 함수 | 본문 | 성공 응답 |
+|---|---|---|
+| `account-delete` | 없음 | `{"ok": true}` |
+| `account-cleanup-new` | 없음 | `{"ok": true}`. 프로필이 없고 만든 지 15분 안인 사용자만 |
+| `account-merge` | `{"secondary_access_token": "...", "keep_save": "primary" \| "secondary"}` | `{"ok": true, "freed_providers": ["kakao"], "role": "pet_admin", "kept_save": "secondary"}` |
+
+- `account-merge`는 Authorization의 사용자가 남는 쪽(주 계정)입니다.
+- 실패하면 `{"error": "<코드>"}`와 HTTP 상태(400/401/405/409/500)가 옵니다.
+
+### 오류 코드
+
+DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}`로 옵니다.
+
+| 코드 | 나오는 곳 | 뜻 |
+|---|---|---|
+| `not_logged_in` | RPC | 토큰 없이 부름 |
+| `nickname_invalid` | `create_profile`, profiles PATCH | 앞뒤 공백을 자른 뒤 2~12자가 아니거나, 제어 문자·보이지 않는 글자가 있음 |
+| `nickname_taken` | `create_profile`, profiles PATCH | 대소문자 상관없이 같은 닉네임이 있음 |
+| `profile_exists` | `create_profile` | 이미 프로필이 있음 |
+| `no_profile` | `send_friend_request` | 내 프로필이 아직 없음 |
+| `not_owner` | `set_role` | owner가 아님 |
+| `role_invalid` | `set_role` | `user`/`pet_admin`/`owner`가 아님 |
+| `last_owner` | `set_role` | 마지막 owner를 내리려 함 |
+| `not_found` | `set_role`, `send_friend_request`, `respond_friend_request` | 사람(프로필) 또는 내가 받은 대기 중 요청이 없음 |
+| `self` | `send_friend_request` | 나에게 요청 |
+| `already_friends` | `send_friend_request` | 이미 친구 |
+| `already_requested` | `send_friend_request` | 이미 보낸 요청이 있음 |
+| `too_many_requests` | `send_friend_request` | 보낸 대기 중 요청이 50개 이상 |
+| `not_friend` | `friend_farm` | 수락된 친구가 아님 |
+| `scope_invalid` | `leaderboard` | `global`/`friends`가 아님 |
+| `pet_invalid` | pets 쓰기 | `motions` 모양이 틀림 |
+| `pet_id_immutable` | pets 고치기 | `id`를 바꾸려 함 |
+
+서버 함수의 오류 코드(`{"error": ...}`)는 다음과 같습니다.
+
+| 코드 | HTTP | 뜻 |
+|---|---|---|
+| `unauthorized` | 401 | 토큰이 없거나 틀리거나 만료됨 |
+| `secondary_unauthorized` | 401 | 합칠 계정 토큰이 틀림 |
+| `bad_request` | 400 | 본문 JSON이 틀림 |
+| `keep_save_invalid` | 400 | `keep_save` 값이 틀림 |
+| `same_user` | 400 | 두 토큰이 같은 사용자 |
+| `not_found` | 400 | 사용자가 없음 |
+| `not_new` | 409 | 프로필이 있거나 만든 지 15분이 지남 |
+| `merge_failed` | 500 | 옮기기 실패. 아무것도 바뀌지 않음 |
+| `delete_failed` | 500 | 사용자 삭제 실패. 합치기라면 옮기기는 끝났으니 같은 요청을 다시 보냄 |
+| `server_error` | 500 | 그 밖의 서버 오류 |
+| `method_not_allowed` | 405 | POST가 아님 |
+
+권한이 없는 표 접근은 `{"code": "42501"}`(HTTP 401/403)입니다. 형식 검사 실패는 `23514`(check), 남의 줄 쓰기는 `42501`(RLS)입니다.
+
+### 로컬에서 서버 점검하기
+
+Docker Desktop을 켠 뒤, 프로젝트 폴더에서 실행합니다.
+
+```powershell
+npx supabase start -x realtime,studio,imgproxy,mailpit,logflare,vector,supavisor
+npx supabase test db                       # supabase/tests 의 pgTAP 점검
+npx supabase db lint                       # SQL 함수 검사
+npx supabase stop --no-backup              # 끄기 (로컬 데이터 지움)
+```
+
+- 이 Windows PC에서는 `127.0.0.1:54321`로는 응답이 없고 `localhost:54321`로 응답합니다. 그래서 `start`가 "health check" 오류로 끝날 수 있습니다.
+  - 이때는 `--ignore-health-check`를 붙이고, 주소는 `http://localhost:54321`을 씁니다.
+- 로컬 Edge Function에는 예전 이름의 키(`SUPABASE_SERVICE_ROLE_KEY`)가 들어갑니다. 실제 프로젝트에서는 새 이름(`SUPABASE_SECRET_KEYS`)이 들어갑니다. 함수는 둘 다 읽습니다.

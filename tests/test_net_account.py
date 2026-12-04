@@ -1,0 +1,221 @@
+"""계정(net/account.py)과 친구·순위(net/social.py) 테스트: 닉네임 검사, 서버 오류를 알기 쉬운 오류로 바꾸기,
+Edge Function 부르기, 친구 목록 나누기. 가짜 Supabase 서버만 씁니다."""
+import unittest
+
+from net_fake import FakeSupabase
+
+from ssalmeok.net.account import Account, AccountError, check_nickname
+from ssalmeok.net.client import ApiError, AuthError, Client
+from ssalmeok.net.social import Social, split_friendships
+
+KEY = "sb_publishable_test"
+
+
+class FakeAuth:
+    """로그인 상태 흉내 (user_id, access_token, logout)"""
+
+    def __init__(self, user_id="me", token="jwt"):
+        self.user_id = user_id
+        self.token = token
+        self.logged_out = 0
+
+    def access_token(self, force=False):
+        return self.token if self.user_id else None
+
+    def logout(self):
+        self.logged_out += 1
+        self.user_id = None
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.srv = FakeSupabase()
+        self.auth = FakeAuth()
+        self.client = Client(self.srv.url, KEY, token=self.auth.access_token, sleep=lambda s: None)
+        self.acc = Account(self.client, self.auth)
+        self.soc = Social(self.client, self.auth)
+
+    def tearDown(self):
+        self.srv.close()
+
+
+class NicknameTest(unittest.TestCase):
+    def test_rules(self):
+        self.assertEqual(check_nickname("  쌀먹왕 "), "쌀먹왕")
+        self.assertEqual(check_nickname("ab"), "ab")
+        self.assertEqual(check_nickname("가" * 12), "가" * 12)
+        for bad in ("", " ", "a", "가" * 13, None, "ab\x00c", "a​b"):
+            with self.assertRaises(AccountError) as cm:
+                check_nickname(bad)
+            self.assertEqual(cm.exception.code, "nickname_invalid")
+
+
+class AccountTest(Base):
+    def test_my_profile_shapes(self):
+        self.srv.on("POST", "/rest/v1/rpc/my_profile", (200, []), (200, [{"nickname": "a"}]), (200, {"nickname": "b"}),
+                    (200, None))
+        self.assertIsNone(self.acc.my_profile())
+        self.assertEqual(self.acc.my_profile()["nickname"], "a")
+        self.assertEqual(self.acc.my_profile()["nickname"], "b")
+        self.assertIsNone(self.acc.my_profile())
+        self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
+
+    def test_create_profile(self):
+        self.srv.on("POST", "/rest/v1/rpc/create_profile", (200, {"user_id": "me", "nickname": "쌀먹"}))
+        self.assertEqual(self.acc.create_profile(" 쌀먹 ")["nickname"], "쌀먹")
+        self.assertEqual(self.srv.requests[0].json(), {"nickname": "쌀먹"})
+
+    def test_create_profile_errors(self):
+        cases = [((400, {"code": "P0001", "message": "nickname_taken"}), "nickname_taken"),
+                 ((409, {"code": "23505", "message": "duplicate key value violates unique constraint"}), "nickname_taken"),
+                 ((400, {"code": "P0001", "message": "nickname_invalid"}), "nickname_invalid"),
+                 ((400, {"code": "23514", "message": "check"}), "nickname_invalid")]
+        for resp, code in cases:
+            self.srv.on("POST", "/rest/v1/rpc/create_profile", resp)
+            with self.assertRaises(AccountError) as cm:
+                self.acc.create_profile("닉네임")
+            self.assertEqual(cm.exception.code, code)
+            self.assertTrue(str(cm.exception))
+
+    def test_invalid_nickname_not_sent(self):
+        with self.assertRaises(AccountError):
+            self.acc.create_profile("x")
+        self.assertEqual(self.srv.requests, [])
+
+    def test_needs_login(self):
+        self.auth.user_id = None
+        with self.assertRaises(AuthError):
+            self.acc.my_profile()
+        with self.assertRaises(AuthError):
+            self.soc.leaderboard()
+        self.assertEqual(self.srv.requests, [])
+
+    def test_update_profile(self):
+        self.srv.on("PATCH", "/rest/v1/profiles", (200, [{"nickname": "새이름", "public_rank": True}]))
+        p = self.acc.update_profile(nickname="새이름", public_rank=1)
+        self.assertEqual(p["nickname"], "새이름")
+        r = self.srv.requests[0]
+        self.assertEqual(r.query, {"user_id": "eq.me"})
+        self.assertEqual(r.json(), {"nickname": "새이름", "public_rank": True})
+        self.srv.on("PATCH", "/rest/v1/profiles", (409, {"code": "23505", "message": "dup"}))
+        with self.assertRaises(AccountError) as cm:
+            self.acc.update_profile(nickname="겹침")
+        self.assertEqual(cm.exception.code, "nickname_taken")
+
+    def test_delete_account(self):
+        self.srv.on("POST", "/functions/v1/account-delete", (200, {"ok": True}))
+        self.assertTrue(self.acc.delete_account())
+        self.assertEqual(self.auth.logged_out, 1)
+        self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
+
+    def test_cleanup_new(self):
+        self.srv.on("POST", "/functions/v1/account-cleanup-new", (200, {"ok": True}))
+        self.assertTrue(self.acc.cleanup_new_account())
+        self.assertEqual(self.auth.logged_out, 1)
+
+    def test_cleanup_not_new(self):
+        for resp in ((200, {"error": "not_new"}), (400, {"error": "not_new"})):
+            self.auth.user_id = "me"
+            self.srv.on("POST", "/functions/v1/account-cleanup-new", resp)
+            with self.assertRaises(AccountError) as cm:
+                self.acc.cleanup_new_account()
+            self.assertEqual(cm.exception.code, "not_new")
+        self.assertEqual(self.auth.logged_out, 0)
+
+    def test_bad_reply(self):
+        self.srv.on("POST", "/functions/v1/account-delete", (200, {"something": 1}))
+        with self.assertRaises(AccountError) as cm:
+            self.acc.delete_account()
+        self.assertEqual(cm.exception.code, "bad_reply")
+
+    def test_merge(self):
+        self.srv.on("POST", "/functions/v1/account-merge", (200, {"ok": True, "freed_providers": ["kakao"]}))
+        self.assertEqual(self.acc.merge_accounts("sec-jwt", "secondary"), ["kakao"])
+        r = self.srv.requests[0]
+        self.assertEqual(r.json(), {"secondary_access_token": "sec-jwt", "keep_save": "secondary"})
+        self.assertEqual(r.headers["authorization"], "Bearer jwt")       # 주 계정 토큰으로 부름
+        with self.assertRaises(ValueError):
+            self.acc.merge_accounts("sec", "both")
+        with self.assertRaises(AccountError):
+            self.acc.merge_accounts("", "primary")
+
+
+class FriendsSplitTest(unittest.TestCase):
+    def test_table(self):
+        rows = [
+            {"id": 1, "requester": "me", "addressee": "a", "status": "accepted", "created_at": "t1"},
+            {"id": 2, "requester": "b", "addressee": "me", "status": "pending", "created_at": "t2"},
+            {"id": 3, "requester": "me", "addressee": "c", "status": "pending", "created_at": "t3"},
+            {"id": 4, "requester": "a", "addressee": "me", "status": "pending", "created_at": "t4"},   # 같은 사람 두 번
+            {"id": 5, "requester": "x", "addressee": "y", "status": "accepted"},                       # 남의 관계
+            {"id": 6, "requester": "me", "addressee": "me", "status": "accepted"},                     # 이상한 행
+            "junk",
+        ]
+        got = split_friendships(rows, "me", {"a": "가", "b": "나", "c": "다"})
+        self.assertEqual([(i["id"], i["user_id"], i["nickname"]) for i in got["friends"]], [(1, "a", "가")])
+        self.assertEqual([i["user_id"] for i in got["incoming"]], ["b"])
+        self.assertEqual([i["user_id"] for i in got["outgoing"]], ["c"])
+        self.assertEqual(split_friendships([], "me"), {"friends": [], "incoming": [], "outgoing": []})
+
+
+class SocialTest(Base):
+    def test_leaderboard(self):
+        self.srv.on("POST", "/rest/v1/rpc/leaderboard", (200, [{"rank": 1, "nickname": "a"}, "junk"]))
+        self.assertEqual(self.soc.leaderboard("friends", 10), [{"rank": 1, "nickname": "a"}])
+        self.assertEqual(self.srv.requests[0].json(), {"scope": "friends", "lim": 10})
+        self.soc.leaderboard("all", 5)          # 전체 순위는 서버 이름 'global' 로 보냄
+        self.assertEqual(self.srv.requests[1].json(), {"scope": "global", "lim": 5})
+        with self.assertRaises(ValueError):
+            self.soc.leaderboard("world")
+
+    def test_find_profiles(self):
+        self.assertEqual(self.soc.find_profiles("  "), [])
+        self.assertEqual(self.srv.requests, [])
+        self.srv.on("POST", "/rest/v1/rpc/find_profiles", (200, [{"user_id": "me"}, {"user_id": "a", "nickname": "쌀"}]))
+        self.assertEqual(self.soc.find_profiles(" 쌀 "), [{"user_id": "a", "nickname": "쌀"}])
+        self.assertEqual(self.srv.requests[0].json(), {"query": "쌀"})
+
+    def test_requests_and_roles(self):
+        for name in ("send_friend_request", "respond_friend_request", "remove_friend", "set_role", "friend_farm"):
+            self.srv.on("POST", f"/rest/v1/rpc/{name}", (200, None))
+        self.soc.send_friend_request("a")
+        self.soc.respond_friend_request("7", True)
+        self.soc.remove_friend("a")
+        self.soc.set_role("a", "pet_admin")
+        self.assertEqual([r.json() for r in self.srv.requests],
+                         [{"target": "a"}, {"request_id": 7, "accept": True}, {"other": "a"},
+                          {"target": "a", "new_role": "pet_admin"}])
+        with self.assertRaises(ValueError):
+            self.soc.set_role("a", "admin")
+
+    def test_server_errors_pass_through(self):
+        self.srv.on("POST", "/rest/v1/rpc/friend_farm", (400, {"code": "P0001", "message": "not_friend"}))
+        with self.assertRaises(ApiError) as cm:
+            self.soc.friend_farm("a")
+        self.assertTrue(cm.exception.matches("not_friend"))
+        self.assertIn("친구", str(cm.exception))
+        self.srv.on("POST", "/rest/v1/rpc/set_role", (400, {"code": "P0001", "message": "not_owner"}))
+        with self.assertRaises(ApiError) as cm:
+            self.soc.set_role("a", "user")
+        self.assertTrue(cm.exception.matches("not_owner"))
+
+    def test_friend_farm_shapes(self):
+        self.srv.on("POST", "/rest/v1/rpc/friend_farm", (200, [{"level": 3}]), (200, {"level": 4}))
+        self.assertEqual(self.soc.friend_farm("a"), {"level": 3})
+        self.assertEqual(self.soc.friend_farm("a"), {"level": 4})
+
+    def test_friends(self):
+        self.srv.on("GET", "/rest/v1/friendships", (200, [
+            {"id": 1, "requester": "me", "addressee": "a", "status": "accepted", "created_at": "t"},
+            {"id": 2, "requester": "b", "addressee": "me", "status": "pending", "created_at": "t"}]))
+        self.srv.on("GET", "/rest/v1/profiles", (200, [{"user_id": "a", "nickname": "가"}, {"user_id": "b", "nickname": "나"}]))
+        got = self.soc.friends()
+        self.assertEqual(got["friends"][0]["nickname"], "가")
+        self.assertEqual(got["incoming"][0]["nickname"], "나")
+        f = self.srv.find("GET", "/rest/v1/friendships")[0].query
+        self.assertEqual(f["or"], "(requester.eq.me,addressee.eq.me)")
+        self.assertEqual(self.srv.find("GET", "/rest/v1/profiles")[0].query["user_id"], "in.(a,b)")
+
+
+if __name__ == "__main__":
+    unittest.main()
