@@ -1,0 +1,2270 @@
+{
+ "version": "2.7.1",
+ "levels": [
+  0,
+  10,
+  50,
+  77,
+  100,
+  123,
+  777,
+  1000,
+  1234,
+  5000,
+  7777,
+  10000,
+  12345,
+  20000,
+  50000,
+  77777,
+  100000,
+  123456,
+  500000,
+  777777,
+  950914,
+  1000000,
+  1234567,
+  1500000,
+  1540000,
+  1590000,
+  1630000,
+  1680000,
+  1730000,
+  1777777,
+  1840000,
+  1900000,
+  1970000,
+  2040000,
+  2110000,
+  2180000,
+  2260000,
+  2340000,
+  2420000,
+  2500000,
+  2570000,
+  2650000,
+  2730000,
+  2800000,
+  2890000,
+  2970000,
+  3060000,
+  3150000,
+  3240000,
+  3333333,
+  3470000,
+  3610000,
+  3760000,
+  3920000,
+  4080000,
+  4250000,
+  4430000,
+  4610000,
+  4800000,
+  5000000,
+  5230000,
+  5460000,
+  5710000,
+  5970000,
+  6240000,
+  6520000,
+  6810000,
+  7120000,
+  7440000,
+  7777777,
+  7980000,
+  8180000,
+  8390000,
+  8600000,
+  8820000,
+  9040000,
+  9270000,
+  9510000,
+  9750000,
+  10000000,
+  10400000,
+  10800000,
+  11300000,
+  11800000,
+  12200000,
+  12800000,
+  13300000,
+  13800000,
+  14400000,
+  15000000,
+  15400000,
+  15900000,
+  16400000,
+  16800000,
+  17300000,
+  17800000,
+  18300000,
+  18900000,
+  19400000,
+  20000000
+ ],
+ "crops": [
+  {
+   "id": "daisy",
+   "name": "데이지",
+   "unlock": 1,
+   "price": 0,
+   "steps": [
+    70,
+    100,
+    130
+   ],
+   "levels": [
+    [
+     10,
+     0
+    ],
+    [
+     11,
+     60
+    ],
+    [
+     12,
+     90
+    ],
+    [
+     13,
+     130
+    ],
+    [
+     14,
+     180
+    ],
+    [
+     15,
+     240
+    ],
+    [
+     16,
+     300
+    ],
+    [
+     17,
+     350
+    ],
+    [
+     18,
+     400
+    ],
+    [
+     19,
+     500
+    ],
+    [
+     20,
+     550
+    ],
+    [
+     21,
+     650
+    ],
+    [
+     22,
+     700
+    ],
+    [
+     23,
+     800
+    ],
+    [
+     24,
+     900
+    ],
+    [
+     25,
+     1000
+    ],
+    [
+     26,
+     1100
+    ],
+    [
+     27,
+     1200
+    ],
+    [
+     29,
+     1400
+    ],
+    [
+     31,
+     1600
+    ]
+   ]
+  },
+  {
+   "id": "rice",
+   "name": "쌀",
+   "unlock": 1,
+   "price": 0,
+   "steps": [
+    100,
+    150,
+    200
+   ],
+   "levels": [
+    [
+     20,
+     0
+    ],
+    [
+     21,
+     100
+    ],
+    [
+     23,
+     170
+    ],
+    [
+     24,
+     250
+    ],
+    [
+     25,
+     300
+    ],
+    [
+     27,
+     400
+    ],
+    [
+     28,
+     500
+    ],
+    [
+     30,
+     600
+    ],
+    [
+     32,
+     700
+    ],
+    [
+     34,
+     850
+    ],
+    [
+     36,
+     1000
+    ],
+    [
+     38,
+     1100
+    ],
+    [
+     41,
+     1300
+    ],
+    [
+     43,
+     1500
+    ],
+    [
+     46,
+     1700
+    ],
+    [
+     48,
+     1900
+    ],
+    [
+     51,
+     2000
+    ],
+    [
+     54,
+     2500
+    ],
+    [
+     58,
+     3000
+    ],
+    [
+     61,
+     3000
+    ]
+   ]
+  },
+  {
+   "id": "walnut",
+   "name": "호두",
+   "unlock": 10,
+   "price": 300,
+   "steps": [
+    350,
+    500,
+    650
+   ],
+   "levels": [
+    [
+     150,
+     0
+    ],
+    [
+     159,
+     800
+    ],
+    [
+     169,
+     1300
+    ],
+    [
+     179,
+     1800
+    ],
+    [
+     190,
+     2500
+    ],
+    [
+     201,
+     3000
+    ],
+    [
+     214,
+     3500
+    ],
+    [
+     227,
+     4500
+    ],
+    [
+     240,
+     5500
+    ],
+    [
+     255,
+     6500
+    ],
+    [
+     270,
+     7500
+    ],
+    [
+     287,
+     8500
+    ],
+    [
+     304,
+     10000
+    ],
+    [
+     323,
+     11000
+    ],
+    [
+     342,
+     13000
+    ],
+    [
+     363,
+     15000
+    ],
+    [
+     385,
+     16000
+    ],
+    [
+     409,
+     18000
+    ],
+    [
+     433,
+     21000
+    ],
+    [
+     460,
+     23000
+    ]
+   ]
+  },
+  {
+   "id": "chestnut",
+   "name": "밤",
+   "unlock": 20,
+   "price": 110000,
+   "steps": [
+    450,
+    650,
+    850
+   ],
+   "levels": [
+    [
+     332,
+     0
+    ],
+    [
+     352,
+     3600
+    ],
+    [
+     373,
+     6000
+    ],
+    [
+     396,
+     8000
+    ],
+    [
+     420,
+     10000
+    ],
+    [
+     445,
+     13000
+    ],
+    [
+     472,
+     17000
+    ],
+    [
+     501,
+     20000
+    ],
+    [
+     531,
+     24000
+    ],
+    [
+     564,
+     28000
+    ],
+    [
+     598,
+     32000
+    ],
+    [
+     634,
+     38000
+    ],
+    [
+     673,
+     44000
+    ],
+    [
+     713,
+     50000
+    ],
+    [
+     757,
+     56000
+    ],
+    [
+     803,
+     64000
+    ],
+    [
+     851,
+     72000
+    ],
+    [
+     903,
+     82000
+    ],
+    [
+     958,
+     92000
+    ],
+    [
+     1016,
+     100000
+    ]
+   ]
+  },
+  {
+   "id": "strawberry",
+   "name": "딸기",
+   "unlock": 30,
+   "price": 210000,
+   "steps": [
+    550,
+    850,
+    1100
+   ],
+   "levels": [
+    [
+     722,
+     0
+    ],
+    [
+     766,
+     8000
+    ],
+    [
+     813,
+     12000
+    ],
+    [
+     862,
+     17000
+    ],
+    [
+     915,
+     22000
+    ],
+    [
+     970,
+     30000
+    ],
+    [
+     1029,
+     36000
+    ],
+    [
+     1092,
+     44000
+    ],
+    [
+     1158,
+     52000
+    ],
+    [
+     1228,
+     62000
+    ],
+    [
+     1303,
+     72000
+    ],
+    [
+     1382,
+     82000
+    ],
+    [
+     1466,
+     96000
+    ],
+    [
+     1555,
+     110000
+    ],
+    [
+     1649,
+     120000
+    ],
+    [
+     1750,
+     140000
+    ],
+    [
+     1856,
+     160000
+    ],
+    [
+     1968,
+     180000
+    ],
+    [
+     2088,
+     200000
+    ],
+    [
+     2215,
+     220000
+    ]
+   ]
+  },
+  {
+   "id": "ginseng",
+   "name": "인삼",
+   "unlock": 40,
+   "price": 390000,
+   "steps": [
+    750,
+    1100,
+    1500
+   ],
+   "levels": [
+    [
+     1646,
+     0
+    ],
+    [
+     1746,
+     17000
+    ],
+    [
+     1852,
+     28000
+    ],
+    [
+     1964,
+     40000
+    ],
+    [
+     2084,
+     52000
+    ],
+    [
+     2210,
+     66000
+    ],
+    [
+     2344,
+     82000
+    ],
+    [
+     2487,
+     100000
+    ],
+    [
+     2638,
+     120000
+    ],
+    [
+     2798,
+     140000
+    ],
+    [
+     2968,
+     160000
+    ],
+    [
+     3148,
+     190000
+    ],
+    [
+     3339,
+     220000
+    ],
+    [
+     3542,
+     250000
+    ],
+    [
+     3757,
+     280000
+    ],
+    [
+     3985,
+     320000
+    ],
+    [
+     4227,
+     360000
+    ],
+    [
+     4484,
+     400000
+    ],
+    [
+     4757,
+     450000
+    ],
+    [
+     5045,
+     500000
+    ]
+   ]
+  },
+  {
+   "id": "pepper",
+   "name": "고추",
+   "unlock": 50,
+   "price": 690000,
+   "steps": [
+    950,
+    1400,
+    1900
+   ],
+   "levels": [
+    [
+     3550,
+     0
+    ],
+    [
+     3765,
+     38000
+    ],
+    [
+     3994,
+     60000
+    ],
+    [
+     4236,
+     84000
+    ],
+    [
+     4494,
+     110000
+    ],
+    [
+     4767,
+     140000
+    ],
+    [
+     5056,
+     180000
+    ],
+    [
+     5363,
+     210000
+    ],
+    [
+     5689,
+     260000
+    ],
+    [
+     6034,
+     300000
+    ],
+    [
+     6401,
+     350000
+    ],
+    [
+     6790,
+     410000
+    ],
+    [
+     7202,
+     470000
+    ],
+    [
+     7639,
+     530000
+    ],
+    [
+     8103,
+     610000
+    ],
+    [
+     8595,
+     690000
+    ],
+    [
+     9117,
+     770000
+    ],
+    [
+     9671,
+     870000
+    ],
+    [
+     10258,
+     970000
+    ],
+    [
+     10881,
+     1100000
+    ]
+   ]
+  },
+  {
+   "id": "pear",
+   "name": "배",
+   "unlock": 60,
+   "price": 1200000,
+   "steps": [
+    1200,
+    1900,
+    2500
+   ],
+   "levels": [
+    [
+     7951,
+     0
+    ],
+    [
+     8434,
+     84000
+    ],
+    [
+     8946,
+     130000
+    ],
+    [
+     9490,
+     190000
+    ],
+    [
+     10066,
+     250000
+    ],
+    [
+     10677,
+     320000
+    ],
+    [
+     11326,
+     400000
+    ],
+    [
+     12014,
+     480000
+    ],
+    [
+     12743,
+     570000
+    ],
+    [
+     13517,
+     680000
+    ],
+    [
+     14338,
+     790000
+    ],
+    [
+     15209,
+     910000
+    ],
+    [
+     16132,
+     1000000
+    ],
+    [
+     17112,
+     1200000
+    ],
+    [
+     18151,
+     1400000
+    ],
+    [
+     19254,
+     1500000
+    ],
+    [
+     20423,
+     1700000
+    ],
+    [
+     21663,
+     2000000
+    ],
+    [
+     22979,
+     2200000
+    ],
+    [
+     24375,
+     2400000
+    ]
+   ]
+  },
+  {
+   "id": "apple",
+   "name": "사과",
+   "unlock": 70,
+   "price": 2100000,
+   "steps": [
+    1600,
+    2500,
+    3000
+   ],
+   "levels": [
+    [
+     17138,
+     0
+    ],
+    [
+     18178,
+     180000
+    ],
+    [
+     19282,
+     290000
+    ],
+    [
+     20454,
+     410000
+    ],
+    [
+     21696,
+     540000
+    ],
+    [
+     23013,
+     690000
+    ],
+    [
+     24411,
+     850000
+    ],
+    [
+     25893,
+     1000000
+    ],
+    [
+     27466,
+     1200000
+    ],
+    [
+     29134,
+     1500000
+    ],
+    [
+     30903,
+     1700000
+    ],
+    [
+     32780,
+     2000000
+    ],
+    [
+     34771,
+     2300000
+    ],
+    [
+     36883,
+     2600000
+    ],
+    [
+     39123,
+     2900000
+    ],
+    [
+     41499,
+     3300000
+    ],
+    [
+     44019,
+     3700000
+    ],
+    [
+     46692,
+     4200000
+    ],
+    [
+     49528,
+     4700000
+    ],
+    [
+     52536,
+     5300000
+    ]
+   ]
+  },
+  {
+   "id": "garlic",
+   "name": "마늘",
+   "unlock": 80,
+   "price": 3600000,
+   "steps": [
+    2000,
+    3000,
+    4000
+   ],
+   "levels": [
+    [
+     36930,
+     0
+    ],
+    [
+     39173,
+     390000
+    ],
+    [
+     41552,
+     620000
+    ],
+    [
+     44076,
+     880000
+    ],
+    [
+     46753,
+     1200000
+    ],
+    [
+     49592,
+     1500000
+    ],
+    [
+     52604,
+     1800000
+    ],
+    [
+     55799,
+     2200000
+    ],
+    [
+     59187,
+     2700000
+    ],
+    [
+     62782,
+     3100000
+    ],
+    [
+     66595,
+     3700000
+    ],
+    [
+     70639,
+     4200000
+    ],
+    [
+     74929,
+     4900000
+    ],
+    [
+     79480,
+     5600000
+    ],
+    [
+     84306,
+     6300000
+    ],
+    [
+     89427,
+     7200000
+    ],
+    [
+     94858,
+     8100000
+    ],
+    [
+     100618,
+     9100000
+    ],
+    [
+     106729,
+     10000000
+    ],
+    [
+     113211,
+     11000000
+    ]
+   ]
+  },
+  {
+   "id": "sweetpotato",
+   "name": "고구마",
+   "unlock": 90,
+   "price": 6100000,
+   "steps": [
+    2500,
+    4000,
+    5500
+   ],
+   "levels": [
+    [
+     83709,
+     0
+    ],
+    [
+     88793,
+     890000
+    ],
+    [
+     94185,
+     1400000
+    ],
+    [
+     99905,
+     2000000
+    ],
+    [
+     105973,
+     2600000
+    ],
+    [
+     112409,
+     3400000
+    ],
+    [
+     119235,
+     4200000
+    ],
+    [
+     126477,
+     5100000
+    ],
+    [
+     134158,
+     6000000
+    ],
+    [
+     142305,
+     7100000
+    ],
+    [
+     150948,
+     8300000
+    ],
+    [
+     160115,
+     9600000
+    ],
+    [
+     169839,
+     11000000
+    ],
+    [
+     180154,
+     13000000
+    ],
+    [
+     191095,
+     14000000
+    ],
+    [
+     202700,
+     16000000
+    ],
+    [
+     215010,
+     18000000
+    ],
+    [
+     228068,
+     21000000
+    ],
+    [
+     241919,
+     23000000
+    ],
+    [
+     256611,
+     26000000
+    ]
+   ]
+  },
+  {
+   "id": "star",
+   "name": "별",
+   "unlock": 100,
+   "price": 10000000,
+   "steps": [
+    3500,
+    5500,
+    7000
+   ],
+   "levels": [
+    [
+     189741,
+     0
+    ],
+    [
+     201264,
+     2000000
+    ],
+    [
+     213487,
+     3200000
+    ],
+    [
+     226452,
+     4500000
+    ],
+    [
+     240205,
+     6000000
+    ],
+    [
+     254793,
+     7600000
+    ],
+    [
+     270267,
+     9500000
+    ],
+    [
+     286681,
+     11000000
+    ],
+    [
+     304091,
+     14000000
+    ],
+    [
+     322559,
+     16000000
+    ],
+    [
+     342148,
+     19000000
+    ],
+    [
+     362928,
+     22000000
+    ],
+    [
+     384969,
+     25000000
+    ],
+    [
+     408348,
+     29000000
+    ],
+    [
+     433148,
+     32000000
+    ],
+    [
+     459454,
+     37000000
+    ],
+    [
+     487357,
+     41000000
+    ],
+    [
+     516955,
+     47000000
+    ],
+    [
+     548350,
+     52000000
+    ],
+    [
+     581652,
+     58000000
+    ]
+   ]
+  }
+ ],
+ "crop_img": {
+  "데이지": "daisy",
+  "쌀": "rice",
+  "호두": "walnut",
+  "밤": "chestnut",
+  "딸기": "strawberry",
+  "인삼": "ginseng",
+  "고추": "pepper",
+  "배": "pear",
+  "사과": "apple",
+  "마늘": "garlic",
+  "고구마": "sweetpotato",
+  "별": "star"
+ },
+ "stage_names": [
+  "씨앗",
+  "새싹",
+  "자라는 중",
+  "수확 가능"
+ ],
+ "auto_price": 77777,
+ "boosts": [
+  {
+   "id": "b2",
+   "name": "30분 2배",
+   "mult": 2,
+   "secs": 1800,
+   "ratio": 3.0
+  },
+  {
+   "id": "b5",
+   "name": "3분 5배",
+   "mult": 5,
+   "secs": 180,
+   "ratio": 1.2
+  }
+ ],
+ "level_boosts": [
+  {
+   "name": "레벨 2배 (5분)",
+   "mult": 2,
+   "secs": 300,
+   "gems": 1
+  },
+  {
+   "name": "레벨 5배 (3분)",
+   "mult": 5,
+   "secs": 180,
+   "gems": 3
+  }
+ ],
+ "gem_chance": 0.01,
+ "click_cap": 10,
+ "gacha": {
+  "GACHA_COST": 5,
+  "ANIMAL_CHANCE": 0.2,
+  "GACHA_COIN_RATIO": 3.0,
+  "DUP_GEMS": 2,
+  "SLOT_START": 3,
+  "SLOT_MAX": 10,
+  "SLOT_PRICES": [
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8
+  ],
+  "WALK_SLOT_START": 1,
+  "WALK_SLOT_MAX": 10,
+  "WALK_SLOT_PRICES": [
+   3,
+   4,
+   5,
+   6,
+   8,
+   10,
+   12,
+   15,
+   20
+  ]
+ },
+ "macro": {
+  "PRESS_CAP": 90,
+  "FAST_RATE": 20,
+  "SUSPECT_WINDOW": 180,
+  "SUSPECT_SECONDS": 150,
+  "CLEAR_SECONDS": 5
+ },
+ "rates": {
+  "RATE_KEYS": [
+   "exp",
+   "grow",
+   "coin",
+   "gem",
+   "gacha_animal",
+   "gacha_coin",
+   "gacha_cost"
+  ],
+  "MULT_KEYS": [
+   "exp",
+   "grow",
+   "coin",
+   "gem"
+  ],
+  "GACHA_KEYS": [
+   "gacha_animal",
+   "gacha_coin",
+   "gacha_cost"
+  ],
+  "RATE_RANGES": {
+   "exp": [
+    0.1,
+    10.0
+   ],
+   "grow": [
+    0.1,
+    10.0
+   ],
+   "coin": [
+    0.1,
+    10.0
+   ],
+   "gem": [
+    0.1,
+    10.0
+   ],
+   "gacha_animal": [
+    0.01,
+    1.0
+   ],
+   "gacha_coin": [
+    0.1,
+    10.0
+   ],
+   "gacha_cost": [
+    0.1,
+    10.0
+   ]
+  },
+  "DEFAULT_RATES": {
+   "exp": 1.0,
+   "grow": 1.0,
+   "coin": 1.0,
+   "gem": 1.0,
+   "gacha_animal": 0.2,
+   "gacha_coin": 1.0,
+   "gacha_cost": 1.0
+  }
+ },
+ "skins": [
+  {
+   "id": "green",
+   "data": {
+    "name": "기본 녹색",
+    "price": 0,
+    "colors": {
+     "BG": "#141a10",
+     "PANEL": "#1d2618",
+     "LINE": "#2f3d27",
+     "TEXT": "#e6edd9",
+     "SUB": "#92a384",
+     "GOLD": "#e8c766",
+     "HOT": "#9ccc5a",
+     "HOT_HOVER": "#b5dd82",
+     "ON_HOT": "#10150c"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "blue",
+   "data": {
+    "name": "바다 파랑",
+    "price": 1000,
+    "colors": {
+     "BG": "#0f1722",
+     "PANEL": "#172236",
+     "LINE": "#27395a",
+     "TEXT": "#e1ebfa",
+     "SUB": "#8aa0c2",
+     "GOLD": "#f0cf70",
+     "HOT": "#5ca3f0",
+     "HOT_HOVER": "#8dc0f6",
+     "ON_HOT": "#0b111a"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "pink",
+   "data": {
+    "name": "벚꽃 분홍",
+    "price": 1000,
+    "colors": {
+     "BG": "#22141b",
+     "PANEL": "#321d28",
+     "LINE": "#523044",
+     "TEXT": "#fbe6ee",
+     "SUB": "#c496aa",
+     "GOLD": "#f4d27a",
+     "HOT": "#f080a8",
+     "HOT_HOVER": "#f5a3c1",
+     "ON_HOT": "#1a0f14"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "blue_light",
+   "data": {
+    "name": "밝은 바다 파랑",
+    "price": 1000,
+    "colors": {
+     "BG": "#eef4fb",
+     "PANEL": "#ffffff",
+     "LINE": "#c9d8ea",
+     "TEXT": "#1f2a3a",
+     "SUB": "#6c7f99",
+     "GOLD": "#a9780f",
+     "HOT": "#3f84d6",
+     "HOT_HOVER": "#5a9ae0",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "paper",
+   "data": {
+    "name": "밝은 종이",
+    "price": 1000,
+    "colors": {
+     "BG": "#f4f1e8",
+     "PANEL": "#ffffff",
+     "LINE": "#d6d1c0",
+     "TEXT": "#2c2a22",
+     "SUB": "#7a7664",
+     "GOLD": "#a9780f",
+     "HOT": "#58963c",
+     "HOT_HOVER": "#6fab52",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "pink_light",
+   "data": {
+    "name": "밝은 벚꽃 분홍",
+    "price": 1000,
+    "colors": {
+     "BG": "#fbeef2",
+     "PANEL": "#ffffff",
+     "LINE": "#ecc9d6",
+     "TEXT": "#3a2029",
+     "SUB": "#9a6f80",
+     "GOLD": "#a9780f",
+     "HOT": "#e0678f",
+     "HOT_HOVER": "#e8809f",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "yellow",
+   "data": {
+    "name": "병아리 노랑",
+    "price": 1000,
+    "colors": {
+     "BG": "#1c1708",
+     "PANEL": "#2a2310",
+     "LINE": "#4a3f1a",
+     "TEXT": "#f7efd0",
+     "SUB": "#b8a870",
+     "GOLD": "#ff9f43",
+     "HOT": "#f5c518",
+     "HOT_HOVER": "#ffd84a",
+     "ON_HOT": "#1c1708"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "lemon",
+   "data": {
+    "name": "레몬",
+    "price": 1000,
+    "colors": {
+     "BG": "#fff9d6",
+     "PANEL": "#fffdf0",
+     "LINE": "#e6d98c",
+     "TEXT": "#3a3210",
+     "SUB": "#8a7a30",
+     "GOLD": "#b86e00",
+     "HOT": "#e6b800",
+     "HOT_HOVER": "#f0c933",
+     "ON_HOT": "#3a3210"
+    }
+   },
+   "files": {
+    "normal": null,
+    "mini": null
+   }
+  },
+  {
+   "id": "spring",
+   "data": {
+    "name": "봄 들판",
+    "price": 2000,
+    "colors": {
+     "BG": "#e9f6e2",
+     "PANEL": "#ffffff",
+     "LINE": "#bfe0b5",
+     "TEXT": "#26361f",
+     "SUB": "#6b8460",
+     "GOLD": "#a9780f",
+     "HOT": "#e0678f",
+     "HOT_HOVER": "#e8809f",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/spring_normal_sheet.png",
+    "mini": "skins/spring_mini_sheet.png"
+   }
+  },
+  {
+   "id": "summer",
+   "data": {
+    "name": "여름 들판",
+    "price": 2000,
+    "colors": {
+     "BG": "#e3f3fb",
+     "PANEL": "#ffffff",
+     "LINE": "#b7d9ee",
+     "TEXT": "#14301f",
+     "SUB": "#5b7f6c",
+     "GOLD": "#a9780f",
+     "HOT": "#2f9e55",
+     "HOT_HOVER": "#4bb36c",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/summer_normal_sheet.png",
+    "mini": "skins/summer_mini_sheet.png"
+   }
+  },
+  {
+   "id": "autumn",
+   "data": {
+    "name": "가을 들판",
+    "price": 2000,
+    "colors": {
+     "BG": "#f8ecd4",
+     "PANEL": "#fffaf0",
+     "LINE": "#e3cb9a",
+     "TEXT": "#3d2a14",
+     "SUB": "#8a6c45",
+     "GOLD": "#a9660a",
+     "HOT": "#d9822b",
+     "HOT_HOVER": "#e69a4d",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/autumn_normal_sheet.png",
+    "mini": "skins/autumn_mini_sheet.png"
+   }
+  },
+  {
+   "id": "winter",
+   "data": {
+    "name": "겨울 들판",
+    "price": 2000,
+    "colors": {
+     "BG": "#eaf1f8",
+     "PANEL": "#ffffff",
+     "LINE": "#c3d3e4",
+     "TEXT": "#1f2d3f",
+     "SUB": "#6a7f99",
+     "GOLD": "#a9780f",
+     "HOT": "#4a86c8",
+     "HOT_HOVER": "#6a9dd6",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/winter_normal_sheet.png",
+    "mini": "skins/winter_mini_sheet.png"
+   }
+  },
+  {
+   "id": "spring_night",
+   "data": {
+    "name": "봄 들판 (밤)",
+    "price": 2000,
+    "colors": {
+     "BG": "#1b2142",
+     "PANEL": "#262f58",
+     "LINE": "#3f4d7e",
+     "TEXT": "#eef2ff",
+     "SUB": "#a5b1d6",
+     "GOLD": "#f4d27a",
+     "HOT": "#f080a8",
+     "HOT_HOVER": "#f5a3c1",
+     "ON_HOT": "#1a0f14"
+    }
+   },
+   "files": {
+    "normal": "skins/spring_night_normal_sheet.png",
+    "mini": "skins/spring_night_mini_sheet.png"
+   }
+  },
+  {
+   "id": "summer_night",
+   "data": {
+    "name": "여름 들판 (밤)",
+    "price": 2000,
+    "colors": {
+     "BG": "#181f3d",
+     "PANEL": "#232d56",
+     "LINE": "#38508a",
+     "TEXT": "#eaf2ff",
+     "SUB": "#9fb4d6",
+     "GOLD": "#f4d27a",
+     "HOT": "#4cc07a",
+     "HOT_HOVER": "#75d39a",
+     "ON_HOT": "#0b1a12"
+    }
+   },
+   "files": {
+    "normal": "skins/summer_night_normal_sheet.png",
+    "mini": "skins/summer_night_mini_sheet.png"
+   }
+  },
+  {
+   "id": "autumn_night",
+   "data": {
+    "name": "가을 들판 (밤)",
+    "price": 2000,
+    "colors": {
+     "BG": "#1d2140",
+     "PANEL": "#292e55",
+     "LINE": "#444b7c",
+     "TEXT": "#f3f0f4",
+     "SUB": "#b0abc4",
+     "GOLD": "#f0c060",
+     "HOT": "#e8943a",
+     "HOT_HOVER": "#f0ae66",
+     "ON_HOT": "#1c1008"
+    }
+   },
+   "files": {
+    "normal": "skins/autumn_night_normal_sheet.png",
+    "mini": "skins/autumn_night_mini_sheet.png"
+   }
+  },
+  {
+   "id": "winter_night",
+   "data": {
+    "name": "겨울 들판 (밤)",
+    "price": 2000,
+    "colors": {
+     "BG": "#1f2845",
+     "PANEL": "#2b3760",
+     "LINE": "#47588f",
+     "TEXT": "#eef4ff",
+     "SUB": "#a9b8da",
+     "GOLD": "#f4d27a",
+     "HOT": "#6aa8e8",
+     "HOT_HOVER": "#8dc0f2",
+     "ON_HOT": "#0b111a"
+    }
+   },
+   "files": {
+    "normal": "skins/winter_night_normal_sheet.png",
+    "mini": "skins/winter_night_mini_sheet.png"
+   }
+  },
+  {
+   "id": "xmas_outdoor",
+   "data": {
+    "name": "크리스마스 실외",
+    "price": 3000,
+    "colors": {
+     "BG": "#141a3a",
+     "PANEL": "#1f2a52",
+     "LINE": "#3b4a80",
+     "TEXT": "#f1f4ff",
+     "SUB": "#a3b0d8",
+     "GOLD": "#f4d27a",
+     "HOT": "#d6453d",
+     "HOT_HOVER": "#e56a62",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/xmas_outdoor_normal_sheet.png",
+    "mini": "skins/xmas_outdoor_mini_sheet.png"
+   }
+  },
+  {
+   "id": "xmas_indoor",
+   "data": {
+    "name": "크리스마스 실내",
+    "price": 3000,
+    "colors": {
+     "BG": "#3a1218",
+     "PANEL": "#52202a",
+     "LINE": "#7a3340",
+     "TEXT": "#fbf1e0",
+     "SUB": "#d1a79a",
+     "GOLD": "#f4d27a",
+     "HOT": "#3f9e5a",
+     "HOT_HOVER": "#5cb877",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/xmas_indoor_normal_sheet.png",
+    "mini": "skins/xmas_indoor_mini_sheet.png"
+   }
+  },
+  {
+   "id": "study",
+   "data": {
+    "name": "서재",
+    "price": 2000,
+    "colors": {
+     "BG": "#f3e6cc",
+     "PANEL": "#fffaf0",
+     "LINE": "#d9c39a",
+     "TEXT": "#3b2a1a",
+     "SUB": "#8a6c4a",
+     "GOLD": "#a9660a",
+     "HOT": "#a8452f",
+     "HOT_HOVER": "#c05d46",
+     "ON_HOT": "#ffffff"
+    }
+   },
+   "files": {
+    "normal": "skins/study_normal_sheet.png",
+    "mini": "skins/study_mini_sheet.png"
+   }
+  }
+ ],
+ "effects": [
+  {
+   "id": "rain",
+   "data": {
+    "name": "비 효과",
+    "price": 5000,
+    "fps": 8,
+    "group": "weather"
+   },
+   "files": {
+    "normal": "effects/weather/rain_normal_sheet.png",
+    "mini": "effects/weather/rain_mini_sheet.png"
+   }
+  },
+  {
+   "id": "snow",
+   "data": {
+    "name": "눈 효과",
+    "price": 5000,
+    "fps": 4,
+    "group": "weather"
+   },
+   "files": {
+    "normal": "effects/weather/snow_normal_sheet.png",
+    "mini": "effects/weather/snow_mini_sheet.png"
+   }
+  },
+  {
+   "id": "glow_large",
+   "data": {
+    "name": "큰 광원 효과",
+    "price": 5000,
+    "fps": 4,
+    "group": "weather"
+   },
+   "files": {
+    "normal": "effects/light/glow_large_normal_sheet.png",
+    "mini": "effects/light/glow_large_mini_sheet.png"
+   }
+  },
+  {
+   "id": "glow_small",
+   "data": {
+    "name": "작은 광원 효과",
+    "price": 5000,
+    "fps": 4,
+    "group": "weather"
+   },
+   "files": {
+    "normal": "effects/light/glow_small_normal_sheet.png",
+    "mini": "effects/light/glow_small_mini_sheet.png"
+   }
+  }
+ ],
+ "fonts": [
+  {
+   "id": "default",
+   "data": {
+    "name": "기본 (맑은 고딕)",
+    "price": 0,
+    "family": "Malgun Gothic",
+    "pixel": null,
+    "scale": 1.0,
+    "bold": false
+   },
+   "files": {
+    "font": null
+   }
+  },
+  {
+   "id": "galmuri",
+   "data": {
+    "name": "갈무리 (도트)",
+    "price": 10000,
+    "family": "Galmuri11 Bold",
+    "pixel": 11,
+    "scale": 1.0,
+    "bold": false
+   },
+   "files": {
+    "font": "fonts/Galmuri11-Bold.ttf"
+   }
+  },
+  {
+   "id": "gaegu",
+   "data": {
+    "name": "개구 (손글씨)",
+    "price": 10000,
+    "family": "Gaegu",
+    "pixel": null,
+    "scale": 1.15,
+    "bold": true
+   },
+   "files": {
+    "font": "fonts/Gaegu-Bold.ttf"
+   }
+  },
+  {
+   "id": "dohyeon",
+   "data": {
+    "name": "도현체 (굵은 고딕)",
+    "price": 10000,
+    "family": "Do Hyeon",
+    "pixel": null,
+    "scale": 1.0,
+    "bold": false
+   },
+   "files": {
+    "font": "fonts/DoHyeon-Regular.ttf"
+   }
+  }
+ ],
+ "defaults": {
+  "DEFAULT_SKIN": "green",
+  "DEFAULT_FONT": "default"
+ },
+ "farm": {
+  "COUNT_MAX": 1000000000000,
+  "UNKNOWN_CROP_NAME": 40,
+  "SEASON_KEEP": [
+   "skins",
+   "skin",
+   "effects",
+   "fonts",
+   "font",
+   "gems",
+   "animals",
+   "animal_slots",
+   "animal_on",
+   "walk_slots",
+   "walk_on",
+   "dev",
+   "counts"
+  ],
+  "ID_RE": "^[a-z0-9_]{1,32}$"
+ },
+ "animals": [
+  {
+   "id": "bear_moon",
+   "name": "반달곰",
+   "weight": 1.0
+  },
+  {
+   "id": "bear_polar",
+   "name": "북극곰",
+   "weight": 1.0
+  },
+  {
+   "id": "beaver",
+   "name": "비버",
+   "weight": 1.0
+  },
+  {
+   "id": "cat",
+   "name": "고양이",
+   "weight": 1.0
+  },
+  {
+   "id": "dog",
+   "name": "강아지",
+   "weight": 1.0
+  },
+  {
+   "id": "eagle",
+   "name": "독수리",
+   "weight": 1.0
+  },
+  {
+   "id": "fox",
+   "name": "여우",
+   "weight": 1.0
+  },
+  {
+   "id": "giraffe",
+   "name": "기린",
+   "weight": 1.0
+  },
+  {
+   "id": "hamster",
+   "name": "햄스터",
+   "weight": 1.0
+  },
+  {
+   "id": "hedgehog",
+   "name": "고슴도치",
+   "weight": 1.0
+  },
+  {
+   "id": "hippo",
+   "name": "하마",
+   "weight": 1.0
+  },
+  {
+   "id": "lion",
+   "name": "사자",
+   "weight": 1.0
+  },
+  {
+   "id": "meerkat",
+   "name": "미어캣",
+   "weight": 1.0
+  },
+  {
+   "id": "peacock",
+   "name": "공작새",
+   "weight": 1.0
+  },
+  {
+   "id": "pigeon",
+   "name": "비둘기",
+   "weight": 1.0
+  },
+  {
+   "id": "rabbit",
+   "name": "토끼",
+   "weight": 1.0
+  },
+  {
+   "id": "raccoon",
+   "name": "너구리",
+   "weight": 1.0
+  },
+  {
+   "id": "squirrel",
+   "name": "다람쥐",
+   "weight": 1.0
+  },
+  {
+   "id": "tiger",
+   "name": "호랑이",
+   "weight": 1.0
+  },
+  {
+   "id": "unicorn",
+   "name": "유니콘",
+   "weight": 1.0
+  },
+  {
+   "id": "sam_fatcat",
+   "name": "(삼)뚱냥이",
+   "weight": 0.4
+  },
+  {
+   "id": "sam_dog",
+   "name": "(삼)시바",
+   "weight": 0.5
+  },
+  {
+   "id": "sam_duck",
+   "name": "(삼)오리",
+   "weight": 0.5
+  },
+  {
+   "id": "sam_otter",
+   "name": "(삼)수달",
+   "weight": 0.5
+  },
+  {
+   "id": "sam_penguin",
+   "name": "(삼)펭귄",
+   "weight": 0.5
+  },
+  {
+   "id": "jin_cheese_tabby",
+   "name": "(진)치즈태비",
+   "weight": 0.5
+  },
+  {
+   "id": "jin_hedgehog",
+   "name": "(진)고슴도치",
+   "weight": 0.5
+  },
+  {
+   "id": "jin_kosongi_santa",
+   "name": "(진)산타코송",
+   "weight": 0.1
+  },
+  {
+   "id": "jin_mackerel_tabby",
+   "name": "(진)고등어태비",
+   "weight": 0.5
+  },
+  {
+   "id": "jin_squirrel",
+   "name": "(진)다람쥐",
+   "weight": 0.5
+  },
+  {
+   "id": "jin_turtle",
+   "name": "(진)거북이",
+   "weight": 0.5
+  },
+  {
+   "id": "g_shiba",
+   "name": "(근)시바",
+   "weight": 0.5
+  },
+  {
+   "id": "g_kosongi_nyan",
+   "name": "(근)냥코송",
+   "weight": 0.1
+  },
+  {
+   "id": "g_alpaca",
+   "name": "(근)알파카",
+   "weight": 0.5
+  },
+  {
+   "id": "g_bear_moon",
+   "name": "(근)반달곰",
+   "weight": 0.5
+  },
+  {
+   "id": "g_bear_polar",
+   "name": "(근)북극곰",
+   "weight": 0.5
+  },
+  {
+   "id": "g_beaver",
+   "name": "(근)비버",
+   "weight": 0.5
+  },
+  {
+   "id": "g_cat",
+   "name": "(근)고양이",
+   "weight": 0.5
+  },
+  {
+   "id": "g_eagle",
+   "name": "(근)독수리",
+   "weight": 0.5
+  },
+  {
+   "id": "g_fat_cat",
+   "name": "(근)뚱냥이",
+   "weight": 0.5
+  },
+  {
+   "id": "g_ferret",
+   "name": "(근)페럿",
+   "weight": 0.5
+  },
+  {
+   "id": "g_fox",
+   "name": "(근)여우",
+   "weight": 0.5
+  },
+  {
+   "id": "g_giraffe",
+   "name": "(근)기린",
+   "weight": 0.5
+  },
+  {
+   "id": "g_goldfish",
+   "name": "(근)금붕어",
+   "weight": 0.5
+  },
+  {
+   "id": "g_hamster",
+   "name": "(근)햄스터",
+   "weight": 0.5
+  },
+  {
+   "id": "g_hedgehog",
+   "name": "(근)고슴도치",
+   "weight": 0.5
+  },
+  {
+   "id": "g_hippo",
+   "name": "(근)하마",
+   "weight": 0.5
+  },
+  {
+   "id": "g_kangaroo",
+   "name": "(근)캥거루",
+   "weight": 0.5
+  },
+  {
+   "id": "g_lion",
+   "name": "(근)사자",
+   "weight": 0.5
+  },
+  {
+   "id": "g_meerkat",
+   "name": "(근)미어캣",
+   "weight": 0.5
+  },
+  {
+   "id": "g_normal_kosong",
+   "name": "(근)코송",
+   "weight": 0.1
+  },
+  {
+   "id": "g_panda",
+   "name": "(근)판다",
+   "weight": 0.5
+  },
+  {
+   "id": "g_peacock",
+   "name": "(근)공작새",
+   "weight": 0.5
+  },
+  {
+   "id": "g_pigeon",
+   "name": "(근)비둘기",
+   "weight": 0.5
+  },
+  {
+   "id": "g_rabbit",
+   "name": "(근)토끼",
+   "weight": 0.5
+  },
+  {
+   "id": "g_raccoon",
+   "name": "(근)너구리",
+   "weight": 0.5
+  },
+  {
+   "id": "g_sparrow",
+   "name": "(근)참새",
+   "weight": 0.5
+  },
+  {
+   "id": "g_squirrel",
+   "name": "(근)다람쥐",
+   "weight": 0.5
+  },
+  {
+   "id": "g_tiger",
+   "name": "(근)호랑이",
+   "weight": 0.5
+  },
+  {
+   "id": "g_unicorn",
+   "name": "(근)유니콘",
+   "weight": 0.5
+  }
+ ],
+ "shake": {
+  "SHAKE_GAP_MIN": 480,
+  "SHAKE_GAP_MAX": 720,
+  "SHAKE_WINDOW": 30,
+  "SHAKE_NEED": 3,
+  "SHAKE_DAY_MAX": 10,
+  "SHAKE_TAP_NEED": 5
+ },
+ "sync": {
+  "LEASE_SECS": 120,
+  "UPLOAD_EVERY": 60,
+  "PUSH_EVERY": 10,
+  "PRESENCE_EVERY": 60,
+  "MIRROR_EVERY": 20,
+  "ABSORB_EVERY": 10,
+  "ABSORB_IDLE_EVERY": 30,
+  "TOUCH_EVERY": 30,
+  "PUSH_MAX_PRESSES": 200000,
+  "PUSH_MAX_CLICKS": 20000,
+  "ABSORBED_MAX": 20,
+  "REMOTE_MAX_PRESSES": 1000000,
+  "REMOTE_MAX_CLICKS": 100000,
+  "REMOTE_MAX_GEMS": 1000
+ },
+ "policy": {
+  "POLICY_CHECK_MS": 60000,
+  "POLICY_SEEN_MS": 300000,
+  "DUE_MAX_MS": 3600000
+ },
+ "server": {
+  "url": "https://qepvhfqbvqljtemtwfpv.supabase.co",
+  "key": "sb_publishable_Ws_7RLf16nyJl6QXxaEKPw_ChTdfCmD",
+  "providers": [
+   "google",
+   "kakao",
+   "discord"
+  ]
+ }
+}

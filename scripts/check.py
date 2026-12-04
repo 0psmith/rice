@@ -4,6 +4,7 @@
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
 import importlib
+import importlib.util
 import os
 import pathlib
 import re
@@ -190,6 +191,22 @@ def check_mac_imports():
                 fail(f"{rel}:{line} 이(가) {mod} 를 맨 위에서 import 해요 (macOS 전용이라 함수 안에서 import 해야 함)")
 
 
+def check_web_data():
+    """웹 버전이 읽는 숫자 파일(web/src/data/game-data.json)이 지금 파이썬 숫자와 같은지 봄.
+    숫자나 표를 바꾸고 파일을 다시 뽑지 않으면 웹이 옛 숫자로 돌기 때문 (scripts/export_web_data.py)"""
+    print("웹 숫자 파일: web/src/data/game-data.json")
+    spec = importlib.util.spec_from_file_location("export_web_data", ROOT / "scripts" / "export_web_data.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 숫자 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
 def run_tests():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     res = unittest.TextTestRunner(verbosity=1).run(suite)
@@ -206,6 +223,7 @@ def main():
     check_imports()
     check_layers()
     check_mac_imports()
+    check_web_data()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")

@@ -1,0 +1,117 @@
+"""웹 버전이 읽는 숫자 파일 web/src/data/game-data.json 을 파이썬 원본에서 뽑습니다 (docs/plans/2026-12-05-웹-버전.md).
+웹은 이 파일만 읽고 손으로 고치지 않습니다. 숫자나 표를 바꾸면 이 스크립트를 다시 돌려 파일을 새로 만듭니다.
+scripts/check.py 가 파일이 최신인지 확인합니다 (다르면 이 스크립트를 돌리라고 알려 줌).
+컴퓨터마다 다른 값(절대 경로, 환경 변수로 바꾼 서버 주소)은 넣지 않아서 어디서 돌려도 같은 글자가 나옵니다.
+사용법:  uv run python scripts/export_web_data.py"""
+import json
+import pathlib
+
+from ssalmeok.core import animals, content, farm
+from ssalmeok.core.balance import boosts, cosmetics, crops, gacha, levels, macro, rates, shake
+from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
+from ssalmeok.net import config
+from ssalmeok.net import sync as net_sync
+# 화면 라이브러리(PySide6)를 불러오지 않는 파일입니다 (ui/__init__, ui/theme/__init__ 은 설명 글뿐, consts 는 core 만 import)
+from ssalmeok.ui.theme.consts import DUE_MAX_MS, POLICY_CHECK_MS, POLICY_SEEN_MS
+from ssalmeok.update.version import VERSION
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+RESOURCES = ROOT / "resources"
+OUT = ROOT / "web" / "src" / "data" / "game-data.json"
+HOW = "uv run python scripts/export_web_data.py"
+
+
+def _consts(module, names):
+    """모듈의 상수들을 {이름: 값} 으로 (순서는 names 그대로)"""
+    return {n: plain(getattr(module, n)) for n in names}
+
+
+def plain(v):
+    """JSON 으로 그대로 쓸 수 있는 값으로: 튜플 -> 배열, 경로 -> 글자"""
+    if isinstance(v, dict):
+        return {str(k): plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [plain(x) for x in v]
+    if isinstance(v, pathlib.PurePath):
+        return v.as_posix()
+    return v
+
+
+def _rel(path):
+    """resources/ 기준 상대 경로 (늘 / 로). 파일이 없는 칸은 None"""
+    if not path:
+        return None
+    return pathlib.Path(path).resolve().relative_to(RESOURCES.resolve()).as_posix()
+
+
+def bundled(kind):
+    """앱에 들어 있는 항목들: {"id", "data", "files"}. 그림 파일은 resources/ 기준 상대 경로 (실행 중에만 있는 칸은 뺌)"""
+    return [{"id": b["id"], "data": plain(b["data"]), "files": {s: _rel(p) for s, p in b["files"].items()}}
+            for b in content.bundled(kind)]
+
+
+def build():
+    """웹이 읽을 숫자 전부 (dict). 같은 입력이면 같은 값"""
+    crop_items = [{"id": b["id"], **{k: b["data"][k] for k in ("name", "unlock", "price", "steps", "levels")}}
+                  for b in content.bundled("crop")]
+    return {
+        "version": VERSION,
+        "levels": list(levels.LEVELS),
+        "crops": plain(crop_items),
+        "crop_img": plain(content.CROP_IMG),
+        "stage_names": list(crops.STAGE_NAMES),
+        "auto_price": crops.AUTO_PRICE,
+        "boosts": plain(boosts.BOOSTS),
+        "level_boosts": plain(boosts.LEVEL_BOOSTS),
+        "gem_chance": boosts.GEM_CHANCE,
+        "click_cap": boosts.CLICK_CAP,
+        "gacha": _consts(gacha, ("GACHA_COST", "ANIMAL_CHANCE", "GACHA_COIN_RATIO", "DUP_GEMS", "SLOT_START", "SLOT_MAX",
+                                 "SLOT_PRICES", "WALK_SLOT_START", "WALK_SLOT_MAX", "WALK_SLOT_PRICES")),
+        "macro": _consts(macro, ("PRESS_CAP", "FAST_RATE", "SUSPECT_WINDOW", "SUSPECT_SECONDS", "CLEAR_SECONDS")),
+        "rates": _consts(rates, ("RATE_KEYS", "MULT_KEYS", "GACHA_KEYS", "RATE_RANGES", "DEFAULT_RATES")),
+        "skins": bundled("skin"),
+        "effects": bundled("effect"),
+        "fonts": bundled("font"),
+        "defaults": _consts(cosmetics, ("DEFAULT_SKIN", "DEFAULT_FONT")),
+        "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
+                 "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern},
+        "animals": plain([animals._clean_entry(a) for a in animals.BUILTIN]),
+        "shake": _consts(shake, ("SHAKE_GAP_MIN", "SHAKE_GAP_MAX", "SHAKE_WINDOW", "SHAKE_NEED", "SHAKE_DAY_MAX",
+                                 "SHAKE_TAP_NEED")),
+        "sync": dict(_consts(net_sync, ("LEASE_SECS", "UPLOAD_EVERY", "PUSH_EVERY", "PRESENCE_EVERY", "MIRROR_EVERY",
+                                        "ABSORB_EVERY", "ABSORB_IDLE_EVERY", "TOUCH_EVERY", "PUSH_MAX_PRESSES",
+                                        "PUSH_MAX_CLICKS", "ABSORBED_MAX")),
+                     REMOTE_MAX_PRESSES=REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS=REMOTE_MAX_CLICKS,
+                     REMOTE_MAX_GEMS=REMOTE_MAX_GEMS),
+        "policy": {"POLICY_CHECK_MS": POLICY_CHECK_MS, "POLICY_SEEN_MS": POLICY_SEEN_MS, "DUE_MAX_MS": DUE_MAX_MS},
+        # 서버 주소와 공개용 키 (누구에게 보여도 되는 값). 환경 변수로 바꾼 값이 아니라 config 의 기본 상수
+        "server": {"url": config.SUPABASE_URL, "key": config.SUPABASE_KEY, "providers": list(config.PROVIDERS)},
+    }
+
+
+def dump(data):
+    """파일에 쓸 글자 (한글 그대로, 들여쓰기 1칸, 키 순서 그대로, 끝에 줄바꿈 하나)"""
+    return json.dumps(data, ensure_ascii=False, indent=1, sort_keys=False) + "\n"
+
+
+def stale_message():
+    """커밋된 파일이 지금 파이썬 숫자와 같으면 None, 다르거나 없으면 한국어 안내 글 (줄바꿈 모양 CRLF/LF 는 무시)"""
+    want = dump(build())
+    try:
+        have = OUT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except OSError:
+        return f"{OUT.relative_to(ROOT).as_posix()} 가 없어요. `{HOW}` 를 돌려 주세요"
+    if have != want:
+        return f"{OUT.relative_to(ROOT).as_posix()} 가 파이썬 숫자와 달라요. `{HOW}` 를 돌려 주세요"
+    return None
+
+
+def main():
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with open(OUT, "w", encoding="utf-8", newline="\n") as f:     # 어느 운영체제에서 돌려도 줄바꿈은 LF
+        f.write(dump(build()))
+    print(f"썼어요: {OUT.relative_to(ROOT).as_posix()}")
+
+
+if __name__ == "__main__":
+    main()
