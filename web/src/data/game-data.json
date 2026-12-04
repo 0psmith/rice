@@ -194,7 +194,12 @@
      31,
      1600
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/daisy_1_seed.png",
+    "growing": "images/daisy_3_growing.png",
+    "harvest": "images/daisy_4_harvest.png"
+   }
   },
   {
    "id": "rice",
@@ -287,7 +292,12 @@
      61,
      3000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/rice_1_seed.png",
+    "growing": "images/rice_3_growing.png",
+    "harvest": "images/rice_4_harvest.png"
+   }
   },
   {
    "id": "walnut",
@@ -380,7 +390,12 @@
      460,
      23000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/walnut_1_seed.png",
+    "growing": "images/walnut_3_growing.png",
+    "harvest": "images/walnut_4_harvest.png"
+   }
   },
   {
    "id": "chestnut",
@@ -473,7 +488,12 @@
      1016,
      100000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/chestnut_1_seed.png",
+    "growing": "images/chestnut_3_growing.png",
+    "harvest": "images/chestnut_4_harvest.png"
+   }
   },
   {
    "id": "strawberry",
@@ -566,7 +586,12 @@
      2215,
      220000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/strawberry_1_seed.png",
+    "growing": "images/strawberry_3_growing.png",
+    "harvest": "images/strawberry_4_harvest.png"
+   }
   },
   {
    "id": "ginseng",
@@ -659,7 +684,12 @@
      5045,
      500000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/ginseng_1_seed.png",
+    "growing": "images/ginseng_3_growing.png",
+    "harvest": "images/ginseng_4_harvest.png"
+   }
   },
   {
    "id": "pepper",
@@ -752,7 +782,12 @@
      10881,
      1100000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/pepper_1_seed.png",
+    "growing": "images/pepper_3_growing.png",
+    "harvest": "images/pepper_4_harvest.png"
+   }
   },
   {
    "id": "pear",
@@ -845,7 +880,12 @@
      24375,
      2400000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/pear_1_seed.png",
+    "growing": "images/pear_3_growing.png",
+    "harvest": "images/pear_4_harvest.png"
+   }
   },
   {
    "id": "apple",
@@ -938,7 +978,12 @@
      52536,
      5300000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/apple_1_seed.png",
+    "growing": "images/apple_3_growing.png",
+    "harvest": "images/apple_4_harvest.png"
+   }
   },
   {
    "id": "garlic",
@@ -1031,7 +1076,12 @@
      113211,
      11000000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/garlic_1_seed.png",
+    "growing": "images/garlic_3_growing.png",
+    "harvest": "images/garlic_4_harvest.png"
+   }
   },
   {
    "id": "sweetpotato",
@@ -1124,7 +1174,12 @@
      256611,
      26000000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/sweetpotato_1_seed.png",
+    "growing": "images/sweetpotato_3_growing.png",
+    "harvest": "images/sweetpotato_4_harvest.png"
+   }
   },
   {
    "id": "star",
@@ -1217,7 +1272,12 @@
      581652,
      58000000
     ]
-   ]
+   ],
+   "files": {
+    "seed": "images/star_1_seed.png",
+    "growing": "images/star_3_growing.png",
+    "harvest": "images/star_4_harvest.png"
+   }
   }
  ],
  "crop_img": {
@@ -1906,6 +1966,97 @@
  "defaults": {
   "DEFAULT_SKIN": "green",
   "DEFAULT_FONT": "default"
+ },
+ "content": {
+  "ACTIVE": "active",
+  "HIDDEN": "hidden",
+  "SLOTS": {
+   "skin": [
+    "normal",
+    "mini"
+   ],
+   "effect": [
+    "normal",
+    "mini"
+   ],
+   "font": [
+    "font"
+   ],
+   "crop": [
+    "seed",
+    "growing",
+    "harvest"
+   ]
+  },
+  "REQUIRED": {
+   "skin": [],
+   "effect": [
+    "normal",
+    "mini"
+   ],
+   "font": [
+    "font"
+   ],
+   "crop": [
+    "seed",
+    "growing",
+    "harvest"
+   ]
+  },
+  "COLOR_KEYS": [
+   "BG",
+   "PANEL",
+   "LINE",
+   "TEXT",
+   "SUB",
+   "GOLD",
+   "HOT",
+   "HOT_HOVER",
+   "ON_HOT"
+  ],
+  "MAX_PRICE": 1000000000000,
+  "MAX_NAME": 40,
+  "MAX_CROP_NAME": 20,
+  "MAX_LEVELS": 50,
+  "MAX_STEP": 1000000000,
+  "FPS_RANGE": [
+   1,
+   30
+  ],
+  "SCALE_RANGE": [
+   0.5,
+   2.0
+  ],
+  "PIXEL_RANGE": [
+   6,
+   64
+  ],
+  "EFFECT_GROUPS": [
+   "weather"
+  ],
+  "STAGE_SLOTS": [
+   "seed",
+   null,
+   "growing",
+   "harvest"
+  ],
+  "ID_RE": "^[a-z0-9_]{1,32}$",
+  "FILE_RE": "^[a-z0-9_.-]{1,80}\\.(png|gif|ttf|otf)$",
+  "COLOR_RE": "^#[0-9a-fA-F]{6}$",
+  "SPROUT_FILE": "images/sprout.png"
+ },
+ "pets": {
+  "MOTIONS": [
+   "walk",
+   "idle",
+   "rest"
+  ],
+  "SHEET": "sheet",
+  "ACTIVE": "active",
+  "HIDDEN": "hidden",
+  "ID_RE": "^[a-z0-9_]+$",
+  "FILE_RE": "^[A-Za-z0-9_.-]+\\.gif$",
+  "SHEET_RE": "^[a-z0-9_]+\\.png$"
  },
  "farm": {
   "COUNT_MAX": 1000000000000,

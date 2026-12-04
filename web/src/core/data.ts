@@ -11,6 +11,58 @@ export interface CropRow {
   price: number
   steps: number[]
   levels: number[][]
+  /** 그림 칸(seed, growing, harvest) -> resources/ 기준 상대 경로 */
+  files: Record<string, string | null>
+}
+
+/** 서버 콘텐츠 검사·합치기 규칙 (core/content.py). *_RE 는 파이썬 정규식 글자 그대로 */
+export interface ContentConsts {
+  ACTIVE: string
+  HIDDEN: string
+  SLOTS: Record<string, string[]>
+  REQUIRED: Record<string, string[]>
+  COLOR_KEYS: string[]
+  MAX_PRICE: number
+  MAX_NAME: number
+  MAX_CROP_NAME: number
+  MAX_LEVELS: number
+  MAX_STEP: number
+  FPS_RANGE: number[]
+  SCALE_RANGE: number[]
+  PIXEL_RANGE: number[]
+  EFFECT_GROUPS: string[]
+  STAGE_SLOTS: (string | null)[]
+  ID_RE: string
+  FILE_RE: string
+  COLOR_RE: string
+  SPROUT_FILE: string
+}
+
+/** 서버 펫 행 읽기 규칙 (net/pets.py). *_RE 는 파이썬 정규식 글자 그대로 */
+export interface PetConsts {
+  MOTIONS: string[]
+  SHEET: string
+  ACTIVE: string
+  HIDDEN: string
+  ID_RE: string
+  FILE_RE: string
+  SHEET_RE: string
+}
+
+/** 내장 콘텐츠 한 줄 (스킨·효과·글꼴): 정보와 그림 칸(resources/ 기준 상대 경로, 파일이 없으면 null) */
+export interface BundledRow {
+  id: string
+  data: Record<string, unknown>
+  files: Record<string, string | null>
+}
+
+/** 내장 펫 한 줄 (resources/animals/animals.json) */
+export interface AnimalRow {
+  id: string
+  name: string
+  weight: number
+  fps?: Record<string, number>
+  frames?: Record<string, number>
 }
 
 /** 농장 기록을 정리할 때 쓰는 숫자 */
@@ -37,6 +89,15 @@ export const DATA = raw
 
 /** 내장 작물 표 */
 export const CROPS: CropRow[] = raw.crops
+export const CONTENT: ContentConsts = raw.content
+export const PETS: PetConsts = raw.pets
+export const BUNDLED: { skin: BundledRow[]; effect: BundledRow[]; font: BundledRow[] } = {
+  skin: raw.skins,
+  effect: raw.effects,
+  font: raw.fonts,
+}
+export const ANIMALS: AnimalRow[] = raw.animals
+export const SERVER: { url: string; key: string; providers: string[] } = raw.server
 export const FARM: FarmConsts = raw.farm
 export const GACHA: GachaConsts = raw.gacha
 export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade

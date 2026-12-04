@@ -11,6 +11,7 @@ from ssalmeok.core.balance import arcade as arcade_balance
 from ssalmeok.core.balance import boosts, cosmetics, crops, gacha, levels, macro, rates, shake
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
+from ssalmeok.net import pets as net_pets
 from ssalmeok.net import sync as net_sync
 # 화면 라이브러리(PySide6)를 불러오지 않는 파일입니다 (ui/__init__, ui/theme/__init__ 은 설명 글뿐, consts 는 core 만 import)
 from ssalmeok.ui.theme.consts import DUE_MAX_MS, POLICY_CHECK_MS, POLICY_SEEN_MS
@@ -51,9 +52,28 @@ def bundled(kind):
             for b in content.bundled(kind)]
 
 
+def content_consts():
+    """서버 콘텐츠 검사·합치기에 쓰는 숫자와 규칙 (core/content.py). 웹의 content.ts 가 읽음.
+    정규식(*_RE)은 파이썬 모양 그대로(웹이 같은 뜻으로 바꿔 씀), 새싹 그림은 resources/ 기준 상대 경로"""
+    out = _consts(content, ("ACTIVE", "HIDDEN", "SLOTS", "REQUIRED", "COLOR_KEYS", "MAX_PRICE", "MAX_NAME",
+                            "MAX_CROP_NAME", "MAX_LEVELS", "MAX_STEP", "FPS_RANGE", "SCALE_RANGE", "PIXEL_RANGE",
+                            "EFFECT_GROUPS", "STAGE_SLOTS"))
+    out.update(ID_RE=content.ID_RE.pattern, FILE_RE=content.FILE_RE.pattern, COLOR_RE=content.COLOR_RE.pattern,
+               SPROUT_FILE=_rel(content.crop_file("쌀", 1)))
+    return out
+
+
+def pets_consts():
+    """서버 펫 행 읽기 규칙 (net/pets.py). 웹의 animals.ts 가 읽음. 정규식은 파이썬 모양 그대로"""
+    out = _consts(net_pets, ("MOTIONS", "SHEET", "ACTIVE", "HIDDEN"))
+    out.update(ID_RE=net_pets.ID_RE.pattern, FILE_RE=net_pets.FILE_RE.pattern, SHEET_RE=net_pets.SHEET_RE.pattern)
+    return out
+
+
 def build():
     """웹이 읽을 숫자 전부 (dict). 같은 입력이면 같은 값"""
-    crop_items = [{"id": b["id"], **{k: b["data"][k] for k in ("name", "unlock", "price", "steps", "levels")}}
+    crop_items = [{"id": b["id"], **{k: b["data"][k] for k in ("name", "unlock", "price", "steps", "levels")},
+                   "files": {s: _rel(p) for s, p in b["files"].items()}}
                   for b in content.bundled("crop")]
     return {
         "version": VERSION,
@@ -74,6 +94,8 @@ def build():
         "effects": bundled("effect"),
         "fonts": bundled("font"),
         "defaults": _consts(cosmetics, ("DEFAULT_SKIN", "DEFAULT_FONT")),
+        "content": content_consts(),
+        "pets": pets_consts(),
         "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
                  "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern,
                  "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),

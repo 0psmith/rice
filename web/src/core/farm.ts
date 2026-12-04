@@ -68,13 +68,19 @@ const COUNT_MAX = FARM.COUNT_MAX
 const SEASON_KEEP = FARM.SEASON_KEEP
 const UNKNOWN_LEVEL_TOP = 10 ** 9 // 표에 없는 작물은 위를 자르지 않음
 
-// 파이썬 re.match(ID_RE, v): 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤
-const ID_RE = new RegExp(FARM.ID_RE.replace(/\$$/, '\\n?$'))
+/** 파이썬 re.match 용 정규식: 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤 (콘텐츠 규칙도 씀) */
+export function pyRegex(source: string): RegExp {
+  return new RegExp(source.replace(/\$$/, '\\n?$'))
+}
+
+/** 콘텐츠 id 모양 (영문 소문자·숫자·밑줄 1~32자, 파이썬 core/content.py 의 ID_RE 와 같음) */
+export const ID_RE = pyRegex(FARM.ID_RE)
 // 파이썬 \d 는 모든 나라 숫자(Nd)라서 같게 맞춤. fullmatch 라 앞뒤를 딱 붙임
 const ARCADE_DAY_RE = new RegExp('^' + FARM.ARCADE_DAY_RE.replace(/\\d/g, '\\p{Nd}') + '$', 'u')
 
 // 파이썬 str.strip() 이 떼는 빈칸들 (자바스크립트 trim 과 조금 다름)
 const PY_SPACE = '\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
+const STRIP_RE = new RegExp(`^[${PY_SPACE}]+|[${PY_SPACE}]+$`, 'g')
 const BLANK_RE = new RegExp(`^[${PY_SPACE}]*$`)
 const INT_TEXT = new RegExp(`^[${PY_SPACE}]*([+-]?\\d+(?:_\\d+)*)[${PY_SPACE}]*$`)
 const DIGITS = '\\d+(?:_\\d+)*'
@@ -84,15 +90,15 @@ const FLOAT_TEXT = new RegExp(
 
 // ---------- 작은 도우미 ----------
 
-type Dict = Record<string, unknown>
+export type Dict = Record<string, unknown>
 
 /** 파이썬 isinstance(v, dict) */
-function isDict(v: unknown): v is Dict {
+export function isDict(v: unknown): v is Dict {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 /** dict.get(key, default): 이 객체가 직접 가진 칸만 (JSON 에서 온 값) */
-function dget(d: Dict, key: string, dflt?: unknown): unknown {
+export function dget(d: Dict, key: string, dflt?: unknown): unknown {
   return Object.hasOwn(d, key) ? d[key] : dflt
 }
 
@@ -101,8 +107,16 @@ function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
   Object.defineProperty(o, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
+/** 파이썬 참/거짓 (`v or 기본값` 에 쓰는 것): 0, 빈 글자·목록·사전, None, False 는 거짓 */
+export function pyTruthy(v: unknown): boolean {
+  if (v === null || v === undefined || v === false || v === 0 || v === '') return false
+  if (Array.isArray(v)) return v.length > 0
+  if (isDict(v)) return Object.keys(v).length > 0
+  return true
+}
+
 /** 파이썬 int(v) 가 되는 값이면 그 정수, 안 되면(TypeError·ValueError·OverflowError) null */
-function pyInt(v: unknown): number | null {
+export function pyInt(v: unknown): number | null {
   if (typeof v === 'boolean') return v ? 1 : 0
   if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) + 0 : null // + 0: -0 을 0 으로
   if (typeof v === 'string') {
@@ -115,7 +129,7 @@ function pyInt(v: unknown): number | null {
 }
 
 /** 파이썬 float(v) 가 되는 값이면 그 실수, 안 되면 null (NaN·무한대 글자도 어차피 거르므로 null) */
-function pyFloat(v: unknown): number | null {
+export function pyFloat(v: unknown): number | null {
   if (typeof v === 'boolean') return v ? 1 : 0
   if (typeof v === 'number') return v
   if (typeof v === 'string') {
@@ -295,6 +309,11 @@ function readIds(d: Dict, key: string, first: string[], problems: string[]): str
     else if (ID_RE.test(v) && !out.includes(v)) out.push(v)
   })
   return out
+}
+
+/** 파이썬 str.strip(): 앞뒤 빈칸 떼기 */
+export function pyStrip(s: string): string {
+  return s.replace(STRIP_RE, '')
 }
 
 /** 파이썬 not name.strip() (빈칸뿐인 글자) */

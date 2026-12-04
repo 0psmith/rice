@@ -8,10 +8,11 @@ import subprocess
 import sys
 import unittest
 
-from ssalmeok.core import farm
+from ssalmeok.core import content, farm
 from ssalmeok.core.balance import arcade, gacha, levels, macro, rates, shake
 from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.net import config
+from ssalmeok.net import pets as net_pets
 from ssalmeok.update.version import VERSION
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -91,6 +92,21 @@ class ExportWebDataTest(unittest.TestCase):
         for e in d["effects"]:
             for p in e["files"].values():
                 self.assertTrue(p is None or p.startswith("effects/"), p)
+
+    def test_content_and_pet_rules(self):
+        """서버 콘텐츠·펫 합치기(웹 content.ts, animals.ts)가 읽는 규칙과 내장 작물 그림"""
+        d = self.data
+        c = d["content"]
+        self.assertEqual(c["SLOTS"], {k: list(v) for k, v in content.SLOTS.items()})
+        self.assertEqual(c["REQUIRED"]["effect"], ["normal", "mini"])
+        self.assertEqual((c["MAX_PRICE"], c["MAX_NAME"], c["MAX_CROP_NAME"]), (10 ** 12, 40, 20))
+        self.assertEqual(c["STAGE_SLOTS"], ["seed", None, "growing", "harvest"])
+        self.assertEqual(c["ID_RE"], content.ID_RE.pattern)
+        self.assertEqual(c["SPROUT_FILE"], "images/sprout.png")
+        self.assertEqual(d["crops"][1]["files"]["harvest"], "images/rice_4_harvest.png")
+        p = d["pets"]
+        self.assertEqual((p["MOTIONS"], p["SHEET"]), (list(net_pets.MOTIONS), net_pets.SHEET))
+        self.assertEqual(p["SHEET_RE"], net_pets.SHEET_RE.pattern)
 
     def test_animals_from_builtin_list(self):
         animals = self.data["animals"]
