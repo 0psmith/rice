@@ -61,7 +61,7 @@ npx supabase functions deploy account-merge --no-verify-jwt --project-ref <프�
 - 비밀 키를 따로 넣을 필요는 없습니다(Supabase가 함수에 자동으로 넣어 줌).
 - 확인: 대시보드 왼쪽 **Edge Functions**에 함수 세 개가 보이면 됩니다.
 
-## 3. 로그인 방법 켜기 (Google, 카카오)
+## 3. 로그인 방법 켜기 (Google, 카카오, 디스코드)
 
 먼저 Supabase의 **콜백 주소**를 적어 둡니다. 두 서비스 모두 이 주소를 넣어야 합니다.
 
@@ -104,6 +104,18 @@ https://<프로젝트-id>.supabase.co/auth/v1/callback
 5. Supabase 대시보드 **Authentication → Sign In / Providers → Kakao**를 켜고 두 값을 넣고 저장합니다.
    - 이메일 동의항목을 켜지 못했다면, 같은 화면의 **Allow users without an email**을 켭니다.
    - 이 경우 카카오로 가입한 사람은 이메일이 없습니다. Google 계정과 이메일로 자동으로 이어지지 않으므로, 앱의 "카카오 연결하기"로 직접 이어야 합니다(5번).
+
+### 디스코드
+
+1. [Discord Developer Portal](https://discord.com/developers/applications)에 로그인해 **신규 애플리케이션**을 만듭니다(이름: 쌀먹).
+2. 왼쪽 **OAuth2**에서 **리디렉션**에 위의 콜백 주소를 넣고 **변경 사항 저장**을 누릅니다.
+3. 같은 화면의 **클라이언트 ID**를 복사하고, **비밀 키 초기화**를 눌러 나온 **클라이언트 시크릿**을 복사합니다.
+4. Supabase 대시보드 **Authentication → Sign In / Providers → Discord**를 켜고 두 값을 넣고 저장합니다.
+   - 디스코드는 확인된 이메일을 주므로, Google과 이메일이 같으면 자동으로 한 계정이 됩니다.
+
+### 이메일 로그인 끄기
+
+- 쓰지 않으므로 **Authentication → Sign In / Providers → Email**을 끕니다. 아무나 이메일로 계정을 만드는 것을 막습니다.
 
 ## 4. 앱이 돌아올 주소 허용하기
 
@@ -149,6 +161,24 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 4. 이제 앱의 "권한" 창에서 펫 담당 친구를 찾아 `pet_admin`(펫 담당)을 줄 수 있습니다.
    - owner는 여러 명이어도 됩니다.
    - 마지막 owner는 앱에서 내릴 수 없습니다.
+
+## 7-1. 내장 펫을 서버로 처음 올리기 (2.4부터 펫은 서버에서 관리)
+
+7번까지 마쳐 내가 owner(또는 pet_admin)여야 합니다.
+
+1. 미리 보기(아무것도 올리지 않음):
+   ```powershell
+   uv run python scripts/push_pets.py
+   ```
+   올릴 펫과 건너뛸 펫 목록이 나옵니다.
+2. 실제로 올리기:
+   ```powershell
+   uv run python scripts/push_pets.py --apply            # Google로 로그인
+   uv run python scripts/push_pets.py --apply --provider kakao
+   ```
+   - 브라우저가 열리면(또는 나온 주소를 열어) 로그인합니다. 권한이 owner/pet_admin이 아니면 멈춥니다.
+   - 여러 번 돌려도 됩니다. 같은 그림·같은 정보는 건너뜁니다. 서버에서 고친 펫은 `--overwrite`를 주지 않으면 그대로 둡니다.
+3. 그다음부터 펫은 앱의 우클릭 메뉴 **펫 관리**에서 추가·수정·숨기기를 합니다. 다른 사람들의 앱은 켤 때와 30분마다 바뀐 펫을 받아 옵니다.
 
 ## 8. 잘 됐는지 확인
 

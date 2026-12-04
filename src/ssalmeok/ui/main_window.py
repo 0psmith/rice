@@ -1,8 +1,11 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
+온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
+상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 펫 담당·주인만 펫 관리)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다."""
 import time
+import traceback
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
@@ -28,7 +31,9 @@ from ssalmeok.ui.windows.info import CropInfoWindow, LevelsWindow, NoticeWindow
 from ssalmeok.ui.windows.settings import SettingsWindow
 from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
+from ssalmeok.ui.widgets.popup import modal
 from ssalmeok.update import updater
+from ssalmeok.view.online import status_tip
 
 
 def pick_height(hint, fixed):
@@ -58,6 +63,11 @@ class MainWindow(QWidget):
         self.settings_win = self.shop_win = self.gacha_win = None
         self.levels_win = self.crop_win = self.notice_win = self.update_win = None
         self.debug_win = None
+        self.account_win = self.social_win = self.roles_win = None
+        self.online = self.ctl.start_online()      # 온라인 기능 (아래에서 켬. 로그인하지 않았으면 아무 일도 없음)
+        self._online_key = None                     # 마지막으로 본 (로그인 여부, 권한): 바뀌면 서버 펫 확인
+        self.pet_sync = None
+        self.pets_win = None                # 펫 관리 창 (펫 담당·주인, ui/windows/pets)
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -97,6 +107,11 @@ class MainWindow(QWidget):
             QTimer.singleShot(0, self.show_load_note)
         if self.debug:                             # F12: 어느 쌀먹 창에서 눌러도 디버그 창
             self.debug_key = QShortcut(QKeySequence(Qt.Key_F12), self, self.open_debug, context=Qt.ApplicationShortcut)
+        from ssalmeok.ui.windows.sync_choice import DialogAsker
+        self.online.asker = DialogAsker(self)      # 동기화 충돌·다른 기기 사용 중을 상자로 물음
+        self.sync_online()
+        self.online.start()                        # 기억해 둔 로그인 되살리기 (스레드, 오프라인이면 조용히)
+        self.start_pet_sync()
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -114,7 +129,7 @@ class MainWindow(QWidget):
             "shop": self.open_shop, "gacha": self.open_gacha,
             "notice": self.open_notice, "settings": self.open_settings,
             "minimize": self.showMinimized, "close": self.close,
-            "levels": self.open_levels,
+            "levels": self.open_levels, "account": self.open_account,
         }
         self.normal_page = QWidget()               # 기본 화면
         nl = QVBoxLayout(self.normal_page)
@@ -157,6 +172,7 @@ class MainWindow(QWidget):
         self.backdrop.bg_i = 0
         self.backdrop.sync()
         self.hbar.set_colors(c["LINE"], c["HOT"])
+        self.topbar.sync_dot.set_colors(c)
         self.mini_page.set_look(c, font)
         for w in self.popups():
             w.update()                              # 별도 창들의 바탕·테두리 색
@@ -179,6 +195,8 @@ class MainWindow(QWidget):
             self.sync_walkers()
         if full or kinds & {"settings", "crops"}:
             self.sync_mini_crops()
+        if full or "online" in kinds:
+            self.sync_online()
         if full or kinds & {"money", "crops"}:
             if self.rendering():
                 self.refresh_all()
@@ -258,6 +276,34 @@ class MainWindow(QWidget):
     def sync_walkers(self):
         """작업표시줄 동물(walk_on)을 현재 화면(기본/미니)의 켜기 설정과 고른 모니터에 맞춥니다."""
         self.walkers.sync()
+
+    def sync_online(self):
+        """온라인 상태에 맞춰 상단 바의 동기화 표시를 고치고, 로그인·권한이 바뀌었으면 서버 펫을 다시 확인합니다."""
+        svc = self.online
+        st = svc.view_state()
+        self.topbar.sync_dot.set_state(st["status"], bool(svc.enabled and st["logged_in"]), status_tip(st))
+        key = (st["logged_in"], st["role"])
+        if key != self._online_key:
+            self._online_key = key
+            check = getattr(self.pet_sync, "check_now", None)
+            if check is not None:
+                try:
+                    check()
+                except Exception:
+                    traceback.print_exc()
+
+    def start_pet_sync(self):
+        """서버 펫 받기 (ui/pet_sync.py, 따로 만드는 모듈). 아직 없으면 건너뜁니다."""
+        try:
+            from ssalmeok.ui.pet_sync import PetSync
+        except ImportError:
+            return
+        try:
+            self.pet_sync = PetSync(self.ctl)
+            self.pet_sync.start()
+        except Exception:
+            traceback.print_exc()                  # 서버 펫이 안 돼도 게임은 그대로
+            self.pet_sync = None
 
     def sync_topmost(self):
         on = self.ctl.switch("topmost")
@@ -377,7 +423,8 @@ class MainWindow(QWidget):
     def popups(self):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
-                            self.settings_win, self.update_win, self.debug_win) if w is not None]
+                            self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
+                            self.roles_win, self.pets_win) if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -427,6 +474,48 @@ class MainWindow(QWidget):
             self.notice_win = NoticeWindow(self)
         self.notice_win.refresh()                   # 열 때마다 파일을 다시 읽음
         self.show_popup(self.notice_win, 70)
+
+    def open_account(self):
+        """계정 창 (로그인, 닉네임, 동기화, 로그인 방법 연결, 계정 합치기·삭제)"""
+        if self.account_win is None:
+            from ssalmeok.ui.windows.account import AccountWindow
+            self.account_win = AccountWindow(self)
+        self.online.refresh_user()                  # 연결된 로그인 방법·권한을 서버에서 다시 (로그인했을 때만)
+        self.account_win.refresh()
+        self.show_popup(self.account_win, 60)
+
+    def open_social(self):
+        """친구·순위 창"""
+        if self.social_win is None:
+            from ssalmeok.ui.windows.social import SocialWindow
+            self.social_win = SocialWindow(self)
+        self.social_win.reload()
+        self.show_popup(self.social_win, 70)
+
+    def open_roles(self):
+        """권한 창 (주인만)"""
+        if not self.online.is_owner():
+            return
+        if self.roles_win is None:
+            from ssalmeok.ui.windows.roles import RolesWindow
+            self.roles_win = RolesWindow(self)
+        self.roles_win.refresh()
+        self.show_popup(self.roles_win, 80)
+
+    def open_pet_manager(self):
+        """펫 관리 창 (펫 담당·주인만). 서버에 펫을 올립니다 (ui/windows/pets, net/pet_store.py)."""
+        svc = self.online
+        if not svc.can_manage_pets():
+            return
+        try:
+            from ssalmeok.net.pet_store import ServerPetStore
+            from ssalmeok.ui.windows.pets import open_pet_manager
+        except ImportError:
+            box = QMessageBox(QMessageBox.Information, "펫 관리", "펫 관리 창은 아직 준비 중이에요.", QMessageBox.Ok, self)
+            with modal():
+                box.exec()
+            return
+        self.pets_win = open_pet_manager(self, self.ctl, ServerPetStore(svc.client, svc.auth))
 
     def open_debug(self):
         """디버그 창 (디버그 모드에서만). ui/debug 는 여기서 처음 import 합니다 (exe 빌드에서는 빠져 있음)."""
@@ -481,6 +570,15 @@ class MainWindow(QWidget):
         for st in self.game.farm["crops"]:
             crops.addAction(st["id"]).triggered.connect(lambda _=False, n=st["id"]: self.open_crop_info(n))
         menu.addAction("설정", lambda: self.open_settings())
+        svc = self.online
+        if svc is not None and svc.enabled:
+            menu.addSeparator()
+            menu.addAction("계정", lambda: self.open_account())
+            menu.addAction("친구·순위", lambda: self.open_social())
+            if svc.is_owner():
+                menu.addAction("권한", lambda: self.open_roles())
+            if svc.can_manage_pets():
+                menu.addAction("펫 관리", lambda: self.open_pet_manager())
         menu.addSeparator()
         to_mini = not self.mini
         menu.addAction("미니 화면으로" if to_mini else "기본 화면으로", lambda: self.set_mode(to_mini))
@@ -551,6 +649,10 @@ class MainWindow(QWidget):
 
     def closeEvent(self, e):
         self.ctl.save_now()
+        try:
+            self.online.shutdown()               # 로그인했으면 바뀐 기록을 서버에 한 번 더 (최대 몇 초)
+        except Exception:
+            traceback.print_exc()
         self.walkers.shutdown()                  # 동물 창이 남아 있으면 프로그램이 안 끝남
         for w in self.popups():
             w.close()

@@ -138,23 +138,30 @@ paths.py                 APP_ROOT, resource_path, release_path
 core/                    게임 규칙과 데이터 (Qt 없음)
   balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표
   animals.py farm.py game.py fmt.py
+  petfiles.py            펫 파일 규칙: GIF/PNG 머리 읽기, zip 풀기, 모션 짐작, PetStore 인터페이스 (배포 앱도 씀)
 storage/save.py          저장 파일
 update/                  version.py, updater.py
-devtools/pets.py         펫(동물) 관리 도구 (Qt 없음, 디버그 모드 전용)
-view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors
+net/                     온라인 (Qt 없음, 표준 라이브러리만): config, client(Supabase REST·Storage·Function),
+                         auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장)
+devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
+view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
+  online.py              OnlineService (ctl.online): 로그인, 기록 동기화, 계정 일. 네트워크는 스레드에서
+  pet_sync.py            PetSync: 켤 때·30분마다 서버 펫 확인, 바뀐 그림만 받아 바로 반영
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
-  widgets/               common, tips, popup
+  widgets/               common, tips, popup, rows (카드 줄·스위치)
   main/                  topbar, cards, mini, animals, walkers, backdrop
-  windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내)
-  debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭), pets(목록·편집기), frames(미리보기)
+  windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내),
+                         account, social(친구·순위), roles(권한), sync_choice(동기화 고르기 상자),
+                         pets/(펫 관리: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음)
+  debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭). 펫 탭은 ui/windows/pets 를 LocalPetStore 로 씀
 ```
 
-**층 규칙:** `core`, `storage`, `update`, `view`, `devtools`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
+**층 규칙:** `core`, `storage`, `update`, `view`, `devtools`, `net`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
 
 **macOS 라이브러리 규칙:** pyobjc(`Quartz`, `AppKit`, `Foundation`, `CoreFoundation`, `objc`, `PyObjCTools`)는 어느 파일이든 **함수 안에서만** import합니다. Windows에는 설치되지 않으므로, 모듈 맨 위에서 import하면 Windows에서 그 모듈을 import할 수 없습니다. `scripts/check.py`가 검사합니다.
 
@@ -197,9 +204,15 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 ## Qt 화면 (`ui/`)
 
 - `app.py`의 `main()`: 업데이트 직후라면 이전 프로세스가 끝나기를 기다립니다. 그다음 오류 기록을 켜고, 한 번만 실행되게 하고, 글꼴을 등록하고, `MainWindow`를 엽니다. exe로 실행 중이면 지난 업데이트에서 남은 `.old`도 지웁니다. Mac에서는 창 부르기 서버를 열고, 입력 모니터링 권한이 없으면 안내 창을 띄웁니다.
-- `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `all`(초기화·불러오기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
+- `ui/controller.py`의 `Controller`: `Game`, 설정 dict, 저장 상태(`unsaved`)를 가진 모든 동작의 입구입니다(`buy`, `preview`, `set_skin`, `pull`, `toggle_animal`, `set_switch`, `reset`, `import_data`, `save_now` 등). 상태를 바꾸면 `changed(frozenset)`로 바뀐 종류를 알립니다: `money`(코인·보석·경험치·작물 자람·부스트), `crops`(작물 구성·레벨·자동 수확), `animals`, `cosmetics`(스킨·글꼴·효과·미리보기), `settings`, `online`(로그인·닉네임·권한·동기화 상태, 저장할 것 없음), `all`(초기화·불러오기·서버 기록 받기). 여러 동작을 한 번에 알리려면 `with ctl.hold():`로 묶습니다. 창들은 `MainWindow`의 함수가 아니라 `ctl`만 부릅니다.
 - `ui/main_window.py`: 중심이 되는 `MainWindow`입니다. 기본 화면(상단 바 + 작물 카드 + 아래 막대)과 미니 화면의 틀, 기본/미니 전환, 별도 창 열기를 맡고 `ctl.changed`를 받아 화면을 고칩니다. 바탕·배경 그림·효과는 `ui/main/backdrop.py`가 그립니다. `restart_for_update(exe)`와 `updates`(업데이트 관리)는 `update.py`가 씁니다.
-- `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`.
+- `ui/online.py`의 `OnlineService`(`ctl.online`, `Controller.start_online`이 만듦): 온라인 기능(계정, 기록 동기화, 친구·순위, 권한)의 입구입니다. 통신은 `net/`이 하고, 여기서는 스레드에서 부른 결과를 `finished` 시그널로 받아 상태(`status`: `off`/`synced`/`syncing`/`offline`/`conflict`/`other_device`, `profile`, `error`, `notice`)를 바꾸고 `changed({"online"})`를 알립니다.
+  - 켤 때 기억해 둔 로그인(`platform/secret_store.py`)을 되살리고, 프로필을 받고, 동기화 시작 판단(`SyncEngine.check_start`)을 합니다. 서버에 닿지 않으면 `offline`만 보이고 오류 상자는 띄우지 않습니다. 60초마다 바뀐 기록이 있을 때만 올리고, 창을 닫을 때 최대 약 2.5초 한 번 더 올립니다(`shutdown`).
+  - 서버 기록을 받아 쓸 때는 불러오기와 같은 길(`Controller.apply_synced` → `Game.replace`, 저장, `changed(all)`)입니다. 충돌·다른 기기 사용 중은 `asker`(`ui/windows/sync_choice.py`의 `DialogAsker`)로 묻고, 고르지 않은 기록은 저장 폴더에 `data.json.sync-<시각>-<local|server>.bak`으로 남습니다.
+  - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다. 토큰·로그인 코드는 어디에도 적지 않습니다.
+  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약), `roles.py`(주인만, 펫 담당 정하기). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 펫 담당·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
+  - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`를 돌리면 창 그림을 저장합니다.
+- `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 6시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
@@ -211,7 +224,8 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 - 켜기: 소스 실행(`.\2_run.bat`, `uv run python -m ssalmeok`)은 늘 디버그 모드입니다(`app.debug_requested`). 사용자 화면 그대로 보려면 `.\2_run.bat nodebug`(`--no-debug`)로 켭니다. exe(`sys.frozen`)는 늘 디버그 모드가 아니고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
 - 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다.
-- 펫 관리는 `resources/animals`를 직접 고칩니다. GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일·json 규칙은 `devtools/pets.py`에 있습니다.
+- 디버그 창의 펫 탭은 `resources/animals`를 직접 고칩니다(`LocalPetStore`). GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일 규칙은 `core/petfiles.py`, json 규칙은 `devtools/pets.py`에 있습니다.
+- **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 펫 담당·주인 계정은 우클릭 메뉴 "펫 관리"로 같은 편집기를 열고, 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 30분마다 `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고, 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
 - 고친 뒤에는 `core/animals.reload()`가 `ANIMALS`/`ANIMAL_BY_ID`를 그 자리에서 다시 채우고, 그림 캐시(`AnimalAssets.clear`)를 비운 뒤 `changed(all)`을 보냅니다. 앱을 다시 켤 필요가 없습니다.
 - 계획: `docs/plans/2026-12-04-디버그-모드와-펫-관리.md`
 

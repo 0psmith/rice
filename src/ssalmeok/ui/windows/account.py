@@ -1,0 +1,345 @@
+"""쌀먹 Qt - 계정 창. 로그인(Google·카카오·디스코드), 처음 로그인의 닉네임 정하기, 닉네임·순위 공개, 기록 동기화 상태,
+로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제를 한 목록(구역별 카드)으로 보여 줍니다.
+일은 모두 ctl.online(ui/online.py 의 OnlineService)이 하고, 이 창은 changed 'online' 을 받아 다시 그립니다."""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+
+from ssalmeok.net import config
+from ssalmeok.net.account import NICK_MAX
+from ssalmeok.ui.online import LINK, LOGIN, MERGE
+from ssalmeok.ui.theme.consts import ACCOUNT_LIST_H
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
+from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.sync_choice import summary_card
+from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, PRIVACY_NOTE, SYNCED, SYNCING, provider_name,
+                                  role_name, status_text)
+
+STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
+               SYNCING: "서버와 기록을 맞추고 있어요.",
+               OFFLINE: "서버에 연결하지 못했어요. 게임은 그대로 이 컴퓨터에 저장되고, 연결되면 다시 올려요.",
+               CONFLICT: "이 컴퓨터와 서버의 기록이 서로 달라요. 남길 기록을 골라 주세요.",
+               OTHER_DEVICE: "다른 기기에서 하고 있어서 이 컴퓨터 기록은 올리지 않고 있어요."}
+
+
+class AccountWindow(RowsMixin, PopupWindow):
+    KINDS = frozenset({"online"})
+
+    def __init__(self, win):
+        super().__init__(win, "계정", "accountwin")
+        self.svc = self.ctl.online
+        self.nick_edit = None           # 지금 보이는 닉네임 칸 (다시 그려도 쓰던 글과 커서를 이어 감)
+        self.nick_text = ""
+        self.nick_err = ""
+        self.editing_nick = False       # 닉네임 바꾸기 중
+        self.merge_pick = False         # 계정 합치기: 합칠 계정의 로그인 방법 고르는 중
+        self.scroll = self.make_scroll(ACCOUNT_LIST_H)
+        self.outer.addWidget(self.scroll)
+        self.refresh()
+
+    # ----- 갱신 -----
+    def on_changed(self, kinds):
+        self.refresh()
+
+    def refresh(self):
+        if modal_active():
+            self.defer({"all"})
+            return
+        self.take_pending()
+        focus = self.nick_edit is not None and self.nick_edit.hasFocus()
+        cursor = self.nick_edit.cursorPosition() if self.nick_edit is not None else 0
+        self.nick_edit = None
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(12, 4, 12, 12)
+        lay.setSpacing(8)
+        self.fill(lay)
+        lay.addStretch(1)
+        self.swap(self.scroll, content)
+        if self.nick_edit is not None and focus:
+            self.nick_edit.setFocus()
+            self.nick_edit.setCursorPosition(cursor)
+
+    def fill(self, lay):
+        svc = self.svc
+        if svc is None or not svc.enabled:
+            ml, _ = self.card(lay)
+            self.text_block(ml, "온라인 기능을 쓸 수 없어요", "이 버전에는 서버 설정이 없어요. 게임은 그대로 할 수 있어요.")
+            return
+        self.fill_messages(lay)
+        if svc.login_kind is not None:
+            self.fill_waiting(lay)
+            return
+        if not svc.logged_in:
+            self.fill_login(lay)
+        elif svc.need_profile:
+            self.fill_first(lay)
+        else:
+            self.fill_account(lay)
+
+    def fill_messages(self, lay):
+        svc = self.svc
+        if svc.error:
+            ml, rl = self.card(lay)
+            self.text_block(ml, "잘 안 됐어요", svc.error)
+            rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_messages()), 0, Qt.AlignRight)
+        if svc.notice:
+            ml, rl = self.card(lay)
+            self.text_block(ml, "안내", svc.notice)
+            rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_messages()), 0, Qt.AlignRight)
+
+    def clear_messages(self):
+        self.svc.error = self.svc.notice = ""
+        self.refresh()
+
+    # ----- 로그인 전 -----
+    def fill_login(self, lay):
+        self.section(lay, "로그인")
+        ml, _ = self.card(lay)
+        self.text_block(ml, "로그인하면 좋은 점",
+                        "다른 컴퓨터(PC·Mac)에서도 같은 기록으로 이어 하고, 친구와 순위를 볼 수 있어요. "
+                        "로그인하지 않아도 게임은 지금처럼 다 할 수 있어요.")
+        for p in config.PROVIDERS:
+            self.action(lay, f"{provider_name(p)}로 로그인", "", "로그인", lambda _=False, p=p: self.svc.login(p), "buy")
+        self.section(lay, "무엇이 공유되나요")
+        ml, _ = self.card(lay)
+        self.text_block(ml, "공유되는 것", PRIVACY_NOTE)
+
+    def fill_waiting(self, lay):
+        svc = self.svc
+        name = provider_name(svc.login_provider)
+        title = {LOGIN: f"브라우저에서 {name} 로그인을 마쳐 주세요",
+                 LINK: f"브라우저에서 {name} 연결을 마쳐 주세요",
+                 MERGE: f"브라우저에서 합칠 계정({name})으로 로그인해 주세요"}.get(svc.login_kind, "로그인 중")
+        self.section(lay, "로그인 중")
+        ml, rl = self.card(lay)
+        self.text_block(ml, title, "로그인이 끝나면 쌀먹으로 돌아와요. 브라우저가 열리지 않았으면 [브라우저 다시 열기]를 눌러 주세요.")
+        b = button("브라우저 다시 열기", "ghost", lambda _=False: svc.reopen_browser())
+        b.setEnabled(bool(svc.login_url))
+        rl.addWidget(b, 0, Qt.AlignRight)
+        rl.addWidget(button("취소", "ghost", lambda _=False: svc.cancel_login()), 0, Qt.AlignRight)
+
+    # ----- 처음 로그인 (프로필 없음) -----
+    def nick_box(self, ml, btn_text, on_ok, on_cancel=None):
+        """닉네임 칸 + 버튼 + 칸 아래 안내 글"""
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 4, 0, 0)
+        hl.setSpacing(6)
+        ed = QLineEdit(self.nick_text)
+        ed.setMaxLength(NICK_MAX + 4)
+        ed.setPlaceholderText("닉네임 (2~12자)")
+        ed.textChanged.connect(self._nick_typed)
+        ed.returnPressed.connect(on_ok)
+        hl.addWidget(ed, 1)
+        hl.addWidget(button(btn_text, "buy", lambda _=False: on_ok()))
+        if on_cancel is not None:
+            hl.addWidget(button("취소", "ghost", lambda _=False: on_cancel()))
+        ml.addWidget(row)
+        if self.nick_err:
+            err = label(self.nick_err, "gold9")
+            err.setWordWrap(True)
+            ml.addWidget(err)
+        self.nick_edit = ed
+
+    def _nick_typed(self, text):
+        self.nick_text = text
+
+    def fill_first(self, lay):
+        self.section(lay, "처음 오셨나요?")
+        ml, _ = self.card(lay)
+        self.text_block(ml, "처음이에요", "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요.")
+        self.nick_box(ml, "시작하기", self.submit_new)
+        ml, rl = self.card(lay)
+        self.text_block(ml, "다른 방법으로 이미 가입했어요",
+                        "방금 만들어진 빈 계정을 지우고 로그아웃해요. 원래 쓰던 방법으로 로그인한 뒤, "
+                        "계정 창에서 이 방법을 '연결하기' 하면 둘 다 같은 계정이 돼요.")
+        rl.addWidget(button("빈 계정 지우기", "ghost", lambda _=False: self.svc.cleanup_new()), 0, Qt.AlignRight)
+        self.section(lay, "무엇이 공유되나요")
+        ml, _ = self.card(lay)
+        self.text_block(ml, "공유되는 것", PRIVACY_NOTE)
+
+    def submit_new(self):
+        self.nick_err = ""
+        self.svc.create_profile(self.nick_text, self._nick_result)
+
+    def _nick_result(self, err):
+        self.nick_err = err
+        if not err:
+            self.nick_text = ""
+            self.editing_nick = False
+        self.refresh()
+
+    # ----- 로그인한 뒤 -----
+    def fill_account(self, lay):
+        svc = self.svc
+        prof = svc.profile or {}
+        merging = svc.merge is not None or self.merge_pick
+        if merging:                                 # 합치기 진행 중이면 맨 위에 (스크롤하지 않아도 보이게)
+            self.fill_merge(lay)
+        self.section(lay, "내 계정")
+        ml, rl = self.card(lay)
+        self.text_block(ml, svc.nickname or "(닉네임 없음)", f"권한: {role_name(prof.get('role'))}")
+        if self.editing_nick:
+            self.nick_box(ml, "저장", self.submit_rename, self.stop_rename)
+        else:
+            rl.addWidget(button("닉네임 바꾸기", "ghost", lambda _=False: self.start_rename()), 0, Qt.AlignRight)
+        self.toggle(lay, "전체 순위에 보이기", "끄면 전체 순위표에 나오지 않아요 (친구 순위에는 나와요)",
+                    bool(prof.get("public_rank", True)), lambda on: svc.set_public_rank(on))
+        self.fill_sync(lay)
+        self.fill_identities(lay)
+        if not merging:
+            self.fill_merge(lay)
+        self.section(lay, "그 밖에")
+        self.action(lay, "로그아웃", "이 컴퓨터에서 로그아웃해요. 이 컴퓨터의 기록은 그대로예요.", "로그아웃",
+                    lambda _=False: svc.logout())
+        self.action(lay, "계정 삭제", "서버에 있는 내 기록, 닉네임, 친구, 순위를 모두 지워요. 이 컴퓨터의 기록은 그대로예요.",
+                    "계정 삭제...", lambda _=False: self.request_delete())
+
+    def start_rename(self):
+        self.editing_nick = True
+        self.nick_text = self.svc.nickname
+        self.nick_err = ""
+        self.refresh()
+        if self.nick_edit is not None:
+            self.nick_edit.setFocus()
+            self.nick_edit.selectAll()
+
+    def stop_rename(self):
+        self.editing_nick = False
+        self.nick_err = ""
+        self.refresh()
+
+    def submit_rename(self):
+        self.nick_err = ""
+        self.svc.set_nickname(self.nick_text, self._nick_result)
+
+    def fill_sync(self, lay):
+        svc = self.svc
+        self.section(lay, "기록 동기화")
+        ml, rl = self.card(lay)
+        self.text_block(ml, status_text(svc.status, svc.other_name), STATUS_DESC.get(svc.status, ""))
+        if svc.status == CONFLICT:
+            b = button("기록 고르기", "buy", lambda _=False: svc.sync_now())
+        elif svc.status == OTHER_DEVICE:
+            b = button("여기서 이어 하기", "buy", lambda _=False: svc.take_over())
+        else:
+            b = button("지금 동기화", "ghost", lambda _=False: svc.sync_now())
+        b.setEnabled(not svc.sync_busy)
+        rl.addWidget(b, 0, Qt.AlignRight)
+
+    def fill_identities(self, lay):
+        svc = self.svc
+        ids = svc.identities()
+        linked = {i["provider"]: i for i in ids}
+        self.section(lay, "로그인 방법")
+        for p in list(config.PROVIDERS) + [p for p in linked if p not in config.PROVIDERS]:
+            name = provider_name(p)
+            if p in linked:
+                b = self.action(lay, name, "연결됨 · 이 방법으로 로그인할 수 있어요", "연결 끊기",
+                                lambda _=False, i=linked[p]["identity_id"], n=name: self.request_unlink(i, n),
+                                enabled=len(ids) > 1)
+                if len(ids) <= 1:
+                    set_tip(b, "로그인 방법이 하나뿐이라 끊을 수 없어요")
+            else:
+                self.action(lay, name, "연결하면 이 방법으로도 같은 계정에 로그인해요", "연결하기",
+                            lambda _=False, p=p: svc.link(p))
+        if svc.identity_taken:
+            name = provider_name(svc.identity_taken)
+            self.action(lay, f"{name}은(는) 다른 계정에 연결돼 있어요",
+                        "그 방법으로 따로 만든 계정이 있는 것 같아요. 계정 합치기로 두 계정을 하나로 만들 수 있어요.",
+                        "계정 합치기", lambda _=False, p=svc.identity_taken: svc.start_merge(p), "buy")
+
+    def fill_merge(self, lay):
+        svc = self.svc
+        m = svc.merge
+        self.section(lay, "계정 합치기")
+        if m is None and not self.merge_pick:
+            self.action(lay, "따로 만든 계정 합치기",
+                        "다른 로그인 방법으로 따로 만든 계정이 있으면 지금 계정으로 합쳐요. "
+                        "친구와 권한은 옮겨지고, 기록은 둘 중 하나를 골라요.",
+                        "합치기...", lambda _=False: self.pick_merge(True))
+            return
+        if m is None:
+            ml, rl = self.card(lay)
+            self.text_block(ml, "합칠 계정의 로그인 방법을 골라 주세요",
+                            "브라우저에서 합칠 계정으로 로그인해요. 지금 로그인은 그대로예요.")
+            for p in config.PROVIDERS:
+                rl.addWidget(button(provider_name(p), "ghost", lambda _=False, p=p: self.begin_merge(p)), 0, Qt.AlignRight)
+            rl.addWidget(button("그만두기", "ghost", lambda _=False: self.pick_merge(False)), 0, Qt.AlignRight)
+            return
+        step = m.get("step")
+        if step == "choose":
+            other = m.get("nickname") or "닉네임 없음"
+            ml, _ = self.card(lay)
+            self.text_block(ml, f"'{other}' 계정을 지금 계정으로 합쳐요",
+                            f"합치면 '{other}' 계정은 없어지고 되돌릴 수 없어요. 남길 기록을 골라 주세요. "
+                            "남기지 않은 기록은 지워져요.")
+            row = clear(QWidget())
+            hl = QHBoxLayout(row)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(10)
+            hl.addWidget(summary_card(f"이 계정 기록 ({svc.nickname})", m.get("primary")), 1)
+            hl.addWidget(summary_card(f"합칠 계정 기록 ({other})", m.get("secondary")), 1)
+            lay.addWidget(row)
+            btns = clear(QWidget())
+            bl = QHBoxLayout(btns)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(6)
+            bl.addStretch(1)
+            bl.addWidget(button("그만두기", "ghost", lambda _=False: svc.cancel_merge()))
+            bl.addWidget(button("이 계정 기록 남기기", "buy", lambda _=False: self.request_merge("primary")))
+            bl.addWidget(button("합칠 계정 기록 남기기", "buy", lambda _=False: self.request_merge("secondary")))
+            lay.addWidget(btns)
+        elif step == "working":
+            ml, _ = self.card(lay)
+            self.text_block(ml, "합치는 중이에요...", "잠시만 기다려 주세요.")
+        elif step == "done":
+            freed = m.get("freed") or []
+            desc = ("합친 계정에서 쓰던 로그인 방법을 연결하면 그 방법으로도 이 계정에 로그인해요."
+                    if freed else "이제 한 계정으로 쓸 수 있어요.")
+            ml, rl = self.card(lay)
+            self.text_block(ml, "계정을 합쳤어요", desc)
+            for p in freed:
+                rl.addWidget(button(f"{provider_name(p)} 연결하기", "buy", lambda _=False, p=p: svc.link(p)),
+                             0, Qt.AlignRight)
+            rl.addWidget(button("닫기", "ghost", lambda _=False: svc.cancel_merge()), 0, Qt.AlignRight)
+
+    def pick_merge(self, on):
+        self.merge_pick = bool(on)
+        self.refresh()
+
+    def begin_merge(self, provider):
+        self.merge_pick = False
+        self.svc.start_merge(provider)
+
+    # ----- 확인 상자 -----
+    def confirm(self, title, text, yes, no="취소"):
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setIcon(QMessageBox.Warning)
+        yb = box.addButton(yes, QMessageBox.YesRole)
+        nb = box.addButton(no, QMessageBox.NoRole)
+        box.setDefaultButton(nb)
+        with modal():
+            box.exec()
+        return box.clickedButton() is yb
+
+    def request_unlink(self, identity_id, name):
+        if self.confirm("연결 끊기", f"{name} 로그인 연결을 끊을까요?\n끊으면 {name}(으)로는 이 계정에 로그인할 수 없어요.",
+                        "연결 끊기"):
+            self.svc.unlink(identity_id)
+
+    def request_merge(self, keep):
+        which = "이 계정 기록" if keep == "primary" else "합칠 계정 기록"
+        if self.confirm("계정 합치기", f"{which}을 남기고 두 계정을 합칠까요?\n합친 뒤에는 되돌릴 수 없어요.", "합치기"):
+            self.svc.finish_merge(keep)
+
+    def request_delete(self):
+        if not self.confirm("계정 삭제", "계정을 지울까요?\n서버에 있는 내 기록, 닉네임, 친구, 순위가 모두 지워져요. "
+                            "이 컴퓨터의 기록은 그대로 남아요.", "다음"):
+            return
+        if not self.confirm("계정 삭제 (마지막 확인)", "정말 지울까요? 지운 계정은 되돌릴 수 없어요.", "계정 삭제"):
+            return
+        self.svc.delete_account()

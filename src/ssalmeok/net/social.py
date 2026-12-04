@@ -91,6 +91,25 @@ class Social:
                 names[p.get("user_id")] = p.get("nickname") or ""
         return split_friendships(rows, me, names)
 
+    def my_friends(self):
+        """RPC my_friends 한 번으로 친구·받은 요청·보낸 요청 목록 (friends() 와 같은 모양, 닉네임 포함).
+        서버 줄: {id, user_id, nickname, status, direction(friend/incoming/outgoing), created_at}"""
+        self._need_login()
+        out = {"friends": [], "incoming": [], "outgoing": []}
+        where = {"friend": "friends", "incoming": "incoming", "outgoing": "outgoing"}
+        seen = set()
+        for r in self.client.rpc("my_friends") or []:
+            if not isinstance(r, dict) or r.get("direction") not in where or not r.get("user_id"):
+                continue
+            if r["user_id"] in seen or r["user_id"] == self.auth.user_id:
+                continue
+            seen.add(r["user_id"])
+            out[where[r["direction"]]].append({"id": r.get("id"), "user_id": r["user_id"],
+                                               "nickname": r.get("nickname") or "", "since": r.get("created_at")})
+        for k in out:
+            out[k].sort(key=lambda i: (i["nickname"].lower(), i["user_id"]))
+        return out
+
     def friend_farm(self, user_id):
         """친구의 농장 요약 (서버가 정한 모양 그대로, 친구가 아니면 ApiError not_friend)"""
         self._need_login()

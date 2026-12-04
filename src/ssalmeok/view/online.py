@@ -1,0 +1,116 @@
+"""쌀먹 - 온라인 화면(계정, 친구·순위, 권한, 동기화 표시)에 보일 글자 계산 (Qt 없음).
+상태 값은 ui/online.py 의 OnlineService.view_state() 가 만드는 dict 입니다:
+{enabled, logged_in, nickname, role, need_profile, status, other_name, login_kind}."""
+import datetime
+
+from ssalmeok.core import animals as animal_list
+from ssalmeok.core.balance.cosmetics import SKIN_BY_ID
+from ssalmeok.core.fmt import fmt
+from ssalmeok.net import config
+from ssalmeok.net.sync import parse_time
+
+# 동기화 상태 (화면 구석 표시)
+OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE = "off", "synced", "syncing", "offline", "conflict", "other_device"
+STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE)
+ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "owner": "주인"}
+PET_ROLES = ("pet_admin", "owner")      # 펫 관리 창을 열 수 있는 권한
+
+PRIVACY_NOTE = ("서버에는 농장 기록(키를 누른 횟수 포함)과 닉네임만 올라가요. 어떤 키를 눌렀는지는 어디에도 저장하지 않아요. "
+                "로그인한 이메일은 다른 사람에게 보이지 않아요. 여러 컴퓨터에서 이어 할 때 구분하려고 컴퓨터 이름도 함께 저장해요(나만 볼 수 있음).")
+
+
+def provider_name(provider):
+    return config.PROVIDER_NAMES.get(provider, provider)
+
+
+def role_name(role):
+    return ROLE_NAMES.get(role, role or "일반")
+
+
+def can_manage_pets(role):
+    return role in PET_ROLES
+
+
+def when_text(t):
+    """저장 시각 글자 (벽시계 초 또는 서버 ISO 시각). 모르면 '모름'"""
+    if isinstance(t, str):
+        t = parse_time(t)
+    if not isinstance(t, (int, float)):
+        return "모름"
+    d = datetime.datetime.fromtimestamp(t)
+    return f"{d.month}월 {d.day}일 {d.hour:02d}:{d.minute:02d}"
+
+
+def summary_rows(s):
+    """기록 요약(net.sync.summary)을 [(이름, 값 글자)] 로. 고르기 창에서 두 기록을 나란히 보여 줄 때 씁니다."""
+    s = s or {}
+    return [("레벨", f"Lv. {s.get('level', 1)}"),
+            ("코인", fmt(int(s.get("coins") or 0))),
+            ("보석", fmt(int(s.get("gems") or 0))),
+            ("동물", f"{int(s.get('animals') or 0)}종"),
+            ("총 입력", f"{int(s.get('total') or 0):,}회"),
+            ("저장 시각", when_text(s.get("time")))]
+
+
+def status_text(status, other_name=""):
+    """동기화 상태 짧은 글 (계정 창)"""
+    return {OFF: "꺼짐",
+            SYNCED: "서버에 저장됨",
+            SYNCING: "서버와 맞추는 중...",
+            OFFLINE: "오프라인 (연결되면 다시 해요)",
+            CONFLICT: "이 컴퓨터와 서버의 기록이 달라요",
+            OTHER_DEVICE: f"다른 기기({other_name or '이름 모름'})에서 하고 있어요"}.get(status, "")
+
+
+def status_tip(st):
+    """상단 바의 동기화 표시 말풍선"""
+    status = st.get("status")
+    if not st.get("logged_in"):
+        return ""
+    if st.get("need_profile"):
+        return "닉네임을 정하면 기록이 서버에도 저장돼요 (눌러서 계정 창 열기)"
+    tips = {SYNCED: f"{st.get('nickname') or ''} · 기록이 서버에 저장됐어요",
+            SYNCING: "서버와 기록을 맞추는 중이에요",
+            OFFLINE: "서버에 연결하지 못했어요. 게임은 그대로 이 컴퓨터에 저장되고, 연결되면 다시 올려요",
+            CONFLICT: "이 컴퓨터와 서버의 기록이 달라요. 눌러서 남길 기록을 골라 주세요",
+            OTHER_DEVICE: f"다른 기기({st.get('other_name') or '이름 모름'})에서 하고 있어서 이 컴퓨터 기록은 올리지 않고 있어요"}
+    return tips.get(status, "")
+
+
+def account_line(st):
+    """설정 창 '계정' 줄의 설명"""
+    if not st.get("enabled"):
+        return "온라인 기능을 쓸 수 없어요"
+    if not st.get("logged_in"):
+        return "로그인하면 다른 컴퓨터와 기록을 같이 쓰고, 친구와 순위를 볼 수 있어요"
+    if st.get("need_profile"):
+        return "로그인했어요 · 닉네임을 정해 주세요"
+    return f"{st.get('nickname') or ''} 로 로그인 중 · {status_text(st.get('status'), st.get('other_name'))}"
+
+
+def skin_name(skin_id):
+    s = SKIN_BY_ID.get(skin_id)
+    return s["name"] if s else (skin_id or "모름")
+
+
+def animal_name(aid):
+    a = animal_list.ANIMAL_BY_ID.get(aid)
+    return a["name"] if a else str(aid)
+
+
+def rank_cells(row):
+    """순위표 한 줄의 칸 글자: (순위, 닉네임, 레벨, 총 입력, 동물)"""
+    return (f"{int(row.get('rank') or 0)}",
+            str(row.get("nickname") or "?"),
+            f"Lv. {int(row.get('level') or 1)}",
+            f"{fmt(int(row.get('total') or 0))}회",
+            f"동물 {int(row.get('animal_count') or 0)}")
+
+
+def farm_lines(farm):
+    """친구 농장 요약(friend_farm 결과, stats 한 줄)의 글: [(이름, 값)]"""
+    farm = farm or {}
+    return [("레벨", f"Lv. {int(farm.get('level') or 1)}"),
+            ("총 입력", f"{int(farm.get('total') or 0):,}회"),
+            ("스킨", skin_name(farm.get("skin"))),
+            ("동물", f"{int(farm.get('animal_count') or len(farm.get('animals') or []))}종")]

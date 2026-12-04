@@ -1,17 +1,22 @@
 """쌀먹 - 서버 펫 목록 받기, 그림 캐시, 내장 펫과 합치기 (화면과 무관).
-- pets 표(익명도 읽기 가능)를 받아 rev 가 바뀐 펫의 GIF 만 공개 버킷 pets 에서 받아 <저장 폴더>/pets/<경로> 에 둡니다.
-  받은 GIF 는 헤더(가로·세로, 프레임 수)를 확인하고, 펫 하나의 모션이 모두 받아졌을 때만 캐시 목록(pets/index.json)에 적습니다.
+- pets 표(익명도 읽기 가능)를 받아 rev 가 바뀐 펫의 그림만 공개 버킷 pets 에서 받아 <저장 폴더>/pets/<경로> 에 둡니다.
+  그림은 모션 GIF(walk/idle/rest)와 선택 시트 PNG(sheet)입니다. 받은 그림은 헤더(가로·세로, 프레임 수)와
+  지문(motions 의 "sha", 있으면)을 확인하고, 펫 하나의 그림이 모두 받아졌을 때만 캐시 목록(pets/index.json)에 적습니다.
+  같은 이름으로 다시 올린 그림을 예전 캐시(CDN) 대신 받도록 주소 뒤에 ?v=<지문 또는 rev> 를 붙입니다.
 - 서버에 닿지 않으면 캐시 목록 그대로 씁니다 (오프라인).
-- merge_animals: 내장 펫(core.animals 모양)과 서버 펫을 합칩니다. id 가 같으면 서버 펫이 이깁니다.
-  hidden 펫은 "hidden": True 로 남깁니다 (이미 가진 사람에게는 보이고, 뽑기에서만 빠져야 함 - core 쪽 처리 필요).
-  서버 펫 항목에는 그림 파일의 절대 경로 "files": {모션: 경로} 와 폴더 "dir" 가 붙습니다.
-GIF 헤더 읽기는 devtools/pets.py 와 같은 방식이지만, devtools 는 exe 에서 빠지므로 여기에 따로 둡니다."""
+- merge_animals / gacha_pool: core.animals 의 merge / gacha_pool 과 같습니다 (예전 이름).
+  hidden 펫은 "hidden": True 로 남깁니다 (이미 가진 사람에게는 보이고, 뽑기와 도감 전체 수에서만 빠짐 - core.animals).
+  서버 펫 항목에는 그림 파일의 절대 경로 "files": {모션/"sheet": 경로}, 폴더 "dir", "server": True, "rev" 가 붙습니다.
+- GIF 헤더 읽기는 core/petfiles.py 의 것을 같이 씁니다 (devtools 는 exe 에서 빠지므로 core 에 둠).
+- 캐시 폴더 하나를 여러 스레드(자동 확인, 펫 관리 창)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다."""
 import json
 import os
 import re
-import struct
+import threading
 import time
 
+from ssalmeok.core import animals as core_animals
+from ssalmeok.core.petfiles import PetError, gif_info_bytes as _gif_info_bytes, png_info_bytes, sha_of
 from ssalmeok.net.client import NetError, OnlineError
 
 BUCKET = "pets"
@@ -21,65 +26,36 @@ CACHE_DIR = "pets"
 INDEX_NAME = "index.json"
 INDEX_VERSION = 1
 MOTIONS = ("walk", "idle", "rest")
+SHEET = "sheet"
+KINDS = MOTIONS + (SHEET,)              # 펫 하나의 그림 칸 (서버 motions 의 키)
 ACTIVE, HIDDEN = "active", "hidden"
 ID_RE = re.compile(r"^[a-z0-9_]+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9_.-]+\.gif$")
-MAX_GIF_BYTES = 2 * 1024 * 1024         # 펫 GIF 하나의 최대 크기 (보통 수 KB)
-MAX_GIF_SIDE = 512                      # 가로·세로 최대(px)
+SHEET_RE = re.compile(r"^[a-z0-9_]+\.png$")
+MAX_GIF_BYTES = 2 * 1024 * 1024         # 펫 그림 하나의 최대 크기 (서버 버킷 한도와 같음, 보통 수 KB)
+MAX_GIF_SIDE = 512                      # GIF 가로·세로 최대(px)
+MAX_SHEET_SIDE = 4096                   # 시트 PNG 가로·세로 최대(px)
+_locks = {}                             # 캐시 폴더 -> 잠금
+_locks_guard = threading.Lock()
+
+
+def _lock_for(root):
+    key = os.path.normcase(os.path.abspath(root))
+    with _locks_guard:
+        return _locks.setdefault(key, threading.RLock())
 
 
 class PetCacheError(OnlineError):
     """받은 펫 그림이 올바르지 않음"""
 
 
-# ---------- GIF 헤더 ----------
+# ---------- 그림 확인 ----------
 def gif_info_bytes(data):
-    """GIF 내용의 {"width", "height", "frames"} (devtools/pets.py 의 같은 이름 함수와 같은 규칙). 아니면 PetCacheError"""
-    if len(data) < 13 or data[:6] not in (b"GIF87a", b"GIF89a"):
-        raise PetCacheError("GIF 파일이 아니에요")
-    width, height = struct.unpack_from("<HH", data, 6)
-    if width <= 0 or height <= 0:
-        raise PetCacheError("GIF 크기가 0이에요")
-    n = len(data)
-    pos = 13
-    flags = data[10]
-    if flags & 0x80:
-        pos += 3 * (2 << (flags & 7))
-
-    def skip_blocks(p):
-        while p < n:
-            size = data[p]
-            p += 1
-            if size == 0:
-                return p
-            p += size
-        return None
-
-    frames = 0
-    while pos < n:
-        kind = data[pos]
-        pos += 1
-        if kind == 0x3B:
-            break
-        if kind == 0x21:
-            pos = skip_blocks(pos + 1)
-        elif kind == 0x2C:
-            if pos + 9 > n:
-                break
-            local = data[pos + 8]
-            pos += 9
-            if local & 0x80:
-                pos += 3 * (2 << (local & 7))
-            pos = skip_blocks(pos + 1)
-            if pos is not None:
-                frames += 1
-        else:
-            break
-        if pos is None:
-            break
-    if frames == 0:
-        raise PetCacheError("GIF 안에 그림이 없거나 파일이 깨졌어요")
-    return {"width": width, "height": height, "frames": frames}
+    """GIF 내용의 {"width", "height", "frames"} (core.petfiles.gif_info_bytes 와 같음). 아니면 PetCacheError"""
+    try:
+        return _gif_info_bytes(data)
+    except PetError as e:
+        raise PetCacheError(str(e)) from None
 
 
 def check_gif(data):
@@ -92,6 +68,29 @@ def check_gif(data):
     return info
 
 
+def check_sheet(data):
+    """시트 PNG 로 쓸 수 있는지 확인하고 {"width", "height"} 를 돌려줍니다"""
+    if len(data) > MAX_GIF_BYTES:
+        raise PetCacheError("시트 그림 파일이 너무 커요")
+    try:
+        info = png_info_bytes(data)
+    except PetError as e:
+        raise PetCacheError(str(e)) from None
+    if info["width"] > MAX_SHEET_SIDE or info["height"] > MAX_SHEET_SIDE:
+        raise PetCacheError("시트 그림이 너무 커요")
+    return info
+
+
+def check_file(kind, data, sha=None):
+    """받은 그림 하나를 확인합니다. 프레임 수 (시트는 0). sha 를 주면 내용 지문도 맞아야 함"""
+    if sha and sha_of(data, len(sha)) != sha:
+        raise PetCacheError("받은 그림이 서버 정보와 달라요")
+    if kind == SHEET:
+        check_sheet(data)
+        return 0
+    return check_gif(data)["frames"]
+
+
 # ---------- 서버 행 ----------
 def _pos_int(v, default):
     try:
@@ -101,19 +100,36 @@ def _pos_int(v, default):
     return n if n > 0 else default
 
 
-def safe_path(aid, path):
-    """서버가 준 파일 경로가 <id>/<파일>.gif 모양이면 그 경로, 아니면 None (캐시 폴더 밖에 쓰지 않게)"""
+def safe_path(aid, path, kind="walk"):
+    """서버가 준 파일 경로가 <id>/<파일>.gif (시트는 <id>/<id>_….png) 모양이면 그 경로, 아니면 None (캐시 폴더 밖에 쓰지 않게)"""
     if not isinstance(path, str):
         return None
     parts = path.split("/")
-    if len(parts) != 2 or parts[0] != aid or not FILE_RE.match(parts[1]) or parts[1].startswith("."):
+    if len(parts) != 2 or parts[0] != aid or parts[1].startswith("."):
         return None
-    return path
+    if kind == SHEET:
+        ok = SHEET_RE.match(parts[1]) and parts[1].startswith(aid + "_")
+    else:
+        ok = FILE_RE.match(parts[1])
+    return path if ok else None
+
+
+def _counts(d):
+    """{모션: 양의 정수} 만 남김 (시트의 frames / fps)"""
+    if not isinstance(d, dict):
+        return {}
+    return {k: int(v) for k, v in d.items() if k in MOTIONS and isinstance(v, (int, float))
+            and not isinstance(v, bool) and 0 < v <= 1000}
+
+
+def _sha(v):
+    return v if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{8,64}", v) else None
 
 
 def parse_row(row):
-    """pets 행 하나를 정리합니다. 쓸 수 없는 행(id 모양이 이상함, 쓸 모션이 없음)이면 None.
-    {"id", "name", "weight", "status", "fps", "rev", "updated_at", "motions": {모션: {"path", "size", "frames"}}}"""
+    """pets 행 하나를 정리합니다. 쓸 수 없는 행(id 모양이 이상함, 쓸 그림이 없음)이면 None.
+    {"id", "name", "weight", "status", "fps", "rev", "updated_at",
+     "motions": {모션: {"path", "size", "frames", "sha", "fps"}, "sheet": {"path", "sha", "frames": {...}, "fps": {...}}}}"""
     if not isinstance(row, dict):
         return None
     aid = row.get("id")
@@ -127,7 +143,14 @@ def parse_row(row):
             continue
         path = safe_path(aid, it.get("path"))
         if path:
-            motions[m] = {"path": path, "size": _pos_int(it.get("size"), 32), "frames": _pos_int(it.get("frames"), 0)}
+            motions[m] = {"path": path, "size": _pos_int(it.get("size"), 32), "frames": _pos_int(it.get("frames"), 0),
+                          "sha": _sha(it.get("sha")), "fps": _pos_int(it.get("fps"), 0)}
+    it = raw.get(SHEET)
+    if isinstance(it, dict):
+        path = safe_path(aid, it.get("path"), SHEET)
+        if path:
+            motions[SHEET] = {"path": path, "sha": _sha(it.get("sha")), "frames": _counts(it.get("frames")),
+                              "fps": _counts(it.get("fps"))}
     if not motions:
         return None
     try:
@@ -141,54 +164,60 @@ def parse_row(row):
 
 
 def plan_sync(pets, index, exists=os.path.exists, root=""):
-    """받아야 할 펫 id 목록 (순수 판단). 캐시에 없거나, rev 가 다르거나, 모션 경로가 바뀌었거나, 파일이 없어진 펫.
+    """받아야 할 펫 id 목록 (순수 판단). 캐시에 없거나, rev 가 다르거나, 그림 경로가 바뀌었거나, 파일이 없어진 펫.
     pets: parse_row 결과 목록, index: 캐시 목록의 "pets" dict"""
     need = []
     for p in pets:
         old = index.get(p["id"])
-        if (not isinstance(old, dict) or old.get("rev") != p["rev"]
+        if (not isinstance(old, dict)
                 or old.get("files") != {m: it["path"] for m, it in p["motions"].items()}
-                or not all(exists(os.path.join(root, *path.split("/"))) for path in old["files"].values())):
+                or not all(exists(os.path.join(root, *path.split("/"))) for path in old["files"].values())
+                or (old.get("rev") != p["rev"] and not _same_content(old, p))):
             need.append(p["id"])
     return need
 
 
+def _shas(p):
+    return {m: it.get("sha") for m, it in p["motions"].items()}
+
+
+def _same_content(old, p):
+    """rev 만 오르고(이름·숨김 등을 고침) 그림 지문은 모두 같으면 True (다시 받지 않음). 지문이 없으면 False"""
+    shas = _shas(p)
+    return all(shas.values()) and old.get("shas") == shas
+
+
 def to_animal(entry, root):
-    """캐시 목록 항목 -> core.animals 모양 항목 (+ hidden, dir, files)"""
-    files = {m: os.path.join(root, *path.split("/")) for m, path in entry.get("files", {}).items()}
+    """캐시 목록 항목 -> core.animals 모양 항목 (+ hidden, dir, files, server, rev)"""
+    files = {m: os.path.join(root, *path.split("/")) for m, path in entry.get("files", {}).items() if m in KINDS}
     out = {"id": entry["id"], "name": entry.get("name") or entry["id"], "weight": float(entry.get("weight") or 1.0),
            "hidden": entry.get("status") == HIDDEN or bool(entry.get("gone")),
-           "dir": os.path.join(root, entry["id"]), "files": files, "server": True}
-    fps = entry.get("fps")
-    if isinstance(fps, int) and fps > 0:
-        out["fps"] = {m: fps for m in files}
-    frames = {m: n for m, n in (entry.get("frames") or {}).items() if isinstance(n, int) and n > 0}
+           "dir": os.path.join(root, entry["id"]), "files": files, "server": True, "rev": entry.get("rev", 0)}
+    fps = {}
+    row_fps = entry.get("fps")
+    if isinstance(row_fps, int) and row_fps > 0:
+        fps = {m: row_fps for m in files if m in MOTIONS}
+    fps.update({m: n for m, n in (entry.get("motion_fps") or {}).items() if isinstance(n, int) and n > 0})
+    if SHEET in files:                      # 시트: 칸 수·속도는 시트 정보 (GIF 프레임 수는 시트 자르기에 쓰지 않음)
+        fps.update(_counts(entry.get("sheet_fps")))
+        frames = _counts(entry.get("sheet_frames"))
+    else:
+        frames = {m: n for m, n in (entry.get("frames") or {}).items() if isinstance(n, int) and n > 0}
+    if fps:
+        out["fps"] = fps
     if frames:
         out["frames"] = frames
     return out
 
 
 def merge_animals(builtin, server):
-    """내장 펫 목록과 서버 펫 목록을 합칩니다. 내장 순서를 그대로 두고 같은 id 는 그 자리에서 서버 것으로 바꾸며,
-    새 서버 펫은 뒤에 붙입니다. 내장 펫에는 "hidden": False 를 붙여 모양을 맞춥니다."""
-    by_id = {a["id"]: a for a in server}
-    out, seen = [], set()
-    for a in builtin:
-        aid = a.get("id")
-        if aid in seen:
-            continue
-        seen.add(aid)
-        out.append(dict(by_id[aid]) if aid in by_id else dict(a, hidden=bool(a.get("hidden", False))))
-    for a in server:
-        if a["id"] not in seen:
-            seen.add(a["id"])
-            out.append(dict(a))
-    return out
+    """내장 펫 목록과 서버 펫 목록을 합칩니다 (core.animals.merge 와 같음: 같은 id 는 서버가 이김)."""
+    return core_animals.merge(builtin, server)
 
 
 def gacha_pool(animals):
     """뽑기에 나올 펫만 (hidden 뺌)"""
-    return [a for a in animals if not a.get("hidden")]
+    return core_animals.gacha_pool(animals)
 
 
 # ---------- 캐시 ----------
@@ -228,12 +257,14 @@ class PetCache:
         return self.client.select(TABLE, COLUMNS, order="id.asc")
 
     def _download_pet(self, p):
-        """펫 하나의 모션 GIF 를 모두 받아 확인한 뒤 제자리에 둡니다. {모션: 프레임 수}. 하나라도 실패하면 예외(아무것도 안 바꿈)"""
+        """펫 하나의 그림을 모두 받아 확인한 뒤 제자리에 둡니다. {모션: 프레임 수} (시트 제외).
+        하나라도 실패하면 예외 (아무것도 안 바꿈)"""
         got = {}
         for m, it in p["motions"].items():
-            data = self.client.download(BUCKET, it["path"], public=True)
-            info = check_gif(data)
-            got[m] = (it["path"], data, info["frames"])
+            version = it.get("sha") or str(p["rev"])
+            data = self.client.download(BUCKET, it["path"], public=True, params={"v": version})
+            frames = check_file(m, data, it.get("sha"))
+            got[m] = (it["path"], data, frames)
         for m, (path, data, _) in got.items():
             dest = os.path.join(self.root, *path.split("/"))
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -241,20 +272,23 @@ class PetCache:
             with open(part, "wb") as f:
                 f.write(data)
             os.replace(part, dest)
-        return {m: frames for m, (_, _, frames) in got.items()}
+        return {m: frames for m, (_, _, frames) in got.items() if m in MOTIONS}
 
     def sync(self, rows=None, now=None):
         """서버 목록과 캐시를 맞춥니다. rows 를 주지 않으면 서버에서 받습니다.
         서버에 닿지 않으면 캐시는 그대로 두고 {"offline": True, ...}.
         돌려주는 값: {"offline", "updated": [id], "failed": {id: 이유}, "gone": [id]}"""
-        index = self.load_index()
-        result = {"offline": False, "updated": [], "failed": {}, "gone": []}
         if rows is None:
             try:
                 rows = self.fetch_rows()
             except NetError:
-                result["offline"] = True
-                return result
+                return {"offline": True, "updated": [], "failed": {}, "gone": []}
+        with _lock_for(self.root):
+            return self._sync(rows, now)
+
+    def _sync(self, rows, now):
+        index = self.load_index()
+        result = {"offline": False, "updated": [], "failed": {}, "gone": []}
         pets = [p for p in (parse_row(r) for r in rows or []) if p]
         entries = index["pets"]
         need = set(plan_sync(pets, entries, root=self.root))
@@ -273,13 +307,20 @@ class PetCache:
                 except (OnlineError, OSError) as e:
                     result["failed"][p["id"]] = str(e) or e.__class__.__name__
                     continue
-                entries[p["id"]] = {"id": p["id"], "rev": p["rev"],
+                entries[p["id"]] = {"id": p["id"], "rev": p["rev"], "shas": _shas(p),
                                     "files": {m: it["path"] for m, it in p["motions"].items()},
-                                    "frames": frames, "sizes": {m: it["size"] for m, it in p["motions"].items()}}
+                                    "frames": frames,
+                                    "sizes": {m: it["size"] for m, it in p["motions"].items() if m in MOTIONS}}
                 result["updated"].append(p["id"])
             if p["id"] in entries:              # 이름·가중치·상태는 그림을 다시 받지 않아도 늘 최신으로
+                sheet = p["motions"].get(SHEET, {})
+                if p["id"] not in need:         # 그림은 그대로이고 rev 만 오름 (받다가 실패한 펫은 rev 를 두어 다음에 다시)
+                    entries[p["id"]]["rev"] = p["rev"]
                 entries[p["id"]].update({"name": p["name"], "weight": p["weight"], "status": p["status"],
-                                         "fps": p["fps"], "updated_at": p["updated_at"], "gone": False})
+                                         "fps": p["fps"], "updated_at": p["updated_at"], "gone": False,
+                                         "motion_fps": {m: it["fps"] for m, it in p["motions"].items()
+                                                        if m in MOTIONS and it.get("fps")},
+                                         "sheet_frames": sheet.get("frames") or {}, "sheet_fps": sheet.get("fps") or {}})
         for aid, e in entries.items():          # 서버 목록에서 사라진 펫: 지우지 않고 숨김으로 (가진 사람에게는 보이게)
             if aid not in server_ids and not e.get("gone"):
                 e["gone"] = True
@@ -304,3 +345,7 @@ class PetCache:
     def merged(self, builtin):
         """내장 펫 + 캐시의 서버 펫 (merge_animals)"""
         return merge_animals(builtin, self.animals())
+
+    def file_path(self, path):
+        """서버 경로(<id>/<파일>)의 캐시 파일 경로"""
+        return os.path.join(self.root, *path.split("/"))

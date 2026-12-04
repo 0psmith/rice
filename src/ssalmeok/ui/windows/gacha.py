@@ -5,6 +5,7 @@ from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
+from ssalmeok.core import animals as core_animals
 from ssalmeok.ui.main.animals import _zoom
 from ssalmeok.ui.theme.consts import BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, POP_MS, PULL_BTN_W
 from ssalmeok.ui.theme.images import get_pixmap
@@ -109,6 +110,7 @@ class GachaWindow(PopupWindow):
         self._sig = None
         self._to_top = False
         self._stills = {}
+        self._stills_gen = core_animals.generation()
         self.head_lay.setContentsMargins(14, 12, 10, 8)
         self.gem_box = MoneyBox("gem", "gem")
         self.add_head_widget(self.gem_box)
@@ -245,6 +247,10 @@ class GachaWindow(PopupWindow):
     def still(self, aid, zoom):
         """동물 그림(서 있는 첫 장)을 zoom배로 (2배가 기본 크기). 없으면 None."""
         key = (aid, zoom)
+        gen = core_animals.generation()
+        if self._stills_gen != gen:                # 동물 목록이 바뀜 (서버 펫을 받음): 그림을 다시 읽음
+            self._stills_gen = gen
+            self._stills.clear()
         if key not in self._stills:
             assets = self.win.assets
             frames = assets.frames(aid, "idle", False) or assets.frames(aid, "walk", False)

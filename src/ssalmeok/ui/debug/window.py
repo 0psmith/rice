@@ -1,5 +1,5 @@
 """쌀먹 디버그 - 디버그 창 (디버그 모드에서만: 우클릭 메뉴 '디버그' 또는 F12). 탭 세 개.
-- 펫: 등록된 펫 목록과 추가·수정·삭제 (ui/debug/pets.py, resources/animals 를 직접 고침)
+- 펫: 등록된 펫 목록과 추가·수정·삭제 (화면은 배포 앱의 펫 관리 창과 같은 ui/windows/pets/, 저장은 resources/animals 를 직접 고침)
 - 게임: 시험할 때 쓰는 조작. 모두 controller 의 debug_* 를 거쳐서 열린 창들이 바로 다시 그려집니다
 - 정보: 버전, 판, 저장 폴더, resources 경로
 모양은 다른 별도 창처럼 MainWindow 의 스타일시트(스킨·글꼴)를 물려받고, 입력 칸·끌어다 놓는 곳 모양만 debug_css 로 더합니다."""
@@ -23,6 +23,7 @@ from ssalmeok.ui.debug.pets import TAB_W, PetTab
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.ui.windows.pets.window import pets_css
 from ssalmeok.update import updater
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.info import release_notes
@@ -33,17 +34,8 @@ EDITION_NAMES = {updater.SOURCE: "소스 (python)", updater.PORTABLE: "포터블
 
 
 def debug_css(c):
-    """디버그 창에만 더하는 모양 (입력 칸, 끌어다 놓는 곳, 모션 칸, 대기열 항목). c: 스킨 색"""
-    return f"""
-QLineEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; border-radius: 4px; padding: 3px 6px; }}
-QLineEdit:focus {{ border-color: {c['HOT']}; }}
-QFrame#dropzone {{ background: {c['PANEL']}; border: 1px dashed {c['LINE']}; border-radius: 8px; }}
-QFrame#dslot {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; border-radius: 8px; }}
-QFrame#dropzone[hot="true"], QFrame#dslot[hot="true"] {{ border: 1px dashed {c['HOT']}; }}
-QFrame#dtile {{ background: {c['BG']}; border: 1px solid {c['LINE']}; border-radius: 6px; }}
-QFrame#dtile:hover {{ border-color: {c['HOT']}; }}
-QFrame#dtile QLabel, QFrame#dslot QLabel, QFrame#dropzone QLabel {{ background: transparent; border: none; }}
-"""
+    """디버그 창에만 더하는 모양 (입력 칸, 끌어다 놓는 곳, 모션 칸, 대기열 항목: 펫 관리 창과 같음). c: 스킨 색"""
+    return pets_css(c)
 
 
 class GameTab(QWidget):

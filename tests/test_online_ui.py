@@ -1,0 +1,438 @@
+"""온라인 화면 테스트 (offscreen): 계정 창의 상태별 모습(로그인 전 / 로그인 중 / 닉네임 정하기 / 로그인 뒤 로그인 방법 1개·2개),
+계정 합치기 화면, 동기화 고르기 상자, 친구·순위 창, 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
+가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
+환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
+import os
+import sys
+import time
+import unittest
+from unittest import mock
+
+import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from online_fake import FakeCloud, browser_return
+from test_online_service import FakeAsker, farm_with, server_row
+from test_window import APP, WindowCase
+
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
+
+from ssalmeok.net import config  # noqa: E402
+from ssalmeok.net import sync as S  # noqa: E402
+from ssalmeok.ui.controller import KINDS  # noqa: E402
+from ssalmeok.ui.windows.account import AccountWindow  # noqa: E402
+from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
+from ssalmeok.ui.windows.sync_choice import ConflictDialog, OtherDeviceDialog  # noqa: E402
+from ssalmeok.view import online as V  # noqa: E402
+
+SHOTS = os.environ.get("SSALMEOK_SHOTS")
+if SHOTS:                                   # 그림으로 볼 때만: offscreen 에는 한글 글꼴이 없어 기본 글꼴(맑은 고딕)을 직접 등록
+    from PySide6.QtGui import QFontDatabase
+    for _path in (os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "malgun.ttf"),
+                  os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", "malgunbd.ttf")):
+        if os.path.exists(_path):
+            QFontDatabase.addApplicationFont(_path)
+
+
+def texts(widget):
+    """창 안의 글자와 버튼 글자 (보이는 것만)"""
+    out = []
+    for w in widget.findChildren(QLabel) + widget.findChildren(QPushButton):
+        if w.isVisibleTo(widget) and w.text():
+            out.append(w.text())
+    return out
+
+
+def buttons(widget, text):
+    return [b for b in widget.findChildren(QPushButton) if b.text() == text and b.isVisibleTo(widget)]
+
+
+class OnlineUICase(WindowCase):
+    def setUp(self):
+        super().setUp()
+        self.cloud = FakeCloud()
+        self.addCleanup(self.cloud.close)
+        for p in (mock.patch.dict(os.environ, {config.URL_ENV: self.cloud.url, config.KEY_ENV: "sb_publishable_test"}),
+                  # 서버 펫 받기는 이 테스트 대상이 아님. 끝난 창의 스레드가 나중에 동물 목록(전역)을 바꾸지 않게 켜지 않음
+                  mock.patch("ssalmeok.ui.main_window.MainWindow.start_pet_sync")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def window(self):
+        win = self.make_window()
+        self.svc = win.online
+        self.svc.asker = FakeAsker()
+        self.svc.wait_idle(5)
+        self.svc.ports = None
+        return win
+
+    def idle(self):
+        self.assertTrue(self.svc.wait_idle(10))
+        APP.processEvents()
+
+    def login_as(self, uid):
+        """브라우저 없이 로그인한 상태로 (가짜 서버의 refresh 로 세션을 받음)"""
+        svc = self.svc
+        svc.auth.refresh(f"ref-{uid}")
+        svc._got_profile(svc.account.my_profile())
+        self.idle()
+
+    def shot(self, widget, name):
+        APP.processEvents()
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            widget.grab().save(os.path.join(SHOTS, f"{name}.png"))
+
+    def wait_pending(self):
+        end = time.monotonic() + 5
+        while self.svc._pending is None and time.monotonic() < end:
+            APP.processEvents()
+            time.sleep(0.005)
+        self.assertIsNotNone(self.svc._pending)
+        return self.svc._pending
+
+
+class AccountWindowTest(OnlineUICase):
+    def test_kinds(self):
+        self.assertIn("online", KINDS)
+
+    def test_logged_out(self):
+        win = self.window()
+        self.assertFalse(win.topbar.sync_dot.isVisibleTo(win))       # 로그인하지 않았으면 표시 없음
+        win.open_account()
+        acc = win.account_win
+        t = texts(acc)
+        for p in config.PROVIDERS:
+            self.assertIn(f"{V.provider_name(p)}로 로그인", t)
+        self.assertEqual(len(buttons(acc, "로그인")), len(config.PROVIDERS))
+        self.assertIn(V.PRIVACY_NOTE, t)
+        self.assertTrue(any("키를 누른 횟수" in x for x in t))
+        self.shot(acc, "account_logged_out")
+        win.open_settings()                                          # 설정 창 일반 탭의 온라인 줄
+        self.assertTrue(buttons(win.settings_win, "계정 창 열기"))
+        self.shot(win.settings_win, "settings_online_row")
+
+    def test_login_waiting_and_cancel(self):
+        win = self.window()
+        opened = []
+        self.svc.open_url = opened.append
+        win.open_account()
+        buttons(win.account_win, "로그인")[0].click()
+        self.wait_pending()
+        APP.processEvents()
+        acc = win.account_win
+        self.assertTrue(any("브라우저에서 Google 로그인" in x for x in texts(acc)))
+        self.assertEqual(len(opened), 1)
+        self.shot(acc, "account_waiting")
+        buttons(acc, "브라우저 다시 열기")[0].click()
+        self.assertEqual(len(opened), 2)
+        buttons(acc, "취소")[0].click()
+        self.idle()
+        self.assertIsNone(self.svc.login_kind)
+        self.assertTrue(buttons(acc, "로그인"))
+
+    def test_first_login_nickname(self):
+        win = self.window()
+        self.login_as("new")
+        win.open_account()
+        acc = win.account_win
+        self.assertTrue(buttons(acc, "시작하기"))
+        self.assertTrue(buttons(acc, "빈 계정 지우기"))
+        self.assertFalse(win.topbar.sync_dot.isVisibleTo(win) and self.svc.status == V.SYNCED)
+        self.cloud.taken.add("겹침")
+        acc.nick_edit.setText("겹침")
+        buttons(acc, "시작하기")[0].click()
+        self.idle()
+        self.assertIn("이미 다른 사람이 쓰는 닉네임이에요.", texts(acc))   # 칸 아래에 바로 보임
+        self.assertEqual(acc.nick_edit.text(), "겹침")                   # 쓰던 글은 그대로
+        self.shot(acc, "account_first_login")
+        acc.nick_edit.setText("새 농부")
+        buttons(acc, "시작하기")[0].click()
+        self.idle()
+        self.assertEqual(self.svc.nickname, "새 농부")
+        self.assertIn("새 농부", texts(acc))
+        self.assertTrue(buttons(acc, "닉네임 바꾸기"))
+
+    def test_unlink_only_with_two_methods(self):
+        self.cloud.add_user("u1", "쌀먹왕", providers=("google",))
+        win = self.window()
+        self.login_as("u1")
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        [cut] = buttons(acc, "연결 끊기")
+        self.assertFalse(cut.isEnabled())                                # 하나뿐이면 끊을 수 없음
+        self.assertEqual(cut.toolTip(), "로그인 방법이 하나뿐이라 끊을 수 없어요")
+        self.assertEqual(len(buttons(acc, "연결하기")), len(config.PROVIDERS) - 1)
+        self.assertIn(V.status_text(V.SYNCED), texts(acc))
+        self.shot(acc, "account_logged_in_one_method")
+        self.cloud.users["u1"]["providers"].append("kakao")
+        self.svc.refresh_user()
+        self.idle()
+        cuts = buttons(acc, "연결 끊기")
+        self.assertEqual(len(cuts), 2)
+        self.assertTrue(all(b.isEnabled() for b in cuts))
+        self.shot(acc, "account_logged_in_two_methods")
+
+    def test_identity_taken_offers_merge_and_merge_flow(self):
+        self.cloud.add_user("u1", "주계정", providers=("google",), save=server_row("u1", 10, farm_with(1, 10)))
+        self.cloud.add_user("u2", "부계정", providers=("kakao",), save=server_row("u2", 700, farm_with(5, 700)))
+        win = self.window()
+        win.ctl.game.total = 10
+        win.ctl.game.farm.update(farm_with(1, 10))
+        self.svc.asker.conflict_choice = S.SERVER
+        self.login_as("u1")
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        self.svc.identity_taken = "kakao"
+        self.svc.changed()
+        APP.processEvents()
+        [merge] = buttons(acc, "계정 합치기")
+        merge.click()
+        browser_return(self.wait_pending(), "code=code-u2")
+        self.idle()
+        self.assertTrue(buttons(acc, "합칠 계정 기록 남기기"))
+        self.assertTrue(any("'부계정' 계정을" in x for x in texts(acc)))
+        self.shot(acc, "account_merge_choose")
+        with mock.patch.object(AccountWindow, "confirm", return_value=True):
+            buttons(acc, "이 계정 기록 남기기")[0].click()
+        self.idle()
+        self.assertEqual(self.cloud.merged, [("u1", "u2", "primary")])
+        self.assertTrue(buttons(acc, "카카오 연결하기"))
+        self.shot(acc, "account_merge_done")
+
+    def test_delete_needs_two_confirms(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        win = self.window()
+        self.login_as("u1")
+        win.open_account()
+        acc = win.account_win
+        with mock.patch.object(AccountWindow, "confirm", side_effect=[True, False]):
+            buttons(acc, "계정 삭제...")[0].click()
+        self.idle()
+        self.assertIn("u1", self.cloud.users)
+        with mock.patch.object(AccountWindow, "confirm", side_effect=[True, True]):
+            buttons(acc, "계정 삭제...")[0].click()
+        self.idle()
+        self.assertNotIn("u1", self.cloud.users)
+        self.assertFalse(self.svc.logged_in)
+        self.assertTrue(any("이 컴퓨터의 기록은 그대로" in x for x in texts(acc)))
+
+
+class TopBarAndMenuTest(OnlineUICase):
+    @staticmethod
+    def menu_texts(win):
+        return [a.text() for a in win.build_menu().actions()]
+
+    def test_sync_dot(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        win = self.window()
+        w = win.width()
+        self.login_as("u1")
+        dot = win.topbar.sync_dot
+        self.assertTrue(dot.isVisibleTo(win))
+        self.assertIn("쌀먹왕", dot.toolTip())
+        self.assertEqual(win.width(), w)                              # 1008px 그대로
+        self.svc.status = V.CONFLICT
+        self.svc.changed()
+        self.assertIn("골라 주세요", dot.toolTip())
+        self.shot(win, "main_with_sync_dot")
+        dot.click_action()                                            # 누르면 계정 창
+        self.assertTrue(win.account_win.isVisible())
+
+    def test_menu_by_role(self):
+        self.cloud.add_user("u1", "쌀먹왕", role="user")
+        win = self.window()
+        t = self.menu_texts(win)
+        self.assertIn("계정", t)
+        self.assertIn("친구·순위", t)
+        self.assertNotIn("권한", t)
+        self.assertNotIn("펫 관리", t)
+        self.login_as("u1")
+        t = self.menu_texts(win)
+        self.assertNotIn("권한", t)
+        self.assertNotIn("펫 관리", t)
+        win.open_roles()                                              # 주인이 아니면 열리지 않음
+        self.assertIsNone(win.roles_win)
+        self.svc.profile["role"] = "pet_admin"
+        self.svc.changed()
+        t = self.menu_texts(win)
+        self.assertNotIn("권한", t)
+        self.assertIn("펫 관리", t)
+        self.svc.profile["role"] = "owner"
+        self.svc.changed()
+        t = self.menu_texts(win)
+        self.assertIn("권한", t)
+        self.assertIn("펫 관리", t)
+        win.ctl.set_switch("mini", True)                              # 미니 화면 메뉴도 같음
+        APP.processEvents()
+        self.assertIn("권한", self.menu_texts(win))
+
+    def test_pet_sync_told_on_login_and_role(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        win = self.window()
+        calls = []
+        win.pet_sync = mock.Mock(check_now=lambda: calls.append(1))
+        self.login_as("u1")
+        n = len(calls)
+        self.assertGreaterEqual(n, 1)
+        self.svc.profile["role"] = "pet_admin"
+        self.svc.changed()
+        self.assertEqual(len(calls), n + 1)
+
+    def test_pet_manager_not_ready(self):
+        self.cloud.add_user("u1", "쌀먹왕", role="pet_admin")
+        win = self.window()
+        self.login_as("u1")
+        with mock.patch.dict(sys.modules, {"ssalmeok.net.pet_store": None, "ssalmeok.ui.windows.pets": None}), \
+                mock.patch.object(QMessageBox, "exec", return_value=0) as box:
+            next(a for a in win.build_menu().actions() if a.text() == "펫 관리").trigger()
+        box.assert_called_once()
+
+
+class DialogTest(OnlineUICase):
+    def test_conflict_dialog(self):
+        win = self.window()
+        local = S.summary(500, farm_with(30, 500), time.time())
+        server = S.summary(900, farm_with(80, 900, {"cat": 1}), "2026-12-04T03:00:00+00:00")
+        dlg = ConflictDialog(win, local, server, self.dir)
+        dlg.show()
+        t = texts(dlg)
+        self.assertIn("이 컴퓨터 기록", t)
+        self.assertIn("서버 기록", t)
+        self.assertIn("500회", t)
+        self.assertIn("900회", t)
+        self.assertTrue(any("백업 파일" in x for x in t))
+        self.shot(dlg, "dialog_conflict")
+        dlg.buttons[S.SERVER].click()
+        self.assertEqual(dlg.choice, S.SERVER)
+
+    def test_other_device_dialog(self):
+        win = self.window()
+        dlg = OtherDeviceDialog(win, "맥북")
+        dlg.show()
+        self.assertTrue(any("다른 기기(맥북)에서 하고 있어요. 여기서 이어 할까요?" in x for x in texts(dlg)))
+        self.shot(dlg, "dialog_other_device")
+        dlg.buttons[False].click()
+        self.assertIs(dlg.choice, False)
+
+
+class SocialWindowTest(OnlineUICase):
+    def setup_social(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.add_user("u2", "친구1")
+        self.cloud.add_user("u3", "모르는사람")
+        self.cloud.leaders = [
+            {"rank": 1, "user_id": "u3", "nickname": "모르는사람", "level": 20, "total": 99999, "animal_count": 9},
+            {"rank": 2, "user_id": "u2", "nickname": "친구1", "level": 12, "total": 12345, "animal_count": 5},
+            {"rank": 3, "user_id": "u1", "nickname": "쌀먹왕", "level": 3, "total": 500, "animal_count": 1}]
+        self.cloud.friend_rows = [
+            {"id": 1, "user_id": "u2", "nickname": "친구1", "status": "accepted", "direction": "friend"},
+            {"id": 2, "user_id": "u4", "nickname": "요청온사람", "status": "pending", "direction": "incoming"},
+            {"id": 3, "user_id": "u5", "nickname": "요청한사람", "status": "pending", "direction": "outgoing"}]
+        self.cloud.farms["u2"] = {"user_id": "u2", "nickname": "친구1", "level": 12, "total": 12345, "animal_count": 3,
+                                  "animals": ["cat", "fox", "unknown_pet"], "skin": "green"}
+
+    def test_needs_login(self):
+        win = self.window()
+        win.open_social()
+        self.assertTrue(buttons(win.social_win, "계정 창 열기"))
+        self.shot(win.social_win, "social_logged_out")
+        buttons(win.social_win, "계정 창 열기")[0].click()
+        self.assertTrue(win.account_win.isVisible())
+
+    def test_ranks_friends_and_farm(self):
+        self.setup_social()
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        t = texts(sw)
+        self.assertIn("모르는사람", t)
+        self.assertIn("쌀먹왕 (나)", t)
+        self.assertIn("Lv. 12", t)
+        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([r.property("me") for r in rows], [None, None, "true"])     # 내 줄 강조
+        self.shot(sw, "social_ranks")
+        rows[1].clicked.emit()                                     # 친구 줄을 누르면 농장 요약
+        self.idle()
+        t = texts(sw)
+        self.assertIn("친구1님의 농장", t)
+        self.assertIn("Lv. 12", t)
+        self.assertIn(V.skin_name("green"), t)
+        self.shot(sw, "social_farm")
+        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        rows[0].clicked.emit()                                     # 친구가 아니면 눌리지 않음 (연결 안 됨)
+        self.idle()
+        sw.select_tab(1)
+        self.idle()
+        t = texts(sw)
+        for name in ("친구1", "요청온사람", "요청한사람"):
+            self.assertIn(name, t)
+        self.assertTrue(buttons(sw, "수락"))
+        self.assertTrue(buttons(sw, "거절"))
+        self.assertTrue(buttons(sw, "취소"))
+        sw.search_edit.setText("모르")
+        buttons(sw, "찾기")[0].click()
+        self.idle()
+        self.assertTrue(buttons(sw, "친구 요청"))
+        self.shot(sw, "social_friends")
+        buttons(sw, "친구 요청")[0].click()
+        self.idle()
+        self.assertIn("친구 요청을 보냈어요.", texts(sw))
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/send_friend_request")[0].json(), {"target": "u3"})
+
+    def test_logout_clears(self):
+        self.setup_social()
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        self.svc.logout()
+        self.idle()
+        self.assertTrue(buttons(win.social_win, "계정 창 열기"))
+        self.assertEqual(win.social_win.ranks, {})
+
+
+class RolesWindowTest(OnlineUICase):
+    def test_owner_sets_pet_admin(self):
+        self.cloud.add_user("u1", "주인장", role="owner")
+        self.cloud.add_user("u2", "펫친구", role="user")
+        win = self.window()
+        self.login_as("u1")
+        win.open_roles()
+        rw = win.roles_win
+        self.assertTrue(rw.isVisible())
+        rw.edit.setText("펫")
+        buttons(rw, "찾기")[0].click()
+        self.idle()
+        self.assertIn("지금 권한: 일반", texts(rw))
+        buttons(rw, "펫 담당으로")[0].click()
+        self.idle()
+        self.assertEqual(self.cloud.users["u2"]["profile"]["role"], "pet_admin")
+        self.assertIn("지금 권한: 펫 담당", texts(rw))
+        self.assertTrue(buttons(rw, "일반으로"))
+        self.shot(rw, "roles")
+        self.svc.profile["role"] = "user"                          # 주인이 아니게 되면 창 내용도 막힘
+        self.svc.changed()
+        self.assertIn("주인만 쓸 수 있어요", texts(rw))
+
+    def test_server_refusal_in_korean(self):
+        self.cloud.add_user("u1", "주인장", role="owner")
+        self.cloud.add_user("u2", "펫친구", role="user")
+        win = self.window()
+        self.login_as("u1")
+        win.open_roles()
+        rw = win.roles_win
+        rw.edit.setText("펫")
+        buttons(rw, "찾기")[0].click()
+        self.idle()
+        self.cloud.users["u1"]["profile"]["role"] = "user"         # 그새 서버에서 주인이 아니게 됨
+        buttons(rw, "펫 담당으로")[0].click()
+        self.idle()
+        self.assertIn("이 일은 앱 주인만 할 수 있어요.", texts(rw))
+
+
+if __name__ == "__main__":
+    unittest.main()

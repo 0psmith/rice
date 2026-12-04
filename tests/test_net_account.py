@@ -216,6 +216,22 @@ class SocialTest(Base):
         self.assertEqual(f["or"], "(requester.eq.me,addressee.eq.me)")
         self.assertEqual(self.srv.find("GET", "/rest/v1/profiles")[0].query["user_id"], "in.(a,b)")
 
+    def test_my_friends_rpc(self):
+        self.srv.on("POST", "/rest/v1/rpc/my_friends", (200, [
+            {"id": 1, "user_id": "a", "nickname": "가", "status": "accepted", "direction": "friend", "created_at": "t"},
+            {"id": 2, "user_id": "b", "nickname": "나", "status": "pending", "direction": "incoming", "created_at": "t"},
+            {"id": 3, "user_id": "c", "nickname": None, "status": "pending", "direction": "outgoing", "created_at": "t"},
+            {"id": 4, "user_id": "a", "nickname": "가", "status": "pending", "direction": "outgoing"},   # 같은 사람 두 번
+            {"id": 5, "user_id": "me", "nickname": "나야", "direction": "friend"},                       # 나 자신
+            {"id": 6, "user_id": "d", "direction": "이상함"}, "줄 아님"]))
+        got = self.soc.my_friends()
+        self.assertEqual([i["user_id"] for i in got["friends"]], ["a"])
+        self.assertEqual(got["incoming"], [{"id": 2, "user_id": "b", "nickname": "나", "since": "t"}])
+        self.assertEqual(got["outgoing"][0]["nickname"], "")
+        self.auth.user_id = None
+        with self.assertRaises(AuthError):
+            self.soc.my_friends()
+
 
 if __name__ == "__main__":
     unittest.main()

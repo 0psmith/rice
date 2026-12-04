@@ -1,11 +1,12 @@
-"""쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼.
+"""쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼, 온라인 동기화 표시(작은 동그라미).
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다."""
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from ssalmeok.core.fmt import fmt
-from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME
+from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, SYNC_DOT
+from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
@@ -26,6 +27,59 @@ def pad(widget, left=0, top=0, right=0, bottom=0):
     lay.setSpacing(0)
     lay.addWidget(widget)
     return box
+
+
+# 동기화 상태 -> 동그라미 색 (스킨 색 이름). 로그인하지 않았으면 동그라미를 숨김
+SYNC_COLORS = {"synced": "HOT", "syncing": "GOLD", "offline": "SUB", "conflict": "GOLD", "other_device": "GOLD",
+               "off": "SUB"}
+
+
+class SyncDot(QWidget):
+    """온라인 동기화 상태를 보여 주는 작은 동그라미 (말풍선에 설명, 누르면 계정 창). 충돌·다른 기기면 테두리만 있는 고리."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("clear")
+        self.setFixedSize(SYNC_DOT + 8, SYNC_DOT + 8)
+        self.status = "off"
+        self.colors = skin_colors(None)
+        self.setVisible(False)
+
+    def set_state(self, status, shown, tip):
+        if status != self.status:
+            self.status = status
+            self.update()
+        if shown != self.isVisible():
+            if not shown:
+                hide_if_within(self)
+            self.setVisible(shown)
+        set_tip(self, tip)
+
+    def set_colors(self, colors):
+        self.colors = colors
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            color = QColor(self.colors[SYNC_COLORS.get(self.status, "SUB")])
+            x = y = (self.width() - SYNC_DOT) / 2
+            if self.status in ("conflict", "other_device"):
+                p.setPen(color)
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(int(x), int(y), SYNC_DOT - 1, SYNC_DOT - 1)
+                p.setBrush(color)
+                p.setPen(Qt.NoPen)
+                p.drawEllipse(int(x) + 3, int(y) + 3, SYNC_DOT - 6, SYNC_DOT - 6)
+            else:
+                p.setPen(Qt.NoPen)
+                p.setBrush(color)
+                if self.status == "syncing":
+                    p.setOpacity(0.7)
+                p.drawEllipse(int(x), int(y), SYNC_DOT, SYNC_DOT)
+        finally:
+            p.end()
 
 
 class TopBar(QWidget):
@@ -84,6 +138,12 @@ class TopBar(QWidget):
         lay.addWidget(pad(self.lv_box, 28, 0, 16, 8), 0, Qt.AlignBottom)
 
         lay.addStretch(1)
+
+        # ----- 온라인 동기화 표시 (로그인했을 때만 보임) -----
+        self.sync_dot = SyncDot()
+        if actions.get("account"):
+            make_clickable(self.sync_dot, actions["account"])
+        lay.addWidget(pad(self.sync_dot, 0, 0, 8, 10), 0, Qt.AlignBottom)
 
         # ----- 초당 횟수 -----
         self.cps_lbl = QLabel("")

@@ -1,6 +1,8 @@
 """쌀먹 Qt - 동물: 그림 불러오기(스프라이트 시트, 없으면 GIF)와 기본 화면 아래 동물 줄.
 Tk 버전의 animal_sheet / cut_sheet / animal_frames / sync_animals / animal_tick / animal_step 자리입니다.
-자르기·크기 맞춤 계획과 움직임 규칙(step_sprites)은 view/sprites.py 에 있고, 작업표시줄 동물도 같은 규칙을 씁니다."""
+자르기·크기 맞춤 계획과 움직임 규칙(step_sprites)은 view/sprites.py 에 있고, 작업표시줄 동물도 같은 규칙을 씁니다.
+그림 파일 찾기: 서버 펫이면 받아 둔 파일(ANIMAL_BY_ID[id]["files"], 저장 폴더의 pets/)을 먼저 쓰고, 없으면 exe 에 든
+resources/animals 의 파일을 씁니다. 동물 목록이 바뀌면(core.animals.generation) 읽어 둔 그림을 스스로 비웁니다."""
 import glob
 import os
 import time
@@ -9,6 +11,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QMovie, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from ssalmeok.core import animals as core_animals
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMAL_DIR
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.consts import ANIMAL_TICK_MS
@@ -34,8 +37,35 @@ def fit_pixmap(pm, target=ANIMAL_DISPLAY):
     return pm.scaled(plan[1], plan[2], Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
 
+def server_file(aid, kind):
+    """서버 펫으로 받아 둔 그림 파일 (kind: walk/idle/rest/sheet). 없으면 None"""
+    files = ANIMAL_BY_ID.get(aid, {}).get("files")
+    path = files.get(kind) if isinstance(files, dict) else None
+    return path if path and os.path.isfile(path) else None
+
+
+def is_server_pet(aid):
+    """서버 펫인지 (받아 둔 그림 목록이 있음). 서버 펫은 내장 시트보다 서버 그림을 먼저 씁니다."""
+    return isinstance(ANIMAL_BY_ID.get(aid, {}).get("files"), dict)
+
+
+def sheet_path(aid):
+    """동물 스프라이트 시트 파일. 서버 펫이면 받아 둔 시트(없으면 None: 서버 GIF를 씀), 아니면 resources 의 시트."""
+    if is_server_pet(aid):
+        return server_file(aid, "sheet")
+    for path in (resource_path(os.path.join(ANIMAL_DIR, aid, f"{aid}_sheet.png")),
+                 resource_path(os.path.join(ANIMAL_DIR, f"{aid}_sheet.png"))):
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def gif_path(aid, state):
-    """동물 GIF 파일. <id>_<상태>_32px.gif 가 있으면 그것을, 없으면 크기 표시가 다른 같은 이름(<id>_<상태>_64px.gif 등)을 찾습니다. 없으면 None."""
+    """동물 GIF 파일. 서버 펫으로 받아 둔 파일이 있으면 그것을 씁니다.
+    없으면 resources 의 <id>_<상태>_32px.gif, 그것도 없으면 크기 표시가 다른 같은 이름(<id>_<상태>_64px.gif 등). 없으면 None."""
+    path = server_file(aid, state)
+    if path is not None:
+        return path
     base = os.path.join(ANIMAL_DIR, aid)
     path = resource_path(os.path.join(base, f"{aid}_{state}_32px.gif"))
     if os.path.exists(path):
@@ -55,18 +85,24 @@ class AnimalAssets:
     def __init__(self):
         self.sheets = {}        # 동물 id -> {"frames": {상태: [QPixmap]}, "fps": {...}} 또는 None
         self.cache = {}         # (id, 상태, 좌우반전) -> 확대·반전한 프레임 목록
+        self.gen = core_animals.generation()
+
+    def _fresh(self):
+        """동물 목록이 바뀌었으면(서버 펫을 받음, 디버그 창에서 고침) 읽어 둔 그림을 비웁니다."""
+        gen = core_animals.generation()
+        if gen != self.gen:
+            self.clear()
 
     def sheet(self, aid):
         """동물 스프라이트 시트를 상태별 프레임(원본 크기)으로 자릅니다. 시트가 없거나 읽기 실패면 None → GIF 사용."""
+        self._fresh()
         if aid in self.sheets:
             return self.sheets[aid]
         res = None
         try:
-            for path in (resource_path(os.path.join(ANIMAL_DIR, aid, f"{aid}_sheet.png")),
-                         resource_path(os.path.join(ANIMAL_DIR, f"{aid}_sheet.png"))):
-                if os.path.exists(path):
-                    res = self.cut_sheet(aid, path)
-                    break
+            path = sheet_path(aid)
+            if path is not None:
+                res = self.cut_sheet(aid, path)
         except Exception:
             res = None
         self.sheets[aid] = res
@@ -100,6 +136,7 @@ class AnimalAssets:
         """읽어 둔 그림을 모두 잊습니다 (디버그 창에서 동물 그림·목록을 바꾼 뒤 다시 읽게)."""
         self.sheets.clear()
         self.cache.clear()
+        self.gen = core_animals.generation()
 
     def available(self, aid):
         """걷는 그림이나 서 있는 그림이 하나라도 있는 동물인지 (화면 안 줄과 작업표시줄이 같이 씀)"""
@@ -107,11 +144,13 @@ class AnimalAssets:
 
     def period(self, aid, state):
         """시트 동물의 프레임 간격(초). GIF 동물이면 None (기본 간격 사용)."""
+        self._fresh()
         sh = self.sheets.get(aid)
         return (1.0 / max(sh["fps"].get(state, 8), 0.5)) if sh else None
 
     def frames(self, aid, state, flip):
         """동물 동작(idle/walk/rest) 프레임 목록(확대·반전 적용). 시트가 있으면 시트, 없으면 GIF. 없으면 []."""
+        self._fresh()
         key = (aid, state, flip)
         if key in self.cache:
             return self.cache[key]

@@ -1,6 +1,6 @@
 """쌀먹 - 뽑기 창의 줄과 글자 계산 (화면 없이 계산만). Tk 버전 TA.py 의 fill_gacha_features / toggle_animal 과 같은 글자입니다.
 game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 칸 사기, 동물 켜기, 중복 교환)은 Game 에 있습니다."""
-from ssalmeok.core.animals import ANIMALS, ANIMAL_BY_ID
+from ssalmeok.core.animals import ANIMAL_BY_ID, visible_animals
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
 from ssalmeok.core.balance.gacha import ANIMAL_CHANCE, GACHA_COST, SLOT_MAX, WALK_SLOT_MAX
 
@@ -48,9 +48,11 @@ def features_shape(game):
 
 def pull_info(game):
     """뽑기 탭 아래 줄: {can(보석이 충분한지), cost, got(모은 동물 종류 수), total, odds(확률 글자)}"""
-    got = sum(1 for a in ANIMALS if game.farm["animals"].get(a["id"], 0) > 0)
+    owned = game.farm["animals"]
+    shown = visible_animals(owned)              # 숨긴 펫은 가진 사람에게만 셈
+    got = sum(1 for a in shown if owned.get(a["id"], 0) > 0)
     pa = ANIMAL_CHANCE * 100
-    return {"can": game.gems >= GACHA_COST, "cost": GACHA_COST, "got": got, "total": len(ANIMALS),
+    return {"can": game.gems >= GACHA_COST, "cost": GACHA_COST, "got": got, "total": len(shown),
             "odds": f"동물 {pa:g}% · 코인 {100 - pa:g}%"}
 
 
@@ -72,8 +74,10 @@ def result_lines(res):
 
 def dex_modes(farm):
     """도감 위 선택 버튼: [(이름, 켜 둔 수, 칸 수)] 화면 안 / 작업표시줄"""
-    return [("화면 안", len(farm["animal_on"]), farm["animal_slots"]),
-            ("작업표시줄", len(farm["walk_on"]), farm["walk_slots"])]
+    def n(key):                                 # 목록에 없어 안 보이는 동물은 세지 않음
+        return sum(1 for a in farm[key] if a in ANIMAL_BY_ID)
+    return [("화면 안", n("animal_on"), farm["animal_slots"]),
+            ("작업표시줄", n("walk_on"), farm["walk_slots"])]
 
 
 def dex_hint(walk):
@@ -98,7 +102,7 @@ def exchange_question(game):
 
 
 def dex_cells(farm, walk):
-    """도감 칸 목록: {id, name, n(가진 마릿수), on(이 모드에서 켜져 있는지)}"""
+    """도감 칸 목록: {id, name, n(가진 마릿수), on(이 모드에서 켜져 있는지)}. 숨긴 펫은 가진 사람에게만 보임"""
     on = farm["walk_on" if walk else "animal_on"]
     return [{"id": a["id"], "name": a["name"], "n": farm["animals"].get(a["id"], 0), "on": a["id"] in on}
-            for a in ANIMALS]
+            for a in visible_animals(farm["animals"])]

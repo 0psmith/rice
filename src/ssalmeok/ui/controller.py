@@ -8,7 +8,9 @@
 - animals   동물: 가진 동물, 켜 둔 동물, 칸 수
 - cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
 - settings  창 설정: 미니, 항상 위, 동물 표시, 배경 애니메이션, 모니터, 자동 업데이트 등
-- all       기록이 통째로 바뀜 (초기화, 불러오기). 모든 화면을 처음부터 다시 그림"""
+- online    온라인 상태: 로그인, 닉네임·권한, 동기화 상태, 계정 창 진행 (ui/online.py 의 OnlineService 가 알림, 저장할 것 없음)
+- all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림"""
+import copy
 import os
 import time
 from contextlib import contextmanager
@@ -27,7 +29,8 @@ from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
 
-KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "all"})
+KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "all"})
+ONLINE = frozenset({"online"})
 ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
@@ -51,6 +54,7 @@ class Controller(QObject):
         self._pending = set()                   # 키 입력으로 바뀐 것: flush() 때 한 번에 알림
         self._hold = 0
         self._held = set()
+        self.online = None                      # 온라인 기능 (ui/online.py 의 OnlineService, start_online 이 만듦)
         self.fix_looks()
 
     @classmethod
@@ -305,6 +309,30 @@ class Controller(QObject):
         """지금 기록을 파일로 내보냅니다. 성공하면 None, 실패하면 이유 글."""
         self.save_now()
         return write_export(path, self.game.total, self.settings, self.game.farm)
+
+    # ----- 온라인 (계정, 기록 동기화) -----
+    def start_online(self, save_dir=None, **kw):
+        """온라인 기능을 만듭니다 (아직 켜지는 않음: online.start()). save_dir 을 주지 않으면 저장 폴더.
+        kw 는 OnlineService 에 그대로 (테스트에서 가짜 서버·저장소를 넣음)."""
+        from ssalmeok.ui.online import OnlineService
+        if self.online is None:
+            self.online = OnlineService(self, save_dir or store.SAVE_DIR, **kw)
+        return self.online
+
+    def online_changed(self):
+        """온라인 상태가 바뀌었다고 알립니다 (저장할 것은 없음)."""
+        if self._hold:
+            self._held |= ONLINE
+        else:
+            self.changed.emit(ONLINE)
+
+    def snapshot(self):
+        """서버에 올리거나 비교할 지금 기록 (total, farm 복사본). 저장 파일에 쓰는 것과 같은 값이고, 창 설정은 넣지 않습니다."""
+        return self.game.total, copy.deepcopy(self.game.farm)
+
+    def apply_synced(self, total, farm):
+        """서버에서 받은 기록으로 바꿉니다. 불러오기와 같은 길(Game.replace, 저장, changed 'all')이고, 창 설정은 그대로 둡니다."""
+        self._replace(int(total), farm)
 
     # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
     def write_carry(self):

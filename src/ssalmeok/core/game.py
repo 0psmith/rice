@@ -4,7 +4,7 @@ import random
 import time
 from collections import deque
 
-from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
 from ssalmeok.core.balance.boosts import BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
@@ -398,8 +398,9 @@ class Game:
         if self.gems < GACHA_COST:
             return None
         self.gems -= GACHA_COST
-        if ANIMALS and self.rng.random() < ANIMAL_CHANCE:
-            aid = self.rng.choices(ANIMALS, weights=[a.get("weight", 1.0) for a in ANIMALS])[0]["id"]
+        pool = gacha_pool()                     # 숨긴 펫(서버에서 hidden)은 뽑기에서 빠짐
+        if pool and self.rng.random() < ANIMAL_CHANCE:
+            aid = self.rng.choices(pool, weights=[a.get("weight", 1.0) for a in pool])[0]["id"]
             n = self.farm["animals"].get(aid, 0) + 1
             self.farm["animals"][aid] = n
             return {"kind": "animal", "id": aid, "count": n}
@@ -421,14 +422,19 @@ class Game:
     def toggle_animal(self, walk, aid):
         """동물을 켜거나 끕니다. walk: True면 작업표시줄 칸(walk_on), False면 화면 안 칸(animal_on).
         켜져 있으면 끄고('off'), 꺼져 있으면 칸이 남았을 때만 켭니다('on', 칸이 가득 찼으면 'full').
-        가지지 않은 동물은 켤 수 없습니다(None). 이미 켜져 있던 것은 가지지 않았어도 끌 수 있습니다."""
+        가지지 않은 동물은 켤 수 없습니다(None). 이미 켜져 있던 것은 가지지 않았어도 끌 수 있습니다.
+        칸이 가득 찼는데 목록에 없는 동물(화면에 안 보임)이 칸을 차지하고 있으면 그 칸을 비우고 켭니다."""
         on = self.farm["walk_on" if walk else "animal_on"]
         if aid in on:
             on.remove(aid)
             return "off"
         if self.farm["animals"].get(aid, 0) <= 0:
             return None
-        if len(on) >= self.farm["walk_slots" if walk else "animal_slots"]:
+        slots = self.farm["walk_slots" if walk else "animal_slots"]
+        if len(on) >= slots:
+            # 목록에서 사라진 펫(이 컴퓨터에 없는 서버 펫 등)이 칸을 차지하고 있으면 그것부터 칸에서 내림 (가진 기록은 그대로)
+            on[:] = [k for k in on if k in ANIMAL_BY_ID]
+        if len(on) >= slots:
             return "full"
         on.append(aid)
         return "on"

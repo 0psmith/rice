@@ -351,7 +351,7 @@ class GifGlobTest(unittest.TestCase):
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
     POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "공지·패치노트": "notice_win", "레벨 표": "levels_win",
-              "설정": "settings_win"}
+              "설정": "settings_win", "계정": "account_win", "친구·순위": "social_win"}
 
     @staticmethod
     def texts(menu):
@@ -360,6 +360,7 @@ class MenuTest(Case):
     def check_menu(self, win, switch_text):
         menu = win.build_menu()
         self.assertEqual(self.texts(menu), ["상점", "뽑기", "공지·패치노트", "레벨 표", "작물 레벨 표", "설정", "-",
+                                            "계정", "친구·순위", "-",           # 온라인 (로그인 전: 권한·펫 관리 없음)
                                             switch_text, "최소화", "-", "종료"])
         self.assertIs(menu.parentWidget(), win)                      # 창의 스타일시트(스킨 색·글꼴)를 물려받음
         acts = {a.text(): a for a in menu.actions()}

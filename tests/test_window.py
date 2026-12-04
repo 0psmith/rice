@@ -10,6 +10,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 _TMP = tempfile.TemporaryDirectory()
 os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는 곳이 여기여도 진짜 저장 폴더가 아니게
+os.environ["SSALMEOK_SUPABASE_URL"] = "http://127.0.0.1:9"     # 창이 만드는 온라인 기능이 진짜 서버에 닿지 않게 (닫힌 주소)
 
 from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -38,8 +39,24 @@ def tearDownModule():
         p.stop()
 
 
+class NoSecretStore:
+    """로그인 기억 저장소 대신 (운영체제 보안 저장소·키체인의 진짜 로그인을 읽지 않게): 늘 비어 있음"""
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def load(self):
+        return None
+
+    def save(self, secret):
+        return False
+
+    def delete(self):
+        pass
+
+
 class WindowCase(unittest.TestCase):
-    """저장 위치를 임시 폴더로, 업데이트 확인은 '새 버전 없음'으로 바꾼 채로 창을 만듭니다."""
+    """저장 위치를 임시 폴더로, 업데이트 확인은 '새 버전 없음'으로, 로그인 기억 저장소는 빈 것으로 바꾼 채로 창을 만듭니다."""
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -49,6 +66,8 @@ class WindowCase(unittest.TestCase):
                   mock.patch.object(updater, "check", return_value=None),
                   # 켠 지 5초 뒤 첫 확인: 테스트가 길어지면 앞 테스트 창의 타이머가 패치가 풀린 뒤 울려 진짜 확인을 함
                   mock.patch("ssalmeok.ui.windows.update.UPDATE_FIRST_MS", 10**9),
+                  mock.patch("ssalmeok.ui.pet_sync.PET_SYNC_FIRST_MS", 10**9),     # 서버 펫 확인도 멈춤
+                  mock.patch("ssalmeok.platform.secret_store.SecretStore", NoSecretStore),
                   mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히
             p.start()
             self.addCleanup(p.stop)

@@ -288,17 +288,21 @@ class Client:
         """공개 버킷 파일의 주소"""
         return f"{self.url}/storage/v1/object/public/{bucket}/{self._object_path(path)}"
 
-    def upload(self, bucket, path, data, content_type="application/octet-stream", upsert=True):
-        """파일 올리기 (있으면 덮어씀). 권한은 서버의 저장소 정책이 정함"""
+    def upload(self, bucket, path, data, content_type="application/octet-stream", upsert=True, cache_control=None):
+        """파일 올리기 (있으면 덮어씀). 권한은 서버의 저장소 정책이 정함.
+        cache_control: 공개 주소의 캐시 시간(초). 주지 않으면 서버 기본값(1시간)"""
         headers = {"Content-Type": content_type, "x-upsert": "true" if upsert else "false"}
+        if cache_control is not None:
+            headers["cache-control"] = f"max-age={int(cache_control)}"
         return self.call("POST", f"/storage/v1/object/{bucket}/{self._object_path(path)}", data=bytes(data),
                          headers=headers)
 
-    def download(self, bucket, path, public=True):
-        """파일 받기 (바이트). public=True 면 공개 주소에서 (로그인 필요 없음)"""
+    def download(self, bucket, path, public=True, params=None):
+        """파일 받기 (바이트). public=True 면 공개 주소에서 (로그인 필요 없음).
+        params: 주소 뒤에 붙일 값 (예: {"v": 판} - 같은 이름으로 다시 올린 파일을 예전 캐시 대신 받으려고)"""
         kind = "public/" if public else "authenticated/"
         _, _, raw = self.request("GET", f"/storage/v1/object/{kind}{bucket}/{self._object_path(path)}",
-                                 auth=not public, headers={"Accept": "*/*"})
+                                 params=params, auth=not public, headers={"Accept": "*/*"})
         return raw
 
     # ---------- Edge Function ----------
