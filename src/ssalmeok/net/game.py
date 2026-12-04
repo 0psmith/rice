@@ -1,17 +1,21 @@
 """쌀먹 - 서버에서 정하는 게임 값: 배율과 지금 시즌 (화면과 무관, 표준 라이브러리만).
-- game_rates(client): 서버 배율 {exp, grow, coin, gem} (RPC game_rates, 로그인 없이도 됨). 이상한 칸은 1.
+- game_rates(client): 지금 서버 배율 일곱 칸 (RPC game_rates, 로그인 없이도 됨, 예전 서버용). 이상한 칸은 기본값.
+  정책 예약 적용을 아는 서버는 net/policy.py 의 game_policy 로 지금 배율과 다음 예약을 같이 받습니다.
 - current_season(client): 지금 시즌 {id, name, started_at} (RPC current_season, 로그인 없이도 됨). 모양이 이상하면 None.
-- 받은 값은 저장 폴더의 rates.json 에 둡니다 (load_cache / save_cache). 인터넷이 없으면 지난번 값, 받은 적이 없으면 기본(1).
-서버 규칙: supabase/migrations/20261211000000_admin.sql. 배율 규칙: core/balance/rates.py."""
+- 받은 값은 저장 폴더의 rates.json 에 둡니다 (load_cache / save_cache, 정책까지는 load_state). 인터넷이 없으면 지난번 값,
+  받은 적이 없으면 기본값. 정책(다음 예약, 정책 번호, 서버 시각 차이)도 같은 파일에 둡니다 (켤 때 바로 예약을 이어 가려고).
+서버 규칙: supabase/migrations/20261211000000_admin.sql, 20261214000000_policy.sql. 배율 규칙: core/balance/rates.py."""
 import json
+import math
 import os
 import time
 
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_KEYS, clean_rates
 from ssalmeok.net.client import OnlineError
+from ssalmeok.net.policy import clean_next
 
 CACHE_NAME = "rates.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2               # 2: 정책(next, policy_version, offset) 도 같이 둠 (1 도 그대로 읽음)
 
 
 class GameConfigError(OnlineError):
@@ -64,22 +68,43 @@ def _path(save_dir):
     return os.path.join(save_dir, CACHE_NAME)
 
 
-def load_cache(save_dir):
-    """받아 둔 (배율, 시즌). 파일이 없거나 깨졌으면 (기본 배율, None)"""
+def _read(save_dir):
     try:
         with open(_path(save_dir), "r", encoding="utf-8") as f:
             d = json.load(f)
     except (OSError, ValueError):
-        return dict(DEFAULT_RATES), None
-    if not isinstance(d, dict):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def load_cache(save_dir):
+    """받아 둔 (배율, 시즌). 파일이 없거나 깨졌으면 (기본 배율, None)"""
+    d = _read(save_dir)
+    if d is None:
         return dict(DEFAULT_RATES), None
     return clean_rates(d.get("rates")), clean_season(d.get("season"))
 
 
-def save_cache(save_dir, rates, season=None, now=None):
-    """받은 값을 rates.json 에 씁니다 (원자적으로). 썼으면 True"""
+def load_state(save_dir):
+    """받아 둔 정책 전체: {"rates", "season", "next": {"rates", "at"} 또는 None, "version": 정책 번호 또는 None,
+    "offset": 서버 시각 - 이 컴퓨터 시계(초) 또는 None}. 파일이 없거나 깨졌으면 기본값"""
+    d = _read(save_dir) or {}
+    ver = d.get("policy_version")
+    off = d.get("offset")
+    return {"rates": clean_rates(d.get("rates")), "season": clean_season(d.get("season")),
+            "next": clean_next(d.get("next")),
+            "version": ver if isinstance(ver, int) and not isinstance(ver, bool) and ver >= 0 else None,
+            "offset": float(off) if isinstance(off, (int, float)) and not isinstance(off, bool)
+            and math.isfinite(off) else None}
+
+
+def save_cache(save_dir, rates, season=None, now=None, next=None, version=None, offset=None):
+    """받은 값을 rates.json 에 씁니다 (원자적으로). 썼으면 True.
+    next: 다음 배율 예약 {"rates", "at"(epoch 초)}, version: 적용한 정책 번호, offset: 서버 시각 차이 (모두 없어도 됨)"""
+    nxt = clean_next(next)
     d = {"version": CACHE_VERSION, "rates": clean_rates(rates), "season": clean_season(season),
-         "fetched_at": time.time() if now is None else now}
+         "fetched_at": time.time() if now is None else now,
+         "next": nxt, "policy_version": version, "offset": offset}
     path = _path(save_dir)
     tmp = path + ".tmp"
     try:

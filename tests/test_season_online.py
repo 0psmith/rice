@@ -19,6 +19,7 @@ from test_online_service import OnlineCase
 from test_window import APP, WindowCase
 
 from ssalmeok.core import animals  # noqa: E402
+from ssalmeok.core.balance.rates import DEFAULT_RATES  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.net import game as net_game  # noqa: E402
@@ -322,7 +323,7 @@ class PetSyncRatesTest(unittest.TestCase):
         ctl, kinds = self.controller()
         sync = pet_sync.PetSync(ctl, cache=PetCache(self.tmp.name, Client(closed_url(), KEY, retries=0)))
         sync.apply_cached_game()
-        self.assertEqual(ctl.game.rates, {"exp": 1.0, "grow": 1.0, "coin": 1.0, "gem": 1.0})
+        self.assertEqual(ctl.game.rates, DEFAULT_RATES)
         self.assertEqual(kinds, [])                             # 바뀐 것이 없으면 알리지 않음
 
     def test_offline_is_quiet_and_keeps_cache(self):
@@ -343,6 +344,7 @@ class PetSyncRatesTest(unittest.TestCase):
 
     def test_old_server_without_rates_is_quiet(self):
         """배율 함수가 없는 예전 서버 (404): 조용히 지난 값 그대로, 펫 확인은 평소처럼"""
+        self.cloud.drop_policy()
         self.cloud.srv.routes.pop(("POST", "/rest/v1/rpc/game_rates"))
         ctl, _ = self.controller()
         sync = pet_sync.PetSync(ctl, cache=PetCache(self.tmp.name, self.cloud.client()))

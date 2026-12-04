@@ -2,6 +2,7 @@
 계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 친구·순위 창(누적·기간 순위), 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
+import datetime
 import os
 import time
 import unittest
@@ -758,7 +759,8 @@ class PeriodRanksTest(OnlineUICase):
         self.cloud.period_fail = True
         self.cloud.mine_fail = True
         win, sw = self.setup_periods()
-        with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("상자를 띄우면 안 됨")):
+        # 서버 답이 없으면 날짜는 이 컴퓨터의 오늘(kst_today): 가짜 서버와 같은 2026-12-04 로 고정 (실행한 날에 따라 바뀌지 않게)
+        with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("상자를 띄우면 안 됨")),                 mock.patch("ssalmeok.ui.windows.social.kst_today", return_value=datetime.date(2026, 12, 4)):
             self.pick(sw, "오늘")
             t = texts(sw)
             self.assertIn("순위를 불러오지 못했어요.", t)        # 누적 순위와 같은 조용한 안내

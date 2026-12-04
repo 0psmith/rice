@@ -239,32 +239,32 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         except Exception:
             pass
 
-    def save_item(self, kind, iid, data, files):
-        """편집기의 [저장]: 서버에 저장하고 목록으로. 시작했으면 True"""
+    def save_item(self, kind, iid, data, files, at=None):
+        """편집기의 [저장]: 서버에 저장하고 목록으로. at: 적용 시각 (epoch 초, None 이면 서버가 정함). 시작했으면 True"""
         store = self.store()
         name = data.get("name") or iid
 
-        def done(_row, err):
+        def done(row, err):
             if err is not None:
                 self.editor.show_server_errors(A.error_lines(err))
                 return
-            self.msg = A.done_text(A.SAVE_DONE, name)
+            self.msg = A.done_text(A.SAVE_DONE, name, (row or {}).get("at"))
             self.after_change()
-        return self.run("save", lambda: store.save(kind, iid, data, files), done)
+        return self.run("save", lambda: store.save(kind, iid, data, files, at=at), done)
 
-    def set_hidden(self, kind, row, hidden):
-        """편집기의 [숨기기] / [다시 보이기]. 시작했으면 True"""
+    def set_hidden(self, kind, row, hidden, at=None):
+        """편집기의 [숨기기] / [다시 보이기]. at: 적용 시각 (epoch 초, None 이면 서버가 정함). 시작했으면 True"""
         store = self.store()
         status = C.HIDDEN if hidden else C.ACTIVE
         name = A.row_title(row)
 
-        def done(_row, err):
+        def done(got, err):
             if err is not None:
                 self.editor.show_server_errors(A.error_lines(err))
                 return
-            self.msg = A.done_text(A.HIDE_DONE if hidden else A.SHOW_DONE, name)
+            self.msg = A.done_text(A.HIDE_DONE if hidden else A.SHOW_DONE, name, (got or {}).get("at"))
             self.after_change()
-        return self.run("status", lambda: store.set_status(kind, row["id"], status), done)
+        return self.run("status", lambda: store.set_status(kind, row["id"], status, at=at), done)
 
     def after_change(self):
         self.editor.set_status("")
@@ -420,7 +420,7 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         top.setSpacing(6)
         top.addWidget(label(A.row_title(r), "rname"))
         for b in A.badges(r):
-            top.addWidget(label(b, {A.SERVER: "hot9", A.HIDDEN: "gold9"}.get(b, "tiny")))
+            top.addWidget(label(b, {A.SERVER: "hot9", A.HIDDEN: "gold9", A.PENDING: "hot9"}.get(b, "tiny")))
         top.addStretch(1)
         ml.addLayout(top)
         d = label(A.row_desc(r), "rdesc")
@@ -429,10 +429,11 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         if kind == "skin":
             colors = r["data"].get("colors") or {}
             ml.addWidget(swatch_row([colors.get(k, "#000000") for k in C.COLOR_KEYS], self.colors()["LINE"]))
-        if r.get("note"):
-            n = label(r["note"], "gold9")
-            n.setWordWrap(True)
-            ml.addWidget(n)
+        for text in (A.pending_note(r), r.get("note")):
+            if text:
+                n = label(text, "gold9")
+                n.setWordWrap(True)
+                ml.addWidget(n)
         hl.addWidget(mid, 1)
         b = button(A.EDIT_TEXT, "ghost", lambda _=False, i=r["id"]: self.edit_item(i))
         b.setEnabled(not self.busy())

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.update import updater  # noqa: E402
+from ssalmeok.net import policy as net_policy  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.ui.main_window import MainWindow  # noqa: E402
@@ -68,6 +69,7 @@ class WindowCase(unittest.TestCase):
                   mock.patch("ssalmeok.ui.windows.update.UPDATE_FIRST_MS", 10**9),
                   mock.patch("ssalmeok.ui.pet_sync.PET_SYNC_FIRST_MS", 10**9),     # 서버 펫 확인도 멈춤
                   mock.patch("ssalmeok.platform.secret_store.SecretStore", NoSecretStore),
+                  mock.patch.object(net_policy, "CLOCK", net_policy.ServerClock()),   # 서버 시각 차이는 테스트마다 새로
                   mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히
             p.start()
             self.addCleanup(p.stop)

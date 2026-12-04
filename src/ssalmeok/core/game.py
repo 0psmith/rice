@@ -8,7 +8,7 @@ from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
 from ssalmeok.core.balance.boosts import BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
-from ssalmeok.core.balance.gacha import (ANIMAL_CHANCE, DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, SLOT_MAX, SLOT_PRICES,
+from ssalmeok.core.balance.gacha import (DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, SLOT_MAX, SLOT_PRICES,
                                          SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
@@ -98,7 +98,7 @@ class Game:
         self._secs = deque()            # 최근 SUSPECT_WINDOW 초의 [초(정수), 실제 누른 횟수] (누른 초만, 최대 SUSPECT_WINDOW 칸)
         self._fast = 0                  # _secs 중 빠른 초(FAST_RATE 초과)의 수
         self._input_t = -math.inf       # 마지막으로 받은 키 입력 시각 (mono 기준, 시각이 거꾸로 가지 않게)
-        self.rates = dict(DEFAULT_RATES)   # 서버 배율 {exp, grow, coin, gem} (set_rates, 저장 안 함, replace 해도 그대로)
+        self.rates = dict(DEFAULT_RATES)   # 서버 배율·뽑기 값 (core/balance/rates.py, set_rates, 저장 안 함, replace 해도 그대로)
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
         self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
@@ -675,18 +675,35 @@ class Game:
         self.farm["walk_slots"] += 1
         return True
 
+    def gacha_cost(self):
+        """뽑기 1회 가격(보석): GACHA_COST x 뽑기 가격 배율을 반올림(0.5 는 올림), 1보다 작게 하지 않음.
+        화면에 보이는 가격(view/gacha.py)과 실제로 빼는 가격이 모두 이 값입니다."""
+        r = self.rates["gacha_cost"]
+        if r == 1:
+            return GACHA_COST
+        return max(1, int(math.floor(GACHA_COST * r + 0.5 + 1e-9)))
+
+    def animal_chance(self):
+        """뽑기에서 동물이 나올 확률: 서버 값 gacha_animal 그대로 (기본은 ANIMAL_CHANCE)"""
+        return self.rates["gacha_animal"]
+
+    def gacha_coins(self):
+        """뽑기에서 동물이 안 나왔을 때 받는 코인: 지금 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로 반올림)"""
+        return round_price(self.income_per_1000() * GACHA_COIN_RATIO * self.rates["gacha_coin"])
+
     def do_pull(self):
         """뽑기 1회. 결과 {"kind": "animal", "id", "count"} 또는 {"kind": "coin", "amount"}, 보석이 모자라면 None."""
-        if self.gems < GACHA_COST:
+        cost = self.gacha_cost()
+        if self.gems < cost:
             return None
-        self.gems -= GACHA_COST
+        self.gems -= cost
         pool = gacha_pool()                     # 숨긴 펫(서버에서 hidden)은 뽑기에서 빠짐
-        if pool and self.rng.random() < ANIMAL_CHANCE:
+        if pool and self.rng.random() < self.animal_chance():
             aid = self.rng.choices(pool, weights=[a.get("weight", 1.0) for a in pool])[0]["id"]
             n = self.farm["animals"].get(aid, 0) + 1
             self.farm["animals"][aid] = n
             return {"kind": "animal", "id": aid, "count": n}
-        amount = round_price(self.income_per_1000() * GACHA_COIN_RATIO)
+        amount = self.gacha_coins()
         self.farm["coins"] += amount
         return {"kind": "coin", "amount": amount}
 

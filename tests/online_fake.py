@@ -12,9 +12,14 @@ start_season(이름) 이 새 시즌을 더합니다 (서버 admin_start_season �
 쓰기 검사 트리거(경로·칸, 기본 스킨·글꼴 지키기, 작물 이름 못 바꿈·겹침, rev 올림)도 흉내 냅니다.
 put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본문) 이면 content 표 읽기를 그 답으로 돌려줍니다.
 서버 펫 (콘텐츠 관리 창의 펫 탭, net/pet_store.py): self.pet_rows {id: 행}, self.pet_objects {버킷 경로: bytes}. 누구나 읽고,
-쓰기(행 insert/PATCH, 버킷 pets 올리기)는 역할이 admin/owner 인 사용자만 (예전 'pet_admin' 은 막힘, 서버와 같음)."""
+쓰기(행 insert/PATCH, 버킷 pets 올리기)는 역할이 admin/owner 인 사용자만 (예전 'pet_admin' 은 막힘, 서버와 같음).
+정책 예약 적용 (supabase/migrations/20261214000000_policy.sql 흉내): self.policy_version (정책 번호), self.rate_schedule
+([{"rates", "at"}], 배율 예약), 서버 시각은 server_time() = time.time() + self.time_shift (테스트가 시계를 앞으로 돌림).
+policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
+검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버)."""
 import datetime
 import hashlib
+import math
 import re
 import struct
 import threading
@@ -41,6 +46,16 @@ def iso(t=None):
             t = max(time.time(), _last_iso[0] + 0.001)
             _last_iso[0] = t
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
+
+
+def parse_iso(v):
+    """서버 시각 글자 -> epoch 초 (없거나 이상하면 None)"""
+    if not isinstance(v, str) or not v:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 class MemStore:
@@ -99,6 +114,12 @@ class FakeCloud:
         self.rates = {"exp": 1, "grow": 1, "coin": 1, "gem": 1}     # game_rates 의 답 (그대로)
         self.seasons = [{"id": 1, "name": "시즌 1", "started_at": "2026-10-31T15:00:00+00:00"}]   # 마지막이 지금 시즌
         self.season_refusals = []   # 시즌 때문에 거절한 기록 올리기 (사용자, 보낸 season, 지금 시즌)
+        # 정책 예약 적용
+        self.policy_version = 1     # 정책 번호 (펫·콘텐츠·시즌·배율 예약이 바뀌면 오름)
+        self.rate_schedule = []     # 배율 예약 [{"rates": dict, "at": epoch 초}] (at 이 지난 것은 '지금 배율')
+        self.time_shift = 0.0       # 서버 시계 = 이 컴퓨터 시계 + time_shift (예약 시각을 지나게 하려고 돌림)
+        self.seen = {}              # policy_seen: uid -> {"version", "app_version", "seen_at"}
+        self.heads = 0              # policy_head 를 받은 수
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -132,8 +153,11 @@ class FakeCloud:
         s.on("GET", "/rest/v1/pets", self._pets_get)
         s.on("POST", "/rest/v1/pets", self._pets_insert)
         s.on("PATCH", "/rest/v1/pets", self._pets_patch)
-        s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
+        s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, self.current_rates()))
         s.on("POST", "/rest/v1/rpc/current_season", lambda r: (200, [dict(self.seasons[-1])]))
+        s.on("POST", "/rest/v1/rpc/policy_head", self._policy_head)
+        s.on("POST", "/rest/v1/rpc/game_policy", self._game_policy)
+        s.on("POST", "/rest/v1/rpc/policy_seen", self._policy_seen)
         # 서버 콘텐츠 (표 content, 버킷 content)
         self.content = {}           # (kind, id) -> 행
         self.content_objects = {}   # 버킷 경로 -> bytes
@@ -247,7 +271,72 @@ class FakeCloud:
         with self.lock:
             sid = self.season + 1
             self.seasons.append({"id": sid, "name": name or f"시즌 {sid}", "started_at": iso()})
+            self.bump()
         return sid
+
+    # ----- 정책 예약 적용 -----
+    GACHA_DEFAULTS = {"gacha_animal": 0.2, "gacha_coin": 1, "gacha_cost": 1}
+
+    def server_time(self):
+        return time.time() + self.time_shift
+
+    def bump(self):
+        with self.lock:
+            self.policy_version += 1
+
+    def drop_policy(self):
+        """예전 서버 흉내: 정책 함수가 없음 (404)"""
+        for name in ("policy_head", "game_policy", "policy_seen"):
+            self.srv.routes.pop(("POST", f"/rest/v1/rpc/{name}"), None)
+
+    def current_rates(self):
+        """지금 배율: 지난 예약 중 가장 늦은 것, 없으면 self.rates (뽑기 칸은 기본값으로 채움)"""
+        now = self.server_time()
+        base = dict(self.GACHA_DEFAULTS, **self.rates)
+        due = [r for r in self.rate_schedule if r["at"] <= now]
+        if due:
+            base.update(max(due, key=lambda r: r["at"])["rates"])
+        return base
+
+    def rate_next(self):
+        now = self.server_time()
+        ahead = sorted((r for r in self.rate_schedule if r["at"] > now), key=lambda r: r["at"])
+        return ahead[0] if ahead else None
+
+    def default_at(self):
+        """지금+2분을 분 단위로 올린 때 (서버와 같음)"""
+        return math.ceil((self.server_time() + 120) / 60.0) * 60.0
+
+    def check_at(self, at):
+        """예약 시각 검사: 거절할 답 또는 None"""
+        now = self.server_time()
+        if at < now + 90:
+            return err("policy_too_soon")
+        if at > now + 30 * 86400:
+            return err("policy_too_late")
+        return None
+
+    def _policy_head(self, req):
+        self.heads += 1
+        return 200, {"version": self.policy_version, "now": iso(self.server_time())}
+
+    def _game_policy(self, req):
+        nxt = self.rate_next()
+        return 200, {"now": iso(self.server_time()), "version": self.policy_version, "rates": self.current_rates(),
+                     "next": None if nxt is None else {"rates": dict(nxt["rates"]), "at": iso(nxt["at"])}}
+
+    def _policy_seen(self, req):
+        uid = self.uid_of(req)
+        if uid is None:
+            return err("not_logged_in")
+        b = req.json() or {}
+        v = b.get("p_version")
+        app = (b.get("p_app_version") or "").strip() or None
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0 or v > self.policy_version \
+                or (app is not None and len(app) > 20):
+            return err("policy_invalid")
+        self.seen[uid] = {"version": v, "app_version": app, "seen_at": self.server_time()}
+        return 200, {"version": self.policy_version, "now": iso(self.server_time())}
 
     def _season_guard(self, uid, new, old=None):
         """서버 트리거 saves_season_guard 흉내: 거절할 답 또는 None. 기록·총 입력·시즌이 그대로인 고치기는 통과"""
@@ -458,8 +547,9 @@ class FakeCloud:
             w, h = struct.unpack_from(">II", data, 16)
         return {"path": path, "sha": hashlib.sha256(data).hexdigest(), "w": w, "h": h, "bytes": len(data)}
 
-    def put_content(self, kind, iid, data, files=None, status="active", sort=0, rev=1, names=None):
-        """행과 파일을 바로 넣습니다. files: {칸: bytes}, names: {칸: 파일 이름} (생략하면 <칸>.png / font.ttf). 넣은 행"""
+    def put_content(self, kind, iid, data, files=None, status="active", sort=0, rev=1, names=None, at=None, prev=None):
+        """행과 파일을 바로 넣습니다 (서버 안의 일처럼 검사 없이). files: {칸: bytes}, names: {칸: 파일 이름}
+        (생략하면 <칸>.png / font.ttf). at: 적용 시각 (epoch 초, 생략하면 이미 적용됨), prev: 그 전 모습. 넣은 행"""
         entries = {}
         for slot, blob in (files or {}).items():
             name = (names or {}).get(slot) or (f"{slot}.ttf" if kind == "font" else f"{slot}.png")
@@ -467,10 +557,25 @@ class FakeCloud:
             self.content_objects[path] = bytes(blob)
             entries[slot] = self.file_entry(path, bytes(blob))
         row = {"kind": kind, "id": iid, "data": dict(data), "files": entries, "status": status, "sort": sort,
-               "rev": rev, "updated_at": iso()}
+               "rev": rev, "updated_at": iso(), "prev": prev,
+               "effective_at": iso(self.server_time() - 1 if at is None else at)}
         with self.lock:
             self.content[(kind, iid)] = row
+            self.policy_version += 1
         return row
+
+    def apply_now(self):
+        """예약 중인 콘텐츠·배율 예약을 모두 지금 적용된 것처럼 (시각만 앞당김)"""
+        with self.lock:
+            for row in self.content.values():
+                row["effective_at"] = iso(self.server_time() - 1)
+                row["prev"] = None
+            for r in self.rate_schedule:
+                r["at"] = min(r["at"], self.server_time() - 1)
+
+    @staticmethod
+    def _look(row):
+        return {k: row[k] for k in ("data", "files", "status", "sort")}
 
     def _content_rows(self, req):
         rows = sorted(self.content.values(), key=lambda r: (r["kind"], r["sort"], r["id"]))
@@ -522,7 +627,16 @@ class FakeCloud:
                 bad = self._content_check(new)
                 if bad:
                     return bad
+                at = parse_iso(row.get("effective_at"))
+                if at is None:
+                    at = self.default_at()
+                else:
+                    bad = self.check_at(at)
+                    if bad:
+                        return bad
+                new.update(effective_at=iso(at), prev=None)
                 self.content[(new["kind"], new["id"])] = new
+                self.policy_version += 1
         return 201, None
 
     def _content_patch(self, req):
@@ -532,13 +646,33 @@ class FakeCloud:
             rows = self._content_rows(req)
             out = []
             for old in rows:
-                new = dict(old, **req.json())
+                body = dict(req.json())
+                body.pop("prev", None)                  # 서버가 덮어씀
+                sent_at = parse_iso(body.pop("effective_at", None))
+                new = dict(old, **body)
                 bad = self._content_check(new, old)
                 if bad:
                     return bad
-                if any(new[k] != old[k] for k in ("data", "files", "status", "sort")):
+                now = self.server_time()
+                old_at = parse_iso(old.get("effective_at")) or 0.0
+                visible = any(new[k] != old[k] for k in ("data", "files", "status", "sort"))
+                moved = sent_at is not None and abs(sent_at - old_at) > 0.5
+                if visible or (moved and old_at > now):
+                    if moved:
+                        bad = self.check_at(sent_at)
+                        if bad:
+                            return bad
+                        at = sent_at
+                    elif old_at > now + 90:
+                        at = old_at
+                    else:
+                        at = self.default_at()
+                    if visible:
+                        new["prev"] = self._look(old) if old_at <= now else old.get("prev")
+                    new["effective_at"] = iso(at)
                     new["rev"] = old["rev"] + 1
                     new["updated_at"] = iso()
+                    self.policy_version += 1
                 self.content[(old["kind"], old["id"])] = new
                 out.append(dict(new))
         return 200, out
@@ -553,6 +687,8 @@ class FakeCloud:
         if len(req.body) > 10 * 1024 * 1024:
             return 400, {"statusCode": "413", "error": "Payload too large", "message": "too large"}, None
         with self.lock:
+            if key in self.content_objects and (req.headers.get("x-upsert") or "").lower() != "true":
+                return 400, {"statusCode": "409", "error": "Duplicate", "message": "The resource already exists"}, None
             self.content_objects[key] = req.body
         return 200, {"Key": f"content/{key}"}, None
 
@@ -573,6 +709,7 @@ class FakeCloud:
                 if row.get("id") in self.pet_rows:
                     return 409, {"code": "23505", "message": "duplicate key value violates unique constraint"}
                 self.pet_rows[row["id"]] = dict({"status": "active", "fps": None}, **row, rev=1, updated_at=iso())
+                self.policy_version += 1
         return 201, None
 
     def _pets_patch(self, req):
@@ -586,6 +723,7 @@ class FakeCloud:
             row.update(req.json())
             row["rev"] += 1
             row["updated_at"] = iso()
+            self.policy_version += 1
             return 200, [dict(row)]
 
     def _pets_upload(self, req):

@@ -6,7 +6,9 @@
 - 그림·글꼴 칸: 파일을 끌어다 놓거나 [파일 고르기]. 넣자마자 크기·모양을 검사해 칸 아래에 문제 글을 보여 주고 미리보기를 그립니다
   (시트는 첫 프레임, 작은 작물 그림은 정수 배로 또렷하게). 글꼴 파일은 이 프로그램에 등록해 보고 글꼴 이름(family)을 읽어 채웁니다.
 - 작물 이름은 한 번 정하면 바꿀 수 없어서 있던 작물이면 이름 칸을 잠급니다. 코드값(id)도 만든 뒤에는 바꿀 수 없습니다.
-- 있던 항목의 가격을 바꾸면 저장 전에 한 번 묻습니다. [숨기기]를 누를 때도 한 번 묻습니다."""
+- 있던 항목의 가격을 바꾸면 저장 전에 한 번 묻습니다. [숨기기]를 누를 때도 한 번 묻습니다.
+- 맨 아래 '적용 시각'에서 저장·숨기기가 모든 앱에 적용될 시각을 고릅니다 (끄면 2분 뒤, 이미 예약 중이면 그 시각 그대로).
+  예약 중인 항목은 제목 옆 표시와 이 칸에 바뀌는 시각을 보여 줍니다."""
 import os
 
 from PySide6.QtCore import Qt
@@ -21,8 +23,11 @@ from ssalmeok.ui.theme.consts import CONTENT_LIST_H, CONTENT_W
 from ssalmeok.ui.theme.style import font_css, register_font_file
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
+from ssalmeok.net import policy as net_policy
 from ssalmeok.ui.widgets.rows import Switch
+from ssalmeok.ui.widgets.when import WhenPicker
 from ssalmeok.ui.windows.content.previews import image_fit, sheet_thumb, skin_thumb
+from ssalmeok.view import admin as AD
 from ssalmeok.view import content_admin as A
 
 EDITOR_HEAD_H = 28              # 편집기 제목 줄
@@ -334,6 +339,7 @@ class ContentEditor(QWidget):
         self.clean, self.problems = {}, []
         self.server_errors = []         # 마지막 저장·숨기기에서 서버가 알려 준 문제 (칸을 고치면 지움)
         self.fields = {}                # 입력 칸 (테스트·다시 그리기용)
+        self.picker = None              # 적용 시각 고르기 (WhenPicker, build 가 만듦)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
@@ -502,6 +508,19 @@ class ContentEditor(QWidget):
             box = SlotBox(self, s)
             self.boxes[s] = box
             bl.addWidget(box)
+        self.section(bl, AD.AT_HEAD, AD.AT_DESC)
+        pending = row is not None and A.is_pending(row)
+        if pending:
+            pend = label(f"{A.pending_note(row)}. 시각을 정하지 않으면 이 예약 시각을 그대로 써요.", "lgold")
+            pend.setWordWrap(True)
+            bl.addWidget(pend)
+        self.picker = WhenPicker(self.host.ctl)
+        self.picker.changed.connect(self.changed)
+        bl.addWidget(self.picker)
+        if not pending:                                 # 예약 중이면 위 안내가 대신함 ('2분 뒤'가 아님)
+            hint = label(AD.AT_DEFAULT, "tiny")
+            hint.setWordWrap(True)
+            bl.addWidget(hint)
         bl.addStretch(1)
         return body
 
@@ -641,6 +660,9 @@ class ContentEditor(QWidget):
             return
         rows = [r for r in self.host.rows_of(self.kind) if not self.row or r["id"] != self.row["id"]]
         self.clean, self.problems = A.check(self.kind, self.item_id(), self.form, self.slots, self.row is None, rows)
+        when = AD.at_problem(self.at(), net_policy.server_now())
+        if when:
+            self.problems = list(self.problems) + [when]
         shown = self.server_errors or self.problems
         self.errors.setText(A.errors_text(shown))
         busy = self.host.busy()
@@ -654,6 +676,10 @@ class ContentEditor(QWidget):
         self.back_btn.setEnabled(not busy)
         for box in self.boxes.values():
             box.pick_btn.setEnabled(not busy)
+
+    def at(self):
+        """고른 적용 시각 (epoch 초) 또는 None (서버가 정함)"""
+        return self.picker.value() if self.picker is not None else None
 
     def show_server_errors(self, lines):
         self.server_errors = list(lines)
@@ -677,7 +703,7 @@ class ContentEditor(QWidget):
         files = A.files_to_send(self.kind, self.row, self.slots)
         self.server_errors = []
         self.set_status(A.SAVING)
-        return self.host.save_item(self.kind, self.item_id(), dict(self.clean), files)
+        return self.host.save_item(self.kind, self.item_id(), dict(self.clean), files, at=self.at())
 
     def toggle_hidden(self):
         """[숨기기] / [다시 보이기]"""
@@ -690,8 +716,12 @@ class ContentEditor(QWidget):
             return False
         if hiding and not self.host.confirm(A.HIDE_TEXT, A.hide_confirm(row), A.HIDE_TEXT):
             return False
+        when = AD.at_problem(self.at(), net_policy.server_now())
+        if when:
+            self.show_server_errors([when])
+            return False
         self.set_status(A.HIDING)
-        return self.host.set_hidden(self.kind, row, hiding)
+        return self.host.set_hidden(self.kind, row, hiding, at=self.at())
 
     def cancel(self):
         if self.host.busy():

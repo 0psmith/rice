@@ -2,7 +2,7 @@
 game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 칸 사기, 동물 켜기, 중복 교환)은 Game 에 있습니다."""
 from ssalmeok.core.animals import ANIMAL_BY_ID, visible_animals
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
-from ssalmeok.core.balance.gacha import ANIMAL_CHANCE, GACHA_COST, SLOT_MAX, WALK_SLOT_MAX
+from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 
 
 def feature_rows(game):
@@ -47,13 +47,15 @@ def features_shape(game):
 
 
 def pull_info(game):
-    """뽑기 탭 아래 줄: {can(보석이 충분한지), cost, got(모은 동물 종류 수), total, odds(확률 글자)}"""
+    """뽑기 탭 아래 줄: {can(보석이 충분한지), cost, got(모은 동물 종류 수), total, odds(확률 글자)}.
+    가격·확률은 서버 뽑기 값(core/balance/rates.py)을 반영한 Game.gacha_cost / animal_chance 그대로입니다 (뽑을 때 빼는 값과 같음)."""
     owned = game.farm["animals"]
     shown = visible_animals(owned)              # 숨긴 펫은 가진 사람에게만 셈
     got = sum(1 for a in shown if owned.get(a["id"], 0) > 0)
-    pa = ANIMAL_CHANCE * 100
-    return {"can": game.gems >= GACHA_COST, "cost": GACHA_COST, "got": got, "total": len(shown),
-            "odds": f"동물 {pa:g}% · 코인 {100 - pa:g}%"}
+    cost = game.gacha_cost()
+    pa = round(game.animal_chance() * 100, 2)
+    return {"can": game.gems >= cost, "cost": cost, "got": got, "total": len(shown),
+            "odds": f"동물 {pa:g}% · 코인 {round(100 - pa, 2):g}%"}
 
 
 def pull_shape(game):

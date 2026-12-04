@@ -4,14 +4,18 @@
 - apply_items(items, ctl): 표 반영(core.content.apply_server) → 그림 캐시 비우기(스킨·효과 시트 ui.theme.skinart.ART,
   작물 그림 ui.theme.images) → 새 글꼴 등록(ui.theme.style.register_fonts) → ctl.content_applied()(작물 레벨 맞춤,
   미리보기 정리, changed({"all"})). 전과 같으면 아무것도 하지 않습니다.
-- 서버 확인은 펫 확인(ui/pet_sync.py 의 PetSync)이 같은 때(켤 때·5분마다, check_now)에 같이 합니다 (타이머를 따로 두지 않음).
+- 서버 확인은 펫 확인(ui/pet_sync.py 의 PetSync)이 같은 때(켤 때, 1분마다 묻는 정책 번호가 바뀌었을 때, check_now)에 같이 합니다.
   관리 화면에서 저장한 뒤에는 pet_sync.ensure(ctl).check_now() 로 바로 받아 반영합니다.
+- 예약 적용: 캐시에는 적용 시각과 그 전 모습(prev)이 같이 있고, 어느 모습을 쓸지는 서버 시각(net/policy.py 의 server_now)으로
+  고릅니다. 적용 시각이 되면 PetSync 의 타이머가 서버에 묻지 않고 apply_cached 로 다시 합칩니다.
 - 고른 스킨·글꼴이 표에서 빠져도 기록은 그대로이고 화면만 기본 모양으로 보입니다 (오류 없이)."""
 import sys
 import time
 
 import ssalmeok.storage.save as store
 from ssalmeok.core import content
+from ssalmeok.net import game as net_game
+from ssalmeok.net import policy
 from ssalmeok.net.content import ContentCache
 
 
@@ -62,10 +66,21 @@ def apply_items(items, ctl=None):
     return changed
 
 
-def apply_cached(save_dir=None, ctl=None, cache=None):
-    """받아 둔 캐시만 반영합니다 (네트워크 없음, 오류 없이). 바뀐 (kind, id) 목록"""
+def server_now(save_dir=None):
+    """서버 시각 추정값. 이번에 켠 뒤 아직 서버에 닿지 않았으면 rates.json 에 받아 둔 시각 차이를 먼저 씀"""
+    if not policy.CLOCK.known:
+        try:
+            policy.CLOCK.restore(net_game.load_state(save_dir or store.SAVE_DIR)["offset"])
+        except Exception:
+            pass
+    return policy.server_now()
+
+
+def apply_cached(save_dir=None, ctl=None, cache=None, now=None):
+    """받아 둔 캐시만 반영합니다 (네트워크 없음, 오류 없이). now: 서버 시각 (생략하면 추정값). 바뀐 (kind, id) 목록"""
     try:
-        items = (cache or cache_for(save_dir)).items()
+        cache = cache or cache_for(save_dir)
+        items = cache.items(server_now(save_dir) if now is None else now)
     except Exception as e:
         _log(f"캐시를 읽지 못했어요: {e!r}")
         return []

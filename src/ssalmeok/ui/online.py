@@ -36,11 +36,13 @@ from PySide6.QtGui import QDesktopServices
 
 from ssalmeok.core.farm import season_of
 from ssalmeok.net import config
+from ssalmeok.net import policy as net_policy
 from ssalmeok.net import sync as S
 from ssalmeok.net.account import Account, AccountError
 from ssalmeok.net.auth import Auth, IdentityTakenError, LoginError
 from ssalmeok.net.client import AuthError, Client, NetError, OnlineError, eq
 from ssalmeok.net.social import Social
+from ssalmeok.update.version import VERSION
 from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
                                   helper_block_text)
 
@@ -1153,6 +1155,27 @@ class OnlineService(QObject):
             except OnlineError:
                 pass
         self.run(work, None, "report-device")
+
+    # ---------- 정책을 받았다고 알리기 ----------
+    def report_policy(self, version, done=None):
+        """적용한 정책 번호와 앱 버전을 서버에 알립니다 (policy_seen, 관리 창의 '적용 현황'에 보임).
+        ui/pet_sync.py 가 새 번호를 적용한 뒤와 5분마다 부릅니다. 로그인하지 않았으면 아무것도 보내지 않고 False.
+        done(서버 답 {"version", "now"}) 은 잘 됐을 때만 화면 스레드에서 부릅니다. 실패는 조용히 넘깁니다."""
+        if not self.enabled or self.closed or not self.logged_in or version is None:
+            return False
+        client = self.client
+
+        def work():
+            try:
+                return net_policy.policy_seen(client, version, VERSION)
+            except OnlineError:
+                return None
+
+        def after(res, err):
+            if err is None and res is not None and done is not None:
+                done(res)
+        self.run(work, after, "policy-seen")
+        return True
 
     def set_flagged(self, on, reason=None):
         reason = reason if on else None

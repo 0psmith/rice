@@ -1,5 +1,5 @@
 """서버 펫 - 화면 쪽 테스트 (offscreen): 그림 파일 고르기(받아 둔 서버 그림이 먼저, 없으면 resources),
-목록이 바뀌면 그림 캐시가 스스로 비워지는지, PetSync(켤 때 캐시를 네트워크 없이 바로 반영 -> 서버 확인 -> 5분마다,
+목록이 바뀌면 그림 캐시가 스스로 비워지는지, PetSync(켤 때 캐시를 네트워크 없이 바로 반영 -> 서버 확인 -> 1분마다 정책 번호,
 실패는 조용히), 디버그 창은 그대로 resources/animals. 서버에 펫을 저장·수정·숨기는 화면(콘텐츠 관리 창의 펫 탭)은
 tests/test_content_admin.py 의 PetTabTest 에 있습니다.
 진짜 서버와 진짜 저장 폴더는 건드리지 않습니다."""
@@ -144,8 +144,9 @@ class PetSyncTest(PetServerCase):
         self.assertIn("zz_owl", animals.ANIMAL_BY_ID)        # 켜자마자 (서버 확인 전에)
         self.assertEqual(ctl.got, [frozenset({"animals"})])
         self.assertTrue(sync.timer.isActive())
-        self.assertEqual(sync.timer.interval(), consts.PET_SYNC_EVERY_MS)
-        self.assertEqual(consts.PET_SYNC_EVERY_MS, 5 * 60 * 1000)
+        self.assertEqual(sync.timer.interval(), consts.POLICY_CHECK_MS)  # 1분마다 정책 번호만 물음
+        self.assertEqual(consts.POLICY_CHECK_MS, 60 * 1000)
+        self.assertEqual(consts.PET_SYNC_EVERY_MS, 5 * 60 * 1000)        # 예전 서버만 5분마다 전체
         self.assertFalse(sync.busy)                          # 첫 서버 확인은 잠시 뒤
         sync.check_now()                                     # 오프라인: 조용히, 캐시 그대로
         self.assertTrue(wait_until(lambda: not sync.busy))

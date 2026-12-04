@@ -1,18 +1,21 @@
-"""관리자 기능 테스트용 가짜 서버: online_fake.FakeCloud 에 관리 RPC 길을 더합니다 (supabase/migrations/20261211000000_admin.sql 흉내).
-game_rates / admin_set_rates / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
+"""관리자 기능 테스트용 가짜 서버: online_fake.FakeCloud 에 관리 RPC 길을 더합니다 (supabase/migrations/20261211000000_admin.sql,
+20261214000000_policy.sql 흉내). game_rates / admin_set_rates(예약: p_at, 90초~30일, 남은 예약 바꾸기, 보내지 않은 칸은 가장 늦은
+예약에서) / admin_policy_status / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
 기간 순위의 'season'. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
 
-from online_fake import FakeCloud, err, iso
+from online_fake import FakeCloud, err, iso, parse_iso
 
-RATE_KEYS = ("exp", "grow", "coin", "gem")
+RATE_KEYS = ("exp", "grow", "coin", "gem", "gacha_animal", "gacha_coin", "gacha_cost")
+RANGES = {k: (0.1, 10) for k in RATE_KEYS}
+RANGES["gacha_animal"] = (0.01, 1)
 ROLES = ("user", "admin", "owner")          # set_role 이 받는 권한 (예전 펫 담당 pet_admin 은 서버도 거절: role_invalid)
 
 
 class AdminCloud(FakeCloud):
     def __init__(self):
         super().__init__()
-        self.rates = {k: 1 for k in RATE_KEYS}
+        self.rates = {k: 1 for k in RATE_KEYS if not k.startswith("gacha_")}
         self.seasons = [{"id": 1, "name": "시즌 1", "started_at": "2026-10-31T15:00:00+00:00"}]   # 한국 시각 11월 1일
         self.min_version = None
         self.cleared = []               # 푼 사용자
@@ -20,8 +23,8 @@ class AdminCloud(FakeCloud):
         self.season_fail = False        # current_season 을 서버 오류(500)로 답함
         self.flag_rows = {}             # uid -> {level, total, updated_at} (admin_flagged 에 보일 값)
         s = self.srv
-        s.on("POST", "/rest/v1/rpc/game_rates", lambda r: (200, dict(self.rates)))
         s.on("POST", "/rest/v1/rpc/admin_set_rates", self._set_rates)
+        s.on("POST", "/rest/v1/rpc/admin_policy_status", self._policy_status)
         s.on("POST", "/rest/v1/rpc/current_season", self._current_season)
         s.on("POST", "/rest/v1/rpc/admin_start_season", self._start_season)
         s.on("POST", "/rest/v1/rpc/admin_flagged", self._flagged)
@@ -48,19 +51,47 @@ class AdminCloud(FakeCloud):
         bad = self._guard(req)
         if bad:
             return bad
-        p = (req.json() or {}).get("p_rates")
+        b = req.json() or {}
+        p = b.get("p_rates")
         if not isinstance(p, dict):
             return err("rates_invalid")
-        cur = dict(self.rates)
+        nxt = self.rate_next()
+        cur = dict(nxt["rates"]) if nxt else self.current_rates()     # 보내지 않은 칸은 가장 늦은 예약(없으면 지금 값)
         for k, v in p.items():
             if k not in RATE_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)):
                 return err("rates_invalid")
             v = round(v, 2)
-            if not 0.1 <= v <= 10:
+            lo, hi = RANGES[k]
+            if not lo <= v <= hi:
                 return err("rates_invalid")
             cur[k] = v
-        self.rates = cur
-        return 200, dict(cur)
+        at = parse_iso(b.get("p_at")) if b.get("p_at") is not None else self.default_at()
+        if at is None:
+            return err("policy_invalid")
+        bad = self.check_at(at)
+        if bad:
+            return bad
+        now = self.server_time()
+        self.rate_schedule = [r for r in self.rate_schedule if r["at"] <= now] + [{"rates": dict(cur), "at": at}]
+        self.bump()
+        return 200, dict(cur, rates=dict(cur), at=iso(at))
+
+    def _policy_status(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        now = self.server_time()
+        live = {u: v for u, v in self.seen.items() if now - v["seen_at"] <= 15 * 60}
+        nxt = self.rate_next()
+        content = sorted(({"kind": r["kind"], "id": r["id"], "at": r["effective_at"]} for r in self.content.values()
+                          if (parse_iso(r.get("effective_at")) or 0) > now), key=lambda c: parse_iso(c["at"]))
+        users = [{"nickname": ((self.users.get(u) or {}).get("profile") or {}).get("nickname"), "version": v["version"],
+                  "app_version": v["app_version"], "seen_at": iso(v["seen_at"])}
+                 for u, v in sorted(live.items(), key=lambda kv: -kv[1]["seen_at"])]
+        return 200, {"version": self.policy_version, "now": iso(now),
+                     "rates_next": None if nxt is None else {"rates": dict(nxt["rates"]), "at": iso(nxt["at"])},
+                     "content_next": content, "online": len(live),
+                     "seen": sum(1 for v in live.values() if v["version"] >= self.policy_version), "users": users}
 
     def _current_season(self, req):
         if self.season_fail:

@@ -3,35 +3,39 @@
 목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
 편집기 입력 칸 <-> 종류별 정보(data) 바꾸기, 저장 전 검사(core.content.validate·check_file·missing_slots),
 서버에 보낼 파일 고르기, [저장]·[숨기기] 버튼을 켤지와 그 까닭, 오류를 화면 글로 바꾸기.
-콘텐츠 규칙 자체는 core/content.py 한 곳에 있고, 서버 일은 net/content.py 의 ServerContentStore 가 합니다."""
+콘텐츠 규칙 자체는 core/content.py 한 곳에 있고, 서버 일은 net/content.py 의 ServerContentStore 가 합니다.
+예약 적용(docs/plans/2026-12-04-정책-예약-적용.md): 저장·숨기기는 정한 시각(비우면 2분 뒤)에 모든 앱에서 같이 바뀝니다.
+아직 적용되지 않은 서버 행은 '예약' 표시와 바뀌는 시각을 보여 줍니다 (시각 비교는 서버 시각 추정값, net/policy.py)."""
 import re
 
 from ssalmeok.core import content as C
 from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
+from ssalmeok.net import policy
 from ssalmeok.net.client import OnlineError
 from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
 from ssalmeok.net.content import ContentInvalidError, ContentPermissionError
+from ssalmeok.view.admin import at_text as admin_at_text
 
 TABS = C.KINDS                                          # 콘텐츠 탭 순서 (skin, effect, font, crop)
 TAB_NAMES = [C.KIND_NAMES[k] for k in TABS]
 PET_TAB = "pet"                                         # 다섯째 탭: 펫 (서버 pets 표·버킷, net/pet_store.py. 화면은 ui/windows/pets)
 WINDOW_TABS = tuple(TABS) + (PET_TAB,)                  # 창의 탭 순서 (콘텐츠 넷 + 펫)
 WINDOW_TAB_NAMES = TAB_NAMES + ["펫"]
-BUNDLED, SERVER, HIDDEN = "내장", "서버", "숨김"
+BUNDLED, SERVER, HIDDEN, PENDING = "내장", "서버", "숨김", "예약"
 
 NOT_ADMIN = "관리자만 쓸 수 있어요."
 NOT_ADMIN_DESC = "콘텐츠 관리 창은 관리자나 주인 계정으로 로그인했을 때만 쓸 수 있어요."
 PERMISSION = SERVER_NOT_ADMIN                           # "관리자만 고칠 수 있어요."
-HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 바뀌어요. "
+HINT = ("저장하면 서버에 올라가고, 정한 시각(비우면 2분 뒤)에 켜 있는 모든 쌀먹에서 같이 바뀌어요. "
         "내장 항목은 고쳐서 저장할 때 그림과 함께 서버에 올라가요. 지울 수는 없고 숨길 수 있어요 (이미 가진 사람은 계속 써요).")
-PET_HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 나타나요. "
+PET_HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 켜 있는 다른 쌀먹에는 1분 안에 나타나요. "
             "펫은 지울 수 없고 숨길 수 있어요 (이미 가진 사람에게는 계속 보여요).")
 LOADING = "서버 목록을 불러오는 중이에요…"
 LIST_FAILED = "서버 목록을 불러오지 못했어요. 이 컴퓨터에 받아 둔 내용을 보여 줘요."
 SAVING = "서버에 저장하는 중이에요…"
 HIDING = "서버에 알리는 중이에요…"
-SAVE_DONE = "'{name}'{eul} 저장했어요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 바뀌어요."
-HIDE_DONE = "'{name}'{eul} 숨겼어요. 상점에서 빠지고, 이미 가진 사람은 계속 써요."
+SAVE_DONE = "'{name}'{eul} 저장했어요. 정한 시각에 켜 있는 모든 쌀먹에서 같이 바뀌어요."
+HIDE_DONE = "'{name}'{eul} 숨겼어요. 정한 시각에 상점에서 빠지고, 이미 가진 사람은 계속 써요."
 SHOW_DONE = "'{name}'{eul} 다시 보이게 했어요."
 NEW_TEXT = "새로 만들기"
 EDIT_TEXT = "고치기"
@@ -66,9 +70,33 @@ def josa(word, with_final, without_final):
     return f"{with_final}({without_final})" if with_final != without_final else with_final
 
 
-def done_text(template, name):
-    """SAVE_DONE / HIDE_DONE / SHOW_DONE 에 이름과 조사를 넣음 ('네온'을 저장했어요. …)"""
-    return template.format(name=name, eul=josa(name, "을", "를"))
+def done_text(template, name, at=None, now=None):
+    """SAVE_DONE / HIDE_DONE / SHOW_DONE 에 이름과 조사를 넣음 ('네온'을 저장했어요. …).
+    at(적용 시각)을 주면 '바뀌는 때: 12월 4일 14:06 (3분 남음)' 을 덧붙임"""
+    text = template.format(name=name, eul=josa(name, "을", "를"))
+    if at is not None:
+        text += f"\n바뀌는 때: {at_text(at, now)}"
+    return text
+
+
+def at_text(at, now=None):
+    """'12월 4일 14:06 (3분 남음)' (now 는 서버 시각, 생략하면 추정값)"""
+    return admin_at_text(at, policy.server_now() if now is None else now)
+
+
+def pending_note(row, now=None):
+    """예약 중인 줄의 덧붙임: '예약: 12월 4일 14:06에 바뀌어요 (3분 남음)' (예약이 아니면 '')"""
+    if not is_pending(row, now):
+        return ""
+    return f"예약: {at_text(row['at'], now)}에 바뀌어요"
+
+
+def is_pending(row, now=None):
+    """아직 적용되지 않은 서버 행인지 (서버 시각 기준)"""
+    at = (row or {}).get("at")
+    if at is None:
+        return False
+    return (policy.server_now() if now is None else now) < at
 
 
 def price_text(price):
@@ -113,11 +141,12 @@ def entry_data(kind, e):
     return out
 
 
-def make_row(kind, iid, data, files, bundled=False, server=False, hidden=False, rev=0, sort=0, note=""):
-    """목록 한 줄. files: {칸: 파일 절대 경로 또는 None} (미리보기·편집기의 '지금 파일')"""
+def make_row(kind, iid, data, files, bundled=False, server=False, hidden=False, rev=0, sort=0, note="", at=None):
+    """목록 한 줄. files: {칸: 파일 절대 경로 또는 None} (미리보기·편집기의 '지금 파일').
+    at: 서버 행의 적용 시각 (epoch 초). 서버 행은 늘 마지막으로 저장한 모습(예약 중이면 바뀔 모습)입니다"""
     return {"kind": kind, "id": iid, "data": data, "files": {s: (files or {}).get(s) for s in C.SLOTS[kind]},
             "bundled": bool(bundled), "server": bool(server), "hidden": bool(hidden), "rev": rev, "sort": sort,
-            "note": note}
+            "note": note, "at": at}
 
 
 def bundled_ids(kind):
@@ -164,14 +193,16 @@ def _from_server(kind, s, b):
     note = f"이 앱의 규칙에 맞지 않는 정보예요: {errors[0]}" if errors else ""
     return make_row(kind, s["id"], data, _server_files(s, b["files"] if b else None), bundled=b is not None,
                     server=True, hidden=s.get("hidden") or s.get("status") == C.HIDDEN, rev=s.get("rev", 0),
-                    sort=s.get("sort", 0), note=note)
+                    sort=s.get("sort", 0), note=note, at=s.get("at"))
 
 
-def badges(row):
-    """줄 표시: ['내장'] / ['서버'] / ['서버', '숨김']"""
+def badges(row, now=None):
+    """줄 표시: ['내장'] / ['서버'] / ['서버', '숨김'] / ['서버', '예약'] (아직 적용되지 않은 저장)"""
     out = [SERVER if row.get("server") else BUNDLED]
     if row.get("hidden"):
         out.append(HIDDEN)
+    if is_pending(row, now):
+        out.append(PENDING)
     return out
 
 
@@ -200,12 +231,15 @@ def row_desc(row):
 
 
 def count_text(kind, rows):
-    """목록 위 글: '스킨 18개 (서버 2 · 숨김 1)'"""
+    """목록 위 글: '스킨 18개 (서버 2 · 숨김 1 · 예약 1)'"""
     srv = sum(1 for r in rows if r.get("server"))
     hid = sum(1 for r in rows if r.get("hidden"))
+    pend = sum(1 for r in rows if is_pending(r))
     extra = [f"서버 {srv}"] if srv else []
     if hid:
         extra.append(f"숨김 {hid}")
+    if pend:
+        extra.append(f"예약 {pend}")
     return f"{kind_name(kind)} {len(rows)}개" + (f" ({' · '.join(extra)})" if extra else "")
 
 

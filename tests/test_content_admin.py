@@ -29,6 +29,9 @@ from ssalmeok.net.pet_store import NO_PERMISSION, ServerPetStore  # noqa: E402
 from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui import content_sync, pet_sync  # noqa: E402
 from ssalmeok.ui.theme.consts import CONTENT_W  # noqa: E402
+from ssalmeok.net import policy as net_policy  # noqa: E402
+from ssalmeok.net.admin import ADMIN_MESSAGES  # noqa: E402
+from ssalmeok.view import admin as AD  # noqa: E402
 from ssalmeok.view import content_admin as A  # noqa: E402
 
 SHOTS = os.environ.get("SSALMEOK_SHOTS")
@@ -336,17 +339,62 @@ class SkinTest(ContentAdminCase):
         self.assertEqual(row["data"]["price"], 1500)
         self.assertEqual(row["data"]["colors"]["HOT"], "#ff00aa")
         self.assertEqual(set(row["files"]), {"normal", "mini"})
-        self.assertIn("skin/neon/normal.png", self.cloud.content_objects)
+        self.assertTrue(row["files"]["normal"]["path"].startswith("skin/neon/normal_"))     # 내용마다 새 이름
+        self.assertIn(row["files"]["normal"]["path"], self.cloud.content_objects)
         self.assertFalse(cw.editing())
         self.assertIn("neon", cw.row_widgets)
-        self.assertEqual(A.badges(next(r for r in cw.rows_of("skin") if r["id"] == "neon")), [A.SERVER])
-        self.assertIn(A.done_text(A.SAVE_DONE, "네온"), texts(cw))
+        listed = next(r for r in cw.rows_of("skin") if r["id"] == "neon")
+        self.assertEqual(A.badges(listed), [A.SERVER, A.PENDING])                     # 2분 뒤에 나타남 (예약)
+        self.assertTrue(any(t.startswith(A.done_text(A.SAVE_DONE, "네온")) and "바뀌는 때: " in t for t in texts(cw)),
+                        texts(cw))
         self.shot(cw, "content_saved_list")
-        # 서버 확인을 바로 돌려 이 컴퓨터에도 반영 (상점에 나옴)
-        self.assertTrue(wait_until(lambda: "neon" in C.SKIN_BY_ID, 10))
+        # 서버 확인을 바로 돌려도 적용 시각 전이라 아직 없음
         sync = pet_sync.find(win.ctl)
-        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+        self.assertTrue(wait_until(lambda: sync.content_result is not None and not sync.busy, 10))
+        self.assertNotIn("neon", C.SKIN_BY_ID)
+        self.assertIsNotNone(sync.due_at)                                              # 그 시각에 바꿀 타이머
+        self.assertTrue(sync.due.isActive())
+        # 적용 시각이 지나면 (서버를 다시 묻지 않고) 이 컴퓨터에도 반영 (상점에 나옴)
+        later = mock.Mock()
+        later.now.return_value = sync.due_at + 1
+        with mock.patch.object(sync, "clock", later),                 mock.patch.object(sync.content_cache.client, "_once", side_effect=AssertionError("네트워크 쓰면 안 됨")):
+            sync.apply_schedule()
+        self.assertIn("neon", C.SKIN_BY_ID)
         self.assertTrue(C.SKIN_BY_ID["neon"]["server"])
+
+    def test_editor_time_picker(self):
+        """편집기의 적용 시각: 끄면 서버가 2분 뒤로, 켜면 고른 시각. 너무 가깝거나 멀면 [저장]이 꺼짐. 예약 중인 항목은 안내"""
+        win, cw = self.open_content()
+        ed = self.fill_new_skin(cw)
+        for text in (AD.AT_HEAD, AD.AT_SWITCH, AD.AT_DEFAULT):
+            self.assertIn(text, texts(cw))
+        self.assertIsNone(ed.at())
+        ed.picker.set_on(True)
+        at = ed.at()
+        self.assertTrue(time.time() + 600 <= at < time.time() + 900)
+        self.assertTrue(ed.save_btn.isEnabled())
+        ed.scroll.ensureWidgetVisible(ed.picker)
+        self.shot(cw, "content_editor_time")
+        ed.picker.set_value(time.time() + 30)                           # 너무 가까움
+        self.assertIn(ADMIN_MESSAGES["policy_too_soon"], ed.problems)
+        self.assertFalse(ed.save_btn.isEnabled())
+        ed.picker.set_value(time.time() + 40 * 86400)                   # 너무 멂
+        self.assertIn(ADMIN_MESSAGES["policy_too_late"], ed.problems)
+        self.assertFalse(ed.save_btn.isEnabled())
+        ed.picker.set_value(at)
+        ed.picker.step(3600)                                            # [+1시간]
+        self.assertTrue(ed.save_btn.isEnabled())
+        self.assertTrue(ed.save())
+        self.idle()
+        row = self.cloud.content[("skin", "neon")]
+        self.assertEqual(row["effective_at"], net_policy.iso_time(at + 3600))
+        listed = next(r for r in cw.rows_of("skin") if r["id"] == "neon")
+        self.assertEqual(A.badges(listed), [A.SERVER, A.PENDING])
+        self.assertTrue(any(t.startswith("예약: ") for t in texts(cw)), texts(cw))
+        self.shot(cw, "content_pending_list")
+        ed = self.edit(cw, "skin", "neon")                              # 예약 중인 항목을 다시 열면 안내
+        self.assertTrue(any("시각을 정하지 않으면 이 예약 시각을 그대로 써요" in t for t in texts(cw)), texts(cw))
+        self.shot(cw, "content_editor_pending")
 
     def test_bad_sheet_blocks_save(self):
         win, cw = self.open_content()
@@ -389,8 +437,8 @@ class SkinTest(ContentAdminCase):
         self.assertEqual(self.cloud.content[("skin", "blue")]["status"], "hidden")
         self.assertFalse(cw.editing())
         row = next(r for r in cw.rows_of("skin") if r["id"] == "blue")
-        self.assertEqual(A.badges(row), [A.SERVER, A.HIDDEN])
-        self.assertIn(A.done_text(A.HIDE_DONE, "바다 파랑"), texts(cw))
+        self.assertEqual(A.badges(row), [A.SERVER, A.HIDDEN, A.PENDING])               # 2분 뒤에 숨겨짐
+        self.assertTrue(any(t.startswith(A.done_text(A.HIDE_DONE, "바다 파랑")) for t in texts(cw)), texts(cw))
         self.ensure.return_value.check_now.assert_called()
         self.shot(cw, "content_hidden_list")
         ed = self.edit(cw, "skin", "blue")
@@ -500,7 +548,9 @@ class FontEffectTest(ContentAdminCase):
         self.idle()
         row = self.cloud.content[("font", "dohyeon2")]
         self.assertEqual((row["data"]["family"], row["data"]["scale"]), ("Do Hyeon", 1.2))
-        self.assertIn("font/dohyeon2/font.ttf", self.cloud.content_objects)
+        self.assertTrue(row["files"]["font"]["path"].startswith("font/dohyeon2/font_"))
+        self.assertTrue(row["files"]["font"]["path"].endswith(".ttf"))
+        self.assertIn(row["files"]["font"]["path"], self.cloud.content_objects)
 
     def test_effect_needs_both_sheets(self):
         win, cw = self.open_content()

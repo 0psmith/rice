@@ -1,23 +1,34 @@
-"""쌀먹 Qt - 서버 펫 맞추기. 켤 때 받아 둔 서버 펫을 바로 쓰고(오프라인이어도), 서버를 확인해 새로 생기거나 바뀐 펫을 받아
-앱을 다시 켜지 않고 그 자리에서 반영합니다.
-- start(): 저장 폴더의 pets/ 캐시를 내장 펫과 합쳐 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 서버 확인 → PET_SYNC_EVERY_MS(5분)마다.
-- check_now(): 지금 확인 (로그인이 바뀌었을 때, 콘텐츠 관리 창(펫 탭 포함)에서 저장한 뒤). 확인 중이면 끝난 뒤 한 번 더.
-- 네트워크(목록 받기, 그림 받기)는 스레드에서 하고, 반영(core.animals.apply_server, changed 알림)은 화면 스레드에서 합니다.
-- 서버가 멈췄거나 인터넷이 끊겨도(막힌 망, 프록시 차단 페이지 포함) 알림 창을 띄우지 않습니다. 로그(qt_log.txt)에
-  같은 사정은 한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 주기(5분)에 다시 합니다.
-- 반영하면 controller.changed({"animals"}) 를 보냅니다. 그림 캐시(AnimalAssets, 뽑기 창)는 core.animals.generation 을 보고
-  스스로 비웁니다.
-pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py.
+"""쌀먹 Qt - 서버 정책 맞추기: 서버 펫, 배율·뽑기 값, 지금 시즌, 서버 콘텐츠. 켤 때 받아 둔 것을 바로 쓰고(오프라인이어도),
+서버를 확인해 바뀐 것을 받아 앱을 다시 켜지 않고 그 자리에서 반영합니다. 설계: docs/plans/2026-12-04-정책-예약-적용.md
 
-서버 배율·지금 시즌 (net/game.py)도 같은 확인에서 같이 받습니다 (타이머를 따로 두지 않음, 로그인 없이):
-- start(): 저장 폴더의 rates.json(지난번에 받은 값, 없으면 모두 1)을 바로 Controller.set_rates 로 넣습니다.
-- 서버 펫 목록을 받은 뒤(오프라인이 아닐 때만) 배율·시즌을 받아 rates.json 에 쓰고 Controller.set_rates /
-  set_server_season 으로 넣습니다. 실패하면 아무것도 적지 않고(로그도 없이) 지난 값을 그대로 씁니다.
+확인 (로그인과 상관없이, 익명으로 읽음):
+- start(): 받아 둔 배율(rates.json, 예약과 서버 시각 차이 포함)·콘텐츠·펫을 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 확인(전체) →
+  POLICY_CHECK_MS(1분)마다 정책 번호만 묻기(policy_head). 번호가 마지막으로 적용한 번호와 다를 때만 전체를 다시 받습니다.
+- 전체 받기: game_policy(지금 배율 + 다음 예약, 정책 번호, 서버 시각) → 펫 목록·그림 → 지금 시즌 → 콘텐츠 표·파일.
+  모두 잘 받았을 때만 그 번호를 '적용한 번호'로 적습니다 (반쯤 받았으면 다음 1분 확인에서 다시 받음).
+- check_now(): 지금 전체를 받음 (켤 때, 로그인이 바뀌었을 때, 콘텐츠 관리 창에서 저장한 뒤). 확인 중이면 끝난 뒤 한 번 더.
+- 예전 서버(policy_head·game_policy 가 없음, 404): 예전처럼 PET_SYNC_EVERY_MS(5분)마다 전체를 받고 배율은 game_rates 로 받습니다.
+  그 5분 확인에서 game_policy 가 되면 다시 1분 확인으로 돌아갑니다.
 
-서버 콘텐츠(스킨·효과·글꼴·작물, net/content.py)도 같은 확인에서 같이 받습니다 (로그인 없이, 타이머를 따로 두지 않음):
-- start(): 받아 둔 콘텐츠 캐시를 바로 반영합니다 (켤 때는 Controller.from_disk 가 농장을 읽기 전에 이미 반영해서 보통 그대로).
-- 서버 펫 목록을 받은 뒤(오프라인이 아닐 때만) 콘텐츠 표를 받고 바뀐 파일만 받아, 화면 스레드에서 ui/content_sync.apply_items 로
-  반영합니다 (표 바꿔 끼우기 → 그림 캐시 비우기 → 새 글꼴 등록 → changed({"all"})). 실패는 펫과 따로 한 줄만 로그에 남깁니다."""
+예약 적용 (서버에 묻지 않음):
+- 배율은 game_policy 의 next({"rates", "at"}), 콘텐츠는 행마다 effective_at·prev 로 예약됩니다. 어느 값을 쓸지는 늘
+  서버 시각 추정값(net/policy.py 의 CLOCK: 이 컴퓨터 시계 + 서버와의 차이)으로 정합니다. 컴퓨터 시계가 틀려도 모든 앱이 같은
+  서버 시각에 바뀝니다.
+- 가장 이른 미래 예약 시각에 타이머(due)를 걸고, 그때 받아 둔 값으로 다시 합칩니다 (apply_schedule). 그 순간 모든 앱이 서버를
+  부르지 않게 하려고 서버는 부르지 않습니다. 타이머는 길어도 DUE_MAX_MS 마다 다시 계산합니다.
+
+받았다고 알리기 (로그인한 앱만, OnlineService.report_policy):
+- 전체를 받아 적용한 뒤와 POLICY_SEEN_MS(5분)마다 policy_seen(적용한 번호, 앱 버전)을 부릅니다.
+  돌려받은 번호가 내 번호보다 크면 바로 다시 받습니다. 로그인하지 않았으면 아무것도 보내지 않습니다.
+
+그 밖에:
+- 네트워크(목록·그림 받기)는 스레드에서 하고, 반영(core.animals.apply_server, Controller.set_rates, content_sync)은 화면
+  스레드에서 합니다.
+- 서버가 멈췄거나 인터넷이 끊겨도(막힌 망, 프록시 차단 페이지 포함) 알림 창을 띄우지 않습니다. 로그(qt_log.txt)에 같은 사정은
+  한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 확인에서 다시 합니다.
+- 펫이 바뀌면 controller.changed({"animals"}), 배율이 바뀌면 Controller.set_rates 가 changed({"money"}), 콘텐츠가 바뀌면
+  ui/content_sync 가 changed({"all"}) 를 보냅니다. 받은 배율·시즌·예약은 저장 폴더의 rates.json 에 둡니다 (net/game.py).
+pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py."""
 import os
 import sys
 import threading
@@ -26,19 +37,23 @@ import time
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 import ssalmeok.storage.save as store
-from ssalmeok.paths import resource_path
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net import game as net_game
-from ssalmeok.net.client import Client, NetError
+from ssalmeok.net import policy as net_policy
+from ssalmeok.net.client import Client, NetError, OnlineError
 from ssalmeok.net.content import ContentCache
 from ssalmeok.net.pets import PetCache
+from ssalmeok.paths import resource_path
 from ssalmeok.ui import content_sync
-from ssalmeok.ui.theme.consts import PET_SYNC_EVERY_MS, PET_SYNC_FIRST_MS
+from ssalmeok.ui.theme.consts import (DUE_MAX_MS, PET_SYNC_EVERY_MS, PET_SYNC_FIRST_MS, POLICY_CHECK_MS,
+                                      POLICY_SEEN_MS)
 
 CHECKING = "확인 중"
 UP_TO_DATE = "최신이에요"
 OFFLINE = "서버에 연결하지 못했어요"
 FAILED = "확인하지 못했어요"
+POLICY, LEGACY = "policy", "legacy"     # 서버 모양: 정책 번호를 앎 / 예전 서버 (5분마다 전체)
+DUE_SLACK_MS = 30                       # 예약 시각 바로 뒤에 깨도록 조금 늦게
 
 
 def _log(msg):
@@ -70,37 +85,53 @@ class PetSync(QObject):
     status = Signal(str)            # 지금 상태 글자 (CHECKING / UP_TO_DATE / OFFLINE / FAILED / "펫 N마리를 새로 받았어요")
     _finished = Signal(object)      # 스레드 -> 화면 스레드 (결과 dict)
 
-    def __init__(self, ctl, cache=None, game_dir=None, content_cache=None):
+    def __init__(self, ctl, cache=None, game_dir=None, content_cache=None, clock=None):
         """ctl: Controller (changed 시그널). 부모를 ctl 로 두어 앱이 끝날 때까지 남습니다 (find(ctl) 로 찾음).
         cache: 테스트용 PetCache (생략하면 저장 폴더의 pets/ 와 익명 Client)
         game_dir: rates.json 을 둘 폴더 (생략하면 cache 의 저장 폴더)
-        content_cache: 테스트용 net.content.ContentCache (생략하면 같은 저장 폴더의 content/ 와 cache 의 Client)"""
+        content_cache: 테스트용 net.content.ContentCache (생략하면 같은 저장 폴더의 content/ 와 cache 의 Client)
+        clock: 테스트용 net.policy.ServerClock (생략하면 앱 전체가 같이 쓰는 net.policy.CLOCK)"""
         super().__init__(ctl if isinstance(ctl, QObject) else None)
         self.ctl = ctl
         self.cache = cache if cache is not None else PetCache(store.SAVE_DIR, Client(), bundled=resource_path("animals"))
         root = getattr(self.cache, "root", None)
         self.game_dir = game_dir or (os.path.dirname(root) if root else store.SAVE_DIR)
         self.content_cache = content_cache
+        self.clock = clock or net_policy.CLOCK
         self.content_result = None      # 마지막 ContentCache.sync 결과 (확인용)
         self._content_logged = None     # 콘텐츠 확인 실패를 로그에 한 번만 적으려고
-        self.game_result = None         # 마지막으로 받은 (배율, 시즌) (확인용)
+        self.game_result = None         # 마지막으로 받은 (지금 배율, 시즌) (확인용)
+        self.policy = {"rates": None, "next": None, "version": None}   # 아는 배율과 다음 예약 (net.policy.clean_policy 모양)
+        self.version = None             # 마지막으로 다 받아 적용한 정책 번호 (모르면 None)
+        self.mode = POLICY              # POLICY / LEGACY (예전 서버)
         self.busy = False
         self._again = False
+        self._again_full = False
+        self._last_full = None          # 마지막으로 전체를 받은 때 (time.monotonic, 예전 서버의 5분 간격용)
         self._logged = None             # 마지막으로 로그에 적은 실패 ("offline" 또는 실패 글). 같은 것은 다시 적지 않음
         self.last = ""                  # 마지막 상태 글자
         self.last_result = None         # 마지막 PetCache.sync 결과 (확인용)
         self.checked_at = None          # 마지막으로 서버에 닿은 시각
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.check_now)
+        self.heads = 0                  # policy_head 를 물은 수 (확인용)
+        self.due_at = None              # 다음 예약 시각 (서버 시각, 없으면 None)
+        self.timer = QTimer(self)       # 1분 확인 (예전 서버면 그중 5분마다만 전체)
+        self.timer.timeout.connect(self.tick)
+        self.due = QTimer(self)         # 예약 시각에 받아 둔 값으로 다시 합치기 (서버를 부르지 않음)
+        self.due.setSingleShot(True)
+        self.due.timeout.connect(self.apply_schedule)
+        self.seen_timer = QTimer(self)  # 받았다고 알리기 (로그인한 앱만)
+        self.seen_timer.timeout.connect(self.report_seen)
         self._finished.connect(self._finish)
 
     # ----- 시작 -----
     def start(self):
-        """받아 둔 펫·배율을 바로 반영하고, 잠시 뒤 서버 확인을 시작합니다 (그 뒤 주기적으로). self 를 돌려줌."""
+        """받아 둔 펫·배율·콘텐츠를 바로 반영하고, 잠시 뒤 서버 확인을 시작합니다 (그 뒤 1분마다). self 를 돌려줌."""
         self.apply_cached_game()
         self.apply_cached_content()
         self.apply_cached()
-        self.timer.start(PET_SYNC_EVERY_MS)
+        self.timer.start(POLICY_CHECK_MS)
+        self.seen_timer.start(POLICY_SEEN_MS)
+        self.arm()
         first = PET_SYNC_FIRST_MS
         if first <= 0:
             self.check_now()
@@ -126,20 +157,18 @@ class PetSync(QObject):
         return self.content_cache
 
     def apply_cached_content(self):
-        """받아 둔 콘텐츠만 반영합니다 (네트워크 없음). 바뀐 (kind, id) 수"""
+        """받아 둔 콘텐츠를 지금 서버 시각에 맞는 모습으로 반영합니다 (네트워크 없음). 바뀐 (kind, id) 수"""
         try:
-            return len(content_sync.apply_cached(ctl=self.ctl, cache=self._content()))
+            return len(content_sync.apply_cached(ctl=self.ctl, cache=self._content(), now=self.clock.now()))
         except Exception as e:
             _log(f"콘텐츠 캐시를 반영하지 못했어요: {e!r}")
             return 0
 
     def _fetch_content(self):
-        """콘텐츠 확인 (스레드). {"result", "items", "error"} (error: None / ("offline" | "failed", 글))"""
-        out = {"result": None, "items": None, "error": None}
+        """콘텐츠 확인 (스레드). {"result", "error"} (error: None / ("offline" | "failed", 글))"""
+        out = {"result": None, "error": None}
         try:
-            cache = self._content()
-            out["result"] = cache.sync()
-            out["items"] = cache.items()
+            out["result"] = self._content().sync(server_now=self.clock.now())
         except NetError as e:
             out["error"] = ("offline", str(e))
         except Exception as e:                      # 이상한 응답·디스크 오류: 받아 둔 것 그대로
@@ -147,12 +176,11 @@ class PetSync(QObject):
         return out
 
     def _finish_content(self, got, quiet=False):
-        """콘텐츠 확인 결과를 화면 스레드에서 반영합니다. quiet: 펫 확인이 이미 실패를 로그에 적었음 (같은 사정을 두 줄로 적지 않게)"""
+        """콘텐츠 확인 결과를 화면 스레드에서 정리합니다 (반영은 apply_schedule). 잘 받았으면 True.
+        quiet: 펫 확인이 이미 실패를 로그에 적었음 (같은 사정을 두 줄로 적지 않게)"""
         if got is None:
-            return
+            return False
         self.content_result = got.get("result")
-        if got.get("items") is not None:
-            content_sync.apply_items(got["items"], self.ctl)
         err = got.get("error")
         failed = (got.get("result") or {}).get("failed") or {}
         if err is None and (got.get("result") or {}).get("offline"):
@@ -163,24 +191,80 @@ class PetSync(QObject):
             elif self._content_logged != err[0] + err[1]:
                 _log(f"콘텐츠 확인 실패: {err[1] or err[0]}")
                 self._content_logged = err[0] + err[1]
-        else:
-            self._content_logged = None
-            if failed:
-                _log("받지 못한 콘텐츠: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
-
-    # ----- 확인 -----
-    def check_now(self):
-        """지금 서버를 확인합니다 (스레드). 이미 확인 중이면 끝난 뒤 한 번 더. 시작했으면 True."""
-        if self.busy:
-            self._again = True
             return False
-        self.busy = True
-        self._set_status(CHECKING)
-        threading.Thread(target=self._work, name="pet-sync", daemon=True).start()
+        self._content_logged = None
+        if failed:
+            _log("받지 못한 콘텐츠: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
         return True
 
-    def _work(self):
-        out = {"error": None, "result": None, "server": None, "game": None, "content": None}
+    # ----- 확인 -----
+    def tick(self):
+        """1분 타이머: 정책 번호만 묻기. 예전 서버면 5분마다 전체"""
+        if self.mode == LEGACY:
+            if self._last_full is not None and time.monotonic() - self._last_full < PET_SYNC_EVERY_MS / 1000 - 1:
+                return False
+            return self.check(full=True)
+        return self.check(full=False)
+
+    def check_now(self):
+        """지금 서버에서 전체를 받습니다 (스레드). 이미 확인 중이면 끝난 뒤 한 번 더. 시작했으면 True."""
+        return self.check(full=True)
+
+    def check(self, full=True):
+        """full: 정책 번호와 상관없이 전체를 받음. 아니면 번호만 묻고 바뀌었을 때만 전체"""
+        if self.busy:
+            self._again = True
+            self._again_full = self._again_full or full
+            return False
+        self.busy = True
+        if full:
+            self._last_full = time.monotonic()
+        self._set_status(CHECKING)
+        threading.Thread(target=self._work, args=(full,), name="pet-sync", daemon=True).start()
+        return True
+
+    def _work(self, full):
+        out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None,
+               "legacy": None, "same": False, "full": full}
+        client = getattr(self.cache, "client", None)
+        try:
+            self._work_in(client, full, out)
+        except Exception as e:                      # 생각 못 한 실패도 화면 스레드로 (busy 가 남지 않게)
+            out["error"] = out["error"] or ("failed", f"{e.__class__.__name__}: {e}")
+        try:
+            self._finished.emit(out)
+        except RuntimeError:                        # 앱이 끝나며 이 객체가 먼저 사라짐
+            pass
+
+    def _work_in(self, client, full, out):
+        if not full and self.mode == POLICY and client is not None:
+            self.heads += 1
+            try:
+                head = net_policy.head(client, self.clock)
+            except NetError as e:
+                out["error"] = ("offline", str(e))
+                return
+            except Exception as e:
+                if not net_policy.missing_function(e):
+                    out["error"] = ("failed", f"{e.__class__.__name__}: {e}")
+                    return
+                out["legacy"] = True                # 예전 서버: 예전처럼 전체
+            else:
+                if self.version is not None and head["version"] == self.version:
+                    out["same"] = True
+                    return
+        pol = None
+        if client is not None:
+            try:
+                pol = net_policy.game_policy(client, self.clock)
+                out["legacy"] = False
+            except NetError as e:
+                out["error"] = ("offline", str(e))
+                return
+            except Exception as e:                  # 예전 서버(함수 없음)·이상한 답: 펫·콘텐츠는 그대로 받음
+                if net_policy.missing_function(e):
+                    out["legacy"] = True
+        out["policy"] = pol
         try:
             out["result"] = self.cache.sync()
             out["server"] = self.cache.animals()
@@ -189,38 +273,51 @@ class PetSync(QObject):
         except Exception as e:                      # 서버 일시 정지(5xx), 이상한 응답, 디스크 오류 등: 조용히 다음에
             out["error"] = ("failed", f"{e.__class__.__name__}: {e}")
         if not (out["error"] and out["error"][0] == "offline") and not (out["result"] or {}).get("offline"):
-            out["game"] = self._fetch_game()        # 서버에 닿을 때만 (오프라인이면 한 번 더 기다리지 않음)
+            out["game"] = self._fetch_game(client, pol, out["legacy"])   # 서버에 닿을 때만
             out["content"] = self._fetch_content()
-        try:
-            self._finished.emit(out)
-        except RuntimeError:                        # 앱이 끝나며 이 객체가 먼저 사라짐
-            pass
 
-    def _fetch_game(self):
-        """배율·시즌 받기 (스레드). 받아서 rates.json 에 썼으면 (배율, 시즌), 실패하면 None (조용히)"""
-        client = getattr(self.cache, "client", None)
+    def _fetch_game(self, client, pol, legacy):
+        """시즌(정책을 아는 서버) 또는 배율·시즌(예전 서버) 받기 (스레드). (정책, 시즌), 실패하면 None (조용히).
+        받은 값은 rates.json 에 씁니다."""
         if client is None:
             return None
-        try:
-            rates, season = net_game.fetch(client)
-        except Exception:                           # 오프라인·예전 서버(함수 없음)·이상한 답: 지난 값 그대로
+        if pol is not None:
+            try:
+                season = net_game.current_season(client)
+            except OnlineError:
+                season = None
+        elif legacy:
+            try:
+                rates, season = net_game.fetch(client)
+            except Exception:                       # 오프라인·더 예전 서버(함수 없음)·이상한 답: 지난 값 그대로
+                return None
+            pol = {"rates": rates, "next": None, "version": None}
+        else:
             return None
-        net_game.save_cache(self.game_dir, rates, season)
-        return rates, season
+        net_game.save_cache(self.game_dir, pol["rates"], season, next=pol.get("next"), version=pol.get("version"),
+                            offset=self.clock.offset if self.clock.known else None)
+        return pol, season
 
     def apply_cached_game(self):
-        """rates.json 의 배율(없으면 1)을 바로 게임에 넣습니다 (네트워크 없음). 시즌 번호는 알리지 않습니다
+        """rates.json 의 배율·예약(없으면 기본값)과 서버 시각 차이를 바로 씁니다 (네트워크 없음). 시즌 번호는 알리지 않습니다
         (지난번 값이라 지금과 다를 수 있음. 시즌은 로그인한 동기화가 서버에서 직접 확인)."""
-        rates, _ = net_game.load_cache(self.game_dir)
-        self._apply_game(rates, None)
+        state = net_game.load_state(self.game_dir)
+        self.clock.restore(state["offset"])
+        self.policy = {"rates": state["rates"], "next": state["next"], "version": state["version"]}
+        self._apply_rates()
 
-    def _apply_game(self, rates, season):
+    def _apply_rates(self):
+        """지금 서버 시각에 맞는 배율(예약 시각이 지났으면 예약 값)을 게임에 넣습니다"""
+        rates = net_policy.rates_at(self.policy, self.clock.now())
         set_rates = getattr(self.ctl, "set_rates", None)
         if set_rates is not None:
             try:
                 set_rates(rates)
             except Exception as e:
                 _log(f"배율을 반영하지 못했어요: {e!r}")
+        return rates
+
+    def _apply_season(self, season):
         set_season = getattr(self.ctl, "set_server_season", None)
         if season is not None and set_season is not None:
             try:
@@ -228,24 +325,89 @@ class PetSync(QObject):
             except Exception as e:
                 _log(f"시즌을 반영하지 못했어요: {e!r}")
 
+    # ----- 예약 -----
+    def apply_schedule(self):
+        """받아 둔 배율·콘텐츠를 지금 서버 시각에 맞게 다시 합치고 다음 예약에 타이머를 겁니다 (서버를 부르지 않음)"""
+        self._apply_rates()
+        self.apply_cached_content()
+        self.arm()
+
+    def arm(self):
+        """가장 이른 미래 예약(배율·콘텐츠)에 due 타이머를 겁니다. 예약 시각(서버 시각) 또는 None"""
+        now = self.clock.now()
+        dues = [net_policy.next_due(self.policy, now)]
+        try:
+            dues.append(self._content().next_change(now))
+        except Exception:
+            pass
+        dues = [d for d in dues if d is not None]
+        if not dues:
+            self.due.stop()
+            self.due_at = None
+            return None
+        self.due_at = min(dues)
+        ms = max(0, int((self.due_at - now) * 1000) + DUE_SLACK_MS)
+        self.due.start(min(ms, DUE_MAX_MS))
+        return self.due_at
+
+    # ----- 받았다고 알리기 -----
+    def report_seen(self):
+        """로그인했으면 적용한 정책 번호를 서버에 알립니다 (OnlineService.report_policy). 보냈으면 True"""
+        if self.version is None:
+            return False
+        report = getattr(getattr(self.ctl, "online", None), "report_policy", None)
+        if report is None:
+            return False
+        try:
+            return bool(report(self.version, self._seen_done))
+        except Exception as e:
+            _log(f"받았다고 알리지 못했어요: {e!r}")
+            return False
+
+    def _seen_done(self, got):
+        """policy_seen 답: 서버 번호가 내 번호보다 크면 바로 다시 받음"""
+        ver = (got or {}).get("version")
+        if isinstance(ver, int) and self.version is not None and ver > self.version:
+            self.check_now()
+
     @Slot(object)
     def _finish(self, out):
         self.busy = False
+        if out.get("legacy") is True:
+            self.mode = LEGACY
+        elif out.get("legacy") is False:
+            self.mode = POLICY
+        err = out.get("error")
+        if out.get("same"):
+            self.checked_at = time.time()
+            self._logged = None
+            self._set_status(UP_TO_DATE)
+            self._again_check()
+            return
         if out.get("game") is not None:
-            self.game_result = out["game"]
-            self._apply_game(*out["game"])
+            pol, season = out["game"]
+            self.policy = pol
+            self.game_result = (self._apply_rates(), season)
+            self._apply_season(season)
+        elif out.get("policy") is not None:         # 배율은 받았지만 시즌·저장이 안 됨: 배율만
+            self.policy = out["policy"]
+            self._apply_rates()
         res = out.get("result") or {}
         self.last_result = res
-        err = out.get("error")
         if err is None and res.get("offline"):
             err = ("offline", "")
         n = 0
         if out.get("server") is not None:           # 오프라인이어도 캐시 목록(지난번 것)은 반영해 둠
             n = self._apply(out["server"])
+        content_ok = False
         try:
-            self._finish_content(out.get("content"), quiet=err is not None)
+            content_ok = self._finish_content(out.get("content"), quiet=err is not None)
         except Exception as e:                      # 콘텐츠가 안 돼도 펫·게임은 그대로
             _log(f"콘텐츠를 반영하지 못했어요: {e!r}")
+        try:
+            self.apply_schedule()                   # 콘텐츠·배율을 지금 서버 시각에 맞게 (그리고 다음 예약 타이머)
+        except Exception as e:
+            _log(f"예약을 반영하지 못했어요: {e!r}")
         if err is None:
             self.checked_at = time.time()
             self._logged = None
@@ -253,8 +415,12 @@ class PetSync(QObject):
             if failed:
                 _log("받지 못한 펫: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
             self._set_status(f"펫 {n}마리를 새로 받았어요" if n else UP_TO_DATE)
+            pol = out.get("policy")
+            if pol is not None and content_ok and not failed:
+                self.version = pol["version"]       # 다 받았음: 이 번호까지 적용
+                self.report_seen()
         elif err[0] == "offline":
-            if self._logged != "offline":           # 끊긴 동안 5분마다 같은 줄을 쌓지 않게
+            if self._logged != "offline":           # 끊긴 동안 1분마다 같은 줄을 쌓지 않게
                 _log(f"오프라인: {err[1]}".rstrip(": "))
                 self._logged = "offline"
             self._set_status(OFFLINE)
@@ -263,9 +429,13 @@ class PetSync(QObject):
                 _log(f"확인 실패: {err[1]}")
                 self._logged = err[1]
             self._set_status(FAILED)
+        self._again_check()
+
+    def _again_check(self):
         if self._again:
-            self._again = False
-            QTimer.singleShot(0, self, self.check_now)
+            full = self._again_full
+            self._again = self._again_full = False
+            QTimer.singleShot(0, self, lambda: self.check(full))
 
     # ----- 반영 -----
     def _apply(self, server):
@@ -289,3 +459,5 @@ class PetSync(QObject):
 
     def stop(self):
         self.timer.stop()
+        self.due.stop()
+        self.seen_timer.stop()

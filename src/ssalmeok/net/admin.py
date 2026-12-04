@@ -1,7 +1,13 @@
 """쌀먹 - 관리자 기능 (화면과 무관). 관리 창(ui/windows/admin.py)이 씁니다.
-서버 약속 (supabase/migrations/20261211000000_admin.sql, 계획 docs/plans/2026-12-04-관리자-기능.md):
-- game_rates() -> {"exp", "grow", "coin", "gem"} (누구나). admin_set_rates(p_rates) -> 바꾼 뒤의 배율 (관리자·주인만).
-  배율은 0.1 ~ 10, 서버가 소수 둘째 자리로 반올림. 보내지 않은 항목은 그대로.
+서버 약속 (supabase/migrations/20261211000000_admin.sql, 20261214000000_policy.sql,
+계획 docs/plans/2026-12-04-관리자-기능.md, docs/plans/2026-12-04-정책-예약-적용.md):
+- game_policy() -> {"version", "now", "rates": 지금 배율 일곱 칸, "next": {"rates", "at"} 또는 null} (누구나).
+  예전 서버면 game_rates() (지금 배율만).
+- admin_set_rates(p_rates, p_at) -> {"rates": 예약한 배율, "at": 적용 시각} (관리자·주인만). 바로 바꾸지 않고 예약합니다.
+  p_at 을 보내지 않으면 서버가 2분 뒤(분 단위로 올림)로 정함. 90초 안쪽이면 policy_too_soon, 30일 넘으면 policy_too_late.
+  배수는 0.1 ~ 10, 뽑기 동물 확률(gacha_animal)은 0.01 ~ 1, 서버가 소수 둘째 자리로 반올림. 보내지 않은 칸은 가장 늦은 예약
+  (없으면 지금 값)을 이어 받음. 남은 예약은 새 예약 하나로 바뀜.
+- admin_policy_status() -> 받아 간 사람 수 (clean_status 모양, 관리자·주인만).
 - current_season() -> (id, name, started_at) (누구나, net/social.py 의 clean_season 으로 정리).
 - admin_start_season(p_name, p_confirm, p_min_version) -> {season, name, archived}. 이름을 두 번 같게 보내야 함.
   p_min_version 보다 낮은 앱은 그 뒤로 기록을 올리지 못함 (서버 min_app_version, 낮추지는 않음).
@@ -12,18 +18,22 @@ AdminApiError 로 올리고 (err.matches("not_admin") 로 고름), 앱에서 먼
 로그인이 풀린 것(AuthError)은 그대로 올립니다 (OnlineService 가 로그아웃 처리)."""
 import math
 
+from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_KEYS, RATE_MAX, RATE_MIN, RATE_RANGES
+from ssalmeok.net import policy as P
 from ssalmeok.net.client import ApiError, AuthError, OnlineError
 from ssalmeok.net.social import clean_season
 
-RATE_KEYS = ("exp", "grow", "coin", "gem")      # 경험치 / 작물 자라는 속도 / 수확 코인 / 클릭 보석 확률
-RATE_MIN, RATE_MAX = 0.1, 10.0
-RATE_DEFAULT = 1.0
+RATE_DEFAULT = 1.0              # 배수의 기본값 (칸마다는 DEFAULT_RATES, 뽑기 동물 확률은 0.2)
+SOON_SECONDS = 90               # 예약 시각은 서버 시각으로 지금부터 이만큼 뒤부터 (서버와 같음)
+LATE_SECONDS = 30 * 24 * 3600   # 그리고 이만큼 안 (30일)
 SEASON_NAME_MAX = 40
 FLAG_REASONS = ("speed", "day", "first", "level", "debug", "edited")     # stats.flag_reason (없으면 예전 표시)
 
 ADMIN_MESSAGES = {
     "not_admin": "관리자만 쓸 수 있어요.",
-    "rates_invalid": "배율은 0.1부터 10까지 정할 수 있어요.",
+    "rates_invalid": "배율은 0.1부터 10까지(뽑기 동물 확률은 1%부터 100%까지) 정할 수 있어요.",
+    "policy_too_soon": "적용 시각이 너무 가까워요. 지금부터 2분 뒤 이후로 정해 주세요.",
+    "policy_too_late": "적용 시각은 30일 안으로 정해 주세요.",
     "season_name_invalid": f"시즌 이름은 1~{SEASON_NAME_MAX}자로 정해 주세요.",
     "season_confirm_mismatch": "확인으로 입력한 시즌 이름이 처음 이름과 달라요.",
     "version_invalid": "앱 버전을 읽지 못했어요.",
@@ -66,8 +76,8 @@ def _number(v):
 
 
 def clean_rates(d):
-    """game_rates / admin_set_rates 결과 -> {키: float} (순수 함수). 없거나 범위 밖인 값은 1 (서버 game_rates 와 같은 규칙).
-    서버가 numeric 을 글자로 보내도 받음"""
+    """game_rates / admin_set_rates 결과 -> {키: float} (순수 함수). 없거나 범위 밖인 값은 그 칸의 기본값
+    (서버 game_rates 와 같은 규칙). 서버가 numeric 을 글자로 보내도 받음"""
     d = d[0] if isinstance(d, list) and d else d
     d = d if isinstance(d, dict) else {}
     out = {}
@@ -79,13 +89,14 @@ def clean_rates(d):
             except ValueError:
                 v = None
         v = _number(v)
-        out[k] = v if v is not None and RATE_MIN <= v <= RATE_MAX else RATE_DEFAULT
+        lo, hi = RATE_RANGES[k]
+        out[k] = v if v is not None and lo <= v <= hi else DEFAULT_RATES[k]
     return out
 
 
 def check_rates(rates):
-    """보낼 배율 확인 (순수 함수): {키: 수}, 키는 RATE_KEYS 중, 값은 0.1 ~ 10, 하나 이상. 소수 둘째 자리로 반올림한 dict.
-    아니면 AdminError('rates_invalid')"""
+    """보낼 배율 확인 (순수 함수): {키: 수}, 키는 RATE_KEYS 중, 값은 그 칸의 범위 안 (배수 0.1 ~ 10, 뽑기 동물 확률 0.01 ~ 1),
+    하나 이상. 소수 둘째 자리로 반올림한 dict. 아니면 AdminError('rates_invalid')"""
     if not isinstance(rates, dict) or not rates:
         raise AdminError("rates_invalid")
     out = {}
@@ -94,10 +105,63 @@ def check_rates(rates):
         if k not in RATE_KEYS or n is None:
             raise AdminError("rates_invalid")
         n = round(n, 2)
-        if not RATE_MIN <= n <= RATE_MAX:
+        lo, hi = RATE_RANGES[k]
+        if not lo <= n <= hi:
             raise AdminError("rates_invalid")
         out[k] = n
     return out
+
+
+def check_at(at, now):
+    """보낼 적용 시각 확인 (순수 함수): None(서버가 2분 뒤로 정함) 이거나 서버 시각 now 로 90초 뒤 ~ 30일 안.
+    아니면 AdminError('policy_too_soon' / 'policy_too_late')"""
+    if at is None:
+        return None
+    if at < now + SOON_SECONDS:
+        raise AdminError("policy_too_soon")
+    if at > now + LATE_SECONDS:
+        raise AdminError("policy_too_late")
+    return at
+
+
+def clean_set(d):
+    """admin_set_rates 결과 -> {"rates": 예약한 배율 일곱 칸, "at": 적용 시각(epoch 초) 또는 None}.
+    맨 위에만 배율이 있는 답(예전 모양)도 받음"""
+    d = d[0] if isinstance(d, list) and d else d
+    d = d if isinstance(d, dict) else {}
+    return {"rates": clean_rates(d.get("rates") if isinstance(d.get("rates"), dict) else d), "at": P.parse_time(d.get("at"))}
+
+
+def clean_status(d):
+    """admin_policy_status 결과 정리 (순수 함수):
+    {"version", "now", "rates_next": {"rates", "at"} 또는 None, "content_next": [{"kind", "id", "at"}] (이른 순),
+     "online", "seen", "users": [{"nickname", "version", "app_version", "seen_at"}] (seen_at 늦은 순)}. 시각은 epoch 초"""
+    d = d[0] if isinstance(d, list) and d else d
+    d = d if isinstance(d, dict) else {}
+    nxt = d.get("rates_next")
+    rates_next = None
+    if isinstance(nxt, dict) and isinstance(nxt.get("rates"), dict) and P.parse_time(nxt.get("at")) is not None:
+        rates_next = {"rates": clean_rates(nxt["rates"]), "at": P.parse_time(nxt.get("at"))}
+    content = []
+    for c in d.get("content_next") or []:
+        if isinstance(c, dict) and isinstance(c.get("kind"), str) and isinstance(c.get("id"), str) \
+                and P.parse_time(c.get("at")) is not None:
+            content.append({"kind": c["kind"], "id": c["id"], "at": P.parse_time(c["at"])})
+    content.sort(key=lambda c: c["at"])
+    users = []
+    for u in d.get("users") or []:
+        if not isinstance(u, dict):
+            continue
+        nick, app = u.get("nickname"), u.get("app_version")
+        users.append({"nickname": nick if isinstance(nick, str) and nick else None,
+                      "version": max(_int(u.get("version"), 0), 0),
+                      "app_version": app if isinstance(app, str) and app else None,
+                      "seen_at": P.parse_time(u.get("seen_at"))})
+    users.sort(key=lambda u: -(u["seen_at"] or 0))
+    online = max(_int(d.get("online")), 0)
+    return {"version": max(_int(d.get("version")), 0), "now": P.parse_time(d.get("now")), "rates_next": rates_next,
+            "content_next": content, "online": online, "seen": min(max(_int(d.get("seen")), 0), online),
+            "users": users}
 
 
 def check_season_name(name, confirm):
@@ -169,13 +233,35 @@ class Admin:
             raise
 
     def rates(self):
-        """지금 서버 배율 {exp, grow, coin, gem} (누구나)"""
+        """지금 서버 배율 일곱 칸 (누구나)"""
         return clean_rates(self._rpc("game_rates", login=False))
 
-    def set_rates(self, rates):
-        """배율 바꾸기 (관리자·주인). rates: 바꿀 항목만 {키: 수}. 바꾼 뒤의 서버 배율 전체를 돌려줌"""
+    def policy(self):
+        """지금 배율과 다음 예약 {"rates", "next": {"rates", "at"} 또는 None, "version", "now"} (누구나).
+        예전 서버(game_policy 없음)면 game_rates 로 지금 배율만 (next None). 서버 시각도 맞춥니다"""
+        try:
+            return P.game_policy(self.client)
+        except ApiError as e:
+            if not P.missing_function(e):
+                raise
+        return {"rates": self.rates(), "next": None, "version": None, "now": None}
+
+    def set_rates(self, rates, at=None):
+        """배율 예약 (관리자·주인). rates: 바꿀 칸만 {키: 수}. at: 적용 시각 (epoch 초, None 이면 서버가 2분 뒤로 정함).
+        {"rates": 예약한 배율 일곱 칸, "at": 적용 시각} 을 돌려줌"""
         body = check_rates(rates)
-        return clean_rates(self._rpc("admin_set_rates", {"p_rates": body}))
+        args = {"p_rates": body}
+        if at is not None:
+            check_at(at, P.server_now())
+            args["p_at"] = P.iso_time(at)
+        return clean_set(self._rpc("admin_set_rates", args))
+
+    def status(self):
+        """받아 간 사람 수와 예약 (clean_status 모양, 관리자·주인). 서버 시각도 맞춥니다"""
+        got = clean_status(self._rpc("admin_policy_status"))
+        if got["now"] is not None:
+            P.CLOCK.observe(got["now"])
+        return got
 
     def current_season(self):
         """지금 시즌 (net.social.clean_season 모양, 누구나)"""

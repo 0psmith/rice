@@ -18,6 +18,7 @@ from online_fake import KEY, FakeCloud
 
 from ssalmeok.core import content as C
 from ssalmeok.net import content as N
+from ssalmeok.net import policy as P
 from ssalmeok.net.client import Client
 
 
@@ -238,6 +239,76 @@ class CacheTest(ContentCase):
         self.assertEqual(cache.items(), [])
 
 
+class ScheduleCacheTest(ContentCase):
+    """예약 적용: 적용 시각 전에는 prev, 지나면 지금 칸. prev 의 파일도 받아 둠. 가장 이른 미래 적용 시각"""
+
+    def scheduled(self):
+        """이미 적용된 '옛 네온'(빨강)을 '새 네온'(파랑, 다른 파일 이름)으로 1시간 뒤에 바꾸는 예약 + 30분 뒤 새로 나타나는 작물"""
+        now = self.cloud.server_time()
+        old = self.cloud.put_content("skin", "neon", skin_data("옛 네온"), sheet_files((255, 0, 0)))
+        prev = {k: old[k] for k in ("data", "files", "status", "sort")}
+        self.cloud.put_content("skin", "neon", skin_data("새 네온"), sheet_files((0, 0, 255)), rev=2, at=now + 3600,
+                               prev=prev, names={"normal": "normal_new.png", "mini": "mini_new.png"})
+        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files(), at=now + 1800)
+        return now
+
+    def test_prev_before_and_current_after(self):
+        now = self.scheduled()
+        cache = self.cache()
+        res = cache.sync(server_now=now)
+        self.assertEqual(res["failed"], {})
+        self.assertEqual(len(self.downloads()), 2 + 2 + 3)          # 지금 칸 + prev 칸 + 작물
+        before = {i["id"]: i for i in cache.items(now)}
+        self.assertEqual(before["neon"]["data"]["name"], "옛 네온")
+        self.assertTrue(before["neon"]["files"]["normal"].endswith("normal.png"))
+        self.assertNotIn("blueberry", before)                       # prev 가 없으면 그 시각까지 없음
+        mid = {i["id"]: i for i in cache.items(now + 1801)}          # (시각 글자 왕복의 소수점 오차를 피해 1초 뒤)
+        self.assertEqual((mid["neon"]["data"]["name"], "blueberry" in mid), ("옛 네온", True))
+        after = {i["id"]: i for i in cache.items(now + 3601)}
+        self.assertEqual(after["neon"]["data"]["name"], "새 네온")
+        self.assertTrue(after["neon"]["files"]["normal"].endswith("normal_new.png"))
+        self.assertTrue(all(os.path.isfile(p) for i in after.values() for p in i["files"].values()))
+        self.assertAlmostEqual(cache.next_change(now), now + 1800, delta=0.01)
+        self.assertAlmostEqual(cache.next_change(now + 1801), now + 3600, delta=0.01)
+        self.assertIsNone(cache.next_change(now + 3601))
+        # 다시 맞춰도 받지 않음
+        n = len(self.downloads())
+        self.assertEqual(cache.sync(server_now=now)["updated"], [])
+        self.assertEqual(len(self.downloads()), n)
+
+    def test_applied_row_skips_prev(self):
+        now = self.scheduled()
+        cache = self.cache()
+        cache.sync(server_now=now + 7200)                           # 이미 다 적용됨: prev 는 받지 않음
+        self.assertEqual(len(self.downloads()), 2 + 3)
+        self.assertEqual({i["id"]: i for i in cache.items(now + 7200)}["neon"]["data"]["name"], "새 네온")
+
+    def test_bad_prev_keeps_old_entry(self):
+        now = self.scheduled()
+        cache = self.cache()
+        cache.sync(server_now=now)
+        old = cache.items(now)
+        self.cloud.content[("skin", "neon")]["prev"]["data"] = dict(skin_data(), colors={})   # 이 앱 규칙에 맞지 않는 prev
+        self.cloud.content[("skin", "neon")]["rev"] = 3
+        self.assertIn("skin/neon", cache.sync(server_now=now)["failed"])
+        self.assertEqual(cache.items(now), old)
+
+    def test_old_server_without_columns(self):
+        """effective_at·prev 열이 없는 예전 서버: 예전 열로 다시 읽고 늘 지금 칸"""
+        self.cloud.put_content("skin", "neon", skin_data(), sheet_files())
+        plain = self.cloud.srv._answer
+
+        def old_server(req):
+            if req.method == "GET" and req.path == "/rest/v1/content" and "effective_at" in req.query.get("select", ""):
+                return 400, {"code": "42703", "message": "column content.effective_at does not exist"}, None
+            return plain(req)
+        self.cloud.srv._answer = old_server
+        cache = self.cache()
+        self.assertEqual(cache.sync()["updated"], ["skin/neon"])
+        self.assertEqual(len(cache.items()), 1)
+        self.assertEqual(N.parse_row({"kind": "skin", "id": "a", "data": {}, "files": {}})["at"], None)
+
+
 class StoreTest(ContentCase):
     def store(self, uid="boss"):
         return N.ServerContentStore(self.user(uid), FakeAuth(), save_dir=self.save_dir)
@@ -250,31 +321,68 @@ class StoreTest(ContentCase):
         s = self.store()
         files = {k: self.local(f"{k}.png", v) for k, v in sheet_files().items()}
         row = s.save("skin", "neon", skin_data(), files, sort=3)
-        self.assertEqual(sorted(self.uploads()), ["/storage/v1/object/content/skin/neon/mini.png",
-                                                  "/storage/v1/object/content/skin/neon/normal.png"])
+        shas = {}
+        for k, path in files.items():
+            with open(path, "rb") as f:
+                shas[k] = hashlib.sha256(f.read()).hexdigest()
+        names = {k: f"skin/neon/{k}_{shas[k][:8]}.png" for k in files}      # 내용마다 새 이름 (덮어쓰지 않음)
+        self.assertEqual(sorted(self.uploads()), sorted(f"/storage/v1/object/content/{p}" for p in names.values()))
+        self.assertTrue(all(r.headers.get("x-upsert") == "false" for r in self.cloud.srv.requests
+                            if r.path.startswith("/storage/v1/object/content/")))
         srv = self.cloud.content[("skin", "neon")]
         self.assertEqual((srv["status"], srv["sort"], srv["rev"]), ("active", 3, 1))
         normal = srv["files"]["normal"]
-        with open(files["normal"], "rb") as f:
-            self.assertEqual(normal["sha"], hashlib.sha256(f.read()).hexdigest())
-        self.assertEqual((normal["w"], normal["h"], normal["path"]), (1008, 400, "skin/neon/normal.png"))
-        self.assertEqual(row["files"]["normal"]["path"], "skin/neon/normal.png")
+        self.assertEqual(normal["sha"], shas["normal"])
+        self.assertEqual((normal["w"], normal["h"], normal["path"]), (1008, 400, names["normal"]))
+        self.assertEqual(row["files"]["normal"]["path"], names["normal"])
+        self.assertIsNotNone(row["at"])                                     # 시각을 안 보내면 서버가 2분 뒤로
         # 같은 파일로 다시 저장: 올리지 않고 정보만
         s.save("skin", "neon", skin_data(price=900), files)
         self.assertEqual(len(self.uploads()), 2)
         self.assertEqual(self.cloud.content[("skin", "neon")]["data"]["price"], 900)
         self.assertEqual(self.cloud.content[("skin", "neon")]["sort"], 3)    # 주지 않은 순서는 그대로
         # 한 칸만 바꿈 / 주지 않은 칸은 그대로 / None 은 비우기
-        s.save("skin", "neon", skin_data(), {"mini": self.local("m2.png", make_png(432, 216, (1, 1, 1)))})
-        self.assertEqual(self.uploads()[-1], "/storage/v1/object/content/skin/neon/mini.png")
+        mini2 = make_png(432, 216, (1, 1, 1))
+        s.save("skin", "neon", skin_data(), {"mini": self.local("m2.png", mini2)})
+        self.assertEqual(self.uploads()[-1],
+                         f"/storage/v1/object/content/skin/neon/mini_{hashlib.sha256(mini2).hexdigest()[:8]}.png")
         self.assertEqual(len(self.uploads()), 3)
+        self.assertIn(names["mini"], self.cloud.content_objects)            # 예전 파일은 그대로 남음
         self.assertEqual(set(self.cloud.content[("skin", "neon")]["files"]), {"normal", "mini"})
         s.save("skin", "neon", skin_data(), {"normal": None, "mini": None})
         self.assertEqual(self.cloud.content[("skin", "neon")]["files"], {})
-        # 받아 보면 같은 모양
+        # 받아 보면 같은 모양 (적용 시각이 지난 뒤)
+        self.cloud.apply_now()
         cache = self.cache()
         cache.sync()
         self.assertEqual(cache.items()[0]["data"]["price"], 500)
+
+    def test_same_file_again_is_not_overwritten(self):
+        """되돌리기 등으로 예전과 같은 내용을 다시 올리면: 같은 이름이 이미 있어 서버가 거절(409)해도 그대로 씀"""
+        s = self.store()
+        files = {k: self.local(f"{k}.png", v) for k, v in sheet_files().items()}
+        s.save("skin", "neon", skin_data(), files)
+        first = dict(self.cloud.content_objects)
+        s.save("skin", "neon", skin_data(), {"normal": None})
+        row = s.save("skin", "neon", skin_data(), {"normal": files["normal"]})   # 지문이 서버에 없으니 다시 올림 -> 409
+        self.assertEqual(self.cloud.content_objects, first)
+        self.assertEqual(row["files"]["normal"]["path"], self.cloud.content[("skin", "neon")]["files"]["normal"]["path"])
+
+    def test_schedule_time_and_errors(self):
+        s = self.store()
+        files = {k: self.local(f"{k}.png", v) for k, v in sheet_files().items()}
+        at = self.cloud.server_time() + 3600
+        row = s.save("skin", "neon", skin_data(), files, at=at)
+        self.assertAlmostEqual(row["at"], at, delta=1)
+        self.assertEqual(self.cloud.content[("skin", "neon")]["effective_at"], P.iso_time(at))
+        with self.assertRaises(N.ContentError) as cm:
+            s.save("skin", "neon", skin_data(price=1), files, at=self.cloud.server_time() + 30)
+        self.assertEqual(str(cm.exception), N.SERVER_MESSAGES["policy_too_soon"])
+        with self.assertRaises(N.ContentError) as cm:
+            s.set_status("skin", "neon", C.HIDDEN, at=self.cloud.server_time() + 40 * 86400)
+        self.assertEqual(str(cm.exception), N.SERVER_MESSAGES["policy_too_late"])
+        got = s.set_status("skin", "neon", C.HIDDEN, at=at + 600)
+        self.assertEqual((got["status"], got["at"]), (C.HIDDEN, P.parse_time(P.iso_time(at + 600))))
 
     def test_list_includes_hidden_with_previews(self):
         self.cloud.put_content("crop", "blueberry", crop_data(), crop_files(), status="hidden")
@@ -309,6 +417,7 @@ class StoreTest(ContentCase):
         s = self.store()
         files = {k: self.local(f"{k}.png", v) for k, v in crop_files().items()}
         s.save("crop", "blueberry", crop_data(), files)
+        self.cloud.apply_now()                              # 예약 시각이 지남
         restore_content()
         C.apply_server(self.cache().items() if self.cache().sync() else [])
         with self.assertRaises(N.ContentInvalidError) as cm:

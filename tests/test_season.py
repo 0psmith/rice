@@ -56,13 +56,24 @@ def play(g, n, step=1):
 class RatesTableTest(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(clean_rates(None), DEFAULT_RATES)
-        self.assertEqual(clean_rates({"exp": 2, "grow": 1.5}), {"exp": 2.0, "grow": 1.5, "coin": 1.0, "gem": 1.0})
+        self.assertEqual(clean_rates({"exp": 2, "grow": 1.5}), {"exp": 2.0, "grow": 1.5, "coin": 1.0, "gem": 1.0,
+                                                                "gacha_animal": 0.2, "gacha_coin": 1.0,
+                                                                "gacha_cost": 1.0})
         bad = {"exp": "2", "grow": 0.05, "coin": 11, "gem": True}
         self.assertEqual(clean_rates(bad), DEFAULT_RATES)
         self.assertEqual(clean_rates({"exp": float("nan"), "coin": float("inf")}), DEFAULT_RATES)
         self.assertEqual(clean_rates({"exp": 0.1, "coin": 10}), dict(DEFAULT_RATES, exp=0.1, coin=10.0))
         self.assertTrue(is_default({"exp": 1}))
         self.assertFalse(is_default({"gem": 2}))
+        # 뽑기 값: 동물 확률은 0.01 ~ 1 (기본 0.2), 나머지는 배수 0.1 ~ 10 (기본 1)
+        self.assertEqual(clean_rates({"gacha_animal": 0.5})["gacha_animal"], 0.5)
+        for bad_p in (0.005, 1.5, "0.5", True):
+            self.assertEqual(clean_rates({"gacha_animal": bad_p})["gacha_animal"], 0.2, bad_p)
+        self.assertEqual(clean_rates({"gacha_animal": 0.01, "gacha_coin": 10, "gacha_cost": 0.1}),
+                         dict(DEFAULT_RATES, gacha_animal=0.01, gacha_coin=10.0, gacha_cost=0.1))
+        self.assertEqual(clean_rates({"gacha_cost": 11})["gacha_cost"], 1.0)
+        self.assertTrue(is_default({"gacha_animal": 0.2}))
+        self.assertFalse(is_default({"gacha_animal": 0.3}))
 
 
 class GameRatesTest(unittest.TestCase):

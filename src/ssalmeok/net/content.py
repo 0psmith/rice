@@ -6,6 +6,11 @@ ContentCache (받기, 펫의 net/pets.PetCache 와 같은 방식):
   <저장 폴더>/content/<kind>/<id>/<파일> 에 둡니다. 받은 파일은 지문(sha)과 머리(그림 크기·글꼴 모양, core.content.check_file)를
   확인하고, 항목 하나의 파일이 모두 받아졌을 때만 캐시 목록(content/index.json)에 적습니다 (반쯤 받은 항목은 예전 것 그대로).
   같은 이름으로 다시 올린 파일을 예전 캐시(CDN) 대신 받도록 주소 뒤에 ?v=<지문 또는 rev> 를 붙입니다.
+- 예약 적용 (docs/plans/2026-12-04-정책-예약-적용.md): 행마다 적용 시각(effective_at)과 그 전까지 쓸 모습(prev)이 있습니다.
+  캐시에는 두 모습을 다 받아 두고 (prev 의 파일도), items(서버 시각) 가 그때 쓸 모습을 고릅니다:
+  서버 시각 < effective_at 이면 prev (없으면 아직 없는 항목), 아니면 지금 칸. next_change(서버 시각) 은 가장 이른 미래 적용 시각
+  (그때 화면 쪽이 다시 합침, ui/pet_sync.py). 이미 적용된 행의 prev 는 받지 않습니다.
+  예전 서버(effective_at·prev 열이 없음)면 예전 열만 읽고 늘 지금 칸을 씁니다.
 - 정보가 core.content.validate 를 통과하지 못한 행은 받지 않고 예전 캐시 항목을 그대로 둡니다 (failed 에 이유).
 - 서버에 닿지 않으면 캐시 그대로 씁니다 (오프라인). 목록 대신 이상한 답(프록시 페이지의 JSON 등)이 오면 캐시를 건드리지 않고
   ContentCacheError. 서버 목록에서 사라진 항목은 지우지 않고 숨김(gone)으로 둡니다 (가진 사람에게는 보이게).
@@ -13,6 +18,8 @@ ContentCache (받기, 펫의 net/pets.PetCache 와 같은 방식):
 
 ServerContentStore (관리자·주인이 서버에 저장):
 - list(kind): 서버 행 전부(숨긴 것 포함, 미리보기 파일은 캐시에 받아 둠). save(...): 검사 → 바뀐 파일만 올리기 → 행 쓰기.
+  파일은 내용마다 새 이름 <칸>_<sha256 앞 8자>.<확장자> 로 올리고 덮어쓰지 않습니다 (예약 중인 prev 가 가리키는 파일이 그대로 남게).
+  at(epoch 초)을 주면 그 시각에 적용되게 effective_at 을 같이 보냅니다 (주지 않으면 서버가 2분 뒤로 정함).
   set_status(...): 숨기기 / 다시 보이기. 지우기는 없습니다 (서버도 막음).
 - 오류는 화면에 그대로 보일 한국어의 ContentError (권한 없음은 ContentPermissionError "관리자만 고칠 수 있어요.",
   정보·파일 검사는 ContentInvalidError(.errors 에 문제 글 목록))."""
@@ -25,10 +32,12 @@ import time
 import ssalmeok.storage.save as store
 from ssalmeok.core import content as C
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq, friendly
+from ssalmeok.net.policy import iso_time, parse_time
 
 TABLE = "content"
 BUCKET = "content"
-COLUMNS = "kind,id,data,files,status,sort,rev,updated_at"
+OLD_COLUMNS = "kind,id,data,files,status,sort,rev,updated_at"      # 예약 적용 전 서버
+COLUMNS = OLD_COLUMNS + ",effective_at,prev"
 CACHE_DIR = "content"
 INDEX_NAME = "index.json"
 INDEX_VERSION = 1
@@ -41,6 +50,8 @@ SERVER_MESSAGES = {             # 서버 트리거가 내는 이름 -> 화면 �
     "content_id_immutable": "코드값(id)은 바꿀 수 없어요.",
     "crop_name_immutable": "작물 이름은 바꿀 수 없어요 (저장 기록이 이 이름을 써요).",
     "crop_name_taken": "이미 다른 작물이 쓰는 이름이에요.",
+    "policy_too_soon": "적용 시각이 너무 가까워요. 지금부터 2분 뒤 이후로 정해 주세요.",
+    "policy_too_late": "적용 시각은 30일 안으로 정해 주세요.",
 }
 _locks = {}
 _locks_guard = threading.Lock()
@@ -125,17 +136,10 @@ def safe_path(kind, iid, path):
     return path
 
 
-def parse_row(row):
-    """content 행 하나를 정리합니다. 쓸 수 없는 행(종류·id 모양이 이상함, 파일 경로가 이상함)이면 None.
-    정보(data)는 그대로 두고(검사는 sync 가 core.content.validate 로), files 는 {칸: {"path", "sha", "w", "h", "bytes"}}.
-    {"kind", "id", "data", "files", "status", "sort", "rev", "updated_at"}"""
-    if not isinstance(row, dict):
-        return None
-    kind, iid = row.get("kind"), row.get("id")
-    if kind not in C.KINDS or not isinstance(iid, str) or not C.ID_RE.match(iid):
-        return None
+def _parse_files(kind, iid, raw):
+    """files 칸 -> {칸: {"path", "sha", "w", "h", "bytes"}}. 칸·경로가 이상하면 None"""
     files = {}
-    raw = row.get("files") if isinstance(row.get("files"), dict) else {}
+    raw = raw if isinstance(raw, dict) else {}
     for slot, it in raw.items():
         if slot not in C.SLOTS[kind] or not isinstance(it, dict):
             return None
@@ -145,14 +149,52 @@ def parse_row(row):
         files[slot] = {"path": path, "sha": it.get("sha") if _sha_ok(it.get("sha")) else None,
                        "w": C._int(it.get("w")) or 0, "h": C._int(it.get("h")) or 0,
                        "bytes": C._int(it.get("bytes")) or 0}
+    return files
+
+
+def _parse_look(kind, iid, d):
+    """보이는 칸 묶음 {data, files, status, sort} 정리. 파일 경로가 이상하면 None"""
+    files = _parse_files(kind, iid, d.get("files"))
+    if files is None:
+        return None
+    try:
+        sort = int(d.get("sort") or 0)
+    except (TypeError, ValueError, OverflowError):
+        sort = 0
+    return {"data": d.get("data") if isinstance(d.get("data"), dict) else {}, "files": files,
+            "status": C.HIDDEN if d.get("status") == C.HIDDEN else C.ACTIVE, "sort": sort}
+
+
+def parse_row(row):
+    """content 행 하나를 정리합니다. 쓸 수 없는 행(종류·id 모양이 이상함, 파일 경로가 이상함)이면 None.
+    정보(data)는 그대로 두고(검사는 sync 가 core.content.validate 로), files 는 {칸: {"path", "sha", "w", "h", "bytes"}}.
+    {"kind", "id", "data", "files", "status", "sort", "rev", "updated_at", "at", "prev"}
+    at: 적용 시각(epoch 초, 예전 서버면 None), prev: 그 전까지 쓸 모습 {data, files, status, sort} 또는 None"""
+    if not isinstance(row, dict):
+        return None
+    kind, iid = row.get("kind"), row.get("id")
+    if kind not in C.KINDS or not isinstance(iid, str) or not C.ID_RE.match(iid):
+        return None
+    look = _parse_look(kind, iid, row)
+    if look is None:
+        return None
+    prev = None
+    if isinstance(row.get("prev"), dict):
+        prev = _parse_look(kind, iid, row["prev"])
+        if prev is None:
+            return None
     try:
         rev = max(0, int(row.get("rev") or 0))
-        sort = int(row.get("sort") or 0)
     except (TypeError, ValueError, OverflowError):
-        rev = sort = 0
-    return {"kind": kind, "id": iid, "data": row.get("data") if isinstance(row.get("data"), dict) else {},
-            "files": files, "status": C.HIDDEN if row.get("status") == C.HIDDEN else C.ACTIVE,
-            "sort": sort, "rev": rev, "updated_at": row.get("updated_at")}
+        rev = 0
+    return dict(look, kind=kind, id=iid, rev=rev, updated_at=row.get("updated_at"),
+                at=parse_time(row.get("effective_at")), prev=prev)
+
+
+def pending(row, now):
+    """아직 적용되지 않은 예약인지 (서버 시각 now 기준)"""
+    at = (row or {}).get("at")
+    return at is not None and now is not None and now < at
 
 
 def item_key(kind, iid):
@@ -170,19 +212,32 @@ def check_download(kind, slot, data, sha=None):
     return info
 
 
+def _paths(files):
+    return {s: f["path"] for s, f in (files or {}).items()}
+
+
+def _shas(files):
+    return {s: f["sha"] for s, f in (files or {}).items()}
+
+
 def plan_sync(rows, index, exists=os.path.exists, root=""):
     """받아야 할 항목 열쇠 목록 (순수 판단). 캐시에 없거나, 파일 경로·지문이 바뀌었거나, 파일이 없어진 항목.
-    rows: parse_row 결과 목록, index: 캐시 목록의 "items" dict. 지문이 없는 파일은 rev 가 바뀌면 다시 받음"""
+    rows: parse_row 결과 목록, index: 캐시 목록의 "items" dict. 지문이 없는 파일은 rev 가 바뀌면 다시 받음.
+    예약 중인 행은 prev 의 파일도 같이 봅니다."""
     need = []
     for r in rows:
         key = item_key(r["kind"], r["id"])
         old = index.get(key)
-        paths = {s: f["path"] for s, f in r["files"].items()}
-        shas = {s: f["sha"] for s, f in r["files"].items()}
+        paths, shas = _paths(r["files"]), _shas(r["files"])
+        prev = r.get("prev")
+        ppaths, pshas = (_paths(prev["files"]), _shas(prev["files"])) if prev else (None, None)
+        oldp = (old or {}).get("prev") if isinstance(old, dict) else None
+        every = list(paths.values()) + list((ppaths or {}).values())
         if (not isinstance(old, dict) or old.get("paths") != paths
-                or not all(exists(os.path.join(root, *p.split("/"))) for p in paths.values())
+                or not all(exists(os.path.join(root, *p.split("/"))) for p in every)
                 or old.get("shas") != shas
-                or (old.get("rev") != r["rev"] and not all(shas.values()))):
+                or (oldp or {}).get("paths") != ppaths or (oldp or {}).get("shas") != pshas
+                or (old.get("rev") != r["rev"] and not all(list(shas.values()) + list((pshas or {}).values())))):
             need.append(key)
     return need
 
@@ -230,7 +285,7 @@ class ContentCache:
 
     def fetch_rows(self):
         """서버의 content 행 (정리 전)"""
-        return self.client.select(TABLE, COLUMNS, order="kind.asc,sort.asc,id.asc")
+        return select_rows(self.client)
 
     def _bundled_bytes(self, kind, iid, slot, sha):
         """지문이 같은 내장 파일의 내용, 없으면 None"""
@@ -248,17 +303,22 @@ class ContentCache:
         return data if sha256(data)[:len(sha)] == sha else None
 
     def _download(self, r):
-        """항목 하나의 파일을 모두 받아 확인한 뒤 제자리에 둡니다. 하나라도 실패하면 예외 (아무것도 안 바꿈)"""
+        """항목 하나의 파일을 모두(예약 중이면 prev 의 파일도) 받아 확인한 뒤 제자리에 둡니다.
+        하나라도 실패하면 예외 (아무것도 안 바꿈)"""
         got = {}
-        for slot, f in r["files"].items():
-            data = self._bundled_bytes(r["kind"], r["id"], slot, f["sha"])
-            if data is None:
-                data = self.client.download(BUCKET, f["path"], public=True,
-                                            params={"v": f["sha"] or str(r["rev"])})
-            else:
-                self.reused += 1
-            check_download(r["kind"], slot, data, f["sha"])
-            got[slot] = (f["path"], data)
+        looks = [r["files"]] + ([r["prev"]["files"]] if r.get("prev") else [])
+        for files in looks:
+            for slot, f in files.items():
+                if f["path"] in got:
+                    continue
+                data = self._bundled_bytes(r["kind"], r["id"], slot, f["sha"])
+                if data is None:
+                    data = self.client.download(BUCKET, f["path"], public=True,
+                                                params={"v": f["sha"] or str(r["rev"])})
+                else:
+                    self.reused += 1
+                check_download(r["kind"], slot, data, f["sha"])
+                got[f["path"]] = (f["path"], data)
         for path, data in got.values():
             dest = self.file_path(path)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -267,8 +327,9 @@ class ContentCache:
                 fh.write(data)
             os.replace(part, dest)
 
-    def sync(self, rows=None, now=None):
+    def sync(self, rows=None, now=None, server_now=None):
         """서버 목록과 캐시를 맞춥니다. rows 를 주지 않으면 서버에서 받습니다.
+        server_now: 서버 시각 추정값. 주면 이미 적용된 행의 prev 는 받지 않습니다 (주지 않으면 prev 도 받음).
         서버에 닿지 않으면 캐시는 그대로 두고 {"offline": True, ...}.
         돌려주는 값: {"offline", "updated": [열쇠], "failed": {열쇠: 이유}, "gone": [열쇠]} (열쇠 = "<kind>/<id>")"""
         if rows is None:
@@ -279,9 +340,9 @@ class ContentCache:
         if not isinstance(rows, list):          # 목록이 아닌 답: 모든 항목을 '사라짐'으로 적지 않게
             raise ContentCacheError("서버 콘텐츠 목록 모양이 이상해요")
         with _lock_for(self.root):
-            return self._sync(rows, now)
+            return self._sync(rows, now, server_now)
 
-    def _sync(self, rows, now):
+    def _sync(self, rows, now, server_now=None):
         index = self.load_index()
         entries = index["items"]
         result = {"offline": False, "updated": [], "failed": {}, "gone": []}
@@ -292,12 +353,19 @@ class ContentCache:
                 continue
             key = item_key(r["kind"], r["id"])
             seen.add(key)
-            data, errors = C.validate(r["kind"], r["data"])
-            missing = C.missing_slots(r["kind"], r["id"], r["files"])
-            if errors or missing:               # 이 앱의 규칙에 맞지 않음: 예전 캐시 항목 그대로
-                result["failed"][key] = errors[0] if errors else f"{C.SLOT_NAMES[missing[0]]}이 없어요"
+            if r["prev"] is not None and not pending(r, server_now) and server_now is not None:
+                r["prev"] = None                # 이미 적용됨: 예전 모습은 받지 않음
+            bad = None
+            for look in [r] + ([r["prev"]] if r["prev"] else []):
+                data, errors = C.validate(r["kind"], look["data"])
+                missing = C.missing_slots(r["kind"], r["id"], look["files"])
+                if errors or missing:           # 이 앱의 규칙에 맞지 않음: 예전 캐시 항목 그대로
+                    bad = errors[0] if errors else f"{C.SLOT_NAMES[missing[0]]}이 없어요"
+                    break
+                look["data"] = data
+            if bad:
+                result["failed"][key] = bad
                 continue
-            r["data"] = data
             parsed.append(r)
         need = set(plan_sync(parsed, entries, root=self.root))
         for r in parsed:
@@ -316,10 +384,13 @@ class ContentCache:
                     result["failed"][key] = str(e) or e.__class__.__name__
                     continue
                 result["updated"].append(key)
+            prev = r["prev"]
             entries[key] = {"kind": r["kind"], "id": r["id"], "data": r["data"], "status": r["status"],
                             "sort": r["sort"], "rev": r["rev"], "updated_at": r["updated_at"], "gone": False,
-                            "paths": {s: f["path"] for s, f in r["files"].items()},
-                            "shas": {s: f["sha"] for s, f in r["files"].items()}}
+                            "paths": _paths(r["files"]), "shas": _shas(r["files"]), "at": r["at"],
+                            "prev": None if prev is None else {"data": prev["data"], "status": prev["status"],
+                                                               "sort": prev["sort"], "paths": _paths(prev["files"]),
+                                                               "shas": _shas(prev["files"])}}
         for key, e in entries.items():          # 서버 목록에서 사라진 항목: 지우지 않고 숨김으로
             if key not in seen and isinstance(e, dict) and not e.get("gone"):
                 e["gone"] = True
@@ -328,32 +399,88 @@ class ContentCache:
         self._save_index(index)
         return result
 
-    def items(self):
-        """캐시에 있는 서버 콘텐츠를 core.content.apply_server 모양 목록으로 (파일이 다 있는 것만):
-        [{"kind", "id", "data", "files": {칸: 절대 경로}, "status", "sort", "rev"}] (사라진 항목은 status hidden)"""
-        out = []
+    def _entries(self):
+        """캐시 목록에서 모양이 맞는 항목 [(열쇠, 항목)]"""
         index = self.load_index()["items"]
         for key in sorted(index):
             e = index[key]
             if not isinstance(e, dict) or e.get("kind") not in C.KINDS or not isinstance(e.get("id"), str) \
                     or item_key(e["kind"], e["id"]) != key or not isinstance(e.get("paths"), dict):
                 continue
-            files = {}
-            for slot, p in e["paths"].items():
-                if slot in C.SLOTS[e["kind"]] and safe_path(e["kind"], e["id"], p):
-                    files[slot] = self.file_path(p)
-            if len(files) != len(e["paths"]) or not all(os.path.isfile(p) for p in files.values()):
+            yield key, e
+
+    def _local_files(self, e, paths):
+        """서버 경로 목록 -> {칸: 캐시 파일 절대 경로}. 하나라도 없거나 이상하면 None"""
+        if not isinstance(paths, dict):
+            return None
+        files = {}
+        for slot, p in paths.items():
+            if slot in C.SLOTS[e["kind"]] and safe_path(e["kind"], e["id"], p):
+                files[slot] = self.file_path(p)
+        if len(files) != len(paths) or not all(os.path.isfile(p) for p in files.values()):
+            return None
+        return files
+
+    def items(self, now=None):
+        """캐시에 있는 서버 콘텐츠를 core.content.apply_server 모양 목록으로 (파일이 다 있는 것만):
+        [{"kind", "id", "data", "files": {칸: 절대 경로}, "status", "sort", "rev"}] (사라진 항목은 status hidden)
+        now: 서버 시각 (epoch 초, 생략하면 이 컴퓨터 시계). 적용 시각 전인 항목은 prev 모습 (prev 가 없으면 빠짐)"""
+        now = time.time() if now is None else now
+        out = []
+        for _key, e in self._entries():
+            look = e
+            at = e.get("at")
+            if isinstance(at, (int, float)) and not isinstance(at, bool) and now < at:
+                look = e.get("prev")
+                if not isinstance(look, dict):
+                    continue                    # 그 시각에 처음 나타나는 항목
+            files = self._local_files(e, look.get("paths"))
+            if files is None:
                 continue
-            out.append({"kind": e["kind"], "id": e["id"], "data": e.get("data") or {}, "files": files,
-                        "status": C.HIDDEN if e.get("status") == C.HIDDEN or e.get("gone") else C.ACTIVE,
-                        "sort": e.get("sort", 0), "rev": e.get("rev", 0)})
+            out.append({"kind": e["kind"], "id": e["id"], "data": look.get("data") or {}, "files": files,
+                        "status": C.HIDDEN if look.get("status") == C.HIDDEN or e.get("gone") else C.ACTIVE,
+                        "sort": look.get("sort", 0), "rev": e.get("rev", 0)})
         return out
+
+    def next_change(self, now=None):
+        """now(서버 시각) 뒤에 오는 가장 이른 적용 시각 (epoch 초) 또는 None"""
+        now = time.time() if now is None else now
+        due = [e["at"] for _k, e in self._entries() if not e.get("gone")
+               and isinstance(e.get("at"), (int, float)) and not isinstance(e.get("at"), bool) and e["at"] > now]
+        return min(due) if due else None
+
+
+def old_columns(e):
+    """예전 서버라 effective_at·prev 열이 없다는 오류인지 (PostgREST 42703 / PGRST204)"""
+    if not isinstance(e, ApiError):
+        return False
+    text = f"{e.message} {e.details or ''}".lower()
+    return e.code in ("42703", "PGRST204") or (e.status == 400 and ("effective_at" in text or "prev" in text))
+
+
+def select_rows(client, filters=None):
+    """content 행 읽기. 예전 서버(예약 칸 없음)면 예전 열로 다시 읽습니다"""
+    try:
+        return client.select(TABLE, COLUMNS, filters, order="kind.asc,sort.asc,id.asc")
+    except ApiError as e:
+        if not old_columns(e):
+            raise
+    return client.select(TABLE, OLD_COLUMNS, filters, order="kind.asc,sort.asc,id.asc")
 
 
 # ---------- 서버에 저장 ----------
-def file_name(slot, fmt):
-    """버킷 파일 이름: <칸>.<확장자> (예: normal.png, font.ttf)"""
-    return f"{slot}.{fmt}"
+def file_name(slot, fmt, sha=None):
+    """버킷 파일 이름: <칸>_<sha256 앞 8자>.<확장자> (예: normal_1a2b3c4d.png, font_00ff00ff.ttf).
+    내용마다 다른 이름이라 예약 중인 prev 가 가리키는 파일을 덮어쓰지 않습니다. sha 가 없으면 예전 이름 <칸>.<확장자>"""
+    return f"{slot}_{sha[:8]}.{fmt}" if sha else f"{slot}.{fmt}"
+
+
+def duplicate(e):
+    """버킷에 같은 이름 파일이 이미 있다는 오류인지 (덮어쓰지 않고 올릴 때)"""
+    if not isinstance(e, ApiError):
+        return False
+    body = e.body if isinstance(e.body, dict) else {}
+    return e.status == 409 or str(body.get("statusCode")) == "409" or str(body.get("error", "")).lower() == "duplicate"
 
 
 def read_local(kind, slot, path):
@@ -387,7 +514,7 @@ class ServerContentStore:
 
     def _select(self, filters=None):
         try:
-            return self.client.select(TABLE, COLUMNS, filters, order="kind.asc,sort.asc,id.asc")
+            return select_rows(self.client, filters)
         except OnlineError as e:
             raise content_error(e) from e
 
@@ -422,8 +549,9 @@ class ServerContentStore:
         return rows[0] if rows else None
 
     # ----- 쓰기 -----
-    def save(self, kind, iid, data, files=None, sort=None):
+    def save(self, kind, iid, data, files=None, sort=None, at=None):
         """항목 하나를 서버에 저장합니다 (없으면 만들고 있으면 고침). 저장한 행 (parse_row 모양)을 돌려줍니다.
+        at: 적용 시각 (epoch 초). 생략하면 서버가 정함 (2분 뒤, 이미 예약 중이면 그 시각).
         data: 종류별 정보 (core.content.validate 로 검사·정리). files: {칸: 올릴 파일 경로 또는 None(그 칸 비우기)}
         - 주지 않은 칸은 서버에 있던 그대로 둡니다. 지문이 서버와 같은 파일은 다시 올리지 않습니다.
         - 꼭 있어야 하는 칸(core.content.REQUIRED)이 빠지면 거절합니다. 상태(숨김)는 바꾸지 않습니다 (새 항목은 보임).
@@ -463,16 +591,19 @@ class ServerContentStore:
             old = entries.get(slot)
             if old and old.get("sha") and sha[:len(old["sha"])] == old["sha"]:
                 continue                                # 서버와 같은 파일: 다시 올리지 않음
-            path = f"{kind}/{iid}/{file_name(slot, info['format'])}"
+            path = f"{kind}/{iid}/{file_name(slot, info['format'], sha)}"
             try:
-                self.client.upload(BUCKET, path, data_bytes, content_type=CONTENT_TYPES[info["format"]], upsert=True,
+                self.client.upload(BUCKET, path, data_bytes, content_type=CONTENT_TYPES[info["format"]], upsert=False,
                                    cache_control=CACHE_SECONDS)
             except OnlineError as e:
-                raise content_error(e, kind, iid) from e
+                if not duplicate(e):            # 같은 이름 = 같은 내용(지문 앞 8자)이 이미 있음: 그대로 씀
+                    raise content_error(e, kind, iid) from e
             entries[slot] = {"path": path, "sha": sha, "w": info["w"], "h": info["h"], "bytes": info["bytes"]}
         values = {"data": clean, "files": entries}
         if sort is not None:
             values["sort"] = C._int(sort)
+        if at is not None:
+            values["effective_at"] = iso_time(at)
         if cur is None:
             row = dict(values, kind=kind, id=iid)
             row.setdefault("sort", 0)
@@ -487,9 +618,10 @@ class ServerContentStore:
             raise ContentPermissionError()
         return got
 
-    def set_status(self, kind, iid, status):
+    def set_status(self, kind, iid, status, at=None):
         """숨기기(status 'hidden': 상점에서 빠지고 가진 사람은 계속 씀) / 다시 보이기('active').
-        서버에 아직 없는 내장 항목을 숨기면 내장 정보와 그림으로 서버 행을 먼저 만듭니다. 바꾼 행 (parse_row 모양)"""
+        서버에 아직 없는 내장 항목을 숨기면 내장 정보와 그림으로 서버 행을 먼저 만듭니다. 바꾼 행 (parse_row 모양).
+        at: 적용 시각 (epoch 초, 생략하면 서버가 정함)"""
         if status not in (C.ACTIVE, C.HIDDEN):
             raise ContentInvalidError(["상태는 active 또는 hidden 이어야 해요"])
         if status == C.HIDDEN:
@@ -504,12 +636,15 @@ class ServerContentStore:
                 raise ContentError("서버에 없는 항목이에요")
             if status == C.ACTIVE:
                 return None                             # 내장 항목은 원래 보임
-            self.save(kind, iid, b["data"], {s: p for s, p in b["files"].items() if p})
+            self.save(kind, iid, b["data"], {s: p for s, p in b["files"].items() if p}, at=at)
         elif status == C.HIDDEN:
             err = C.hide_error(kind, iid, cur["data"])
             if err:
                 raise ContentInvalidError([err])
-        self._patch(kind, iid, {"status": status})
+        values = {"status": status}
+        if at is not None:
+            values["effective_at"] = iso_time(at)
+        self._patch(kind, iid, values)
         return self.server_row(kind, iid)
 
     def _patch(self, kind, iid, values):

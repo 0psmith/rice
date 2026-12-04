@@ -1,7 +1,13 @@
 """쌀먹 - 관리 창(ui/windows/admin.py)에 보일 글자와 줄 계산 (Qt 없음).
-탭 세 개: 배율 / 시즌 / 매크로 의심. 서버 일은 net/admin.py, 설계는 docs/plans/2026-12-04-관리자-기능.md.
+탭 넷: 배율 / 시즌 / 매크로 의심 / 적용 현황. 서버 일은 net/admin.py, 설계는 docs/plans/2026-12-04-관리자-기능.md,
+docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고, 남은 시간은 서버 시각 추정값(net/policy.py)으로 셉니다.
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
-from ssalmeok.net.admin import RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN, SEASON_NAME_MAX
+import math
+
+from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
+from ssalmeok.core.content import KIND_NAMES
+from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
+                                SEASON_NAME_MAX, SOON_SECONDS)
 from ssalmeok.view.online import TAMPER_REASONS, day_text, when_text
 
 NOT_ADMIN = "관리자만 쓸 수 있어요."
@@ -11,25 +17,88 @@ NOT_ADMIN_DESC = "관리 창은 관리자나 주인 계정으로 로그인했을
 RATE_ROWS = (("exp", "경험치", "레벨이 오르는 속도"),
              ("grow", "작물 자라는 속도", "다 자라는 데 드는 키 입력"),
              ("coin", "수확 코인", "수확할 때 받는 코인"),
-             ("gem", "클릭 보석 확률", "클릭할 때 보석이 나올 확률"))
+             ("gem", "클릭 보석 확률", "클릭할 때 보석이 나올 확률"),
+             ("gacha_animal", "뽑기 동물 확률", "뽑기에서 동물이 나올 확률 (배수가 아니라 확률 그대로)"),
+             ("gacha_coin", "뽑기 코인", "동물이 안 나왔을 때 받는 코인"),
+             ("gacha_cost", "뽑기 가격", "뽑기 1번에 드는 보석 (반올림, 1개보다 적어지지 않음)"))
+PERCENT_KEYS = ("gacha_animal",)        # 입력 칸을 %로 보여 주는 칸 (서버에는 0.01 ~ 1 로 보냄)
 RATE_STEP = 0.1
+PERCENT_STEP = 1                        # % 칸은 1%씩
 RATE_DECIMALS = 2                       # 입력 칸의 소수 자리 (서버와 같이 둘째 자리까지)
-BIG_RATE = 3                            # 이보다 큰 배율이 있으면 적용 전에 한 번 더 물음
+BIG_RATE = 3                            # 이보다 큰 배수가 있으면 적용 전에 한 번 더 물음
 RATES_HEAD = "배율"
-RATES_DESC = "1이 기본이에요. 0.1부터 10까지 정할 수 있어요. 총 타자 수(순위·매크로 기준)는 배율과 상관없어요."
-RATES_DONE = "적용했어요. 켜 있는 앱에는 최대 5분 안에, 새로 켜는 앱에는 바로 적용돼요."
+RATES_DESC = ("1이 기본이에요(뽑기 동물 확률은 20%). 배수는 0.1부터 10까지 정할 수 있어요. "
+              "총 타자 수(순위·매크로 기준)는 배율과 상관없어요. [적용]하면 정한 시각에 켜 있는 모든 앱이 같이 바뀌어요.")
 RATES_SAME = "바뀐 값이 없어요."
-BIG_CONFIRM = "정말 적용할까요? 모든 사람의 게임에 바로 영향을 줘요."
-RESET_TEXT = "기본값(1)"
+BIG_CONFIRM = "정말 적용할까요? 모든 사람의 게임에 큰 영향을 줘요."
+RESET_TEXT = "기본값"
 APPLY_TEXT = "적용"
+NEXT_HEAD = "예약된 배율"
+NEXT_NONE = "예약된 배율이 없어요. 지금 값을 고쳐 [적용]하면 예약돼요."
+EDIT_FROM_NEXT = "칸에는 예약된 값이 들어 있어요. 다시 [적용]하면 이 예약 대신 새 예약 하나로 바뀌어요."
+
+# ----- 적용 시각 (배율 탭과 콘텐츠 편집기가 같이 씀) -----
+AT_HEAD = "적용 시각"
+AT_SWITCH = "시각 직접 정하기"
+AT_DEFAULT = "정하지 않으면 2분 뒤(분 단위로 올림)에 바뀌어요."
+AT_DESC = "켜 있는 모든 앱이 이 시각에 같이 바뀌어요. 지금부터 2분 뒤부터 30일 안까지 정할 수 있어요."
+AT_FORMAT = "yyyy-MM-dd HH:mm"          # 시각 입력 칸 모양 (Qt 글자)
+AT_STEPS = ((-10 * 60, "-10분"), (10 * 60, "+10분"), (60 * 60, "+1시간"))
+AT_START_MINUTES = 10                   # 시각을 처음 켤 때 넣어 두는 값: 지금부터 이만큼 뒤를 5분 단위로 올린 때
 
 
-def rate_text(v):
-    """배율 글자: 1 -> '×1', 1.5 -> '×1.5', 1.25 -> '×1.25'"""
+def left_text(secs):
+    """남은 시간 글: '곧' / '3분 남음' / '1시간 5분 남음' / '2일 3시간 남음' (지났으면 '바뀌었어요')"""
+    if secs is None:
+        return ""
+    if secs <= 0:
+        return "바뀌었어요"
+    mins = int(math.ceil(secs / 60.0))
+    if secs < 60:
+        return "곧"
+    if mins < 60:
+        return f"{mins}분 남음"
+    hours, m = divmod(mins, 60)
+    if hours < 24:
+        return f"{hours}시간 {m}분 남음" if m else f"{hours}시간 남음"
+    days, h = divmod(hours, 24)
+    return f"{days}일 {h}시간 남음" if h else f"{days}일 남음"
+
+
+def at_text(at, now):
+    """예약 시각 글: '12월 4일 14:06 (3분 남음)'. 시각을 모르면 '모름'"""
+    if at is None:
+        return "모름"
+    left = left_text(at - now) if now is not None else ""
+    return f"{when_text(at)} ({left})" if left else when_text(at)
+
+
+def at_problem(at, now):
+    """고른 적용 시각의 문제 글 (없으면 None). 서버와 같은 규칙: 지금(서버 시각)부터 90초 뒤 ~ 30일 안"""
+    if at is None or now is None:
+        return None
+    if at < now + SOON_SECONDS:
+        return ADMIN_MESSAGES["policy_too_soon"]
+    if at > now + LATE_SECONDS:
+        return ADMIN_MESSAGES["policy_too_late"]
+    return None
+
+
+def start_at(now):
+    """시각을 처음 켤 때 넣어 둘 값: 지금(이 컴퓨터 시계)부터 10분 뒤를 5분 단위로 올린 때 (초 단위 epoch)"""
+    t = now + AT_START_MINUTES * 60
+    step = 5 * 60
+    return float(math.ceil(t / step) * step)
+
+
+def rate_text(v, key=None):
+    """배율 글자: 1 -> '×1', 1.5 -> '×1.5', 1.25 -> '×1.25'. 뽑기 동물 확률은 0.2 -> '20%'"""
     try:
         v = round(float(v), 2)
     except (TypeError, ValueError):
-        return "×?"
+        return "?" if key in PERCENT_KEYS else "×?"
+    if key in PERCENT_KEYS:
+        return f"{round(v * 100, 2):g}%"
     s = f"{v:.2f}".rstrip("0").rstrip(".")
     return f"×{s}"
 
@@ -39,20 +108,43 @@ def rate_desc(key):
     return next((d for k, _, d in RATE_ROWS if k == key), "")
 
 
-def server_rate_text(server):
-    """배율 줄의 서버 값: '지금 서버 ×1' (모르면 '')"""
-    return "" if server is None else f"지금 서버 {rate_text(server)}"
+def rate_name(key):
+    return next((n for k, n, _ in RATE_ROWS if k == key), key)
 
 
-def clamp_rate(v):
-    """입력 칸 값을 0.1 ~ 10 안으로 (모르는 값이면 1)"""
+def default_of(key):
+    return DEFAULT_RATES.get(key, RATE_DEFAULT)
+
+
+def reset_text(key):
+    """[기본값(1)] / [기본값(20%)]"""
+    return f"{RESET_TEXT}({rate_text(default_of(key), key).lstrip('×')})"
+
+
+def server_rate_text(server, key=None, nxt=None):
+    """배율 줄의 서버 값: '지금 서버 ×1' / 예약이 있고 다르면 '지금 서버 ×1 → 예약 ×2' (모르면 '')"""
+    if server is None:
+        return ""
+    text = f"지금 서버 {rate_text(server, key)}"
+    if nxt is not None and abs(float(nxt) - float(server)) > 1e-9:
+        text += f" → 예약 {rate_text(nxt, key)}"
+    return text
+
+
+def rate_range(key):
+    return RATE_RANGES.get(key, (RATE_MIN, RATE_MAX))
+
+
+def clamp_rate(v, key="exp"):
+    """입력 칸 값을 그 칸의 범위 안으로 (배수 0.1 ~ 10, 뽑기 동물 확률 0.01 ~ 1, 모르는 값이면 기본값)"""
     try:
         v = float(v)
     except (TypeError, ValueError):
-        return RATE_DEFAULT
+        return default_of(key)
     if v != v:                          # NaN
-        return RATE_DEFAULT
-    return min(max(v, RATE_MIN), RATE_MAX)
+        return default_of(key)
+    lo, hi = rate_range(key)
+    return min(max(v, lo), hi)
 
 
 def changed_rates(values, base):
@@ -62,7 +154,7 @@ def changed_rates(values, base):
     for k in RATE_KEYS:
         if k not in values:
             continue
-        v = round(clamp_rate(values[k]), 2)
+        v = round(clamp_rate(values[k], k), 2)
         b = (base or {}).get(k)
         if b is None or abs(round(float(b), 2) - v) > 1e-9:
             out[k] = v
@@ -70,14 +162,73 @@ def changed_rates(values, base):
 
 
 def needs_confirm(rates):
-    """보낼 배율 중 BIG_RATE 보다 큰 것이 있으면 True (한 번 더 물음)"""
-    return any(float(v) > BIG_RATE for v in (rates or {}).values())
+    """보낼 배율 중 BIG_RATE 보다 큰 배수가 있으면 True (한 번 더 물음, 뽑기 동물 확률은 빼고)"""
+    return any(float(v) > BIG_RATE for k, v in (rates or {}).items() if k not in PERCENT_KEYS)
 
 
-def rates_summary(rates):
-    """'경험치 ×2 · 작물 자라는 속도 ×1 · 수확 코인 ×1 · 클릭 보석 확률 ×1'"""
+def rates_summary(rates, keys=None):
+    """'경험치 ×2 · 작물 자라는 속도 ×1 · ...' (keys 를 주면 그 칸만)"""
     rates = rates or {}
-    return " · ".join(f"{name} {rate_text(rates.get(k, RATE_DEFAULT))}" for k, name, _ in RATE_ROWS)
+    return " · ".join(f"{name} {rate_text(rates.get(k, default_of(k)), k)}" for k, name, _ in RATE_ROWS
+                      if keys is None or k in keys)
+
+
+def next_lines(nxt, current, now):
+    """예약 카드 (제목, 설명): ('12월 4일 14:06에 바뀌어요 (3분 남음)', '경험치 ×1 → ×2 · ...'). 예약이 없으면 (NEXT_NONE, '')"""
+    if not nxt:
+        return NEXT_NONE, ""
+    cur = current or {}
+    diff = [k for k in RATE_KEYS if abs(float(nxt["rates"].get(k, default_of(k))) -
+                                       float(cur.get(k, default_of(k)))) > 1e-9]
+    if diff:
+        desc = " · ".join(f"{rate_name(k)} {rate_text(cur.get(k, default_of(k)), k)} → {rate_text(nxt['rates'][k], k)}"
+                          for k in diff)
+    else:
+        desc = "지금과 같은 값이에요."
+    return f"{when_text(nxt['at'])}에 바뀌어요 ({left_text(nxt['at'] - now)})", desc
+
+
+def rates_done(at, now):
+    """[적용] 결과 글"""
+    if at is None:
+        return "예약했어요. 2분 안에 켜 있는 모든 앱에서 같이 바뀌어요."
+    return f"예약했어요. {at_text(at, now)}에 켜 있는 모든 앱에서 같이 바뀌어요."
+
+
+# ----- 적용 현황 -----
+STATUS_HEAD = "적용 현황"
+STATUS_DESC = ("켜 있는 사람 = 15분 안에 알려 온 앱 (로그인한 앱만 알려요). 앱은 1분마다 정책 번호를 확인하고, "
+               "바뀌었으면 새 정책을 받아요.")
+STATUS_FAILED = "적용 현황을 불러오지 못했어요."
+CONTENT_NEXT_HEAD = "예약 중인 콘텐츠"
+CONTENT_NEXT_NONE = "예약 중인 콘텐츠가 없어요."
+USERS_HEAD = "켜 있는 사람"
+USERS_NONE = "지금 켜 있는 사람이 없어요."
+NO_NICK = "(닉네임 없음)"
+
+
+def status_lines(st):
+    """적용 현황 맨 위 (제목, 설명): ('켜 있는 15명 중 12명이 최신 정책을 받았어요', '정책 번호 42')"""
+    st = st or {}
+    online, seen = int(st.get("online") or 0), int(st.get("seen") or 0)
+    head = (f"켜 있는 {online:,}명 중 {seen:,}명이 최신 정책을 받았어요" if online
+            else "지금 켜 있는 사람이 없어요")
+    return head, f"정책 번호 {int(st.get('version') or 0):,}"
+
+
+def content_next_line(c, now):
+    """예약 중인 콘텐츠 한 줄: '스킨 aurora · 12월 4일 14:06 (3분 남음)'"""
+    return f"{KIND_NAMES.get(c.get('kind'), c.get('kind'))} {c.get('id')} · {at_text(c.get('at'), now)}"
+
+
+def user_row(u, version):
+    """사람 한 줄 (이름, '앱 v2.9.0 · 정책 42 (최신)', '마지막으로 알린 때: 12월 4일 14:03')"""
+    v = int(u.get("version") or 0)
+    app = u.get("app_version")
+    state = "최신" if v >= int(version or 0) else "예전"
+    return (u.get("nickname") or NO_NICK,
+            f"앱 {('v' + app) if app else '버전 모름'} · 정책 {v:,} ({state})",
+            f"마지막으로 알린 때: {when_text(u.get('seen_at'))}")
 
 
 # ----- 시즌 -----

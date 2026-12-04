@@ -4,6 +4,7 @@
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 저장합니다 (예: .ai/admin)."""
 import datetime
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -16,7 +17,9 @@ from test_window import APP, WindowCase
 
 from PySide6.QtWidgets import QLineEdit  # noqa: E402
 
+from ssalmeok.core.balance.rates import DEFAULT_RATES  # noqa: E402
 from ssalmeok.net import admin as N  # noqa: E402
+from ssalmeok.net import policy as P  # noqa: E402
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.net.client import ApiError, AuthError, Client  # noqa: E402
 from ssalmeok.net.social import Social, clean_season, kst_day  # noqa: E402
@@ -45,19 +48,65 @@ class NetBase(unittest.TestCase):
 
 class NetAdminTest(NetBase):
     def test_rates_parse(self):
-        self.srv.on("POST", "/rest/v1/rpc/game_rates", (200, {"exp": 2, "grow": "1.5", "coin": 99, "gem": None}))
-        self.assertEqual(self.adm.rates(), {"exp": 2.0, "grow": 1.5, "coin": 1.0, "gem": 1.0})
+        self.srv.on("POST", "/rest/v1/rpc/game_rates", (200, {"exp": 2, "grow": "1.5", "coin": 99, "gem": None,
+                                                              "gacha_animal": "0.5", "gacha_cost": 0.05}))
+        self.assertEqual(self.adm.rates(), dict(DEFAULT_RATES, exp=2.0, grow=1.5, gacha_animal=0.5))
         self.auth.user_id = None                                    # 배율 읽기는 로그인하지 않아도 됨
         self.assertEqual(self.adm.rates()["exp"], 2.0)
-        self.assertEqual(N.clean_rates(None), {k: 1.0 for k in N.RATE_KEYS})
+        self.assertEqual(N.clean_rates(None), DEFAULT_RATES)
         self.assertEqual(N.clean_rates([{"exp": 3}])["exp"], 3.0)
-        self.assertEqual(N.clean_rates({"exp": True, "gem": float("nan")}), {k: 1.0 for k in N.RATE_KEYS})
+        self.assertEqual(N.clean_rates({"exp": True, "gem": float("nan")}), DEFAULT_RATES)
+        self.assertEqual(N.clean_rates({"gacha_animal": 2})["gacha_animal"], 0.2)    # 확률은 1까지
+
+    def test_policy_and_old_server(self):
+        self.srv.on("POST", "/rest/v1/rpc/game_policy", (200, {
+            "now": "2026-12-04T05:00:00+00:00", "version": 7, "rates": {"exp": 2},
+            "next": {"rates": {"exp": 3, "gacha_animal": 0.4}, "at": "2026-12-04T05:06:00+00:00"}}))
+        pol = self.adm.policy()
+        self.assertEqual((pol["version"], pol["rates"]["exp"], pol["next"]["rates"]["gacha_animal"]), (7, 2.0, 0.4))
+        self.assertEqual(pol["next"]["at"] - pol["now"], 360)
+        self.srv.on("POST", "/rest/v1/rpc/game_policy", (404, {"code": "PGRST202", "message": "no function"}))
+        self.srv.on("POST", "/rest/v1/rpc/game_rates", (200, {"exp": 2}))
+        pol = self.adm.policy()                                     # 예전 서버: 지금 배율만, 예약 없음
+        self.assertEqual((pol["rates"]["exp"], pol["next"]), (2.0, None))
 
     def test_set_rates_sends_checked_values(self):
-        self.srv.on("POST", "/rest/v1/rpc/admin_set_rates", (200, {"exp": 2.5, "grow": 1, "coin": 1, "gem": 1}))
+        at = "2026-12-04T05:06:00+00:00"
+        self.srv.on("POST", "/rest/v1/rpc/admin_set_rates", (200, {"exp": 2.5, "rates": {"exp": 2.5, "grow": 1},
+                                                                   "at": at}))
         got = self.adm.set_rates({"exp": 2.4999})
-        self.assertEqual(self.sent(), [("admin_set_rates", {"p_rates": {"exp": 2.5}})])
-        self.assertEqual(got["exp"], 2.5)
+        self.assertEqual(self.sent(), [("admin_set_rates", {"p_rates": {"exp": 2.5}})])   # 시각을 안 정하면 p_at 없음
+        self.assertEqual((got["rates"]["exp"], got["rates"]["gacha_animal"]), (2.5, 0.2))
+        self.assertEqual(got["at"], P.parse_time(at))
+        # 시각을 정하면 p_at (ISO, UTC) 을 붙임. 서버 시각 기준 90초 ~ 30일
+        when = P.server_now() + 600
+        self.adm.set_rates({"gacha_animal": 0.333, "gacha_cost": 2}, when)
+        self.assertEqual(self.sent()[-1], ("admin_set_rates", {"p_rates": {"gacha_animal": 0.33, "gacha_cost": 2.0},
+                                                               "p_at": P.iso_time(when)}))
+        for bad, code in ((P.server_now() + 30, "policy_too_soon"), (P.server_now() + 31 * 86400, "policy_too_late")):
+            with self.assertRaises(N.AdminError) as cm:
+                self.adm.set_rates({"exp": 2}, bad)
+            self.assertTrue(cm.exception.matches(code))
+            self.assertEqual(str(cm.exception), N.ADMIN_MESSAGES[code])
+        self.assertEqual(len(self.sent()), 2)                       # 앱에서 거른 것은 보내지 않음
+        # 예전 모양 답 (맨 위에만 배율)
+        self.assertEqual(N.clean_set({"exp": 2})["rates"]["exp"], 2.0)
+
+    def test_policy_status(self):
+        st = N.clean_status({
+            "version": 12, "now": "2026-12-04T05:00:00+00:00", "online": 3, "seen": 5,
+            "rates_next": {"rates": {"exp": 2}, "at": "2026-12-04T05:06:00+00:00"},
+            "content_next": [{"kind": "skin", "id": "b", "at": "2026-12-04T06:00:00+00:00"},
+                             {"kind": "font", "id": "a", "at": "2026-12-04T05:30:00+00:00"}, {"kind": "x"}],
+            "users": [{"nickname": None, "version": 11, "app_version": None, "seen_at": "2026-12-04T04:50:00+00:00"},
+                      {"nickname": "가", "version": "12", "app_version": "2.9.0",
+                       "seen_at": "2026-12-04T04:59:00+00:00"}, "x"]})
+        self.assertEqual((st["version"], st["online"], st["seen"]), (12, 3, 3))      # 받은 수는 켜 있는 수를 넘지 않음
+        self.assertEqual(st["rates_next"]["rates"]["exp"], 2.0)
+        self.assertEqual([c["id"] for c in st["content_next"]], ["a", "b"])           # 이른 순
+        self.assertEqual([u["nickname"] for u in st["users"]], ["가", None])           # 늦게 알린 순
+        self.assertEqual(st["users"][0]["version"], 12)
+        self.assertEqual(N.clean_status(None)["users"], [])
 
     def test_set_rates_rejects_before_sending(self):
         for bad in ({}, None, {"exp": 0.04}, {"exp": 10.01}, {"exp": "2"}, {"exp": True}, {"speed": 2},
@@ -65,8 +114,13 @@ class NetAdminTest(NetBase):
             with self.assertRaises(N.AdminError, msg=bad) as cm:
                 self.adm.set_rates(bad)
             self.assertTrue(cm.exception.matches("rates_invalid"))
-            self.assertEqual(str(cm.exception), "배율은 0.1부터 10까지 정할 수 있어요.")
+            self.assertEqual(str(cm.exception), "배율은 0.1부터 10까지(뽑기 동물 확률은 1%부터 100%까지) 정할 수 있어요.")
         self.assertEqual(N.check_rates({"exp": 0.1, "gem": 10}), {"exp": 0.1, "gem": 10.0})
+        self.assertEqual(N.check_rates({"gacha_animal": 0.01, "gacha_coin": 10, "gacha_cost": 0.1}),
+                         {"gacha_animal": 0.01, "gacha_coin": 10.0, "gacha_cost": 0.1})
+        for bad in ({"gacha_animal": 0.004}, {"gacha_animal": 1.01}, {"gacha_cost": 0.04}):
+            with self.assertRaises(N.AdminError):
+                N.check_rates(bad)
         self.assertEqual(self.srv.requests, [])
 
     def test_server_errors_in_korean(self):
@@ -194,11 +248,53 @@ class ViewAdminTest(unittest.TestCase):
         self.assertEqual(A.rate_desc("exp"), "레벨이 오르는 속도")
         self.assertEqual(A.server_rate_text(2), "지금 서버 ×2")
         self.assertEqual(A.server_rate_text(None), "")
-        self.assertEqual([name for _, name, _ in A.RATE_ROWS], ["경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률"])
-        self.assertEqual(A.rates_summary({"exp": 2}), "경험치 ×2 · 작물 자라는 속도 ×1 · 수확 코인 ×1 · 클릭 보석 확률 ×1")
+        self.assertEqual([name for _, name, _ in A.RATE_ROWS], ["경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률",
+                                                                "뽑기 동물 확률", "뽑기 코인", "뽑기 가격"])
+        self.assertEqual(A.rates_summary({"exp": 2}, ("exp", "grow", "coin", "gem")),
+                         "경험치 ×2 · 작물 자라는 속도 ×1 · 수확 코인 ×1 · 클릭 보석 확률 ×1")
+        self.assertIn("뽑기 동물 확률 20% · 뽑기 코인 ×1 · 뽑기 가격 ×1", A.rates_summary({}))
+        self.assertEqual([A.rate_text(v, "gacha_animal") for v in (0.2, 0.05, 1, "x")], ["20%", "5%", "100%", "?"])
+        self.assertEqual((A.reset_text("exp"), A.reset_text("gacha_animal")), ("기본값(1)", "기본값(20%)"))
+        self.assertEqual(A.server_rate_text(1, "exp", 2), "지금 서버 ×1 → 예약 ×2")
+        self.assertEqual(A.server_rate_text(0.2, "gacha_animal", 0.2), "지금 서버 20%")
+
+    def test_time_texts(self):
+        self.assertEqual([A.left_text(s) for s in (-1, 30, 60, 125, 3600, 3700, 90000, None)],
+                         ["바뀌었어요", "곧", "1분 남음", "3분 남음", "1시간 남음", "1시간 2분 남음", "1일 1시간 남음", ""])
+        now = 1_800_000_000.0
+        self.assertIsNone(A.at_problem(None, now))
+        self.assertIsNone(A.at_problem(now + 120, now))
+        self.assertEqual(A.at_problem(now + 89, now), N.ADMIN_MESSAGES["policy_too_soon"])
+        self.assertEqual(A.at_problem(now + 31 * 86400, now), N.ADMIN_MESSAGES["policy_too_late"])
+        self.assertIn("2분 뒤", N.ADMIN_MESSAGES["policy_too_soon"])
+        self.assertIn("30일", N.ADMIN_MESSAGES["policy_too_late"])
+        start = A.start_at(now)
+        self.assertTrue(now + 600 <= start < now + 900 and start % 300 == 0)
+        self.assertTrue(A.at_text(now + 125, now).endswith("(3분 남음)"))
+        title, desc = A.next_lines({"rates": dict(DEFAULT_RATES, exp=2.0, gacha_animal=0.4), "at": now + 125},
+                                   DEFAULT_RATES, now)
+        self.assertTrue(title.endswith("에 바뀌어요 (3분 남음)"))
+        self.assertEqual(desc, "경험치 ×1 → ×2 · 뽑기 동물 확률 20% → 40%")
+        self.assertEqual(A.next_lines(None, DEFAULT_RATES, now), (A.NEXT_NONE, ""))
+        self.assertTrue(A.rates_done(now + 125, now).startswith("예약했어요. "))
+
+    def test_status_texts(self):
+        st = {"version": 42, "online": 15, "seen": 12}
+        self.assertEqual(A.status_lines(st), ("켜 있는 15명 중 12명이 최신 정책을 받았어요", "정책 번호 42"))
+        self.assertEqual(A.status_lines({"online": 0})[0], "지금 켜 있는 사람이 없어요")
+        u = {"nickname": "가", "version": 42, "app_version": "2.9.0", "seen_at": 1_800_000_000.0}
+        name, line, when = A.user_row(u, 42)
+        self.assertEqual((name, line), ("가", "앱 v2.9.0 · 정책 42 (최신)"))
+        self.assertTrue(when.startswith("마지막으로 알린 때: "))
+        self.assertEqual(A.user_row(dict(u, nickname=None, version=40, app_version=None), 42)[:2],
+                         (A.NO_NICK, "앱 버전 모름 · 정책 40 (예전)"))
+        self.assertTrue(A.content_next_line({"kind": "skin", "id": "aurora", "at": 1_800_000_125.0}, 1_800_000_000.0)
+                        .startswith("스킨 aurora · "))
 
     def test_rate_rules(self):
         self.assertEqual([A.clamp_rate(v) for v in (0, 0.1, 5, 11, "x", float("nan"))], [0.1, 0.1, 5.0, 10.0, 1.0, 1.0])
+        self.assertEqual([A.clamp_rate(v, "gacha_animal") for v in (0, 0.5, 2, "x")], [0.01, 0.5, 1.0, 0.2])
+        self.assertFalse(A.needs_confirm({"gacha_animal": 1}))         # 확률은 묻지 않음
         base = {"exp": 1.0, "grow": 1.0, "coin": 1.3, "gem": 1.0}
         self.assertEqual(A.changed_rates(dict(base), base), {})
         self.assertEqual(A.changed_rates(dict(base, exp=2.0, coin=1.3), base), {"exp": 2.0})
@@ -292,14 +388,21 @@ class AdminRatesTest(AdminUICase):
         win, aw = self.open_admin()
         self.assertTrue(aw.isVisible())
         t = texts(aw)
-        for name in ("배율", "시즌", "매크로 의심", "경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률", "적용"):
+        for name in ("배율", "시즌", "매크로 의심", "적용 현황", "경험치", "작물 자라는 속도", "수확 코인", "클릭 보석 확률",
+                     "뽑기 동물 확률", "뽑기 코인", "뽑기 가격", "적용", A.AT_HEAD, A.AT_SWITCH, A.AT_DEFAULT, A.NEXT_NONE):
             self.assertIn(name, t)
         self.assertIn("레벨이 오르는 속도", t)
         self.assertIn("지금 서버 ×2", t)
         self.assertIn("지금 서버 ×1.25", t)
-        self.assertEqual(len(buttons(aw, A.RESET_TEXT)), 4)
+        self.assertIn("지금 서버 20%", t)
+        self.assertEqual(len(buttons(aw, A.reset_text("exp"))), 6)
+        self.assertEqual(len(buttons(aw, A.reset_text("gacha_animal"))), 1)
         self.assertEqual(aw.spins["exp"].value(), 2.0)
         self.assertEqual((aw.spins["exp"].minimum(), aw.spins["exp"].maximum()), (0.1, 10.0))
+        ga = aw.spins["gacha_animal"]                               # 확률은 % 로 보이고 서버에는 0.01 ~ 1
+        self.assertEqual((ga.minimum(), ga.maximum(), ga.value(), ga.rate(), ga.suffix()), (1, 100, 20, 0.2, "%"))
+        self.assertFalse(aw.picker.on)                              # 적용 시각: 기본은 꺼짐 (= 2분 뒤)
+        self.assertIsNone(aw.picker.value())
         self.shot(aw, "admin_rates")
 
         [apply] = buttons(aw, "적용")
@@ -316,10 +419,59 @@ class AdminRatesTest(AdminUICase):
             self.idle()
         ask.assert_not_called()                                     # 3 이하면 묻지 않음
         self.assertEqual(self.calls("admin_set_rates"), [{"p_rates": {"exp": 1.0, "grow": 1.5, "gem": 1.1}}])
-        self.assertEqual(self.cloud.rates, {"exp": 1.0, "grow": 1.5, "coin": 1.25, "gem": 1.1})   # 수확 코인 1.25 그대로
-        self.assertIn(A.RATES_DONE, texts(aw))
-        self.assertEqual(texts(aw).count("지금 서버 ×1.1"), 1)
+        self.assertEqual(self.cloud.current_rates()["exp"], 2)                # 바로 바뀌지 않음 (예약)
+        nxt = self.cloud.rate_next()
+        self.assertEqual({k: nxt["rates"][k] for k in ("exp", "grow", "coin", "gem")},
+                         {"exp": 1.0, "grow": 1.5, "coin": 1.25, "gem": 1.1})   # 수확 코인 1.25 그대로
+        t = texts(aw)
+        self.assertTrue(any(x.startswith("예약했어요. ") for x in t), t)
+        self.assertIn("지금 서버 ×1 → 예약 ×1.1", t)                          # 클릭 보석: 지금 값과 예약 값
+        self.assertTrue(any(x.endswith("에 바뀌어요 (2분 남음)") or x.endswith("에 바뀌어요 (3분 남음)") for x in t), t)
+        self.assertEqual(aw.spins["gem"].value(), 1.1)                      # 칸에는 예약 값
         self.shot(aw, "admin_rates_done")
+        # 예약 값에서 하나만 더 고치면 그 칸만 보냄 (나머지 예약 칸은 서버가 이어 받음)
+        aw.spins["gacha_animal"].setValue(35)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_set_rates")[-1], {"p_rates": {"gacha_animal": 0.35}})
+        self.assertEqual((self.cloud.rate_next()["rates"]["grow"], self.cloud.rate_next()["rates"]["gacha_animal"]),
+                         (1.5, 0.35))
+
+    def test_apply_time_picker(self):
+        win, aw = self.open_admin()
+        aw.picker.set_on(True)                                      # 켜면 10분 뒤쯤 (5분 단위)
+        at = aw.picker.value()
+        self.assertTrue(time.time() + 600 <= at < time.time() + 900, at - time.time())
+        aw.picker.step(3600)                                        # [+1시간]
+        self.assertEqual(aw.picker.value(), at + 3600)
+        self.shot(aw, "admin_rates_time")
+        aw.refresh()                                                # 다시 그려도 고른 시각이 남음
+        self.assertTrue(aw.picker.on)
+        self.assertEqual(aw.picker.value(), at + 3600)
+        aw.spins["exp"].setValue(2)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_set_rates"), [{"p_rates": {"exp": 2.0}, "p_at": P.iso_time(at + 3600)}])
+        self.assertEqual(self.cloud.rate_next()["at"], at + 3600)
+        self.assertFalse(aw.picker.on)                              # 보낸 뒤에는 다시 '2분 뒤'
+        # 너무 가까운 / 먼 시각: 보내지 않고 창 안에 안내
+        for secs, code in ((30, "policy_too_soon"), (40 * 86400, "policy_too_late")):
+            aw.picker.set_on(True)
+            aw.picker.set_value(time.time() + secs)
+            aw.spins["coin"].setValue(aw.spins["coin"].value() + 0.1)
+            buttons(aw, "적용")[0].click()
+            self.idle()
+            self.assertIn(N.ADMIN_MESSAGES[code], texts(aw))
+        self.assertEqual(len(self.calls("admin_set_rates")), 1)
+
+    def test_server_too_soon_in_korean(self):
+        """앱의 시계가 틀려 앱 검사를 지나도 서버가 거절하면 같은 한국어"""
+        win, aw = self.open_admin()
+        self.cloud.srv.on("POST", "/rest/v1/rpc/admin_set_rates", (400, {"code": "P0001", "message": "policy_too_soon"}))
+        aw.spins["exp"].setValue(2)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertIn(N.ADMIN_MESSAGES["policy_too_soon"], texts(aw))
 
     def test_spin_range_and_typing(self):
         win, aw = self.open_admin()
@@ -344,7 +496,7 @@ class AdminRatesTest(AdminUICase):
         with mock.patch.object(W.AdminWindow, "confirm", return_value=True):
             buttons(aw, "적용")[0].click()
             self.idle()
-        self.assertEqual(self.cloud.rates["exp"], 5)
+        self.assertEqual(self.cloud.rate_next()["rates"]["exp"], 5)
 
     def test_not_admin_from_server(self):
         win, aw = self.open_admin()
@@ -353,11 +505,11 @@ class AdminRatesTest(AdminUICase):
         buttons(aw, "적용")[0].click()
         self.idle()
         self.assertIn("관리자만 쓸 수 있어요.", texts(aw))
-        self.assertEqual(self.cloud.rates["coin"], 1)
+        self.assertIsNone(self.cloud.rate_next())
         self.assertEqual(self.svc.error, "")                        # 계정 창 오류로 번지지 않음
 
     def test_load_failed_quiet(self):
-        self.cloud.srv.on("POST", "/rest/v1/rpc/game_rates", (500, {"message": "서버 오류 흉내"}))
+        self.cloud.srv.on("POST", "/rest/v1/rpc/game_policy", (500, {"message": "서버 오류 흉내"}))
         win, aw = self.open_admin()
         t = texts(aw)
         self.assertIn("배율을 불러오지 못했어요.", t)
@@ -369,6 +521,54 @@ class AdminRatesTest(AdminUICase):
         self.svc.changed()
         self.assertIn(A.NOT_ADMIN, texts(aw))
         self.assertEqual(buttons(aw, "적용"), [])
+
+
+class AdminStatusTest(AdminUICase):
+    def test_status_tab(self):
+        self.cloud.add_user("u2", "보리")
+        self.cloud.add_user("u3", None)
+        now = self.cloud.server_time()
+        self.cloud.seen = {"u2": {"version": self.cloud.policy_version, "app_version": "2.9.0", "seen_at": now - 30},
+                           "u3": {"version": 0, "app_version": None, "seen_at": now - 120},
+                           "old": {"version": 1, "app_version": "2.8.0", "seen_at": now - 3600}}   # 15분 넘음: 빠짐
+        self.cloud.rate_schedule = [{"rates": dict(DEFAULT_RATES, exp=2), "at": now + 125}]
+        self.cloud.content[("skin", "aurora")] = {"kind": "skin", "id": "aurora", "data": {}, "files": {},
+                                                  "status": "active", "sort": 0, "rev": 1,
+                                                  "effective_at": P.iso_time(now + 600), "prev": None}
+        win, aw = self.open_admin()
+        self.tab(aw, W.STATUS)
+        t = texts(aw)
+        v = self.cloud.policy_version
+        self.assertIn("켜 있는 2명 중 1명이 최신 정책을 받았어요", t)
+        self.assertIn(f"정책 번호 {v}", t)
+        self.assertTrue(any(x.startswith("스킨 aurora · ") and x.endswith("남음)") for x in t), t)
+        self.assertTrue(any("에 바뀌어요 (" in x for x in t), t)
+        self.assertIn("경험치 ×1 → ×2", t)
+        self.assertIn("보리", t)
+        self.assertIn(f"앱 v2.9.0 · 정책 {v} (최신)", t)
+        self.assertIn(A.NO_NICK, t)
+        self.assertIn("앱 버전 모름 · 정책 0 (예전)", t)
+        self.assertEqual(len(self.calls("admin_policy_status")), 1)
+        self.shot(aw, "admin_status")
+        aw.auto_status()                                            # 30초마다 다시 받음 (이 탭이 보일 때만)
+        self.idle()
+        self.assertEqual(len(self.calls("admin_policy_status")), 2)
+        self.tab(aw, W.RATES)
+        aw.auto_status()
+        self.idle()
+        self.assertEqual(len(self.calls("admin_policy_status")), 2)
+
+    def test_status_empty_and_failed(self):
+        win, aw = self.open_admin()
+        self.tab(aw, W.STATUS)
+        t = texts(aw)
+        for text in ("지금 켜 있는 사람이 없어요", A.NEXT_NONE, A.CONTENT_NEXT_NONE, A.USERS_NONE):
+            self.assertIn(text, t)
+        self.shot(aw, "admin_status_empty")
+        self.cloud.admin_fail = True
+        aw.status = None
+        self.tab(aw, W.STATUS)
+        self.assertIn(A.STATUS_FAILED, texts(aw))
 
 
 class AdminSeasonTest(AdminUICase):
