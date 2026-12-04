@@ -84,6 +84,8 @@ class WindowCase(unittest.TestCase):
     def make_window(self):
         win = MainWindow()
         win.updates.timer.stop()
+        if hasattr(win.poller, "get_key"):          # 이 컴퓨터의 진짜 키보드를 읽지 않음 (점검 중에 사람이 치면 횟수가 바뀌므로)
+            win.poller.get_key = lambda vk: 0
         self.addCleanup(self.close_window, win)
         return win
 
