@@ -73,10 +73,13 @@ class Controller(QObject):
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
         self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
         self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
-        # 이번에 켤 때 앱 밖에서 바뀐 저장 파일을 만남 (storage/save.py 의 last_load_edited). 로그인해 있으면 켤 때 동기화가
-        # 이 컴퓨터 기록 대신 서버 기록을 묻지 않고 받습니다 (ui/online.py). 서버 기록을 쓰거나 서버가 비어 이 기록을 올리면,
-        # 또는 불러오기·초기화로 기록을 바꾸면 꺼집니다.
+        # 이번에 켤 때 앱 밖에서 바뀐 저장 파일을 만남 (storage/save.py 의 last_load_edited, remember_load 가 정함).
+        # 로그인해 있으면 켤 때 동기화가 서버 기록을 묻지 않고 받습니다 (ui/online.py). 다만 그 뒤 기록이 바뀌었으면
+        # (계속 쳤음, load_hash 와 다름) 평소처럼 판단합니다 (prefers_server). 서버 기록을 쓰거나 맞추거나, 서버가 비어
+        # 이 기록을 올리거나, 계정이 바뀌거나, 불러오기·초기화로 기록을 바꾸면 꺼집니다 (drop_prefer_server).
         self.prefer_server = False
+        self.edited_in_use = False              # 정상 기록이 없어 바뀐 파일의 기록을 'edited' 표시와 함께 쓰는 중
+        self.load_hash = None                   # 켤 때 읽은 기록의 해시 (net.sync.record_hash)
         self.fix_looks()
 
     @classmethod
@@ -90,12 +93,32 @@ class Controller(QObject):
         total, settings, farm = load()
         game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total)
         ctl = cls(game, settings, parent)
-        ctl.prefer_server = store.last_load_edited
+        ctl.remember_load(store.last_load_edited, store.last_load_used_edited)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
             ctl.unsaved = True
-        if store.last_load_kind == "reverted":  # 앱 밖에서 바뀐 본 파일을 옮겨 두고 되돌림: 곧 정상 기록으로 다시 저장
-            ctl.unsaved = True
+        if store.last_load_kind == "reverted":  # 앱 밖에서 바뀐 본 파일을 옮겨 두고 되돌림: 바로 정상 기록으로 다시 저장
+            ctl.save_now()                      # (자동 저장 전에 꺼져도 되돌린 기록이 data.json 에 남게)
         return ctl, store.last_load_note
+
+    def remember_load(self, edited, used_edited=False):
+        """켤 때 읽은 저장 파일이 앱 밖에서 바뀌었는지(edited), 그 기록을 그대로 쓰는지(used_edited) 적고 지금 기록의 해시를 기억합니다."""
+        from ssalmeok.net.sync import record_hash
+        self.prefer_server = bool(edited)
+        self.edited_in_use = bool(edited and used_edited)
+        self.load_hash = record_hash(self.game.total, self.game.farm) if edited else None
+
+    def prefers_server(self, total, farm):
+        """켤 때 동기화가 서버 기록을 묻지 않고 받을지: 바뀐 저장 파일을 만났고, 그 뒤 기록(total, farm)이 그대로일 때만."""
+        if not self.prefer_server or self.load_hash is None:
+            return False
+        from ssalmeok.net.sync import record_hash
+        return record_hash(total, farm) == self.load_hash
+
+    def drop_prefer_server(self):
+        """서버 기록을 쓰거나 맞췄거나, 기록·계정이 바뀜: 바뀐 저장 파일 때문에 서버 기록을 먼저 받는 일을 그만둡니다."""
+        self.prefer_server = False
+        self.edited_in_use = False
+        self.load_hash = None
 
     def fix_looks(self):
         """고른 스킨·글꼴이 가진 것도 아니고 표에도 없으면 기본으로. 가진 것이면 표에 없어도(서버 콘텐츠를 아직 못 받음) 그대로 두고
@@ -215,6 +238,7 @@ class Controller(QObject):
         """같이 치는 기기: 서버 기록(공유 농장)으로 화면을 맞춥니다. 저장하고, 바뀐 종류만 알립니다.
         pending: 이 컴퓨터에서 쳤지만 아직 서버 기록에 들어가지 않은 키 입력 수 (화면에만 더해 보여 줌, 올리지 않음).
         이 컴퓨터의 초당 횟수·최고 기록은 그대로 둡니다 (20초마다 0 으로 돌아가지 않게)."""
+        self.drop_prefer_server()
         g = self.game
         old = g.farm
         best, cps, recent, last = g.best, g.cur_cps, list(g.recent), g.last_press
@@ -434,7 +458,7 @@ class Controller(QObject):
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
-        self.prefer_server = False                   # 바뀐 저장 파일의 기록은 더 쓰지 않음
+        self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(0, farm)
         return True
 
@@ -446,7 +470,7 @@ class Controller(QObject):
         new_settings = merge_settings(self.settings, imported)
         self.settings.clear()                        # 같은 dict를 그대로 써야 걷는 동물·업데이트 쪽도 새 값을 봅니다
         self.settings.update(new_settings)
-        self.prefer_server = False                   # 봉인을 확인한 파일로 바꿈: 바뀐 저장 파일의 기록은 더 쓰지 않음
+        self.drop_prefer_server()                    # 봉인을 확인한 파일로 바꿈: 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(total, farm)
         return True
 
@@ -477,6 +501,7 @@ class Controller(QObject):
 
     def apply_synced(self, total, farm):
         """서버에서 받은 기록으로 바꿉니다. 불러오기와 같은 길(Game.replace, 저장, changed 'all')이고, 창 설정은 그대로 둡니다."""
+        self.drop_prefer_server()
         self._replace(int(total), farm)
 
     def apply_season(self, total, farm):

@@ -258,6 +258,11 @@ class SealSaveTest(TempSave):
 
 class RevertEditedTest(TempSave):
     """앱 밖에서 바뀐 저장 파일은 쓰지 않고 마지막 정상 기록으로 되돌림 (주인 결정 2026-12-05)"""
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(store, "_edited_copied", False)
+        p.start()
+        self.addCleanup(p.stop)
     def kept(self):
         return [n for n in self.files() if n.startswith("data.json.edited-")]
 
@@ -274,8 +279,8 @@ class RevertEditedTest(TempSave):
             total, settings, farm = store.load()
             self.assertEqual((total, settings, farm["coins"]), (10, {"mini": True}, 1))
             self.assertNotIn("dev", farm)                               # 정상 기록을 쓰므로 표시 없음
-            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited),
-                             ("reverted", "", True))
+            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited,
+                              store.last_load_used_edited), ("reverted", "", True, False))
             self.assertIn("앱 밖에서 바뀌어서 마지막 정상 기록으로 되돌렸어요", store.last_load_note)
             [kept] = self.kept()                                        # 바뀐 파일은 지우지 않고 옮겨 둠
             self.assertIn(kept, store.last_load_note)
@@ -317,12 +322,28 @@ class RevertEditedTest(TempSave):
             self.write(d)
             total, settings, farm = store.load()
             self.assertEqual((farm["coins"], farm["dev"]), (10**9, "edited"))
-            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited), ("", "edited", True))
+            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited,
+                              store.last_load_used_edited), ("", "edited", True, True))
             store.save(total, settings, farm)
             self.assertFalse(os.path.exists(self.path + ".bak"))        # 바뀐 파일을 백업으로 돌리지 않음
             [kept] = self.kept()
             self.assertNotIn("dev", self.read(os.path.join(self.dir, kept))["farm"])
             self.assertEqual(self.read()["farm"]["dev"], "edited")
+
+    def test_locked_edited_file_is_copied_once(self):
+        """바뀐 본 파일을 옮기지 못하면(잠김) 이번 실행에서 한 번만 복사해 둠 (저장할 때마다 쌓이지 않음)"""
+        with with_key():
+            store.save(10, {}, good_farm(1))
+            d = self.read()
+            d["farm"]["coins"] = 10**9
+            self.write(d)
+            total, settings, farm = store.load()                        # 정상 기록 없음: 표시하고 씀
+            with mock.patch("os.rename", side_effect=OSError("잠김")):
+                store._rotate_backup()
+                store._rotate_backup()
+                store._rotate_backup()
+            self.assertEqual(len(self.kept()), 1)
+            self.assertFalse(os.path.exists(self.path + ".bak"))        # 바뀐 파일을 백업으로 돌리지 않음
 
     def test_edited_bak_is_not_a_good_copy(self):
         with with_key():
@@ -508,7 +529,7 @@ class FromDiskTest(TempSave):
             self.assertFalse(ctl.prefer_server)
 
     def test_reverted_load(self):
-        """되돌렸으면: 표시 없이 정상 기록, 켠 뒤 안내 글, 곧 다시 저장, 로그인하면 서버 기록을 씀(prefer_server)"""
+        """되돌렸으면: 표시 없이 정상 기록, 켠 뒤 안내 글, 바로 다시 저장, 로그인하면 서버 기록을 씀(prefer_server)"""
         with with_key():
             store.save(10, {}, good_farm(1))
             store.save(20, {}, good_farm(2))
@@ -519,10 +540,12 @@ class FromDiskTest(TempSave):
             self.assertEqual((ctl.game.total, ctl.game.farm["coins"]), (10, 1))
             self.assertNotIn("dev", ctl.game.farm)
             self.assertIn("마지막 정상 기록으로 되돌렸어요", note)
-            self.assertTrue(ctl.unsaved)
-            self.assertTrue(ctl.prefer_server)
-            ctl.autosave()
-            self.assertEqual((self.read()["farm"]["coins"], seal.check(self.read())), (1, seal.OK))
+            self.assertEqual((self.read()["farm"]["coins"], seal.check(self.read())), (1, seal.OK))   # 바로 저장
+            self.assertFalse(ctl.unsaved)
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (True, False))
+            self.assertTrue(ctl.prefers_server(*ctl.snapshot()))
+            ctl.game.total += 1                                         # 그 뒤 계속 침: 평소대로 판단
+            self.assertFalse(ctl.prefers_server(*ctl.snapshot()))
 
     def test_marked_load_prefers_server_until_import_or_reset(self):
         with with_key():
@@ -531,9 +554,18 @@ class FromDiskTest(TempSave):
             d["total"] = 10**7
             self.write(d)
             ctl, _ = Controller.from_disk(clock=Clock(1000.0))
-            self.assertTrue(ctl.prefer_server)
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (True, True))
             ctl.reset()
-            self.assertFalse(ctl.prefer_server)
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use, ctl.load_hash), (False, False, None))
+
+    def test_legit_old_mark_is_not_in_use(self):
+        """예전 규칙으로 'edited' 표시가 붙은 정상 봉인 기록: 바뀐 파일이 아니므로 아무것도 하지 않음"""
+        with with_key():
+            f = good_farm(1)
+            f["dev"] = "edited"
+            store.save(10, {}, f)
+            ctl, _ = Controller.from_disk(clock=Clock(1000.0))
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (False, False))
 
 
 class TextsTest(unittest.TestCase):

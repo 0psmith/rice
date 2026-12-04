@@ -45,6 +45,8 @@ last_load_kind = ""
 last_load_note = ""
 last_load_mark = ""         # 마지막 load() 에서 농장에 새로 남긴 'dev' 표시 ("edited" / "debug" / "" 없음). 화면에는 알리지 않음
 last_load_edited = False    # 마지막 load() 에서 앱 밖에서 바뀐 저장 파일을 만남 (되돌렸든 표시하고 썼든). 로그인하면 서버 기록을 씀
+last_load_used_edited = False   # 마지막 load() 가 정상 기록이 없어 바뀐 파일의 기록을 'edited' 표시와 함께 씀
+_edited_copied = False      # 이번 실행에서 앱 밖에서 바뀐 파일을 옮기지 못해 복사해 둔 적 있음 (잠긴 파일을 저장 때마다 또 복사하지 않게)
 MARKER_NAME = ".seal"       # 이 컴퓨터가 봉인한 저장 파일을 쓴 적이 있다는 표시 (내용 없음)
 _blocked = False            # True 면 save() 가 아무것도 쓰지 않음 (옮기지 못한 깨진 파일을 덮어쓰지 않게)
 _save_failing = False       # 저장 실패를 한 번만 로그에 남기려고
@@ -213,8 +215,9 @@ def load():
     봉인(키가 있는 exe 만): 앱 밖에서 바뀐 파일('edited')은 건너뛰고 다음 파일을 봅니다. 봉인이 맞는 파일이 있으면 그 기록으로
     되돌리고(_revert), 없을 때만 처음 만난 바뀐 파일을 'dev' 표시와 함께 씁니다. 어느 쪽이든 last_load_edited 가 True.
     'debug'(개발용 실행이 쓴 파일)는 표시만 남기고 그대로 씁니다 (_seal_mark)."""
-    global last_load_kind, last_load_note, last_load_mark, last_load_edited, _blocked
+    global last_load_kind, last_load_note, last_load_mark, last_load_edited, last_load_used_edited, _blocked
     last_load_kind, last_load_note, last_load_mark, last_load_edited, _blocked = "", "", "", False, False
+    last_load_used_edited = False
     main, tmp, bak = SAVE_PATH, _tmp_path(), _bak_path()
     had_main, had_bak = os.path.exists(main), os.path.exists(bak)
     marker = os.path.exists(_marker_path())
@@ -241,6 +244,7 @@ def load():
             return _revert(edited[0], path, got[0], kept)
         return _use(path, got, had_main, kept)
     if edited is not None:                      # 정상 기록이 없음: 예전처럼 'edited' 표시를 남기고 씀
+        last_load_used_edited = True
         return _use(edited[0], edited[1], had_main, kept)
     if had_main or had_bak:
         _set_note("broken", "저장 파일이 깨져서 읽지 못했고 백업도 쓸 수 없어 새로 시작해요." + _kept_text(kept))
@@ -266,7 +270,7 @@ def _revert(edited_path, good_path, res, kept):
     바뀐 본 파일은 지우지 않고 data.json.edited-<시각> 으로 옮겨 둡니다 (옮기지 못하면 복사. 그때는 다음 저장의
     _rotate_backup 이 다시 옮김). 'dev' 표시는 남기지 않습니다 (쓰는 기록은 정상이므로). 켠 뒤 한 번 안내합니다."""
     if edited_path == SAVE_PATH:                # 쓰다 만 .tmp 는 남길 필요 없음 (다음 저장이 덮어씀)
-        dest = _preserve(edited_path, label="edited")
+        dest = _keep_edited(edited_path)
         if dest:
             kept.append(dest)
     _log(f"{os.path.basename(edited_path)} 이 앱 밖에서 바뀌어(봉인 다름) 쓰지 않고 "
@@ -276,6 +280,23 @@ def _revert(edited_path, good_path, res, kept):
     last_load_note = ("저장 파일이 앱 밖에서 바뀌어서 마지막 정상 기록으로 되돌렸어요. "
                       "마지막 몇 초 동안의 기록은 빠졌을 수 있어요." + _kept_text(kept))
     return res
+
+
+def _keep_edited(path):
+    """앱 밖에서 바뀐 파일을 data.json.edited-<시각> 으로 옮겨 남깁니다. 옮기지 못하면(잠김) 이번 실행에서 한 번만 복사합니다
+    (잠긴 파일을 저장할 때마다 복사해 같은 파일이 쌓이지 않게). 남긴 경로, 남기지 않았으면 None."""
+    global _edited_copied
+    if _edited_copied:
+        dest = _free_name(f"{path}.edited-{time.strftime('%Y%m%d-%H%M%S')}")
+        try:
+            os.rename(path, dest)
+            return dest
+        except OSError:
+            return None
+    dest = _preserve(path, label="edited")
+    if dest and os.path.exists(path):           # 옮기지 못해 복사함
+        _edited_copied = True
+    return dest
 
 
 def _seal_mark(raw, farm):
@@ -312,7 +333,7 @@ def _rotate_backup():
         return
     if seal.load_mark(raw, os.path.exists(_marker_path())) == "edited":
         _log("저장하려는데 data.json 이 앱 밖에서 바뀌어 있어 백업으로 쓰지 않고 남겨 둠")
-        _preserve(main, label="edited")
+        _keep_edited(main)
         return
     os.replace(main, _bak_path())
 

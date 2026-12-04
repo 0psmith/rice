@@ -27,9 +27,11 @@
   서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(5분)에서 새 시즌을
   알게 되면(season_seen) 바로 다시 판단합니다. 화면 기록이 새 시즌으로 바뀌면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
   같이 치는 기기는 주 기기가 바꾼 기록을 받아 맞추기만 합니다. 로그인하지 않았으면 아무 일도 없습니다.
-- 앱 밖에서 바뀐 저장 파일 (주인 결정 2026-12-05, Controller.prefer_server): 켤 때 판단이 서버 기록이 있으면 묻지 않고 받습니다
-  (net.sync.decide_start 의 prefer_server). 이 컴퓨터 기록에 'edited' 표시가 있으면(바뀐 파일을 그대로 쓰는 중) 그 기록은
-  다시 가져올 수 있는 백업으로도 남기지 않습니다. 서버 기록을 쓰거나 서버가 비어 이 기록을 올리면 prefer_server 를 끕니다.
+- 앱 밖에서 바뀐 저장 파일 (주인 결정 2026-12-05, Controller.prefer_server): 켤 때 읽은 기록 그대로이면(Controller.prefers_server)
+  켤 때 판단이 서버 기록이 있으면 묻지 않고 받습니다 (net.sync.decide_start 의 prefer_server). 그 뒤 계속 쳐서 기록이 바뀌었으면
+  평소대로 판단합니다(충돌이면 묻기). 바뀐 파일의 기록을 그대로 쓰는 중이면(Controller.edited_in_use) 그 기록은 다시 가져올 수
+  있는 백업으로도 남기지 않습니다. 판단을 한 번 마치면(서버 기록을 받거나 맞추거나 올림, 같이 치기, 더 새 버전) 또는 로그아웃하면
+  prefer_server 를 끕니다 (Controller.drop_prefer_server).
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -139,6 +141,7 @@ class OnlineService(QObject):
         self._reported = None           # 마지막으로 기기 버전을 알린 시각 (time.monotonic, 로그인이 바뀌면 None)
         self._season_tries = 0          # 시즌 거절 뒤 다시 판단한 횟수 (SEASON_TRIES 까지)
         self._edited_backup = None      # 앱 밖에서 바뀐 저장 파일 때문에 서버 기록을 받기 전에 남긴 이 컴퓨터 기록 (경로)
+        self._forced = False            # 이번 켤 때 판단이 바뀐 저장 파일 때문에 서버 기록을 묻지 않고 받음
         self.finished.connect(self._finished)
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_EVERY_MS)
@@ -387,9 +390,10 @@ class OnlineService(QObject):
         counted = self.sync.unsent()
         settings = dict(self.ctl.settings)
         was = (self._was_main, self.helping)
-        prefer = bool(self.ctl.prefer_server)      # 이 컴퓨터 저장 파일이 앱 밖에서 바뀜: 서버 기록이 있으면 그것을 씀
-        tainted = prefer and farm.get("dev") == "edited"    # 바뀐 파일의 기록을 그대로 쓰는 중: 백업으로도 남기지 않음
+        prefer = self.ctl.prefers_server(total, farm)   # 바뀐 저장 파일을 만났고 그 뒤 그대로: 서버 기록이 있으면 그것을 씀
+        tainted = prefer and self.ctl.edited_in_use     # 바뀐 파일의 기록을 그대로 쓰는 중: 백업으로도 남기지 않음
         self._edited_backup = None
+        self._forced = False
         self.status = SYNCING
         self.changed()
 
@@ -409,6 +413,7 @@ class OnlineService(QObject):
             if d.local_reset and not (tainted and d.action == S.DOWNLOAD):   # 지난 시즌 기록: 초기화하기 전에 남김
                 d.backup = self.sync.season_backup(d.old_season, total, farm, settings)
             rec = d.record or (total, farm)
+            self._forced = prefer and d.action == S.DOWNLOAD
             if d.action == S.DOWNLOAD and prefer and not tainted and not d.local_reset:
                 # 되돌린 정상 기록 + 그 뒤 이 컴퓨터에서 한 것: 서버 기록으로 바꾸기 전에 남김 (불러오기로 다시 쓸 수 있음)
                 self._edited_backup = S.write_backup(self.save_dir, total, farm, settings, "local", self.clock())
@@ -462,7 +467,6 @@ class OnlineService(QObject):
             self._became_helper(server, d, got, in_session=was[0] and not was[1], quiet=was[1])
             return
         if plan == RESUME:
-            self.ctl.prefer_server = False              # 서버 기록을 이어 받음
             self._became_main(got)
             self._season_notice(d, got is not None and d.stale)
             return
@@ -475,9 +479,8 @@ class OnlineService(QObject):
                 self.ctl.apply_synced(*got)
             elif d.moved:                               # 새 시즌으로 바꾼 이 컴퓨터 기록 (방금 올린 것과 같음)
                 self._apply_record(d)
-            if self.ctl.prefer_server and got is not None:
+            if self._edited_backup is not None or (got is not None and self._forced):
                 self.notice = EDITED_NOTICE + self.edited_backup_text(self._edited_backup)
-            self.ctl.prefer_server = False              # 서버 기록을 썼거나, 서버가 비어 이 기록을 올렸거나, 이미 같음
             self._synced()
             self._season_notice(d, d.local_reset or (got is not None and d.stale))
             return
@@ -548,6 +551,7 @@ class OnlineService(QObject):
     # ----- 같이 치기 -----
     def _became_helper(self, server, d, path, in_session=False, quiet=False):
         """같이 치는 기기가 됨: 서버 기록으로 화면을 맞추고(더 새 버전이면 그대로) 상태와 안내를 바꿉니다."""
+        self.ctl.drop_prefer_server()
         self._was_main = False
         self.helping = True
         self.started = True
@@ -587,6 +591,7 @@ class OnlineService(QObject):
     def _became_main(self, got, gone=None):
         """같이 치던 이 기기가 주 기기가 됨: 받은 기록을 쓰고, 그 사이 친 것(밀린 횟수)을 더하고, 바로 우편함을 읽습니다.
         gone: 꺼진 주 기기 이름 (저절로 이어 받았을 때 안내)"""
+        self.ctl.drop_prefer_server()
         self.helping = False
         self._mirror_hash = None
         if got is not None:
@@ -752,6 +757,7 @@ class OnlineService(QObject):
         self._sync_job(self.sync.touch, done, "touch")
 
     def _synced(self):
+        self.ctl.drop_prefer_server()           # 켤 때 판단을 마침: 바뀐 저장 파일 때문에 서버 기록을 먼저 받는 일은 끝
         self._season_tries = 0
         self._was_main = True
         self.started = True
@@ -766,6 +772,7 @@ class OnlineService(QObject):
     def _outdated(self, version):
         """서버 기록을 더 새 버전이 썼음: 올리기를 멈추고 상태만 보여 줍니다 (묻는 상자 없음, 이 컴퓨터 기록은 그대로).
         같이 치는 중이면 그대로 같이 치기로 남아 횟수만 보냅니다 (서버 기록을 받아 맞추지는 않음)."""
+        self.ctl.drop_prefer_server()
         self.conflict = None
         self.server_version = version or ""
         self.status = OUTDATED
@@ -1331,6 +1338,7 @@ class OnlineService(QObject):
     def _signed_out(self, forget=True):
         if forget and self._sync is not None:
             self._sync.forget()
+        self.ctl.drop_prefer_server()           # 계정이 바뀜: 다음 로그인은 평소대로 판단
         self.profile = None
         self.need_profile = False
         self.started = False
