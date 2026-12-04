@@ -2,7 +2,7 @@
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
-상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 펫 담당·주인만 펫 관리)를 맞춥니다.
+상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 관리자·주인만 관리·콘텐츠 관리, 펫 담당·주인만 펫 관리)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py)."""
@@ -74,6 +74,7 @@ class MainWindow(QWidget):
         self.pet_sync = None
         self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.pets_win = None                # 펫 관리 창 (펫 담당·주인, ui/windows/pets)
+        self.content_win = None             # 콘텐츠 관리 창 (관리자·주인, ui/windows/content)
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -460,7 +461,7 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.admin_win, self.pets_win) if w is not None]
+                            self.roles_win, self.admin_win, self.pets_win, self.content_win) if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -548,6 +549,16 @@ class MainWindow(QWidget):
         self.admin_win.reload()
         self.show_popup(self.admin_win, 80)
 
+    def open_content_admin(self):
+        """콘텐츠 관리 창 (관리자·주인만): 스킨·효과·글꼴·작물을 서버에 저장·숨기기 (ui/windows/content, net/content.py)"""
+        if not can_admin(self.online.role):
+            return
+        if self.content_win is None:
+            from ssalmeok.ui.windows.content import ContentAdminWindow
+            self.content_win = ContentAdminWindow(self)
+        self.content_win.reload()
+        self.show_popup(self.content_win, 80)
+
     def open_pet_manager(self):
         """펫 관리 창 (펫 담당·관리자·주인만). 서버에 펫을 올립니다 (ui/windows/pets, net/pet_store.py)."""
         svc = self.online
@@ -625,6 +636,7 @@ class MainWindow(QWidget):
                 menu.addAction("권한", lambda: self.open_roles())
             if can_admin(svc.role):
                 menu.addAction("관리", lambda: self.open_admin())
+                menu.addAction("콘텐츠 관리", lambda: self.open_content_admin())
             if svc.can_manage_pets():
                 menu.addAction("펫 관리", lambda: self.open_pet_manager())
         menu.addSeparator()

@@ -1,0 +1,513 @@
+"""콘텐츠 관리 창 테스트: view/content_admin.py(목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지)와
+관리자로 로그인한 창(offscreen, 가짜 서버 online_fake.FakeCloud): 탭마다 내장 목록, 새 스킨 저장, 크기가 틀린 그림은 저장 못 함,
+내장 작물 가격 바꾸기, 작물 이름 잠금, 숨기기 / 다시 보이기, 관리자가 아니면 메뉴에 없음.
+진짜 서버와 진짜 저장 폴더는 쓰지 않습니다. SSALMEOK_SHOTS=<폴더> 로 돌리면 창 그림을 그 폴더에 저장합니다
+(예: .ai/content_admin)."""
+import os
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from content_files import FONT_FILE, make_png, restore_content
+from test_debug import drop, url_mime
+from test_online_ui import OnlineUICase, buttons, texts
+from test_window import APP
+
+from ssalmeok.core import content as C  # noqa: E402
+from ssalmeok.net.client import NetError  # noqa: E402
+from ssalmeok.net.content import ContentInvalidError, ContentPermissionError  # noqa: E402
+from ssalmeok.ui import content_sync, pet_sync  # noqa: E402
+from ssalmeok.view import content_admin as A  # noqa: E402
+
+SHOTS = os.environ.get("SSALMEOK_SHOTS")
+
+
+def write_png(folder, name, w, h, rgb=(200, 40, 40)):
+    path = os.path.join(folder, name)
+    with open(path, "wb") as f:
+        f.write(make_png(w, h, rgb))
+    return path
+
+
+# ---------------------------------------------------------------------------
+# view/content_admin.py
+# ---------------------------------------------------------------------------
+class ViewTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(restore_content)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+
+    def test_texts(self):
+        self.assertEqual(A.TAB_NAMES, ["스킨", "효과", "글꼴", "작물"])
+        self.assertEqual((A.price_text(0), A.price_text(1500)), ("무료", "1,500코인"))
+        self.assertEqual((A.josa("스킨", "을", "를"), A.josa("효과", "을", "를")), ("을", "를"))
+        self.assertEqual(A.size_text(2048), "2KB")
+        self.assertTrue(A.done_text(A.SAVE_DONE, "네온").startswith("'네온'을 저장했어요."))
+        self.assertTrue(A.done_text(A.HIDE_DONE, "바다 파랑").startswith("'바다 파랑'을 숨겼어요."))
+
+    def test_live_rows_are_bundled(self):
+        for kind in A.TABS:
+            rows = A.rows_from_live(kind)
+            self.assertEqual([r["id"] for r in rows], [b["id"] for b in C.bundled(kind)])
+            self.assertTrue(all(A.badges(r) == [A.BUNDLED] for r in rows))
+        rice = next(r for r in A.rows_from_live("crop") if r["id"] == "rice")
+        self.assertEqual(A.row_title(rice), "쌀")
+        self.assertIn("Lv.1 해금", A.row_desc(rice))
+        self.assertIn("무료", A.row_desc(rice))
+
+    def test_server_rows_merge(self):
+        blue = C.bundled_item("skin", "blue")
+        server = [{"kind": "skin", "id": "zeta", "data": dict(blue["data"], name="제타"), "files": {}, "status": "active",
+                   "sort": 5, "rev": 1, "hidden": False, "local": {}},
+                  {"kind": "skin", "id": "alpha", "data": dict(blue["data"], name="알파"), "files": {},
+                   "status": "active", "sort": 1, "rev": 1, "hidden": False, "local": {}},
+                  {"kind": "skin", "id": "blue", "data": dict(blue["data"], price=4321), "files": {},
+                   "status": "hidden", "sort": 0, "rev": 2, "hidden": True, "local": {}},
+                  {"kind": "crop", "id": "rice", "data": dict(C.bundled_item("crop", "rice")["data"], name="딴이름"),
+                   "files": {}, "status": "active", "sort": 0, "rev": 1, "hidden": False, "local": {}}]
+        rows = A.rows_from_server("skin", server)
+        ids = [r["id"] for r in rows]
+        self.assertEqual(ids[-2:], ["alpha", "zeta"])                      # 서버에만 있는 것은 뒤에 sort 순서
+        b = next(r for r in rows if r["id"] == "blue")
+        self.assertEqual(A.badges(b), [A.SERVER, A.HIDDEN])
+        self.assertEqual(b["data"]["price"], 4321)
+        self.assertEqual(A.count_text("skin", rows), f"스킨 {len(rows)}개 (서버 3 · 숨김 1)")
+        rice = next(r for r in A.rows_from_server("crop", server) if r["id"] == "rice")
+        self.assertEqual(rice["data"]["name"], "쌀")                       # 작물 이름은 내장 그대로
+
+    def test_form_round_trip(self):
+        for kind in A.TABS:
+            for b in C.bundled(kind):
+                form = A.form_from_data(kind, b["data"])
+                clean, errors = C.validate(kind, A.data_from_form(kind, form), id=b["id"])
+                self.assertEqual(errors, [], (kind, b["id"]))
+                self.assertEqual(clean, C.validate(kind, b["data"])[0], (kind, b["id"]))
+        self.assertEqual([A.parse_int(x) for x in ("1,000", " 7 ", "", "abc", "1.5")], [1000, 7, None, "abc", "1.5"])
+
+    def test_check_new_items(self):
+        skins = A.rows_from_live("skin")
+        form = A.form_from_data("skin", A.new_data("skin"))
+        _, errors = A.check("skin", "Bad Id", form, {}, True, skins)
+        self.assertIn(C.check_id("Bad Id"), errors)
+        self.assertIn("이름을 적어 주세요", errors)
+        form["name"] = "새 스킨"
+        _, errors = A.check("skin", "blue", form, {}, True, skins)
+        self.assertEqual(errors, [A.ID_TAKEN])
+        clean, errors = A.check("skin", "neon", form, {}, True, skins)
+        self.assertEqual(errors, [])                                       # 스킨 그림은 없어도 됨
+        self.assertEqual(clean["price"], 1000)
+        form["colors"]["HOT"] = "red"
+        self.assertTrue(any("HOT" in e for e in A.check("skin", "neon", form, {}, True, skins)[1]))
+        # 효과는 그림 두 칸이 꼭 필요
+        eform = A.form_from_data("effect", dict(A.new_data("effect"), name="눈"))
+        _, errors = A.check("effect", "snowy", eform, {}, True, A.rows_from_live("effect"))
+        self.assertEqual(errors, ["기본 화면 그림을 넣어 주세요", "미니 화면 그림을 넣어 주세요"])
+        # 작물: 다른 작물과 이름이 겹치면 안 됨
+        cform = A.form_from_data("crop", dict(A.new_data("crop"), name="호두"))
+        slots = {s: A.slot_state(write_png(self.tmp, f"{s}.png", 32, 32)) for s in C.SLOTS["crop"]}
+        _, errors = A.check("crop", "nut2", cform, slots, True, A.rows_from_live("crop"))
+        self.assertEqual(errors, ["'호두' 은 이미 다른 작물이 쓰는 이름이에요"])
+        cform["name"] = "블루베리"
+        cform["levels"] = [["10", "5"]]
+        _, errors = A.check("crop", "blueberry", cform, slots, True, A.rows_from_live("crop"))
+        self.assertEqual(errors, ["레벨 1 의 올리는 비용은 0 이어야 해요"])
+
+    def test_slots(self):
+        good = write_png(self.tmp, "good.png", 2016, 400)
+        bad = write_png(self.tmp, "bad.png", 1000, 400)
+        info, err = A.check_slot("skin", "normal", good)
+        self.assertIsNone(err)
+        self.assertTrue(A.slot_desc("skin", "normal", info).startswith("2016×400px · 프레임 2개 · "))
+        info, err = A.check_slot("skin", "normal", bad)
+        self.assertIn("가로가 1008px 의 배수", err)
+        st = A.slot_state("/old.png")
+        self.assertEqual(A.slot_file(st), "/old.png")
+        st["cleared"] = True
+        self.assertIsNone(A.slot_file(st))
+        st["new"] = good
+        self.assertEqual(A.slot_file(st), good)
+        self.assertTrue(A.can_clear("skin", "normal"))
+        self.assertFalse(A.can_clear("effect", "normal"))
+
+    def test_files_to_send(self):
+        walnut = next(r for r in A.rows_from_live("crop") if r["id"] == "walnut")
+        slots = {s: A.slot_state(p) for s, p in walnut["files"].items()}
+        self.assertEqual(A.files_to_send("crop", walnut, slots), walnut["files"])       # 처음 올릴 때는 그림째
+        server = dict(walnut, server=True)
+        self.assertEqual(A.files_to_send("crop", server, slots), {})                     # 서버 것 그대로
+        slots["seed"]["new"] = "/new.png"
+        self.assertEqual(A.files_to_send("crop", server, slots), {"seed": "/new.png"})
+        skin = A.make_row("skin", "neon", {}, {"normal": "/n.png", "mini": None}, server=True)
+        sslots = {"normal": dict(A.slot_state("/n.png"), cleared=True), "mini": A.slot_state()}
+        self.assertEqual(A.files_to_send("skin", skin, sslots), {"normal": None})        # 서버에서도 비움
+        self.assertEqual(A.files_to_send("skin", None, sslots), {})
+
+    def test_buttons(self):
+        green = A.rows_from_live("skin")[0]
+        self.assertEqual(A.hide_state("skin", green), (A.HIDE_TEXT, False, "기본 스킨은 숨길 수 없어요"))
+        daisy = A.rows_from_live("crop")[0]
+        self.assertFalse(A.hide_state("crop", daisy)[1])
+        self.assertEqual(A.hide_state("skin", None), (A.HIDE_TEXT, False, A.HIDE_AFTER_SAVE))
+        blue = A.rows_from_live("skin")[1]
+        self.assertEqual(A.hide_state("skin", blue), (A.HIDE_TEXT, True, ""))
+        self.assertEqual(A.hide_state("skin", dict(blue, hidden=True)), (A.SHOW_TEXT, True, ""))
+        self.assertEqual(A.save_state(["x"]), (False, "고칠 곳이 있어요"))
+        self.assertEqual(A.save_state([], busy=True)[0], False)
+        self.assertEqual(A.save_state([]), (True, ""))
+        self.assertIsNone(A.price_confirm(None, {"price": 5}))
+        self.assertIsNone(A.price_confirm(blue, {"price": blue["data"]["price"]}))
+        self.assertIn("1,000코인에서 2,000코인(으)로", A.price_confirm(blue, {"price": 2000}))
+        self.assertIn("'바다 파랑'을 숨길까요?", A.hide_confirm(blue))
+
+    def test_error_lines(self):
+        self.assertEqual(A.error_lines(ContentInvalidError(["가", "나"])), ["가", "나"])
+        self.assertEqual(A.error_lines(ContentPermissionError()), ["관리자만 고칠 수 있어요."])
+        self.assertEqual(A.error_lines(NetError()), ["서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."])
+        self.assertEqual(A.error_lines(ValueError()), ["알 수 없는 문제가 생겼어요 (ValueError)"])
+        self.assertEqual(A.errors_text(["a", "b", "c", "d", "e"]), "· a\n· b\n· c\n· 그 밖에 2개")
+
+    def test_font_preview_spec(self):
+        self.assertEqual(A.font_preview_spec("Galmuri11", 11, 1.0, True, 16), ("Galmuri11", "px", 22, False))
+        self.assertEqual(A.font_preview_spec("Do Hyeon", "", 1.5, True, 12), ("Do Hyeon", "pt", 18, True))
+
+
+# ---------------------------------------------------------------------------
+# 창 (offscreen)
+# ---------------------------------------------------------------------------
+def wait_until(cond, timeout=8.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        APP.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    APP.processEvents()
+    return cond()
+
+
+class ContentAdminCase(OnlineUICase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.restore)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        p = mock.patch.object(pet_sync, "_log")                         # 서버 펫 확인 로그는 조용히
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def restore():
+        restore_content()
+        content_sync.refresh_assets()
+
+    def shot(self, widget, name):
+        APP.processEvents()
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            widget.grab().save(os.path.join(SHOTS, f"{name}.png"))
+
+    def shot_editor(self, cw, name, slot=None):
+        """편집기 위쪽, 그리고 그림 칸까지 내린 모습 (slot 칸이 보이게)"""
+        if not SHOTS:
+            return
+        ed = cw.editor
+        ed.scroll.verticalScrollBar().setValue(0)
+        self.shot(cw, name)
+        box = ed.boxes.get(slot) or list(ed.boxes.values())[-1]
+        ed.scroll.ensureWidgetVisible(box)
+        self.shot(cw, f"{name}_files")
+
+    def open_content(self, role="admin", live=False):
+        """관리자로 로그인해 콘텐츠 관리 창을 엽니다. live 가 아니면 저장 뒤 서버 확인(pet_sync)은 가짜로"""
+        if not live:
+            p = mock.patch.object(pet_sync, "ensure")
+            self.ensure = p.start()
+            self.addCleanup(p.stop)
+        self.cloud.add_user("u1", "관리왕", role=role)
+        win = self.window()
+        self.login_as("u1")
+        win.open_content_admin()
+        self.idle()
+        return win, win.content_win
+
+    def tab(self, cw, kind):
+        cw.select_tab(A.TABS.index(kind))
+        APP.processEvents()
+
+    def edit(self, cw, kind, iid):
+        self.tab(cw, kind)
+        cw.edit_item(iid)
+        APP.processEvents()
+        self.assertTrue(cw.editing())
+        return cw.editor
+
+
+class ListTest(ContentAdminCase):
+    def test_each_tab_lists_bundled(self):
+        win, cw = self.open_content()
+        self.assertTrue(cw.isVisible())
+        self.assertEqual(cw.server, [])                                 # 서버 목록을 받음 (아직 비어 있음)
+        for kind in A.TABS:
+            self.tab(cw, kind)
+            ids = [b["id"] for b in C.bundled(kind)]
+            self.assertEqual(list(cw.row_widgets), ids)
+            t = texts(cw)
+            self.assertIn(A.BUNDLED, t)
+            self.assertIn(A.count_text(kind, A.rows_from_live(kind)), t)
+            self.assertEqual(len(buttons(cw, A.EDIT_TEXT)), len(ids))
+            self.shot(cw, f"content_tab_{kind}")
+        for w in cw.findChildren(type(cw.scroll)):                       # 목록이 창 너비 안에 (잘리지 않음)
+            self.assertLessEqual(w.width(), cw.width())
+
+    def test_list_failed_shows_local(self):
+        self.cloud.content_fail = (500, {"message": "서버 오류 흉내"})
+        win, cw = self.open_content()
+        t = texts(cw)
+        self.assertTrue(any(x.startswith(A.LIST_FAILED) for x in t))
+        self.assertEqual(list(cw.row_widgets), [b["id"] for b in C.bundled("skin")])
+
+    def test_menu_only_for_admin(self):
+        self.cloud.add_user("u1", "쌀먹왕", role="user")
+        win = self.window()
+        self.login_as("u1")
+        for role, shown in (("user", False), ("pet_admin", False), ("admin", True), ("owner", True)):
+            self.svc.profile["role"] = role
+            self.svc.changed()
+            self.assertEqual("콘텐츠 관리" in [a.text() for a in win.build_menu().actions()], shown, role)
+        self.svc.profile["role"] = "pet_admin"
+        win.open_content_admin()
+        self.assertIsNone(win.content_win)                              # 관리자가 아니면 열리지 않음
+        self.svc.profile["role"] = "admin"
+        next(a for a in win.build_menu().actions() if a.text() == "콘텐츠 관리").trigger()
+        self.idle()
+        self.assertTrue(win.content_win.isVisible())
+        self.assertIn(win.content_win, win.popups())
+        self.svc.profile["role"] = "user"                               # 권한이 빠지면 안내만
+        self.svc.changed()
+        APP.processEvents()
+        self.assertIn(A.NOT_ADMIN, texts(win.content_win))
+        self.assertFalse(win.content_win.new_btn.isEnabled())
+
+
+class SkinTest(ContentAdminCase):
+    def fill_new_skin(self, cw):
+        self.tab(cw, "skin")
+        cw.new_item()
+        ed = cw.editor
+        self.assertTrue(cw.editing())
+        self.assertFalse(ed.save_btn.isEnabled())                       # 코드값·이름이 비어 있음
+        ed.fields["id"].setText("neon")
+        ed.fields["name"].setText("네온")
+        ed.fields["price"].setText("1,500")
+        ed.set_color("HOT", "#ff00aa")
+        return ed
+
+    def test_create_skin_with_sheets(self):
+        win, cw = self.open_content(live=True)
+        ed = self.fill_new_skin(cw)
+        ed.set_file("normal", write_png(self.tmp, "n.png", 2016, 400, (220, 20, 20)))
+        ed.set_file("mini", write_png(self.tmp, "m.png", 216, 216, (220, 20, 20)))
+        self.assertEqual(ed.problems, [])
+        self.assertTrue(ed.save_btn.isEnabled())
+        self.assertIn("2016×400px · 프레임 2개", ed.boxes["normal"].info_lbl.text())
+        self.shot_editor(cw, "content_editor_skin", "normal")
+        self.assertTrue(ed.save())
+        self.idle()
+        row = self.cloud.content[("skin", "neon")]
+        self.assertEqual(row["data"]["name"], "네온")
+        self.assertEqual(row["data"]["price"], 1500)
+        self.assertEqual(row["data"]["colors"]["HOT"], "#ff00aa")
+        self.assertEqual(set(row["files"]), {"normal", "mini"})
+        self.assertIn("skin/neon/normal.png", self.cloud.content_objects)
+        self.assertFalse(cw.editing())
+        self.assertIn("neon", cw.row_widgets)
+        self.assertEqual(A.badges(next(r for r in cw.rows_of("skin") if r["id"] == "neon")), [A.SERVER])
+        self.assertIn(A.done_text(A.SAVE_DONE, "네온"), texts(cw))
+        self.shot(cw, "content_saved_list")
+        # 서버 확인을 바로 돌려 이 컴퓨터에도 반영 (상점에 나옴)
+        self.assertTrue(wait_until(lambda: "neon" in C.SKIN_BY_ID, 10))
+        sync = pet_sync.find(win.ctl)
+        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+        self.assertTrue(C.SKIN_BY_ID["neon"]["server"])
+
+    def test_bad_sheet_blocks_save(self):
+        win, cw = self.open_content()
+        ed = self.fill_new_skin(cw)
+        ed.set_file("normal", write_png(self.tmp, "bad.png", 1000, 400))
+        err = ed.boxes["normal"].error_lbl.text()
+        self.assertIn("가로가 1008px 의 배수", err)
+        self.assertTrue(ed.boxes["normal"].error_lbl.isVisibleTo(cw))
+        self.assertIn(err, ed.errors.text())
+        self.assertFalse(ed.save_btn.isEnabled())
+        self.shot_editor(cw, "content_editor_error", "normal")
+        self.assertFalse(ed.save())
+        self.idle()
+        self.assertNotIn(("skin", "neon"), self.cloud.content)
+        ed.clear_slot("normal")                                         # 비우면 (스킨은 그림 없어도 됨) 저장 가능
+        self.assertTrue(ed.save_btn.isEnabled())
+        ed.set_file("mini", write_png(self.tmp, "mini.png", 200, 216))
+        self.assertIn("가로가 216px 의 배수", ed.boxes["mini"].error_lbl.text())
+        self.assertFalse(ed.save_btn.isEnabled())
+
+    def test_new_id_taken(self):
+        win, cw = self.open_content()
+        ed = self.fill_new_skin(cw)
+        ed.fields["id"].setText("blue")
+        self.assertIn(A.ID_TAKEN, ed.problems)
+        self.assertFalse(ed.save_btn.isEnabled())
+
+    def test_hide_and_show(self):
+        win, cw = self.open_content()
+        ed = self.edit(cw, "skin", "blue")
+        self.assertTrue(ed.hide_btn.isEnabled())
+        self.assertEqual(ed.hide_btn.text(), A.HIDE_TEXT)
+        with mock.patch.object(cw, "confirm", return_value=False):      # 취소하면 아무것도 안 함
+            self.assertFalse(ed.toggle_hidden())
+        self.assertNotIn(("skin", "blue"), self.cloud.content)
+        with mock.patch.object(cw, "confirm", return_value=True) as ask:
+            self.assertTrue(ed.toggle_hidden())
+            self.idle()
+        self.assertIn("숨길까요?", ask.call_args[0][1])
+        self.assertEqual(self.cloud.content[("skin", "blue")]["status"], "hidden")
+        self.assertFalse(cw.editing())
+        row = next(r for r in cw.rows_of("skin") if r["id"] == "blue")
+        self.assertEqual(A.badges(row), [A.SERVER, A.HIDDEN])
+        self.assertIn(A.done_text(A.HIDE_DONE, "바다 파랑"), texts(cw))
+        self.ensure.return_value.check_now.assert_called()
+        self.shot(cw, "content_hidden_list")
+        ed = self.edit(cw, "skin", "blue")
+        self.assertEqual(ed.hide_btn.text(), A.SHOW_TEXT)
+        self.assertTrue(ed.toggle_hidden())                              # 다시 보이기는 묻지 않음
+        self.idle()
+        self.assertEqual(self.cloud.content[("skin", "blue")]["status"], "active")
+
+    def test_default_skin_cannot_hide(self):
+        win, cw = self.open_content()
+        ed = self.edit(cw, "skin", "green")
+        self.assertFalse(ed.hide_btn.isEnabled())
+        self.assertEqual(ed.hide_why.text(), "기본 스킨은 숨길 수 없어요")
+        self.assertTrue(ed.fields["id"].isReadOnly())
+
+    def test_permission_error_in_window(self):
+        win, cw = self.open_content()
+        self.cloud.users["u1"]["profile"]["role"] = "user"              # 서버에서는 권한이 빠짐
+        ed = self.fill_new_skin(cw)
+        self.assertTrue(ed.save())
+        self.idle()
+        self.assertTrue(cw.editing())                                    # 고치던 것은 그대로
+        self.assertIn("관리자만 고칠 수 있어요.", ed.errors.text())
+        self.assertNotIn(("skin", "neon"), self.cloud.content)
+
+
+class CropTest(ContentAdminCase):
+    def test_bundled_crop_price_saved(self):
+        win, cw = self.open_content()
+        ed = self.edit(cw, "crop", "walnut")
+        self.assertTrue(ed.fields["name"].isReadOnly())                 # 작물 이름은 잠금
+        self.assertIn(A.NAME_LOCKED, texts(cw))
+        ed.fields["price"].setText("450")
+        self.assertTrue(ed.save_btn.isEnabled())
+        self.shot_editor(cw, "content_editor_crop")
+        with mock.patch.object(cw, "confirm", return_value=False):
+            self.assertFalse(ed.save())
+        self.assertNotIn(("crop", "walnut"), self.cloud.content)
+        with mock.patch.object(cw, "confirm", return_value=True) as ask:
+            self.assertTrue(ed.save())
+            self.idle()
+        self.assertIn("300코인에서 450코인(으)로", ask.call_args[0][1])
+        row = self.cloud.content[("crop", "walnut")]
+        self.assertEqual((row["data"]["name"], row["data"]["price"]), ("호두", 450))
+        self.assertEqual(set(row["files"]), {"seed", "growing", "harvest"})   # 처음 올릴 때 내장 그림째
+        self.assertEqual(next(r for r in cw.rows_of("crop") if r["id"] == "walnut")["data"]["price"], 450)
+
+    def test_new_crop_levels_and_images(self):
+        win, cw = self.open_content()
+        self.tab(cw, "crop")
+        cw.new_item()
+        ed = cw.editor
+        self.assertFalse(ed.fields["name"].isReadOnly())
+        ed.fields["id"].setText("blueberry")
+        ed.fields["name"].setText("호두")
+        self.assertIn("'호두' 은 이미 다른 작물이 쓰는 이름이에요", ed.problems)
+        ed.fields["name"].setText("블루베리")
+        n = len(ed.form["levels"])
+        ed.levels.add()
+        self.assertEqual(len(ed.form["levels"]), n + 1)
+        ed.levels.edits[-1][1].setText("abc")
+        self.assertTrue(any("올리는 비용" in e for e in ed.problems))
+        ed.levels.remove(n)
+        self.assertEqual(len(ed.form["levels"]), n)
+        self.assertTrue(ed.levels.edits[0][1].isReadOnly())
+        ed.set_file("seed", write_png(self.tmp, "seed.png", 20, 30))
+        self.assertIn("정사각형", ed.boxes["seed"].error_lbl.text())
+        self.shot_editor(cw, "content_editor_crop_error", "seed")
+        for s in C.SLOTS["crop"]:
+            ed.set_file(s, write_png(self.tmp, f"{s}.png", 32, 32, (20, 20, 220)))
+        self.assertEqual(ed.problems, [])
+        self.assertTrue(ed.save())
+        self.idle()
+        row = self.cloud.content[("crop", "blueberry")]
+        self.assertEqual(row["data"]["name"], "블루베리")
+        ed = self.edit(cw, "crop", "blueberry")                         # 서버에 생긴 작물도 이름 잠금
+        self.assertTrue(ed.fields["name"].isReadOnly())
+
+    def test_starter_crop_cannot_hide(self):
+        win, cw = self.open_content()
+        ed = self.edit(cw, "crop", "rice")
+        self.assertFalse(ed.hide_btn.isEnabled())
+        self.assertEqual(ed.hide_why.text(), "처음부터 가지고 시작하는 작물은 숨길 수 없어요")
+
+
+class FontEffectTest(ContentAdminCase):
+    def test_new_font_reads_family(self):
+        win, cw = self.open_content()
+        self.tab(cw, "font")
+        cw.new_item()
+        ed = cw.editor
+        ed.fields["id"].setText("dohyeon2")
+        ed.fields["name"].setText("도현 둘")
+        self.assertIn("글꼴 파일을 넣어 주세요", ed.problems)
+        ed.set_file("font", FONT_FILE)
+        self.assertEqual(ed.fields["family"].text(), "Do Hyeon")
+        self.assertTrue(ed.fields["family"].isReadOnly())
+        self.assertEqual(ed.problems, [])
+        ed.fields["scale"].setValue(1.2)
+        self.assertIn("Do Hyeon", ed.sample.styleSheet())
+        self.shot_editor(cw, "content_editor_font")
+        bad = write_png(self.tmp, "notfont.png", 16, 16)
+        ed.set_file("font", bad)
+        self.assertIn("TTF 또는 OTF", ed.boxes["font"].error_lbl.text())
+        ed.set_file("font", FONT_FILE)
+        self.assertTrue(ed.save())
+        self.idle()
+        row = self.cloud.content[("font", "dohyeon2")]
+        self.assertEqual((row["data"]["family"], row["data"]["scale"]), ("Do Hyeon", 1.2))
+        self.assertIn("font/dohyeon2/font.ttf", self.cloud.content_objects)
+
+    def test_effect_needs_both_sheets(self):
+        win, cw = self.open_content()
+        self.tab(cw, "effect")
+        cw.new_item()
+        ed = cw.editor
+        ed.fields["id"].setText("snow2")
+        ed.fields["name"].setText("눈 둘")
+        ed.fields["fps"].setValue(12)
+        ed.set_file("normal", write_png(self.tmp, "n.png", 1008, 400, (240, 240, 255)))
+        self.assertEqual(ed.problems, ["미니 화면 그림을 넣어 주세요"])
+        self.assertFalse(ed.boxes["normal"].clear_btn.isVisible())        # 꼭 필요한 칸은 비우기 없음
+        self.shot_editor(cw, "content_editor_effect", "normal")
+        drop(ed.boxes["mini"], url_mime([write_png(self.tmp, "m.png", 432, 216, (240, 240, 255))]))   # 끌어다 놓기
+        self.assertEqual(os.path.basename(ed.slots["mini"]["new"]), "m.png")
+        self.assertIn("프레임 2개", ed.boxes["mini"].info_lbl.text())
+        self.assertTrue(ed.save())
+        self.idle()
+        self.assertEqual(self.cloud.content[("effect", "snow2")]["data"]["fps"], 12)
+
+
+if __name__ == "__main__":
+    unittest.main()

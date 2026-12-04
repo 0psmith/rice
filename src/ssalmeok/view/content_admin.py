@@ -1,0 +1,458 @@
+"""쌀먹 - 콘텐츠 관리 창(ui/windows/content/)에 보일 글자와 규칙 (Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
+탭 네 개: 스킨 / 효과 / 글꼴 / 작물. 목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
+편집기 입력 칸 <-> 종류별 정보(data) 바꾸기, 저장 전 검사(core.content.validate·check_file·missing_slots),
+서버에 보낼 파일 고르기, [저장]·[숨기기] 버튼을 켤지와 그 까닭, 오류를 화면 글로 바꾸기.
+콘텐츠 규칙 자체는 core/content.py 한 곳에 있고, 서버 일은 net/content.py 의 ServerContentStore 가 합니다."""
+import re
+
+from ssalmeok.core import content as C
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
+from ssalmeok.net.client import OnlineError
+from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
+from ssalmeok.net.content import ContentInvalidError, ContentPermissionError
+
+TABS = C.KINDS                                          # 탭 순서 (skin, effect, font, crop)
+TAB_NAMES = [C.KIND_NAMES[k] for k in TABS]
+BUNDLED, SERVER, HIDDEN = "내장", "서버", "숨김"
+
+NOT_ADMIN = "관리자만 쓸 수 있어요."
+NOT_ADMIN_DESC = "콘텐츠 관리 창은 관리자나 주인 계정으로 로그인했을 때만 쓸 수 있어요."
+PERMISSION = SERVER_NOT_ADMIN                           # "관리자만 고칠 수 있어요."
+HINT = ("저장하면 서버에 올라가요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 바뀌어요. "
+        "내장 항목은 고쳐서 저장할 때 그림과 함께 서버에 올라가요. 지울 수는 없고 숨길 수 있어요 (이미 가진 사람은 계속 써요).")
+LOADING = "서버 목록을 불러오는 중이에요…"
+LIST_FAILED = "서버 목록을 불러오지 못했어요. 이 컴퓨터에 받아 둔 내용을 보여 줘요."
+SAVING = "서버에 저장하는 중이에요…"
+HIDING = "서버에 알리는 중이에요…"
+SAVE_DONE = "'{name}'{eul} 저장했어요. 이 컴퓨터에는 바로, 다른 사람의 쌀먹에는 켤 때나 5분 안에 바뀌어요."
+HIDE_DONE = "'{name}'{eul} 숨겼어요. 상점에서 빠지고, 이미 가진 사람은 계속 써요."
+SHOW_DONE = "'{name}'{eul} 다시 보이게 했어요."
+NEW_TEXT = "새로 만들기"
+EDIT_TEXT = "고치기"
+SAVE_TEXT = "저장"
+HIDE_TEXT, SHOW_TEXT = "숨기기", "다시 보이기"
+HIDE_AFTER_SAVE = "저장한 뒤에 숨길 수 있어요"
+NAME_LOCKED = "작물 이름은 저장 기록의 열쇠라서 한 번 정하면 바꿀 수 없어요."
+ID_FIXED = "코드값(id)은 만든 뒤 바꿀 수 없어요."
+ID_HINT = "영문 소문자·숫자·밑줄 (예: neon_night)"
+ID_TAKEN = "이미 있는 코드값이에요. 다른 코드값을 적어 주세요"
+DROP_HINT = "파일을 여기에 끌어다 놓거나 [파일 고르기]"
+FONT_UNREADABLE = "글꼴 파일: 글꼴 이름을 읽지 못했어요. 다른 파일을 골라 주세요"
+FONT_SAMPLE = "쌀먹 키보드 농장 ABC 123"
+MAX_SHOWN_ERRORS = 3                                    # 편집기 아래에 한 번에 보여 줄 문제 글 수
+
+COLOR_NAMES = {"BG": "바탕", "PANEL": "카드 바탕", "LINE": "테두리", "TEXT": "글자", "SUB": "흐린 글자",
+               "GOLD": "코인 글자", "HOT": "강조", "HOT_HOVER": "강조 (마우스 올림)", "ON_HOT": "강조 위 글자"}
+DEFAULTS = {                                            # 새로 만들 때 처음 칸에 넣어 두는 값
+    "effect": {"fps": 6},
+    "font": {"scale": 1.0, "bold": False, "pixel": None},
+    "crop": {"unlock": 1, "price": 100, "steps": [50, 100, 150], "levels": [[10, 0], [15, 100]]},
+}
+_INT_RE = re.compile(r"^[+-]?\d+$")
+
+
+# ---------- 작은 글자 도우미 ----------
+def josa(word, with_final, without_final):
+    """받침 따라 조사: josa('스킨', '을', '를') -> '을'. 한글이 아니면 '(을)를' 모양"""
+    ch = (word or "").strip()[-1:] or " "
+    if "가" <= ch <= "힣":
+        return with_final if (ord(ch) - 0xAC00) % 28 else without_final
+    return f"{with_final}({without_final})" if with_final != without_final else with_final
+
+
+def done_text(template, name):
+    """SAVE_DONE / HIDE_DONE / SHOW_DONE 에 이름과 조사를 넣음 ('네온'을 저장했어요. …)"""
+    return template.format(name=name, eul=josa(name, "을", "를"))
+
+
+def price_text(price):
+    """'무료' / '1,000코인' (숫자가 아니면 글자 그대로)"""
+    if isinstance(price, bool) or not isinstance(price, int):
+        return str(price)
+    return "무료" if price == 0 else f"{price:,}코인"
+
+
+def size_text(n):
+    n = int(n or 0)
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f}MB"
+    if n >= 1024:
+        return f"{max(1, round(n / 1024))}KB"
+    return f"{n}B"
+
+
+def kind_name(kind):
+    return C.KIND_NAMES.get(kind, kind)
+
+
+# ---------- 목록 ----------
+def entry_data(kind, e):
+    """지금 쓰는 표의 항목(core.content.items) -> 종류별 정보 (서버 data 모양)"""
+    if kind == "crop":
+        return {"name": e.get("name", ""), "unlock": e.get("unlock", 1), "price": e.get("price", 0),
+                "steps": list(e.get("steps") or []), "levels": [list(x) for x in e.get("levels") or []]}
+    out = {"name": e.get("name", ""), "price": e.get("price", 0)}
+    if kind == "skin":
+        out["colors"] = dict(e.get("colors") or {})
+    elif kind == "effect":
+        out.update(fps=e.get("fps", 1), group=e.get("group", C.EFFECT_GROUPS[0]))
+    elif kind == "font":
+        out.update(family=e.get("family", ""), pixel=e.get("pixel"), scale=e.get("scale", 1.0),
+                   bold=bool(e.get("bold")))
+    return out
+
+
+def make_row(kind, iid, data, files, bundled=False, server=False, hidden=False, rev=0, sort=0, note=""):
+    """목록 한 줄. files: {칸: 파일 절대 경로 또는 None} (미리보기·편집기의 '지금 파일')"""
+    return {"kind": kind, "id": iid, "data": data, "files": {s: (files or {}).get(s) for s in C.SLOTS[kind]},
+            "bundled": bool(bundled), "server": bool(server), "hidden": bool(hidden), "rev": rev, "sort": sort,
+            "note": note}
+
+
+def bundled_ids(kind):
+    return [b["id"] for b in C.bundled(kind)]
+
+
+def rows_from_live(kind):
+    """지금 쓰는 표(내장 + 마지막으로 받은 서버 콘텐츠)로 만든 목록. 서버 목록을 받기 전·못 받았을 때 씀"""
+    inside = set(bundled_ids(kind))
+    return [make_row(kind, e["id"], entry_data(kind, e), e.get("files"), bundled=e["id"] in inside,
+                     server=e.get("server"), hidden=e.get("hidden"), rev=e.get("rev", 0))
+            for e in C.items(kind)]
+
+
+def _server_files(row, base):
+    """서버 행의 칸별 파일: 받아 둔 파일, 아직 못 받았으면 내장 파일(그 칸이 서버에 있을 때만 미리보기용)"""
+    local = row.get("local") or {}
+    base = base or {}
+    return {s: (local.get(s) or base.get(s)) if s in (row.get("files") or {}) else None for s in C.SLOTS[row["kind"]]}
+
+
+def rows_from_server(kind, server_rows):
+    """내장 항목 + 서버 행(ServerContentStore.list 모양, 숨긴 것 포함)을 합친 목록 (core.content.merge 와 같은 순서:
+    내장 순서, 같은 id 는 그 자리에서 서버 것, 서버에만 있는 것은 뒤에 (sort, id) 순서)."""
+    srv = {r["id"]: r for r in server_rows or [] if r.get("kind") == kind}
+    out, seen = [], set()
+    for b in C.bundled(kind):
+        iid = b["id"]
+        seen.add(iid)
+        s = srv.get(iid)
+        if s is None:
+            out.append(make_row(kind, iid, b["data"], b["files"], bundled=True))
+            continue
+        out.append(_from_server(kind, s, b))
+    rest = sorted((s for i, s in srv.items() if i not in seen), key=lambda s: (s.get("sort", 0), s["id"]))
+    out.extend(_from_server(kind, s, None) for s in rest)
+    return out
+
+
+def _from_server(kind, s, b):
+    data, errors = C.validate(kind, s.get("data"))
+    if b is not None and kind == "crop":
+        data["name"] = b["data"]["name"]                # 작물 이름은 저장 키라서 내장 이름 그대로 (merge 와 같음)
+    note = f"이 앱의 규칙에 맞지 않는 정보예요: {errors[0]}" if errors else ""
+    return make_row(kind, s["id"], data, _server_files(s, b["files"] if b else None), bundled=b is not None,
+                    server=True, hidden=s.get("hidden") or s.get("status") == C.HIDDEN, rev=s.get("rev", 0),
+                    sort=s.get("sort", 0), note=note)
+
+
+def badges(row):
+    """줄 표시: ['내장'] / ['서버'] / ['서버', '숨김']"""
+    out = [SERVER if row.get("server") else BUNDLED]
+    if row.get("hidden"):
+        out.append(HIDDEN)
+    return out
+
+
+def row_title(row):
+    return str(row["data"].get("name") or row["id"])
+
+
+def row_desc(row):
+    """줄 설명: 'neon · 500코인 · 배경 그림' / 'blueberry · 100코인 · Lv.1 해금 · 레벨 2단계'"""
+    kind, d = row["kind"], row["data"]
+    parts = [row["id"], price_text(d.get("price", 0))]
+    if kind == "skin":
+        if any(row["files"].values()):
+            parts.append("배경 그림")
+    elif kind == "effect":
+        parts.append(f"초당 {d.get('fps')}프레임")
+    elif kind == "font":
+        if d.get("family"):
+            parts.append(str(d["family"]))
+        if d.get("pixel"):
+            parts.append(f"도트 {d['pixel']}px")
+    elif kind == "crop":
+        parts.append(f"Lv.{d.get('unlock')} 해금")
+        parts.append(f"레벨 {len(d.get('levels') or [])}단계")
+    return " · ".join(parts)
+
+
+def count_text(kind, rows):
+    """목록 위 글: '스킨 18개 (서버 2 · 숨김 1)'"""
+    srv = sum(1 for r in rows if r.get("server"))
+    hid = sum(1 for r in rows if r.get("hidden"))
+    extra = [f"서버 {srv}"] if srv else []
+    if hid:
+        extra.append(f"숨김 {hid}")
+    return f"{kind_name(kind)} {len(rows)}개" + (f" ({' · '.join(extra)})" if extra else "")
+
+
+# ---------- 편집기 입력 칸 <-> 정보 ----------
+def new_data(kind):
+    """새 항목의 처음 값. 스킨 색은 기본 스킨 색"""
+    d = {"name": "", "price": 0}
+    if kind == "skin":
+        base = C.bundled_item("skin", DEFAULT_SKIN) or {"data": {"colors": {}}}
+        d["colors"] = dict(base["data"].get("colors") or {})
+        d["price"] = 1000
+    elif kind == "effect":
+        d.update(price=1000, group=C.EFFECT_GROUPS[0], **DEFAULTS["effect"])
+    elif kind == "font":
+        d.update(price=1000, family="", **DEFAULTS["font"])
+    elif kind == "crop":
+        d.update({k: (list(map(list, v)) if k == "levels" else (list(v) if isinstance(v, list) else v))
+                  for k, v in DEFAULTS["crop"].items()})
+    return d
+
+
+def _s(v):
+    return "" if v is None else str(v)
+
+
+def form_from_data(kind, data):
+    """정보 -> 편집기 칸 값 (글자 칸은 str, fps·해금 레벨은 int, 배율은 float, 굵게는 bool)"""
+    data = data or {}
+    f = {"name": _s(data.get("name")), "price": _s(data.get("price", 0))}
+    if kind == "skin":
+        colors = data.get("colors") or {}
+        f["colors"] = {k: _s(colors.get(k) or "#000000").lower() for k in C.COLOR_KEYS}
+    elif kind == "effect":
+        fps = C._int(data.get("fps"))
+        f["fps"] = fps if fps is not None else DEFAULTS["effect"]["fps"]
+    elif kind == "font":
+        f["family"] = _s(data.get("family"))
+        f["pixel"] = _s(data.get("pixel"))
+        scale = C._num(data.get("scale", 1.0))
+        f["scale"] = scale if scale is not None else 1.0
+        f["bold"] = bool(data.get("bold"))
+    elif kind == "crop":
+        unlock = C._int(data.get("unlock"))
+        f["unlock"] = unlock if unlock is not None else 1
+        steps = list(data.get("steps") or [])[:3]
+        f["steps"] = [_s(x) for x in steps] + [""] * (3 - len(steps))
+        f["levels"] = [[_s(a), _s(b)] for a, b in (x for x in data.get("levels") or [] if len(x) == 2)] or [["", "0"]]
+    return f
+
+
+def parse_int(s):
+    """칸의 글자 -> 정수. 쉼표·밑줄·빈칸은 무시. 비면 None, 정수가 아니면 글자 그대로 (검사가 문제로 알려 줌)"""
+    if isinstance(s, bool):
+        return s
+    if isinstance(s, int):
+        return s
+    t = str(s or "").replace(",", "").replace("_", "").strip()
+    if not t:
+        return None
+    return int(t) if _INT_RE.match(t) else t
+
+
+def data_from_form(kind, f):
+    """편집기 칸 값 -> 정보 (검사 전, core.content.validate 에 넘김)"""
+    d = {"name": (f.get("name") or "").strip(), "price": parse_int(f.get("price"))}
+    if kind == "skin":
+        d["colors"] = {k: (f.get("colors") or {}).get(k, "").strip() for k in C.COLOR_KEYS}
+    elif kind == "effect":
+        d["fps"] = parse_int(f.get("fps"))
+        d["group"] = C.EFFECT_GROUPS[0]
+    elif kind == "font":
+        d["family"] = (f.get("family") or "").strip()
+        d["pixel"] = parse_int(f.get("pixel"))
+        d["scale"] = f.get("scale", 1.0)
+        d["bold"] = bool(f.get("bold"))
+    elif kind == "crop":
+        d["unlock"] = parse_int(f.get("unlock"))
+        d["steps"] = [parse_int(x) for x in f.get("steps") or []]
+        d["levels"] = [[parse_int(a), parse_int(b)] for a, b in f.get("levels") or []]
+    return d
+
+
+# ---------- 그림·글꼴 칸 ----------
+def slot_state(path=None):
+    """편집기의 칸 하나: path(지금 파일), new(새로 고른 파일), cleared(비우기), info(머리 정보), error(문제 글)"""
+    return {"path": path, "new": None, "cleared": False, "info": None, "error": None}
+
+
+def slot_file(st):
+    """칸에 지금 들어 있는 파일 (새 파일 > 지금 파일, 비웠으면 None)"""
+    if st.get("new"):
+        return st["new"]
+    if st.get("cleared"):
+        return None
+    return st.get("path")
+
+
+def check_slot(kind, slot, path):
+    """파일 하나를 칸에 넣어 봅니다: (머리 정보, 문제 글 또는 None)"""
+    info = C.file_info(path)
+    return info, C.check_file(kind, slot, info)
+
+
+def slot_rule(kind, slot):
+    """칸 아래 안내: 크기 규칙"""
+    if kind == "font":
+        return "TTF 또는 OTF 글꼴 파일"
+    if kind == "crop":
+        return f"PNG, 정사각형 {C.CROP_IMG_MIN}~{C.CROP_IMG_MAX}px"
+    if slot == "normal":
+        return f"PNG, 세로 {C.NORMAL_H}px · 가로 {C.NORMAL_W}px의 배수 (프레임을 가로로 이어 붙임)"
+    return f"PNG, 세로 {C.MINI_H}px · 가로 {C.MINI_W}px의 배수 (프레임을 가로로 이어 붙임)"
+
+
+def slot_title(kind, slot):
+    need = "꼭 필요" if slot in C.REQUIRED.get(kind, ()) else "없어도 돼요"
+    return f"{C.SLOT_NAMES[slot]} ({need})"
+
+
+def slot_desc(kind, slot, info):
+    """파일 정보 글: '2016×400px · 프레임 2개 · 120KB' / 'TTF · 300KB' / '32×32px · 2KB'"""
+    if not info or not info.get("format"):
+        return ""
+    size = size_text(info.get("bytes"))
+    if kind == "font":
+        return f"{str(info['format']).upper()} · {size}"
+    parts = [f"{info.get('w')}×{info.get('h')}px"]
+    n = C.frames_of(kind, slot, info)
+    if n:
+        parts.append(f"프레임 {n}개")
+    parts.append(size)
+    return " · ".join(parts)
+
+
+def can_clear(kind, slot):
+    """[비우기]를 보일지: 꼭 있어야 하는 칸이 아닐 때만 (스킨 배경 그림)"""
+    return slot not in C.REQUIRED.get(kind, ())
+
+
+def files_to_send(kind, row, slots):
+    """ServerContentStore.save 의 files: {칸: 올릴 파일 경로 또는 None(서버의 그 칸 비우기)}.
+    - 새로 고른 파일은 올림. 서버에 있는 항목에서 비운 칸은 None.
+    - 서버에 아직 없는 내장 항목은 그대로 둔 칸의 내장 파일도 올림 (처음 올릴 때 그림째, 계획 문서와 같음)."""
+    on_server = bool(row and row.get("server"))
+    out = {}
+    for slot in C.SLOTS[kind]:
+        st = slots.get(slot) or slot_state()
+        if st.get("new"):
+            out[slot] = st["new"]
+        elif st.get("cleared"):
+            if on_server:
+                out[slot] = None
+        elif not on_server and st.get("path"):
+            out[slot] = st["path"]
+    return out
+
+
+# ---------- 검사 ----------
+def check(kind, iid, form, slots, new, others=()):
+    """저장 전 검사: (정리한 정보, 문제 글 목록). 문제 글이 비면 저장할 수 있음.
+    iid: 코드값, new: 새 항목인지 (코드값 모양·겹침 확인), others: 이 항목을 뺀 목록 줄들 (코드값·작물 이름 겹침)"""
+    errors = []
+    id_ok = True
+    others = list(others or ())
+    if new:
+        bad = C.check_id(iid)
+        if bad:
+            errors.append(bad)
+            id_ok = False
+        elif iid in {r["id"] for r in others}:
+            errors.append(ID_TAKEN)
+            id_ok = False
+    clean, errs = C.validate(kind, data_from_form(kind, form), id=iid if id_ok else None)
+    errors.extend(errs)
+    if kind == "crop" and not errs and clean["name"] in {r["data"].get("name") for r in others}:
+        errors.append(f"'{clean['name']}' 은 이미 다른 작물이 쓰는 이름이에요")
+    present = []
+    for slot in C.SLOTS[kind]:
+        st = slots.get(slot) or slot_state()
+        if st.get("error"):
+            errors.append(st["error"])
+        elif slot_file(st):
+            present.append(slot)
+    if id_ok:
+        errors.extend(f"{C.SLOT_NAMES[s]}{josa(C.SLOT_NAMES[s], '을', '를')} 넣어 주세요"
+                      for s in C.missing_slots(kind, iid, present) if not (slots.get(s) or {}).get("error"))
+    return clean, list(dict.fromkeys(errors))           # 같은 글은 한 번만
+
+
+def errors_text(errors, limit=MAX_SHOWN_ERRORS):
+    """편집기 아래 문제 글 (처음 몇 줄 + 나머지 수)"""
+    errors = list(errors or [])
+    if not errors:
+        return ""
+    shown = "\n".join(f"· {e}" for e in errors[:limit])
+    return shown + (f"\n· 그 밖에 {len(errors) - limit}개" if len(errors) > limit else "")
+
+
+def save_state(errors, busy=False):
+    """[저장] 버튼: (켤지, 까닭)"""
+    if busy:
+        return False, "서버와 주고받는 중이에요"
+    if errors:
+        return False, "고칠 곳이 있어요"
+    return True, ""
+
+
+def hide_state(kind, row):
+    """[숨기기] / [다시 보이기] 버튼: (글자, 켤지, 켤 수 없는 까닭). row: 목록 줄 (새 항목이면 None)"""
+    if row is None:
+        return HIDE_TEXT, False, HIDE_AFTER_SAVE
+    if row.get("hidden"):
+        return SHOW_TEXT, True, ""
+    err = C.hide_error(kind, row["id"], row.get("data"))
+    return HIDE_TEXT, err is None, err or ""
+
+
+def price_confirm(row, clean):
+    """있던 항목의 가격을 바꾸면 한 번 묻는 글, 아니면 None"""
+    if row is None:
+        return None
+    old, new = row["data"].get("price"), clean.get("price")
+    if old == new:
+        return None
+    return (f"'{row_title(row)}' 가격을 {price_text(old)}에서 {price_text(new)}(으)로 바꿀까요?\n"
+            "이미 산 사람에게는 영향이 없어요.")
+
+
+def hide_confirm(row):
+    name = row_title(row)
+    return (f"'{name}'{josa(name, '을', '를')} 숨길까요?\n상점에서 빠져요. 이미 가진 사람은 계속 쓸 수 있고, "
+            f"나중에 [{SHOW_TEXT}]로 되돌릴 수 있어요.")
+
+
+def editor_title(kind, row):
+    if row is None:
+        return f"새 {kind_name(kind)}"
+    return f"{kind_name(kind)} 고치기 · {row['id']}"
+
+
+def error_lines(err):
+    """서버 일 오류 -> 화면에 보일 문제 글 목록"""
+    if isinstance(err, ContentInvalidError):
+        return list(err.errors)
+    if isinstance(err, ContentPermissionError):
+        return [PERMISSION]
+    if isinstance(err, OnlineError):
+        return [str(err) or "하지 못했어요"]
+    return [f"알 수 없는 문제가 생겼어요 ({err.__class__.__name__})"]
+
+
+def font_preview_spec(family, pixel, scale, bold, size=12):
+    """미리보기 글꼴 (family, 단위, 크기, 굵게): ui/theme/style.font_spec 과 같은 규칙"""
+    px = C._int(parse_int(pixel)) if not isinstance(pixel, int) else pixel
+    if px and C.PIXEL_RANGE[0] <= px <= C.PIXEL_RANGE[1]:
+        return family, "px", max(px, int(round(size * 4 / 3 / px)) * px), False
+    try:
+        scale = float(scale)
+    except (TypeError, ValueError):
+        scale = 1.0
+    return family, "pt", max(1, int(round(size * scale))), bool(bold)

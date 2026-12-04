@@ -395,7 +395,8 @@ class ServerContentStore:
     def list(self, kind=None, fetch_files=True):
         """서버의 콘텐츠 행 (숨긴 것 포함, kind 를 주면 그 종류만). fetch_files 면 파일을 캐시에 받아 둡니다 (자동 확인과 같은 캐시).
         줄 모양: parse_row 결과 + "hidden"(bool) + "local"({칸: 받아 둔 파일 절대 경로 또는 None})"""
-        raw = self._select({"kind": eq(kind)} if kind else None)
+        # 캐시 맞추기(sync)는 늘 전체 목록으로: 한 종류만 넘기면 다른 종류가 모두 '사라짐(숨김)'으로 적힘
+        raw = self._select(None if fetch_files or not kind else {"kind": eq(kind)})
         if fetch_files:
             try:
                 self.cache.sync(raw)
@@ -403,7 +404,7 @@ class ServerContentStore:
                 raise content_error(e) from e
         out = []
         for r in (parse_row(x) for x in raw or []):
-            if r is None:
+            if r is None or (kind and r["kind"] != kind):
                 continue
             local = {}
             for slot, f in r["files"].items():

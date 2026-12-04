@@ -151,7 +151,8 @@ net/                     온라인 (Qt 없음, 표준 라이브러리만): confi
                          content(서버 콘텐츠 캐시 ContentCache, 서버에 저장 ServerContentStore)
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
-                         admin(관리 창 글자), rates(상단 바 배율 표시 글자)
+                         admin(관리 창 글자), rates(상단 바 배율 표시 글자),
+                         content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
@@ -165,7 +166,8 @@ ui/                      Qt 화면
   main/                  topbar, cards, mini, animals, walkers, backdrop
   windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내),
                          account, social(친구·순위), roles(권한), admin(관리: 배율·시즌·매크로 의심), sync_choice(동기화 고르기 상자),
-                         pets/(펫 관리: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음)
+                         pets/(펫 관리: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음),
+                         content/(콘텐츠 관리: window 탭별 목록, editor 편집기, previews 작은 미리보기)
   debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭). 펫 탭은 ui/windows/pets 를 LocalPetStore 로 씀
 ```
 
@@ -237,8 +239,9 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - **시즌:** 켤 때 판단(`SyncEngine.check_start`)이 지금 시즌(`current_season`)도 읽어 `net/sync.py`의 `season_plan`으로 맞춥니다. 이 컴퓨터 기록이 지난 시즌이면 `data.json.season-<번호>.bak`(있으면 `-2`, `-3`…, 덮어쓰지 않음)을 남기고 `season_reset`한 기록을 `Controller.apply_season`으로 쓰고 올립니다. 서버 기록이 지난 시즌이면 받을 때도 초기화하고 다시 올립니다. 올리기가 `season_changed`로 거절되면(`SeasonChangedError`) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인이 새 시즌을 알려 주면(`Controller.set_server_season` → `OnlineService.season_seen`) 바로 다시 판단합니다. 성장이 초기화되면 안내를 시즌마다 한 번(`notice`와 묻지 않는 상자 `DialogAsker.season_started`). 새 계정 첫 올리기(서버 기록 없음, 이 기기에서 맞춘 적 없음)는 초기화하지 않고 번호만 바꿉니다. 같이 치는 기기·더 새 버전 기록은 건드리지 않습니다. 시즌 함수가 없는 서버면 예전처럼 동작하고 `season` 칸도 보내지 않습니다.
   - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다(시즌 초기화도 없음). 토큰·로그인 코드는 어디에도 적지 않습니다.
 - `ui/pet_sync.py`의 `PetSync`는 서버 펫 확인 때(켤 때·5분마다, 로그인 없이) 서버 배율·지금 시즌(`net/game.py`)도 받아 저장 폴더의 `rates.json`에 두고 `Controller.set_rates` / `set_server_season`으로 넣습니다. 켤 때는 `rates.json`(없으면 모두 1)을 바로 씁니다. 오프라인·예전 서버면 조용히 지난 값 그대로입니다. 배율이 1이 아니면 상단 바에 작은 표시(`topbar.update_rates`, 글자는 `view/rates.py`, 말풍선에 전부)가 보입니다.
-  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자·펫 담당 정하기. 권한 이름은 주인 / 관리자 / 펫 담당 / 일반), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 관리자·주인만 "관리", 펫 담당·관리자·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
+  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자·펫 담당 정하기. 권한 이름은 주인 / 관리자 / 펫 담당 / 일반), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래), `content/`(관리자·주인만, 콘텐츠 관리. 아래). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 관리자·주인만 "관리"·"콘텐츠 관리", 펫 담당·관리자·주인만 "펫 관리"가 보이고, 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
   - 관리 창 `ui/windows/admin.py`(글자·규칙은 `view/admin.py`, 통신은 `net/admin.py`의 `Admin`, 창이 `svc.client`·`svc.auth`로 그때그때 만듦): **배율** 탭은 경험치·작물 자라는 속도·수확 코인·클릭 보석 확률을 0.1~10(0.1씩)으로 정하고 [적용]은 바꾼 칸만 `admin_set_rates`로 보냄(3보다 큰 값이 있으면 한 번 더 물음). **시즌** 탭은 지금 시즌과 [새 시즌 시작](`SeasonDialog`: 이름을 두 번 같게 써야 버튼이 켜짐, 지금 앱 `VERSION`을 최소 버전으로 보냄 → `admin_start_season`). **매크로 의심** 탭은 `admin_flagged` 목록(닉네임·레벨·총 입력·까닭·마지막으로 올린 때)과 [풀기](`admin_clear_flag`, 확인 상자). 오류는 상자 없이 창 안 안내 카드로, 서버의 관리 오류 이름(`not_admin` 등)은 `net/admin.py`의 `ADMIN_MESSAGES` 한국어로 보입니다. 서버 약속은 `supabase/migrations/20261211000000_admin.sql`, 계획은 `docs/plans/2026-12-04-관리자-기능.md`. 테스트 가짜 서버는 `tests/admin_fake.py`(`FakeCloud`에 관리 RPC를 더함).
+  - 콘텐츠 관리 창 `ui/windows/content/`(`MainWindow.open_content_admin`, `content_win`. 글자·규칙은 `view/content_admin.py`, 서버 일은 `net/content.py`의 `ServerContentStore`, 콘텐츠 규칙은 `core/content.py`): 탭 스킨·효과·글꼴·작물. 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기·이름·가격, 표시 내장 / 서버 / 숨김)과 [새로 만들기]·[고치기] → 편집기. 편집기는 칸을 고칠 때마다 `validate`·`check_file`·`missing_slots`로 검사해 문제 글을 아래에 보이고 [저장]을 끔. 그림·글꼴 칸은 끌어다 놓기·[파일 고르기], 넣자마자 크기 검사와 미리보기(시트는 첫 프레임). 글꼴 이름(family)은 파일을 `register_font_file`로 등록해 읽음. 있던 작물의 이름과 코드값(id)은 잠금. 있던 항목의 가격을 바꾸면 한 번 묻고, [숨기기]도 묻고(`can_hide`가 아니면 버튼을 끄고 까닭), [다시 보이기]는 묻지 않음. 서버 목록은 창을 열 때·[새로 고침]·저장 뒤에 `list(None)`으로 모든 종류를 한 번에 받음(못 받으면 지금 표를 보여 줌). 서버 일은 `svc.run`으로 스레드에서, 오류는 창 안에(목록은 안내 카드, 편집기는 아래 문제 글). 저장·숨기기 뒤에는 `pet_sync.ensure(ctl).check_now()`로 이 컴퓨터에도 바로 반영. 테스트는 `tests/test_content_admin.py`(가짜 서버 `FakeCloud`의 content 표·버킷).
   - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`, 서버 콘텐츠 표·버킷도 흉내: `put_content`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`·`test_content_ui`를 돌리면 창 그림을 저장합니다.
 - `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 1시간마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
