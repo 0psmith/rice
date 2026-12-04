@@ -188,6 +188,56 @@ class RewardTest(unittest.TestCase):
         self.assertEqual(g.farm["arcade"]["gems"], 1)
 
 
+class ClockBackTest(unittest.TestCase):
+    def test_clock_back_does_not_reset_cap(self):
+        clock = Clock()
+        g = make(clock)
+        g.arcade_reward(30, CFG)
+        today = g.farm["arcade"]["day"]
+        clock.t -= DAY                                   # 시계를 하루 되돌림
+        self.assertEqual(g.arcade_left(CFG), 0)
+        self.assertEqual(g.arcade_reward(5, CFG), 0)
+        self.assertEqual(g.farm["arcade"], {"day": today, "gems": 30, "claimed": []})
+        clock.t += DAY                                   # 다시 오늘
+        self.assertEqual(g.arcade_left(CFG), 0)
+        clock.t += DAY                                   # 진짜 다음 날
+        self.assertEqual(g.arcade_left(CFG), 30)
+
+    def test_clock_back_adds_to_future_record(self):
+        clock = Clock()
+        g = make(clock)
+        g.arcade_reward(10, CFG)
+        today = g.farm["arcade"]["day"]
+        clock.t -= 3 * DAY
+        self.assertEqual(g.arcade_left(CFG), 20)
+        self.assertEqual(g.arcade_reward(5, CFG), 5)
+        self.assertEqual(g.farm["arcade"]["day"], today)     # 날짜를 뒤로 옮기지 않음
+        self.assertEqual(g.farm["arcade"]["gems"], 15)
+
+
+class MissingArcadeTest(unittest.TestCase):
+    def test_hand_built_farm_without_arcade(self):
+        farm = new_farm()
+        del farm["arcade"]
+        g = Game(farm, clock=Clock())
+        self.assertEqual(g.farm["arcade"], {"day": "", "gems": 0, "claimed": []})
+        self.assertEqual(g.arcade_left(CFG), 30)
+        self.assertEqual(g.arcade_reward(2, CFG), 2)
+        self.assertTrue(g.arcade_bonus(1, 5))
+
+    def test_replace_fills_missing(self):
+        g = make()
+        farm = new_farm()
+        del farm["arcade"]
+        g.replace(0, farm)
+        self.assertEqual(g.arcade_left(CFG), 30)
+
+    def test_not_dict_arcade(self):
+        farm = new_farm()
+        farm["arcade"] = "x"
+        self.assertEqual(Game(farm, clock=Clock()).arcade_left(CFG), 30)
+
+
 class BonusTest(unittest.TestCase):
     def test_bonus_once(self):
         g = make()

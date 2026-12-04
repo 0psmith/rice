@@ -90,6 +90,17 @@ def new_arcade():
     return {"day": "", "gems": 0, "claimed": []}
 
 
+def fit_arcade(farm):
+    """농장 'arcade' 가 없거나 dict 가 아니면 기본값으로 채웁니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게).
+    farm 을 그 자리에서 고치고 arcade dict 를 돌려줍니다. 안의 값은 clean_farm 이 이미 정리했다고 보고 건드리지 않습니다."""
+    a = farm.get("arcade")
+    if not isinstance(a, dict):
+        a = farm["arcade"] = new_arcade()
+    for k, v in new_arcade().items():
+        a.setdefault(k, v)
+    return a
+
+
 def new_counts():
     return dict.fromkeys(COUNT_KEYS, 0)
 
