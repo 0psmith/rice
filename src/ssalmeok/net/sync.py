@@ -409,11 +409,12 @@ def inbox_gem_delta(rows, absorbed_gems, max_gems=REMOTE_MAX_GEMS):
 
 
 def old_gem_columns(e):
-    """예전 서버라 보석 칸(saves.absorbed_gems, press_inbox.gems)이 없다는 오류인지 (PostgREST 42703 / PGRST204 / PGRST100)"""
+    """예전 서버라 보석 칸(saves.absorbed_gems, press_inbox.gems)이 없다는 오류인지 (PostgREST 42703 / PGRST204 / PGRST100).
+    다른 칸 오류나 검사 오류(23514 등)는 아님: 예전 서버로 잘못 보면 반영 위치를 빼고 올려 두 번 셀 수 있음"""
     if not isinstance(e, ApiError):
         return False
     text = f"{e.message} {e.details or ''}".lower()
-    return "gems" in text and (e.code in ("42703", "PGRST204", "PGRST100") or e.status == 400)   # 다른 칸 오류는 아님
+    return e.code in ("42703", "PGRST204", "PGRST100") and "gems" in text
 
 
 def active_devices(rows, device_id, now, lease=LEASE_SECS):
@@ -591,9 +592,7 @@ class SyncEngine:
             return clean_absorbed(self.state.get("absorbed"))
 
     def set_absorbed(self, absorbed):
-        with self._lock:
-            self.state["absorbed"] = clean_absorbed(absorbed)
-            self._save()
+        self.set_positions(absorbed=absorbed)
 
     def absorbed_gems(self):
         """주 기기: 기기마다 보석을 반영한 위치 (복사본)"""
@@ -601,8 +600,15 @@ class SyncEngine:
             return clean_absorbed_gems(self.state.get("absorbed_gems"))
 
     def set_absorbed_gems(self, absorbed_gems):
+        self.set_positions(absorbed_gems=absorbed_gems)
+
+    def set_positions(self, absorbed=None, absorbed_gems=None):
+        """주 기기: 키 입력·클릭 반영 위치와 보석 반영 위치를 sync.json 에 한 번에 씁니다 (None 인 쪽은 그대로)"""
         with self._lock:
-            self.state["absorbed_gems"] = clean_absorbed_gems(absorbed_gems)
+            if absorbed is not None:
+                self.state["absorbed"] = clean_absorbed(absorbed)
+            if absorbed_gems is not None:
+                self.state["absorbed_gems"] = clean_absorbed_gems(absorbed_gems)
             self._save()
 
     def pending(self, row):

@@ -826,6 +826,27 @@ class MultiDeviceTest(OnlineCase):
         self.assertEqual(self.server()["farm"]["gems"], g0 + 2)
         self.assertTrue(all("p_gems" not in p for p in self.cloud.pushes))     # PC 는 보석을 보내지 않음
 
+    def test_gems_not_delivered_twice_after_handover(self):
+        a, b = self.pair(100)
+        g0 = a.game.gems
+        self.put_inbox("phone", gems=3)                         # 폰(같이 치는 기기)이 보낸 보석
+        self.absorb_now(a)                                      # 주 기기 A 가 반영하고 올림
+        self.assertEqual((a.game.gems, self.server()["farm"]["gems"]), (g0 + 3, g0 + 3))
+        self.assertEqual(self.server()["absorbed_gems"].get("phone"), 3)
+        a.crash()                                               # A 가 사라짐
+        self.cloud.set_save_time("u1", time.time() - 300)
+        b.svc.mirror()                                          # B 가 이어 받음 (서버 기록과 반영 위치를 그대로)
+        self.settle(b)
+        self.assertFalse(b.svc.helping)
+        self.assertEqual(self.server()["device_name"], "맥북")
+        self.assertEqual(b.svc.sync.absorbed_gems().get("phone"), 3)
+        self.absorb_now(b)
+        self.absorb_now(b)
+        self.assertEqual((b.game.gems, self.server()["farm"]["gems"]), (g0 + 3, g0 + 3))   # 두 번 주지 않음
+        self.put_inbox("phone", gems=5)                         # 그 뒤 새로 보낸 것만
+        self.absorb_now(b)
+        self.assertEqual((b.game.gems, self.server()["farm"]["gems"]), (g0 + 5, g0 + 5))
+
     def test_old_server_without_gem_columns(self):
         self.cloud.old_gems = True                              # 보석 열이 없는 예전 서버
         a = self.main_only()

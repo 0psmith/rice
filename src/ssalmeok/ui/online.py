@@ -712,10 +712,8 @@ class OnlineService(QObject):
             self.ctl.remote_input(dp, dc, dg)
             self.ctl.flush()
             self.ctl.save_now()                     # 반영한 농장을 먼저 저장하고, 그다음 반영 위치를 적음
-        if new != old:
-            self.sync.set_absorbed(new)
-        if new_g != old_g:
-            self.sync.set_absorbed_gems(new_g)
+        if new != old or new_g != old_g:            # 두 반영 위치를 sync.json 에 한 번에 씀
+            self.sync.set_positions(new if new != old else None, new_g if new_g != old_g else None)
         if helpers != self.helpers:
             self.helpers = helpers
             self.changed()

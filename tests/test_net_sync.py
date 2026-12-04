@@ -357,6 +357,36 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn("absorbed_gems", posted[-1])           # 그 뒤 올리기에서는 빼고 보냄
         self.assertEqual(len(posted), 3)
 
+    def test_check_violation_is_not_old_server(self):
+        from ssalmeok.net.client import ApiError
+        bad = ApiError(400, "23514", 'new row for relation "saves" violates check constraint "saves_absorbed_gems_check"')
+        self.assertFalse(S.old_gem_columns(bad))
+        self.assertTrue(S.old_gem_columns(ApiError(400, "42703", "column saves.absorbed_gems does not exist")))
+        self.assertFalse(S.old_gem_columns(ApiError(400, "PGRST204", "Could not find the 'season' column")))
+        posted = []
+
+        def refuse(req):
+            posted.append(req.json())
+            return 400, {"code": "23514", "message": bad.message}
+        self.srv.on("POST", "/rest/v1/saves", refuse)
+        with self.assertRaises(ApiError):
+            self.eng.upload(*A)
+        self.assertEqual(len(posted), 1)                        # 빼고 다시 올리지 않음
+        self.assertFalse(self.eng.old_gems)
+
+    def test_positions_written_once(self):
+        saves = []
+        real = S.save_state
+        S.save_state = lambda d, st: (saves.append(dict(st)), real(d, st))[1]
+        try:
+            self.eng.set_positions({"a": {"presses": 3, "clicks": 1}}, {"a": 2})
+        finally:
+            S.save_state = real
+        self.assertEqual(len(saves), 1)
+        self.assertEqual((self.eng.absorbed(), self.eng.absorbed_gems()), ({"a": {"presses": 3, "clicks": 1}}, {"a": 2}))
+        self.eng.set_positions(absorbed_gems={"a": 5})          # None 인 쪽은 그대로
+        self.assertEqual((self.eng.absorbed()["a"]["presses"], self.eng.absorbed_gems()), (3, {"a": 5}))
+
     def test_device_id_created_once(self):
         dev = self.eng.device_id
         self.assertEqual(self.state_file()["device_id"], dev)
