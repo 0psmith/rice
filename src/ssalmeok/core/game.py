@@ -16,6 +16,8 @@ from ssalmeok.core.fmt import round_price
 
 
 CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
+REMOTE_MAX_PRESSES = 1_000_000       # 같이 치는 기기에서 온 키 입력을 한 번에 반영하는 상한 (넘는 것은 다음 번에)
+REMOTE_MAX_CLICKS = 100_000          # 같이 치는 기기에서 온 클릭을 한 번에 반영하는 상한
 
 
 def _left_secs(left, elapsed, cap):
@@ -23,6 +25,18 @@ def _left_secs(left, elapsed, cap):
     if isinstance(left, bool) or not isinstance(left, (int, float)) or not math.isfinite(left):
         return 0
     return min(left - max(0.0, elapsed), cap)
+
+
+def _advance(st, amount, steps):
+    """작물 하나를 amount 만큼 키움 (Game.grow 의 작물 하나 부분과 같음: 남는 진행은 다음 단계로, 다 자라면 진행 0)"""
+    if st["stage"] >= 3:
+        return
+    st["progress"] += amount
+    while st["stage"] < 3 and st["progress"] >= steps[st["stage"]]:
+        st["progress"] -= steps[st["stage"]]
+        st["stage"] += 1
+    if st["stage"] >= 3:
+        st["progress"] = 0.0
 
 
 class Game:
@@ -310,6 +324,57 @@ class Game:
         self.total += n
         self.exp += n * self.lvl_mult()
         return self.grow(n)
+
+    def remote_input(self, presses, clicks=0):
+        """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
+        키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 경험치(지금 켜진 레벨 부스터 배수),
+        작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 수확).
+        클릭은 클릭마다 GEM_CHANCE 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
+        여기서는 보지 않고, 한 번에 받는 양만 REMOTE_MAX_PRESSES / REMOTE_MAX_CLICKS 로 자릅니다.
+        초당 횟수·최고 기록·마지막 입력 시각은 이 컴퓨터에서 친 것만 보여 주므로 바꾸지 않습니다.
+        반영한 양 {"presses", "clicks", "gems", "harvested"} 를 돌려줍니다."""
+        presses = max(0, min(int(presses or 0), REMOTE_MAX_PRESSES))
+        clicks = max(0, min(int(clicks or 0), REMOTE_MAX_CLICKS))
+        harvested = 0
+        if presses:
+            self.total += presses
+            self.exp += presses * self.lvl_mult()
+            harvested = self._grow_many(presses)
+        gems = 0
+        for _ in range(clicks):
+            if self.rng.random() < GEM_CHANCE:
+                gems += 1
+        self.gems += gems
+        return {"presses": presses, "clicks": clicks, "gems": gems, "harvested": harvested}
+
+    def _grow_many(self, n):
+        """키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확한 개수."""
+        if not self.farm["auto"]:
+            self.grow(n)                        # 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
+            return 0
+        m = self.boost_mult()
+        harvested = 0
+        for st in self.farm["crops"]:
+            steps = CROP_BY_NAME[st["id"]]["steps"]
+            left, h = n, 0
+            if st["stage"] >= 3:                # 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
+                st["stage"], st["progress"] = 0, 0.0
+                h, left = 1, left - 1
+            need = (steps[st["stage"]] - st["progress"]) + sum(steps[st["stage"] + 1:3])
+            k = math.ceil(need / m)             # 다 자라기까지 필요한 입력 수
+            if left >= k:
+                left -= k
+                h += 1
+                cycle = math.ceil(sum(steps) / m)       # 그 뒤 한 바퀴(빈 밭 -> 수확)에 드는 입력 수
+                h += left // cycle
+                left %= cycle
+                st["stage"], st["progress"] = 0, 0.0
+            if left:
+                _advance(st, left * m, steps)
+            if h:
+                self.farm["coins"] += h * self.harvest_coins(st)
+                harvested += h
+        return harvested
 
     def idle_secs(self):
         """마지막 키 입력 뒤로 지난 초 (단조 시계)"""

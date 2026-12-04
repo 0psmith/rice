@@ -1,5 +1,5 @@
 """온라인 화면 테스트 (offscreen): 계정 창의 상태별 모습(로그인 전 / 로그인 중 / 닉네임 정하기 / 로그인 뒤 로그인 방법 1개·2개),
-계정 합치기 화면, 동기화 고르기 상자, 친구·순위 창, 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
+계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 친구·순위 창, 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
 import os
@@ -20,7 +20,7 @@ from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.ui.controller import KINDS  # noqa: E402
 from ssalmeok.ui.windows.account import AccountWindow  # noqa: E402
 from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
-from ssalmeok.ui.windows.sync_choice import ConflictDialog, OtherDeviceDialog  # noqa: E402
+from ssalmeok.ui.windows.sync_choice import ConflictDialog, HelperBlockedDialog  # noqa: E402
 from ssalmeok.view import online as V  # noqa: E402
 
 SHOTS = os.environ.get("SSALMEOK_SHOTS")
@@ -272,7 +272,7 @@ class TopBarAndMenuTest(OnlineUICase):
         win = self.window()
         self.login_as("u1")
         self.assertEqual(self.svc.status, V.OUTDATED)
-        self.assertEqual((self.svc.asker.conflicts, self.svc.asker.others), ([], []))
+        self.assertEqual((self.svc.asker.conflicts, self.svc.asker.blocked), ([], []))
         dot = win.topbar.sync_dot
         self.assertIn("v99.0", dot.toolTip())
         self.assertIn("업데이트", dot.toolTip())
@@ -365,14 +365,91 @@ class DialogTest(OnlineUICase):
         dlg.buttons[S.SERVER].click()
         self.assertEqual(dlg.choice, S.SERVER)
 
-    def test_other_device_dialog(self):
+    def test_helper_blocked_dialog(self):
         win = self.window()
-        dlg = OtherDeviceDialog(win, "맥북")
+        dlg = HelperBlockedDialog(win, V.helper_block_text("회사PC"))
         dlg.show()
-        self.assertTrue(any("다른 기기(맥북)에서 하고 있어요. 여기서 이어 할까요?" in x for x in texts(dlg)))
-        self.shot(dlg, "dialog_other_device")
-        dlg.buttons[False].click()
-        self.assertIs(dlg.choice, False)
+        self.assertTrue(any("주 기기(회사PC)의 농장에 같이 치는 중" in x for x in texts(dlg)))
+        self.shot(dlg, "dialog_helper_blocked")
+        dlg.buttons[True].click()
+        self.assertIs(dlg.choice, True)
+
+
+class MultiDeviceUITest(OnlineUICase):
+    """같은 계정으로 두 기기: 계정 창의 역할 표시, 상단 바 표시, 같이 치는 중 사기 막기"""
+
+    def test_account_as_main(self):
+        self.cloud.add_user("u1", "쌀먹왕", save=server_row("u1", 900, farm_with(80, 900), device="old"))
+        win = self.window()
+        self.login_as("u1")
+        self.assertEqual(self.svc.status, V.SYNCED)
+        with self.cloud.lock:                                         # 맥북이 같이 치는 중
+            self.cloud.inbox["u1"] = {"mac": {"device_id": "mac", "device_name": "맥북", "presses": 40, "clicks": 0,
+                                              "seq": 1, "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00",
+                                                                                    time.gmtime())}}
+        total = self.ctl_total(win)
+        self.svc.absorb()
+        self.idle()
+        self.idle()
+        self.assertEqual(self.svc.helpers, ["맥북"])
+        self.assertEqual(self.ctl_total(win), total + 40)               # 맥북에서 친 40번이 이 농장에 더해짐
+        self.assertEqual(self.cloud.users["u1"]["save"]["absorbed"]["mac"]["presses"], 40)
+        st = self.svc.view_state()
+        self.assertIn("이 컴퓨터가 주 기기예요 · 같이 치는 기기: 맥북", V.account_line(st))
+        self.assertIn("같이 치는 기기: 맥북", win.topbar.sync_dot.toolTip())
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        self.assertIn("이 컴퓨터가 주 기기예요 · 같이 치는 기기: 맥북", texts(acc))
+        self.shot(acc, "account_main")
+        win.refresh_all()                                             # 창을 띄우지 않은 테스트: 그림용으로 직접 그림
+        self.shot(win, "main_window_main")
+
+    def test_account_as_helper(self):
+        row = server_row("u1", 900, farm_with(80, 900), device="office", name="회사PC", updated=iso_now())
+        self.cloud.add_user("u1", "쌀먹왕", save=row)
+        win = self.window()
+        self.login_as("u1")
+        svc = self.svc
+        self.assertTrue(svc.helping)
+        self.assertEqual((svc.status, svc.other_name), (V.HELPER, "회사PC"))
+        self.assertEqual((win.ctl.game.total, win.ctl.game.farm["coins"]), (900, 80))   # 주 기기 농장을 보여 줌
+        dot = win.topbar.sync_dot
+        self.assertEqual(dot.status, V.HELPER)
+        self.assertIn("같이 치는 중", dot.toolTip())
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        shown = texts(acc)
+        self.assertIn("같이 치기 중 · 주 기기: 회사PC", shown)
+        [take] = buttons(acc, "여기를 주 기기로")
+        self.shot(acc, "account_helper")
+        win.refresh_all()
+        self.shot(win, "main_window_helper")
+        # 같이 치는 중에는 사기를 막고 안내 상자 (여기서는 [닫기])
+        coins = win.ctl.game.farm["coins"]
+        self.assertFalse(win.ctl.buy("level", win.ctl.game.farm["crops"][0]["id"]))
+        APP.processEvents()
+        self.assertEqual(len(svc.asker.blocked), 1)
+        self.assertIn("회사PC", svc.asker.blocked[0])
+        self.assertEqual(win.ctl.game.farm["coins"], coins)
+        self.assertEqual(self.cloud.srv.find("PATCH", "/rest/v1/saves"), [])
+        # [여기를 주 기기로]: 이 컴퓨터가 주 기기가 됨
+        take.click()
+        self.idle()
+        self.idle()
+        self.assertFalse(svc.helping)
+        self.assertEqual(svc.status, V.SYNCED)
+        self.assertEqual(self.cloud.users["u1"]["save"]["device_name"], svc.sync.device_name)
+
+    @staticmethod
+    def ctl_total(win):
+        return win.ctl.game.total
+
+
+def iso_now():
+    from online_fake import iso
+    return iso()
 
 
 class SocialWindowTest(OnlineUICase):

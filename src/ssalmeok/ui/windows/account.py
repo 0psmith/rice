@@ -13,13 +13,17 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.sync_choice import summary_card
 from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED, SYNCING,
-                                  outdated_text, provider_name, role_name, status_text)
+                                  names_text, outdated_text, provider_name, role_name, status_text)
 
 STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
                SYNCING: "서버와 기록을 맞추고 있어요.",
                OFFLINE: "서버에 연결하지 못했어요. 게임은 그대로 이 컴퓨터에 저장되고, 연결되면 다시 올려요.",
                CONFLICT: "이 컴퓨터와 서버의 기록이 서로 달라요. 남길 기록을 골라 주세요.",
                OTHER_DEVICE: "다른 기기에서 하고 있어서 이 컴퓨터 기록은 올리지 않고 있어요."}
+HELPER_DESC = ("같은 계정으로 켜 둔 다른 기기의 농장에 여기서 친 횟수를 더하고 있어요. 화면은 20초마다 주 기기의 농장으로 맞춰요. "
+               "사기·수확·뽑기·꾸미기는 주 기기에서만 할 수 있어요.")
+HELPER_OFFLINE_DESC = "서버에 연결하지 못했어요. 친 횟수는 이 컴퓨터에 모아 두었다가 연결되면 보내요."
+MAIN_DESC = "다른 기기에서 친 횟수도 이 컴퓨터의 농장에 더해져요. 바뀐 것은 바로 서버에 올려요."
 
 
 class AccountWindow(RowsMixin, PopupWindow):
@@ -226,10 +230,19 @@ class AccountWindow(RowsMixin, PopupWindow):
     def fill_sync(self, lay):
         svc = self.svc
         self.section(lay, "기록 동기화")
+        if svc.helping and svc.status != OUTDATED:
+            self.fill_helper(lay)
+            return
         if svc.status == OUTDATED:
             self.fill_outdated(lay)
             return
         ml, rl = self.card(lay)
+        if svc.helpers and svc.status in (SYNCED, SYNCING, OFFLINE):
+            self.text_block(ml, f"이 컴퓨터가 주 기기예요 · 같이 치는 기기: {names_text(svc.helpers)}", MAIN_DESC)
+            b = button("지금 동기화", "ghost", lambda _=False: svc.sync_now())
+            b.setEnabled(not svc.sync_busy)
+            rl.addWidget(b, 0, Qt.AlignRight)
+            return
         self.text_block(ml, status_text(svc.status, svc.other_name), STATUS_DESC.get(svc.status, ""))
         if svc.status == CONFLICT:
             b = button("기록 고르기", "buy", lambda _=False: svc.sync_now())
@@ -240,11 +253,27 @@ class AccountWindow(RowsMixin, PopupWindow):
         b.setEnabled(not svc.sync_busy)
         rl.addWidget(b, 0, Qt.AlignRight)
 
-    def fill_outdated(self, lay):
-        """서버 기록을 더 새 버전이 썼음: 안내와 [업데이트 확인] (설정 창의 '지금 확인'과 같은 UpdateManager.check)"""
+    def fill_helper(self, lay):
+        """같이 치는 중: 주 기기 이름과 [여기를 주 기기로]"""
         svc = self.svc
         ml, rl = self.card(lay)
-        self.text_block(ml, status_text(svc.status, svc.other_name, svc.server_version), outdated_text(svc.server_version))
+        desc = HELPER_OFFLINE_DESC if svc.status == OFFLINE else HELPER_DESC
+        self.text_block(ml, f"같이 치기 중 · 주 기기: {svc.other_name or '이름 모름'}", desc)
+        b = button("여기를 주 기기로", "buy", lambda _=False: svc.take_over())
+        b.setEnabled(not svc.sync_busy)
+        set_tip(b, "이 컴퓨터가 농장을 맡아요. 지금 주 기기는 같이 치는 기기가 돼요")
+        rl.addWidget(b, 0, Qt.AlignRight)
+
+    def fill_outdated(self, lay):
+        """서버 기록을 더 새 버전이 썼음: 안내와 [업데이트 확인] (설정 창의 '지금 확인'과 같은 UpdateManager.check)
+        같이 치는 중이면 횟수는 계속 보낸다는 것도 알려 줍니다."""
+        svc = self.svc
+        ml, rl = self.card(lay)
+        desc = outdated_text(svc.server_version)
+        if svc.helping:
+            desc = (f"주 기기({svc.other_name or '이름 모름'})가 더 새 버전이에요. 여기서 친 횟수는 계속 그 농장에 더해지지만, "
+                    "화면은 이 컴퓨터 기록 그대로예요. " + desc)
+        self.text_block(ml, status_text(svc.status, svc.other_name, svc.server_version), desc)
         mgr = getattr(self.win, "updates", None)
         if mgr is not None:
             if mgr.status:

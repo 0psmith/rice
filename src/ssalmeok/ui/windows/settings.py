@@ -292,7 +292,9 @@ class SettingsWindow(RowsMixin, PopupWindow):
         if not self.confirm("기록 불러오기", text, "바꾸기", "취소", QMessageBox.Question):
             return
         self.msg = "불러왔어요."
-        self.ctl.import_data(total, imported, farm)      # 바뀐 기록으로 이 창도 다시 그려짐 (changed 'all')
+        if not self.ctl.import_data(total, imported, farm):   # 바뀐 기록으로 이 창도 다시 그려짐 (changed 'all')
+            self.msg = ""                                      # 같이 치기 중이라 막힘 (막혔다는 안내는 controller 가 띄움)
+            self.refresh()
 
     # ----- 기록 초기화 -----
     def confirm(self, title, text, yes, no, icon=QMessageBox.Warning):

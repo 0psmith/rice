@@ -11,6 +11,14 @@
 - 서버 기록을 더 새 버전이 썼으면(net.sync 의 OUTDATED / ServerNewerError) 상태만 'outdated' 로 두고 묻지 않습니다.
   올리지도, 받아 쓰지도 않고(이 컴퓨터 기록은 그대로), 이번 실행 동안 다시 확인하지 않습니다 ([지금 동기화]로만).
   업데이트로 앱을 다시 켜면 켤 때 판단부터 평소처럼 이어집니다.
+- 여러 기기에서 같이 치기 (2.5): 같은 계정의 다른 기기가 주 기기로 켜 있으면 묻지 않고 '같이 치는 기기'(helping)가 됩니다.
+  - 같이 치는 기기: 키 입력·클릭 횟수를 10초마다 우편함에 보내고(push_now), 20초마다 서버 기록(공유 농장)을 받아
+    화면을 맞춥니다(mirror). 아직 반영되지 않은 이 컴퓨터 입력은 화면에만 더해 보여 줍니다. 기록은 올리지 않고,
+    농장을 바꾸는 동작은 Controller.guard 로 막고 안내 상자([여기를 주 기기로])를 띄웁니다.
+  - 주 기기: 우편함을 읽어(absorb) 받은 횟수를 Controller.remote_input 으로 반영하고 바로 올립니다. 아무것도 치지 않아도
+    30초마다 '켜 있음'을 새로 합니다(touch). 다른 기기가 이어 받았으면(touch 실패, 올리기 경쟁에서 짐) 같이 치는 기기로 바뀝니다.
+  - 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 저절로 이어 받고 한 줄 안내를 남깁니다.
+  - 더 새 버전이 주 기기면: 같이 치기로 바뀌어 횟수만 보냅니다 (서버 기록을 받거나 올리지 않음). 혼자이던 기기는 위처럼 멈춤.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -24,11 +32,14 @@ from ssalmeok.net.account import Account, AccountError
 from ssalmeok.net.auth import Auth, IdentityTakenError, LoginError
 from ssalmeok.net.client import AuthError, Client, NetError, OnlineError, eq
 from ssalmeok.net.social import Social
-from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING, can_manage_pets
+from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
+                                  can_manage_pets, helper_block_text)
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
+FAST_MS = 5 * 1000                  # 같이 치기 일(보내기·받아 맞추기·우편함 읽기·켜 있음)을 볼 간격. 각 일의 간격은 net.sync
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
+NORMAL, HELP, RESUME = "normal", "help", "resume"   # 켤 때 판단의 갈래: 평소 / 같이 치기로 / 같이 치던 기기가 이어 받기
 
 
 def message(err):
@@ -82,6 +93,8 @@ class OnlineService(QObject):
         self.identity_taken = None      # 연결하려던 방법이 다른 계정에 붙어 있음 (그 제공자)
         self.merge = None               # 계정 합치기 진행: {"step": "choose"/"done", ...}
         self.conflict = None            # 고르기를 기다리는 (Decision, 서버 행)
+        self.helping = False            # 같이 치는 기기로 도는 중 (주 기기는 other_name)
+        self.helpers = []               # 주 기기: 지금 같이 치는 다른 기기 이름
 
         # 안쪽 상태
         self.jobs = 0                   # 돌고 있는 스레드 일 수
@@ -97,10 +110,18 @@ class OnlineService(QObject):
         self._login_seq = 0             # 브라우저 로그인 번호 (취소한 로그인의 결과를 버리려고)
         self._sync_idle = threading.Event()
         self._sync_idle.set()
+        self._mirror_hash = None        # 같이 치는 기기: 마지막으로 맞춘 서버 기록의 해시 (같으면 다시 맞추지 않음)
+        self._was_main = False          # 이번 로그인에서 주 기기로 동기화한 적이 있음 (같이 치기로 바뀔 때 안내 글이 다름)
+        self._last_push = self._last_mirror = self._last_absorb = None
         self.finished.connect(self._finished)
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_EVERY_MS)
         self.timer.timeout.connect(self.tick)
+        self.fast = QTimer(self)
+        self.fast.setInterval(FAST_MS)
+        self.fast.timeout.connect(self.fast_tick)
+        ctl.guard = self.block_reason
+        ctl.blocked.connect(self._on_blocked)
 
     # ---------- 읽기 ----------
     @property
@@ -136,7 +157,41 @@ class OnlineService(QObject):
         """view/online.py 함수들이 읽는 상태"""
         return {"enabled": self.enabled, "logged_in": self.logged_in, "nickname": self.nickname, "role": self.role,
                 "need_profile": self.need_profile, "status": self.status, "other_name": self.other_name,
-                "server_version": self.server_version, "login_kind": self.login_kind}
+                "server_version": self.server_version, "login_kind": self.login_kind,
+                "helping": self.helping, "helpers": list(self.helpers)}
+
+    # ---------- 같이 치기: 화면 쪽 입구 ----------
+    def block_reason(self):
+        """Controller.guard: 같이 치기 중이면 농장을 바꾸는 동작을 막는 이유 글"""
+        return helper_block_text(self.other_name) if self.helping else None
+
+    def counting(self):
+        """키 입력·클릭 횟수를 셀 때인지: 같이 치는 중이거나, 주 기기로 동기화 중일 때
+        (혼자 쓰는 더 예전 버전·충돌 고르기 전에는 세지 않음: 그 기록은 그 컴퓨터에만 있으므로)"""
+        if self._sync is None or not self.logged_in or self.profile is None:
+            return False
+        return self.helping or self.status in (SYNCED, SYNCING, OFFLINE)
+
+    def count(self, presses=0, clicks=0):
+        """Controller.press / click 이 부름: 친 횟수를 밀린 횟수에 더합니다 (파일에는 몇 초마다 씀)"""
+        if self.counting():
+            self.sync.count(presses, clicks)
+
+    def _on_blocked(self, reason):
+        if self.asker is None or self.asking or self.closed:
+            return
+        QTimer.singleShot(0, lambda: self._ask_blocked(reason))    # 누른 버튼의 일이 다 끝난 뒤 상자를 띄움
+
+    def _ask_blocked(self, reason):
+        if self.asking or not self.helping:
+            return
+        self.asking = True
+        try:
+            go = self.asker.helper_blocked(reason)
+        finally:
+            self.asking = False
+        if go:
+            self.take_over()
 
     # ---------- 바탕: 스레드 일 ----------
     def run(self, work, done=None, name="online"):
@@ -191,6 +246,7 @@ class OnlineService(QObject):
         if not self.enabled or self.closed:
             return
         self.timer.start()
+        self.fast.start()
         self.restore()
 
     def restore(self):
@@ -230,6 +286,8 @@ class OnlineService(QObject):
         self.need_profile = profile is None
         self.started = False
         self.dismissed = False
+        self.helping = False
+        self.helpers = []
         if profile is None:
             self.status = OFF
             self.changed()
@@ -277,36 +335,88 @@ class OnlineService(QObject):
         if isinstance(err, S.ServerNewerError):     # 올리기·받기 바로 전에 더 새 버전의 기록을 봄: 아무것도 안 함
             self._outdated(err.version)
             return
+        if isinstance(err, S.LeaseLostError):       # 올리는 사이 다른 기기가 씀 (주 기기가 바뀌었을 수 있음): 다시 판단
+            self.started = False
+            self.begin_sync(ask=not self.dismissed)
+            return
         self.status = OFFLINE
         if not isinstance(err, NetError):
             self.error = message(err)
         self.changed()
 
     def begin_sync(self, ask=True):
-        """켤 때·로그인 직후·충돌을 다시 볼 때: 서버 기록 전체를 받아 할 일을 정합니다 (net.sync.decide_start).
-        ask: 충돌·다른 기기면 바로 묻기 (False 면 상태만 바꿈)."""
+        """켤 때·로그인 직후·충돌을 다시 볼 때·주 기기가 바뀐 것 같을 때: 서버 기록 전체를 받아 할 일을 정합니다
+        (net.sync.decide_start + 같이 치기 갈래 _plan). ask: 충돌이면 바로 묻기 (False 면 상태만 바꿈)."""
         if self.sync_busy or not self.logged_in or self.profile is None:
             return
         total, farm = self._snapshot()
+        counted = self.sync.unsent()
+        settings = dict(self.ctl.settings)
+        was = (self._was_main, self.helping)
         self.status = SYNCING
         self.changed()
 
         def work():
             d, server = self.sync.check_start(total, farm, local_time=self.clock())
+            plan = self._plan(d, server)
+            if plan == HELP:                        # 다른 기기가 주 기기: 같이 치기로 (주 기기였으면 올리지 못한 것은 백업)
+                if d.action == S.OUTDATED:          # 더 새 버전이 주 기기: 횟수만 보내고 이 컴퓨터 기록은 건드리지 않음
+                    return plan, d, server, None    # (역할도 적지 않음: 업데이트 뒤 켤 때 평소처럼 같이 치기로 바뀌며 백업)
+                return plan, d, server, self.sync.become_helper(total, farm, settings)
+            if plan == RESUME:                      # 같이 치던 기기인데 주 기기가 없음: 이어 받기
+                return plan, d, server, self._claim(server, force=False)
             got = None
             if d.action == S.UPLOAD:
-                self.sync.upload(total, farm)
+                if self.sync.role == S.HELPER:      # 같이 치던 기기인데 서버 기록이 없음: 이 기록(화면에 더한 몫 포함)을 올림
+                    self.sync.drop_unsent()
+                    self.sync.upload(total, farm)
+                else:
+                    self.sync.upload(total, farm, counted=counted)
             elif d.action == S.DOWNLOAD:
                 got = self.sync.download(server)
-            return d, server, got
+            return plan, d, server, got
 
-        self._sync_job(work, lambda res, err: self._start_done(res, err, ask))
+        self._sync_job(work, lambda res, err: self._start_done(res, err, ask, was))
 
-    def _start_done(self, res, err, ask):
+    def _plan(self, d, server):
+        """켤 때 판단(Decision)을 같이 치기 갈래로 (스레드에서 부름): NORMAL / HELP / RESUME"""
+        role = self.sync.role
+        other = S.other_device_active(server, self.sync.device_id, self.clock())
+        if d.action == S.OUTDATED:              # 더 새 버전: 그 기기가 켜 있거나 이미 같이 치던 중이면 횟수만 보냄
+            return HELP if (role == S.HELPER or other) else NORMAL
+        if d.action == S.OTHER_DEVICE:
+            return HELP
+        if role == S.HELPER and server:
+            return RESUME
+        return NORMAL
+
+    def _claim(self, server, force):
+        """같이 치던 이 기기가 주 기기가 됨 (스레드): 밀린 횟수를 먼저 우편함에 보내고(주 기기로서 거기서 반영),
+        서버 기록을 이 기기 이름으로 적습니다. 그 사이 다른 기기가 쓰면 다시 읽어 세 번까지.
+        force=False(저절로 이어 받기)이면 그 사이 다른 기기가 주 기기가 됐을 때 멈춥니다(LeaseLostError). 받은 (total, farm)"""
+        self.sync.push()
+        for i in range(3):
+            try:
+                return self.sync.claim(server)
+            except S.LeaseLostError:
+                server = self.sync.fetch_server()
+                if i == 2 or not server or (not force and S.other_device_active(server, self.sync.device_id,
+                                                                                   self.clock())):
+                    raise
+        raise S.LeaseLostError()
+
+    def _start_done(self, res, err, ask, was=(False, False)):
         if err is not None:
             self._sync_failed(err)
             return
-        d, server, got = res
+        plan, d, server, got = res
+        if plan == HELP:
+            self._became_helper(server, d, got, in_session=was[0] and not was[1], quiet=was[1])
+            return
+        if plan == RESUME:
+            self._became_main(got)
+            return
+        self.helping = False
         if d.action == S.OUTDATED:
             self._outdated(d.server_version)
             return
@@ -316,36 +426,235 @@ class OnlineService(QObject):
             self._synced()
             return
         self.started = False
-        if d.action == S.OTHER_DEVICE:
-            self.status = OTHER_DEVICE
-            self.other_name = d.device_name
-            self.conflict = None
-            self.changed()
-            if ask and not self.dismissed:
-                self.ask_other_device()
-            return
         self.status = CONFLICT                       # S.CONFLICT
         self.conflict = (d, server)
         self.changed()
         if ask and not self.dismissed:
             self.ask_conflict()
 
+    # ----- 같이 치기 -----
+    def _became_helper(self, server, d, path, in_session=False, quiet=False):
+        """같이 치는 기기가 됨: 서버 기록으로 화면을 맞추고(더 새 버전이면 그대로) 상태와 안내를 바꿉니다."""
+        self._was_main = False
+        self.helping = True
+        self.started = True
+        self.conflict = None
+        self.dismissed = False
+        self.helpers = []
+        self.other_name = str((server or {}).get("device_name") or "")
+        self._last_push = None                       # 밀린 것이 있으면 곧 보냄
+        self._last_mirror = self.clock()
+        if d.action == S.OUTDATED:
+            self.server_version = d.server_version
+            self.status = OUTDATED
+        else:
+            self.server_version = ""
+            self._apply_mirror(server, force=True)
+            self.status = HELPER
+        name = self.other_name or "이름 모름"
+        if not quiet:
+            note = (f"다른 기기({name})가 주 기기가 돼서 이 컴퓨터는 같이 치기로 바꿨어요. " if in_session else
+                    f"다른 기기({name})에서 하고 있어서 같이 치기로 켰어요. ")
+            note += "여기서 친 횟수도 같은 농장에 더해져요."
+            back = self.backup_text(path)
+            self.notice = note + (" " + back if back else "")
+        self.changed()
+
+    def _apply_mirror(self, row, force=False):
+        """같이 치는 기기: 서버 기록(row)으로 화면을 맞춥니다. 아직 반영되지 않은 이 컴퓨터 입력은 화면에만 더합니다.
+        서버 기록이 지난번과 같으면(force 가 아니면) 그대로 둡니다. 맞췄으면 True"""
+        h = S.record_hash(row.get("total"), row.get("farm"))
+        if not force and h == self._mirror_hash:
+            return False
+        total, farm = S.normalize(row.get("total"), row.get("farm"))
+        self.ctl.apply_mirror(total, farm, self.sync.pending(row))
+        self._mirror_hash = h
+        return True
+
+    def _became_main(self, got, gone=None):
+        """같이 치던 이 기기가 주 기기가 됨: 받은 기록을 쓰고, 그 사이 친 것(밀린 횟수)을 더하고, 바로 우편함을 읽습니다.
+        gone: 꺼진 주 기기 이름 (저절로 이어 받았을 때 안내)"""
+        self.helping = False
+        self._mirror_hash = None
+        if got is not None:
+            self.ctl.apply_synced(*got)
+            p, c = self.sync.unsent()               # 이어 받는 동안 친 것: 주 기기의 '올리지 않은 몫'이 되도록 기록에 더함
+            if p or c:
+                self.ctl.remote_input(p, c)
+                self.ctl.flush()
+        if gone is not None:
+            self.notice = f"주 기기({gone or '이름 모름'})가 꺼져서 이 컴퓨터가 이어 받았어요."
+        self._synced()
+        self.absorb()
+
+    def fast_tick(self):
+        """5초마다: 밀린 횟수를 파일에 쓰고, 역할에 맞는 같이 치기 일을 하나 합니다 (각 일의 간격은 net.sync 의 *_EVERY)."""
+        if not self.enabled or self.closed:
+            return
+        if self._sync is not None:
+            self.sync.persist()
+        if self.sync_busy or self.asking or not self.logged_in or self.profile is None or not self.started:
+            return
+        now = self.clock()
+        if self.helping:
+            p, c = self.sync.unsent()
+            if S.due(self._last_push, now, S.PUSH_EVERY if (p or c) else S.PRESENCE_EVERY):
+                self.push_now()
+            elif self.status != OUTDATED and S.due(self._last_mirror, now, S.MIRROR_EVERY):
+                self.mirror()
+            return
+        if self.status not in (SYNCED, OFFLINE):
+            return
+        if S.due(self._last_absorb, now, S.ABSORB_EVERY if self.helpers else S.ABSORB_IDLE_EVERY):
+            self.absorb()
+            return
+        seen = [t for t in (self.sync.last_upload, self.sync.last_touch) if t is not None]
+        if S.due(max(seen) if seen else None, now, S.TOUCH_EVERY):
+            self.touch()
+
+    def _online_failed(self, err):
+        """같이 치기 일이 실패: 오프라인이면 상태만, 그 밖에는 오류 글 (같은 글은 한 번만 고침)"""
+        if isinstance(err, S.ServerNewerError):
+            self._outdated(err.version)
+            return
+        if isinstance(err, NetError):
+            if self.status != OFFLINE:
+                self.status = OFFLINE
+                self.changed()
+            return
+        if isinstance(err, AuthError):
+            return                                  # _finished 가 로그인 풀림을 처리
+        text = message(err)
+        if self.error != text:
+            self.error = text
+            self.changed()
+
+    def push_now(self, after=None):
+        """같이 치는 기기: 밀린 횟수를 우편함에 보냅니다 (없으면 '같이 치는 중' 알림으로 0). after: 끝난 뒤 부를 함수"""
+        if self.sync_busy:
+            return
+        self._last_push = self.clock()
+        p, c = self.sync.unsent()
+
+        def done(_, err):
+            if err is not None:
+                self._online_failed(err)
+                return
+            if self.helping and self.status in (OFFLINE, SYNCING):
+                self.status = HELPER
+                self.changed()
+            if after is not None:
+                after()
+
+        self._sync_job(lambda: self.sync.push(presence=not (p or c)), done, "push")
+
+    def mirror(self):
+        """같이 치는 기기: 서버 기록을 받아 화면을 맞춥니다. 주 기기가 꺼졌으면(2분 넘게 소식 없음) 이어 받습니다."""
+        if self.sync_busy:
+            return
+        self._last_mirror = self.clock()
+
+        def done(row, err):
+            if err is not None:
+                self._online_failed(err)
+                return
+            self._mirror_done(row)
+
+        self._sync_job(self.sync.fetch_server, done, "mirror")
+
+    def _mirror_done(self, row):
+        if not self.helping:
+            return
+        if row is None:                             # 서버 기록이 사라짐 (계정 초기화 등): 켤 때 판단으로
+            self.begin_sync(ask=False)
+            return
+        newer = S.server_newer(row, self.sync.app_version)
+        if newer:
+            self.server_version = newer
+            self.status = OUTDATED
+            self.changed()
+            return
+        dev = self.sync.device_id
+        if S.other_device_active(row, dev, self.clock()):
+            self.other_name = str(row.get("device_name") or "")
+            self._apply_mirror(row)
+            self.status = HELPER
+            self.server_version = ""
+            self.changed()
+            return
+        gone = str(row.get("device_name") or "") if row.get("device_id") != dev else None
+        self.take_over(gone=gone)                   # 주 기기가 꺼짐 (또는 이미 이 기기로 적혀 있음): 이어 받기
+
+    def absorb(self):
+        """주 기기: 우편함을 읽어 같이 치는 기기의 횟수를 반영하고, 반영했으면 바로 올립니다."""
+        if self.sync_busy or self.helping:
+            return
+        self._last_absorb = self.clock()
+
+        def done(rows, err):
+            if err is not None:
+                self._online_failed(err)
+                return
+            self._absorb_done(rows)
+
+        self._sync_job(self.sync.fetch_inbox, done, "absorb")
+
+    def _absorb_done(self, rows):
+        if self.helping or not self.started:
+            return
+        if self.status == OFFLINE:
+            self.status = SYNCED
+            self.changed()
+        helpers = S.active_devices(rows, self.sync.device_id, self.clock())
+        old = self.sync.absorbed()
+        dp, dc, new = S.inbox_delta(rows, old)
+        if dp or dc:
+            self.ctl.remote_input(dp, dc)
+            self.ctl.flush()
+            self.ctl.save_now()                     # 반영한 농장을 먼저 저장하고, 그다음 반영 위치를 적음
+        if new != old:
+            self.sync.set_absorbed(new)
+        if helpers != self.helpers:
+            self.helpers = helpers
+            self.changed()
+        if dp or dc:
+            self.periodic()
+
+    def touch(self):
+        """주 기기: '켜 있음'만 새로 합니다. 다른 기기가 이어 받았으면(서버가 None) 다시 판단해 같이 치기로 바뀝니다."""
+        if self.sync_busy:
+            return
+
+        def done(t, err):
+            if err is not None:
+                self._online_failed(err)
+                return
+            if t is None and not self.helping:
+                self.started = False
+                self.begin_sync(ask=not self.dismissed)
+
+        self._sync_job(self.sync.touch, done, "touch")
+
     def _synced(self):
+        self._was_main = True
         self.started = True
         self.dismissed = False
         self.conflict = None
+        self.helping = False
         self.other_name = ""
         self.server_version = ""
         self.status = SYNCED
         self.changed()
 
     def _outdated(self, version):
-        """서버 기록을 더 새 버전이 썼음: 올리기를 멈추고 상태만 보여 줍니다 (묻는 상자 없음, 이 컴퓨터 기록은 그대로)."""
-        self.started = False
+        """서버 기록을 더 새 버전이 썼음: 올리기를 멈추고 상태만 보여 줍니다 (묻는 상자 없음, 이 컴퓨터 기록은 그대로).
+        같이 치는 중이면 그대로 같이 치기로 남아 횟수만 보냅니다 (서버 기록을 받아 맞추지는 않음)."""
         self.conflict = None
-        self.other_name = ""
         self.server_version = version or ""
         self.status = OUTDATED
+        if not self.helping:
+            self.started = False
+            self.other_name = ""
         self.changed()
 
     def dirty(self, total, farm):
@@ -353,7 +662,8 @@ class OnlineService(QObject):
         return S.record_hash(total, farm) != self.sync.state.get("last_synced_local_hash")
 
     def tick(self):
-        """60초마다: 상황에 맞게 로그인 되살리기 / 프로필 다시 받기 / 시작 판단 다시 / 바뀐 기록 올리기"""
+        """60초마다: 상황에 맞게 로그인 되살리기 / 프로필 다시 받기 / 시작 판단 다시 / 바뀐 기록 올리기.
+        같이 치는 중이면 할 일은 fast_tick 이 합니다."""
         if not self.enabled or self.closed or self.sync_busy or self.asking:
             return
         if not self.logged_in:
@@ -369,10 +679,16 @@ class OnlineService(QObject):
                 return
             self.begin_sync(ask=not self.dismissed)
             return
+        if self.helping:
+            return
         self.periodic()
 
     def periodic(self):
+        """주 기기: 바뀐 기록이 있으면 올립니다 (그 사이 다른 기기가 주 기기가 됐으면 다시 판단)."""
+        if self.helping or self.sync_busy:
+            return
         total, farm = self._snapshot()
+        counted = self.sync.unsent()
         if not self.dirty(total, farm):
             if self.status != SYNCED:
                 self.status = SYNCED
@@ -380,7 +696,7 @@ class OnlineService(QObject):
             return
 
         def work():
-            return self.sync.tick(total, farm, force=True)
+            return self.sync.tick(total, farm, force=True, counted=counted)
 
         self._sync_job(work, self._periodic_done)
 
@@ -395,28 +711,26 @@ class OnlineService(QObject):
             self._outdated(d.server_version)
             return
         self.started = False
-        if d.action == S.OTHER_DEVICE:
-            self.status = OTHER_DEVICE
-            self.other_name = d.device_name
-            self.changed()
-            if not self.dismissed:
-                self.ask_other_device()
-            return
-        self.begin_sync(ask=not self.dismissed)      # CONFLICT: 서버 기록 전체를 받아 두 기록을 보여 줌
+        # OTHER_DEVICE: 다른 기기가 이어 받음 -> 켤 때 판단이 같이 치기로 바꿈 / CONFLICT: 두 기록을 보여 주고 고르게 함
+        self.begin_sync(ask=not self.dismissed)
 
     def sync_now(self):
-        """계정 창의 [지금 동기화]: 막혀 있던 질문도 다시 합니다."""
+        """계정 창의 [지금 동기화]: 막혀 있던 질문도 다시 합니다. 같이 치는 중이면 밀린 횟수를 보내고 서버 기록으로 맞춥니다."""
         if not self.logged_in or self.profile is None or self.sync_busy:
             return
         self.dismissed = False
         self.error = ""
+        if self.helping and self.status != OUTDATED:
+            self.push_now(after=self.mirror)
+            return
         if self.status == CONFLICT and self.conflict is not None:
             self.ask_conflict()
-        elif self.started and self.status != OTHER_DEVICE:
+        elif self.started and self.status not in (OTHER_DEVICE, OUTDATED):
             total, farm = self._snapshot()
+            counted = self.sync.unsent()
             self.status = SYNCING
             self.changed()
-            self._sync_job(lambda: self.sync.tick(total, farm, force=True), self._periodic_done)
+            self._sync_job(lambda: self.sync.tick(total, farm, force=True, counted=counted), self._periodic_done)
         else:
             self.begin_sync(ask=True)
 
@@ -442,12 +756,13 @@ class OnlineService(QObject):
             return
         _, server = self.conflict
         total, farm = self._snapshot()
+        counted = self.sync.unsent()
         settings = dict(self.ctl.settings)
         self.status = SYNCING
         self.changed()
 
         def work():
-            return self.sync.resolve(choice, total, farm, server, settings)
+            return self.sync.resolve(choice, total, farm, server, settings, counted=counted)
 
         def done(res, err):
             if err is not None:
@@ -461,23 +776,43 @@ class OnlineService(QObject):
 
         self._sync_job(work, done, "resolve")
 
-    def ask_other_device(self):
-        if self.asking or self.asker is None:
+    def take_over(self, gone=None):
+        """여기를 주 기기로 합니다.
+        - 같이 치는 중: 밀린 횟수를 먼저 보내고, 서버 기록을 이 기기 이름으로 적어 이어 받습니다 (이 컴퓨터 화면은 서버 기록의
+          복사본이라 백업하지 않음). 원래 주 기기는 다음 확인 때 같이 치는 기기로 바뀌어 그 뒤 친 횟수를 보내옵니다.
+          gone: 주 기기가 꺼져 저절로 이어 받을 때 그 기기 이름 (그 사이 다른 기기가 먼저 이어 받았으면 그대로 같이 치기).
+        - 그 밖(계정 합치기 뒤 등): 이 컴퓨터 기록을 백업하고 서버 기록을 받아 바로 이 기기 이름으로 올립니다."""
+        if self.sync_busy or not self.logged_in:
             return
-        self.asking = True
-        try:
-            go = self.asker.other_device(self.other_name)
-        finally:
-            self.asking = False
-        if go:
-            self.take_over()
-        else:
-            self.dismissed = True
+        if self.helping:
+            auto = gone is not None
+            self.status = SYNCING
             self.changed()
 
-    def take_over(self):
-        """다른 기기에서 하던 것을 여기서 이어 합니다: 서버 기록을 받아 쓰고 바로 이 기기 이름으로 올립니다."""
-        if self.sync_busy or not self.logged_in:
+            def work():
+                server = self.sync.fetch_server()
+                if not server:
+                    return None
+                newer = S.server_newer(server, self.sync.app_version)
+                if newer:
+                    raise S.ServerNewerError(newer)
+                return self._claim(server, force=not auto)
+
+            def done(got, err):
+                if err is not None:
+                    if isinstance(err, S.LeaseLostError):  # 그 사이 다른 기기가 주 기기가 됨: 그대로 같이 치기
+                        self.status = HELPER
+                        self._last_mirror = None
+                        self.changed()
+                        return
+                    self._online_failed(err)
+                    return
+                if got is None:                         # 서버 기록이 없음: 켤 때 판단으로
+                    self.begin_sync(ask=True)
+                    return
+                self._became_main(got, gone)
+
+            self._sync_job(work, done, "take-over")
             return
         total, farm = self._snapshot()
         settings = dict(self.ctl.settings)
@@ -510,28 +845,46 @@ class OnlineService(QObject):
 
     # ---------- 끌 때 ----------
     def shutdown(self, timeout=EXIT_TIMEOUT):
-        """앱을 끌 때: 바뀐 기록이 있으면 짧게 한 번 더 올립니다 (timeout 초까지만 기다림). 진행 중인 로그인은 멈춥니다."""
+        """앱을 끌 때: 바뀐 기록이 있으면 짧게 한 번 더 올립니다 (timeout 초까지만 기다림). 진행 중인 로그인은 멈춥니다.
+        같이 치는 중이면 올리지 않고 밀린 횟수를 보냅니다 (보내지 못한 것은 sync.json 에 남아 다음에 보냄)."""
         if self.closed:
             return
         self.closed = True
         self.timer.stop()
+        self.fast.stop()
         self._cancel_pending()
-        if not (self.logged_in and self.profile and self.started and self.status in (SYNCED, OFFLINE, SYNCING)):
+        if self._sync is not None:
+            try:
+                self.sync.persist()
+            except Exception:
+                pass
+        if not (self.logged_in and self.profile and self.started):
             return
         end = time.monotonic() + timeout
-        total, farm = self.ctl.snapshot()
-        try:
-            if not self.dirty(total, farm):
+        if self.helping:
+            if self.sync.unsent() == (0, 0):
                 return
-        except Exception:
-            return
+            work_fn = self.sync.push
+        else:
+            if self.status not in (SYNCED, OFFLINE, SYNCING):
+                return
+            total, farm = self.ctl.snapshot()
+            counted = self.sync.unsent()
+            try:
+                if not self.dirty(total, farm):
+                    return
+            except Exception:
+                return
+
+            def work_fn():
+                return self.sync.tick(total, farm, force=True, counted=counted)
         self._sync_idle.wait(max(0.0, (end - time.monotonic()) / 2))       # 돌던 동기화가 있으면 조금 기다림
         self.client.timeout = max(0.5, min(self.client.timeout, end - time.monotonic()))
         self.client.retries = 0
 
         def work():
             try:
-                self.sync.tick(total, farm, force=True)
+                work_fn()
             except Exception:
                 pass                                    # 다음에 켤 때 다시 맞춤
 
@@ -713,14 +1066,18 @@ class OnlineService(QObject):
         if not self.logged_in:
             return
         total, farm = self._snapshot()
-        upload = self.started and self.status in (SYNCED, OFFLINE)
+        helping = self.helping
+        upload = self.started and self.status in (SYNCED, OFFLINE) and not helping
+        counted = self.sync.unsent() if self._sync is not None else None
 
         def work():
-            if upload:
-                try:
-                    self.sync.tick(total, farm, force=True)
-                except OnlineError:
-                    pass
+            try:
+                if helping:                         # 같이 치는 중: 밀린 횟수만 보내 둠
+                    self.sync.push()
+                elif upload:
+                    self.sync.tick(total, farm, force=True, counted=counted)
+            except OnlineError:
+                pass
             self.auth.logout()
 
         def done(_, err):
@@ -766,6 +1123,10 @@ class OnlineService(QObject):
         self.other_name = ""
         self.server_version = ""
         self.conflict = None
+        self.helping = False
+        self.helpers = []
+        self._mirror_hash = None
+        self._was_main = False
         self.identity_taken = None
         self.merge = None
         self._merge_auth = None

@@ -33,11 +33,12 @@ def pad(widget, left=0, top=0, right=0, bottom=0):
 
 # 동기화 상태 -> 동그라미 색 (스킨 색 이름). 로그인하지 않았으면 동그라미를 숨김
 SYNC_COLORS = {"synced": "HOT", "syncing": "GOLD", "offline": "SUB", "conflict": "GOLD", "other_device": "GOLD",
-               "outdated": "GOLD", "off": "SUB"}
+               "outdated": "GOLD", "helper": "HOT", "off": "SUB"}
 
 
 class SyncDot(QWidget):
-    """온라인 동기화 상태를 보여 주는 작은 동그라미 (말풍선에 설명, 누르면 계정 창). 충돌·다른 기기면 테두리만 있는 고리."""
+    """온라인 동기화 상태를 보여 주는 작은 동그라미 (말풍선에 설명, 누르면 계정 창).
+    충돌·다른 기기면 금색, 같이 치는 중이면 평소 색의 테두리 고리 + 가운데 점."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,7 +68,7 @@ class SyncDot(QWidget):
             p.setRenderHint(QPainter.Antialiasing)
             color = QColor(self.colors[SYNC_COLORS.get(self.status, "SUB")])
             x = y = (self.width() - SYNC_DOT) / 2
-            if self.status in ("conflict", "other_device"):
+            if self.status in ("conflict", "other_device", "helper"):
                 p.setPen(color)
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(int(x), int(y), SYNC_DOT - 1, SYNC_DOT - 1)

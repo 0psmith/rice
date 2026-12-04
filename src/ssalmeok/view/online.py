@@ -1,6 +1,7 @@
 """쌀먹 - 온라인 화면(계정, 친구·순위, 권한, 동기화 표시)에 보일 글자 계산 (Qt 없음).
 상태 값은 ui/online.py 의 OnlineService.view_state() 가 만드는 dict 입니다:
-{enabled, logged_in, nickname, role, need_profile, status, other_name, server_version, login_kind}."""
+{enabled, logged_in, nickname, role, need_profile, status, other_name, server_version, login_kind, helping, helpers}.
+helping: 이 컴퓨터가 같이 치는 기기 (주 기기 이름은 other_name), helpers: 주 기기일 때 같이 치는 다른 기기 이름들."""
 import datetime
 
 from ssalmeok.core import animals as animal_list
@@ -13,12 +14,14 @@ from ssalmeok.update.version import VERSION
 # 동기화 상태 (화면 구석 표시)
 OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE = "off", "synced", "syncing", "offline", "conflict", "other_device"
 OUTDATED = "outdated"           # 서버 기록을 더 새 버전이 썼음: 이 컴퓨터는 올리지도 받지도 않음 (업데이트하면 다시 이어짐)
-STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED)
+HELPER = "helper"               # 같이 치는 중: 다른 기기(주 기기)의 농장에 키 입력 횟수만 보냄
+STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED, HELPER)
 ROLE_NAMES = {"user": "일반", "pet_admin": "펫 담당", "owner": "주인"}
 PET_ROLES = ("pet_admin", "owner")      # 펫 관리 창을 열 수 있는 권한
 
 PRIVACY_NOTE = ("서버에는 농장 기록(키를 누른 횟수 포함)과 닉네임만 올라가요. 어떤 키를 눌렀는지는 어디에도 저장하지 않아요. "
-                "로그인한 이메일은 다른 사람에게 보이지 않아요. 여러 컴퓨터에서 이어 할 때 구분하려고 컴퓨터 이름도 함께 저장해요(나만 볼 수 있음).")
+                "로그인한 이메일은 다른 사람에게 보이지 않아요. 여러 컴퓨터에서 이어 할 때 구분하려고 컴퓨터 이름도 함께 저장해요(나만 볼 수 있음). "
+                "여러 컴퓨터에서 같이 칠 때도 보내는 것은 누른 횟수뿐이에요.")
 
 
 def provider_name(provider):
@@ -59,9 +62,30 @@ def version_name(version):
     return f"v{version}" if version else "더 새 버전"
 
 
+def names_text(names):
+    """기기 이름 목록 -> '맥북, 회사PC' (없으면 '')"""
+    return ", ".join(str(n) or "이름 모름" for n in (names or []))
+
+
+def helper_block_text(main_name):
+    """같이 치는 중에 사기·뽑기 등을 누르면 보여 줄 글"""
+    return (f"지금은 주 기기({main_name or '이름 모름'})의 농장에 같이 치는 중이에요. "
+            "사기·수확·뽑기·꾸미기는 주 기기에서 하거나, 이 컴퓨터를 주 기기로 바꿔 주세요.")
+
+
+def role_text(st):
+    """계정 창의 역할 한 줄 (같이 치기를 안 하면 '')"""
+    if st.get("helping"):
+        return f"같이 치기 중 · 주 기기: {st.get('other_name') or '이름 모름'}"
+    if st.get("helpers") and st.get("status") in (SYNCED, SYNCING, OFFLINE):
+        return f"이 컴퓨터가 주 기기예요 · 같이 치는 기기: {names_text(st.get('helpers'))}"
+    return ""
+
+
 def status_text(status, other_name="", server_version=""):
     """동기화 상태 짧은 글 (계정 창)"""
-    return {OFF: "꺼짐",
+    return {HELPER: f"같이 치는 중 (주 기기: {other_name or '이름 모름'})",
+            OFF: "꺼짐",
             SYNCED: "서버에 저장됨",
             SYNCING: "서버와 맞추는 중...",
             OFFLINE: "오프라인 (연결되면 다시 해요)",
@@ -85,7 +109,17 @@ def status_tip(st):
         return ""
     if st.get("need_profile"):
         return "닉네임을 정하면 기록이 서버에도 저장돼요 (눌러서 계정 창 열기)"
-    tips = {SYNCED: f"{st.get('nickname') or ''} · 기록이 서버에 저장됐어요",
+    if st.get("helping"):
+        main = st.get("other_name") or "이름 모름"
+        if status == OUTDATED:
+            return (f"주 기기({main})가 더 새 버전({version_name(st.get('server_version'))})이라 화면은 이 컴퓨터 것을 그대로 "
+                    "보여 줘요. 친 횟수는 계속 주 기기 농장에 더해져요. 쌀먹을 업데이트하면 농장도 같이 보여요")
+        if status == OFFLINE:
+            return f"서버에 연결하지 못했어요. 친 횟수는 모아 두었다가 연결되면 주 기기({main})에 보내요"
+        return f"같이 치는 중 · 주 기기({main})의 농장에 친 횟수가 더해져요 (눌러서 계정 창 열기)"
+    helpers = names_text(st.get("helpers"))
+    tips = {SYNCED: f"{st.get('nickname') or ''} · 기록이 서버에 저장됐어요" + (
+                f" · 같이 치는 기기: {helpers}" if helpers else ""),
             SYNCING: "서버와 기록을 맞추는 중이에요",
             OFFLINE: "서버에 연결하지 못했어요. 게임은 그대로 이 컴퓨터에 저장되고, 연결되면 다시 올려요",
             CONFLICT: "이 컴퓨터와 서버의 기록이 달라요. 눌러서 남길 기록을 골라 주세요",
@@ -103,6 +137,9 @@ def account_line(st):
         return "로그인하면 다른 컴퓨터와 기록을 같이 쓰고, 친구와 순위를 볼 수 있어요"
     if st.get("need_profile"):
         return "로그인했어요 · 닉네임을 정해 주세요"
+    role = role_text(st)
+    if role:
+        return f"{st.get('nickname') or ''} 로 로그인 중 · {role}"
     return (f"{st.get('nickname') or ''} 로 로그인 중 · "
             f"{status_text(st.get('status'), st.get('other_name'), st.get('server_version'))}")
 

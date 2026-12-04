@@ -191,6 +191,41 @@ class ServerNewerTest(unittest.TestCase):
                          S.UPLOAD)                                   # 업데이트하면 다시 올림
 
 
+class InboxTest(unittest.TestCase):
+    """같이 치기: 우편함(기기마다 누적) -> 이번에 반영할 양과 새 반영 위치"""
+
+    def rows(self, **devs):
+        return [{"device_id": d, "presses": p, "clicks": c, "device_name": d.upper(), "updated_at": iso(NOW - 5)}
+                for d, (p, c) in devs.items()]
+
+    def test_delta_counts_each_press_once(self):
+        p, c, a = S.inbox_delta(self.rows(mac=(100, 4), pad=(7, 0)), {})
+        self.assertEqual((p, c), (107, 4))
+        self.assertEqual(a, {"mac": {"presses": 100, "clicks": 4}, "pad": {"presses": 7, "clicks": 0}})
+        self.assertEqual(S.inbox_delta(self.rows(mac=(100, 4), pad=(7, 0)), a)[:2], (0, 0))     # 다시 읽어도 0
+        self.assertEqual(S.inbox_delta(self.rows(mac=(130, 5), pad=(7, 0)), a)[:2], (30, 1))
+
+    def test_delta_restart_cap_and_prune(self):
+        a = {"mac": {"presses": 500, "clicks": 9}, "gone": {"presses": 3, "clicks": 0}}
+        p, c, new = S.inbox_delta(self.rows(mac=(20, 1)), a)     # 서버 줄이 새로 생김 (누적이 작아짐): 처음부터
+        self.assertEqual((p, c), (20, 1))
+        self.assertNotIn("gone", new)                             # 우편함에 없는 기기는 잊음
+        p, c, new = S.inbox_delta(self.rows(a=(80, 0), b=(80, 0)), {}, max_presses=100)
+        self.assertEqual(p, 100)                                  # 한 번에 상한까지, 나머지는 다음에
+        self.assertEqual(new["a"]["presses"] + new["b"]["presses"], 100)
+        self.assertEqual(S.inbox_delta(self.rows(a=(80, 0), b=(80, 0)), new, max_presses=100)[0], 60)
+
+    def test_clean_absorbed_and_active(self):
+        self.assertEqual(S.clean_absorbed({"x": {"presses": -3, "clicks": "a"}, "": {}, 5: {}, "y": 3}),
+                         {"x": {"presses": 0, "clicks": 0}})
+        self.assertEqual(S.clean_absorbed(None), {})
+        many = {f"d{i}": {"presses": i, "clicks": 0} for i in range(30)}
+        self.assertEqual(len(S.clean_absorbed(many)), S.ABSORBED_MAX)
+        rows = self.rows(mac=(1, 0)) + [{"device_id": "old", "device_name": "옛것", "updated_at": iso(NOW - 600)},
+                                         {"device_id": "me", "device_name": "나", "updated_at": iso(NOW)}]
+        self.assertEqual(S.active_devices(rows, "me", NOW), ["MAC"])
+
+
 class FakeAuth:
     def __init__(self, user_id="u"):
         self.user_id = user_id
@@ -221,12 +256,26 @@ class EngineTest(unittest.TestCase):
             body = req.json()
             self.server_row = dict(body, updated_at=iso(NOW))
             return 201, [self.server_row]
+
+        def saves_patch(req):                       # 시각이 그대로일 때만 고침 (비교해서 고치기)
+            r = self.server_row
+            if r is None or req.query.get("updated_at") != "eq." + str(r.get("updated_at")):
+                return 200, []
+            self.n_patch += 1
+            self.server_row = dict(r, **req.json(), updated_at=iso(NOW + self.n_patch))
+            return 200, [self.server_row]
+        self.n_patch = 0
         self.srv.on("GET", "/rest/v1/saves", saves_get)
         self.srv.on("POST", "/rest/v1/saves", saves_post)
+        self.srv.on("PATCH", "/rest/v1/saves", saves_patch)
 
     def tearDown(self):
         self.srv.close()
         shutil.rmtree(self.dir, ignore_errors=True)
+
+    def writes(self):
+        """서버 기록을 쓴 요청 (새로 넣기 POST, 고치기 PATCH)"""
+        return [r for r in self.srv.requests if r.method in ("POST", "PATCH") and r.path == "/rest/v1/saves"]
 
     def state_file(self):
         with open(os.path.join(self.dir, S.STATE_NAME), encoding="utf-8") as f:
@@ -251,7 +300,8 @@ class EngineTest(unittest.TestCase):
         self.eng.upload(*A)
         post = self.srv.find("POST", "/rest/v1/saves")[0]
         body = post.json()
-        self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name"})
+        self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name",
+                                     "absorbed"})
         self.assertEqual((body["user_id"], body["total"], body["level"], body["device_name"], body["app_version"]),
                          ("u", 100, S.summary(*A)["level"], "테스트PC", "9.9"))
         self.assertNotIn("settings", body)
@@ -267,19 +317,19 @@ class EngineTest(unittest.TestCase):
     def test_tick(self):
         self.eng.upload(*A)
         self.assertEqual(self.eng.tick(*B).action, S.NOTHING)       # 방금 올렸음: 60초 전에는 안 봄
-        self.assertEqual(len(self.srv.find("POST")), 1)
+        self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.eng.tick(*B, force=True).action, S.UPLOAD)   # 끌 때
-        self.assertEqual(len(self.srv.find("POST")), 2)
+        self.assertEqual(len(self.writes()), 2)
         self.assertEqual(self.srv.find("GET")[-1].query["select"], S.META_COLUMNS)
         self.assertEqual(self.eng.tick(*B, force=True).action, S.NOTHING)
-        self.assertEqual(len(self.srv.find("POST")), 2)
+        self.assertEqual(len(self.writes()), 2)
 
     def test_tick_other_device_does_not_upload(self):
         self.eng.upload(*A)
         self.server_row = dict(self.server_row, device_id="phone", device_name="맥북", updated_at=iso(NOW - 20))
         d = self.eng.tick(*B, force=True)
         self.assertEqual((d.action, d.device_name), (S.OTHER_DEVICE, "맥북"))
-        self.assertEqual(len(self.srv.find("POST")), 1)
+        self.assertEqual(len(self.writes()), 1)
 
     def test_conflict_choose_server_keeps_local_backup(self):
         self.server_row = row(B, iso(NOW - 3600))
@@ -295,7 +345,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((t2, f2["coins"]), (100, 5))
         self.assertNotIn("qt_pos", json.loads(text)["settings"])
         self.assertEqual(self.state_file()["last_synced_local_hash"], H_B)
-        self.assertEqual(len(self.srv.find("POST")), 0)
+        self.assertEqual(len(self.writes()), 0)
 
     def test_conflict_choose_local_keeps_server_backup(self):
         self.server_row = row(B, iso(NOW - 3600))
@@ -331,7 +381,7 @@ class EngineTest(unittest.TestCase):
         d, server = self.eng.check_start(*A)
         self.assertEqual((d.action, d.server_version), (S.OUTDATED, "10.0"))
         self.assertEqual(server["total"], 200)
-        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.writes(), [])
         self.assertNotIn("last_synced_local_hash", self.state_file())  # 기준점을 남기지 않음
         self.assertEqual(self.files(), before)                         # 백업도 만들지 않음
 
@@ -340,7 +390,7 @@ class EngineTest(unittest.TestCase):
         self.server_row = dict(self.server_row, app_version="10.0", device_id="mac", updated_at=iso(NOW - 600))
         d = self.eng.tick(*B, force=True)                             # 60초마다 / 끌 때 같은 길
         self.assertEqual((d.action, d.server_version), (S.OUTDATED, "10.0"))
-        self.assertEqual(len(self.srv.find("POST")), 1)
+        self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.server_row["app_version"], "10.0")       # 서버 기록 그대로
         self.assertEqual(self.srv.find("GET")[-1].query["select"], S.META_COLUMNS)
 
@@ -350,11 +400,11 @@ class EngineTest(unittest.TestCase):
             self.eng.upload(*A)
         self.assertEqual(cm.exception.version, "10.0")
         self.assertIn("v10.0", str(cm.exception))
-        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.writes(), [])
         self.assertEqual(self.srv.find("GET")[-1].query["select"], S.META_COLUMNS)
         with self.assertRaises(S.ServerNewerError):                    # 미리 읽은 행을 줘도 확인
             self.eng.upload(*A, checked=self.server_row)
-        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.writes(), [])
 
     def test_server_trigger_refusal_becomes_newer_error(self):
         """확인과 올리기 사이에 새 버전이 써서 서버 트리거가 거절하면 ServerNewerError 로"""
@@ -379,7 +429,7 @@ class EngineTest(unittest.TestCase):
         before = self.files()
         with self.assertRaises(S.ServerNewerError):
             self.eng.resolve(S.LOCAL, *A, server)
-        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.writes(), [])
         self.assertEqual(self.files(), before)
         with self.assertRaises(S.ServerNewerError):
             self.eng.resolve(S.SERVER, *A, self.newer_row(B))
@@ -390,7 +440,7 @@ class EngineTest(unittest.TestCase):
         before = self.files()
         with self.assertRaises(S.ServerNewerError):
             self.eng.take_over(*A, claim=True)
-        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.writes(), [])
         self.assertEqual(self.files(), before)
 
     def test_same_or_older_version_is_normal(self):
@@ -401,6 +451,100 @@ class EngineTest(unittest.TestCase):
                 self.assertEqual(got[0], 200)
                 self.assertEqual((self.server_row["device_id"], self.server_row["app_version"]),
                                  (self.eng.device_id, "9.9"))
+
+    # ----- 같이 치기 (엔진) -----
+    def add_rpc(self, name, fn):
+        self.srv.on("POST", f"/rest/v1/rpc/{name}", fn)
+
+    def test_upload_to_existing_row_is_compare_and_swap(self):
+        self.eng.upload(*A)                                          # 새로 넣기 (서버 행 없음)
+        self.eng.upload(*B)                                          # 있는 행은 시각을 확인하며 고치기
+        patch = self.srv.find("PATCH", "/rest/v1/saves")[-1]
+        self.assertEqual(patch.query["updated_at"], "eq." + iso(NOW))
+        self.assertNotIn("user_id", patch.json())
+        self.server_row = dict(self.server_row, updated_at=iso(NOW + 99))   # 그 사이 다른 기기가 씀
+        with self.assertRaises(S.LeaseLostError):
+            self.eng.upload(*A, checked=dict(self.server_row, updated_at=iso(NOW + 1)))
+        self.assertEqual(self.server_row["total"], 200)              # 덮어쓰지 않음
+
+    def test_count_push_and_resend_with_same_seq(self):
+        got = []
+
+        def push(req):
+            b = req.json()
+            got.append(b)
+            if len(got) == 1:
+                return 503, {"message": "x"}                         # 첫 응답을 잃음 (클라이언트가 같은 번호로 다시)
+            return 200, {"presses": b["p_presses"], "clicks": b["p_clicks"], "seq": b["p_seq"], "applied": len(got) == 2}
+        self.add_rpc("push_presses", push)
+        self.eng.count(30, 2)
+        self.eng.count(5, 0)
+        self.assertEqual(self.eng.unsent(), (35, 2))
+        self.assertTrue(self.eng.persist())
+        self.assertFalse(self.eng.persist())                         # 바뀐 것이 없으면 쓰지 않음
+        self.assertEqual(self.state_file()["outbox"], {"presses": 35, "clicks": 2})
+        self.assertEqual(self.eng.push(), {"presses": 35, "clicks": 2})
+        self.assertEqual([g["p_seq"] for g in got], [1, 1])
+        self.assertEqual(set(got[0]), {"p_device_id", "p_device_name", "p_presses", "p_clicks", "p_seq"})
+        self.assertEqual(self.eng.unsent(), (0, 0))
+        st = self.state_file()
+        self.assertEqual((st["push_seq"], st.get("inflight")), (1, None))
+        self.eng.count(1, 0)
+        self.eng.push()
+        self.assertEqual(got[-1]["p_seq"], 2)
+
+    def test_push_resyncs_seq_after_lost_state(self):
+        calls = []
+
+        def push(req):
+            b = req.json()
+            calls.append(b["p_seq"])
+            if b["p_seq"] <= 7:                                      # 서버는 이미 7번까지 받음
+                return 200, {"presses": 70, "clicks": 0, "seq": 7, "applied": False}
+            return 200, {"presses": 70 + b["p_presses"], "clicks": 0, "seq": b["p_seq"], "applied": True}
+        self.add_rpc("push_presses", push)
+        self.eng.count(4, 0)
+        self.assertEqual(self.eng.push(), {"presses": 74, "clicks": 0})
+        self.assertEqual(calls, [1, 8])
+        self.assertEqual(self.eng.pending({"absorbed": {self.eng.device_id: {"presses": 70, "clicks": 0}}}), 4)
+
+    def test_touch_and_claim(self):
+        self.add_rpc("touch_save", lambda req: (200, iso(NOW + 5) if self.server_row["device_id"] ==
+                                                 req.json()["p_device_id"] else None))
+        self.eng.upload(*A)
+        self.assertEqual(self.eng.touch(), iso(NOW + 5))
+        self.assertEqual(self.state_file()["last_synced_server_updated_at"], iso(NOW + 5))
+        self.server_row = dict(row(B, iso(NOW - 600), device="mac", name="맥북"),
+                               absorbed={self.eng.device_id: {"presses": 3, "clicks": 0}})
+        self.assertIsNone(self.eng.touch())                          # 다른 기기가 이어 받음
+        self.eng.count(9, 0)
+        total, f = self.eng.claim(self.server_row)                   # 이 기기가 주 기기가 됨 (서버 내용 그대로)
+        self.assertEqual(total, 200)
+        self.assertEqual(self.server_row["device_id"], self.eng.device_id)
+        self.assertEqual(self.server_row["total"], 200)
+        self.assertEqual(self.eng.absorbed(), {self.eng.device_id: {"presses": 3, "clicks": 0}})
+        self.assertEqual(self.eng.unsent(), (9, 0))                  # 밀린 것은 그대로 (먼저 보내 두고 반영)
+        self.assertEqual(self.eng.role, S.MAIN)
+
+    def test_become_helper_backup_and_owner_change(self):
+        self.eng.upload(*A)
+        self.assertIsNone(self.eng.become_helper(*A))                # 올린 그대로면 백업하지 않음
+        self.assertEqual(self.eng.role, S.HELPER)
+        self.eng.set_role(S.MAIN)
+        path = self.eng.become_helper(*B, settings={})               # 올리지 못한 것이 있으면 백업
+        self.assertTrue(path.endswith("-local.bak"))
+        self.eng.count(5, 1)
+        self.auth.user_id = "other"                                  # 다른 계정으로 로그인
+        self.server_row = None
+        self.eng.check_start(*A)
+        self.assertEqual((self.eng.unsent(), self.eng.role), ((0, 0), S.MAIN))
+
+    def test_download_adopts_absorbed_and_clears_outbox(self):
+        self.server_row = dict(row(B, iso(NOW - 3600)), absorbed={"mac": {"presses": 11, "clicks": 1}})
+        self.eng.count(3, 0)
+        self.eng.download()
+        self.assertEqual(self.eng.absorbed(), {"mac": {"presses": 11, "clicks": 1}})
+        self.assertEqual(self.eng.unsent(), (0, 0))
 
     def test_backup_names_do_not_collide(self):
         p1 = S.write_backup(self.dir, *A, now=NOW)

@@ -1,6 +1,7 @@
 """쌀먹 Qt - 기록 동기화에서 묻는 상자 두 가지 (앱 스킨 모양, 테두리 없는 창).
 - 충돌: 이 컴퓨터 기록과 서버 기록을 나란히 보여 주고 남길 쪽을 고름. 고르지 않은 쪽은 저장 폴더에 백업 파일로 남음
-- 다른 기기 사용 중: "다른 기기(이름)에서 하고 있어요. 여기서 이어 할까요?" [여기서 이어 하기] / [나중에]
+- 같이 치는 중에 사기·뽑기 등을 누름: 막은 이유와 [여기를 주 기기로] / [닫기]
+  (2.5부터 다른 기기가 켜 있으면 묻지 않고 같이 치기로 켜므로 "여기서 이어 할까요?" 상자는 없어졌습니다)
 OnlineService(ui/online.py)가 DialogAsker 를 통해 부릅니다. 상자는 modal() 로 감싸 떠 있는 동안 다른 창 다시 그리기를 미룹니다."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
@@ -32,6 +33,7 @@ class ChoiceDialog(QDialog):
         lay.addWidget(label(title, "stitle"))
         body = label(text, "rdesc")
         body.setWordWrap(True)
+        body.setMinimumHeight(body.heightForWidth(DIALOG_W - 36))   # 여러 줄이어도 잘리지 않게 (고정 너비 상자)
         lay.addWidget(body)
         self.body = clear(QWidget())
         self.body_lay = QVBoxLayout(self.body)
@@ -122,17 +124,17 @@ class ConflictDialog(ChoiceDialog):
         self.add_button("서버 기록", SERVER, "buy")
 
 
-class OtherDeviceDialog(ChoiceDialog):
-    def __init__(self, win, name):
-        super().__init__(win, "다른 기기에서 하고 있어요",
-                         f"다른 기기({name or '이름 모름'})에서 하고 있어요. 여기서 이어 할까요?\n"
-                         "이어 하면 서버 기록을 이 컴퓨터로 받아 와요. 지금 이 컴퓨터의 기록은 저장 폴더에 백업 파일로 남겨 둬요.")
-        self.add_button("나중에", False)
-        self.add_button("여기서 이어 하기", True, "buy")
+class HelperBlockedDialog(ChoiceDialog):
+    def __init__(self, win, text):
+        super().__init__(win, "같이 치는 중이에요",
+                         f"{text}\n이 컴퓨터를 주 기기로 바꾸면 지금 주 기기는 같이 치는 기기가 되고, "
+                         "그동안 친 횟수는 그대로 더해져요.")
+        self.add_button("닫기", False)
+        self.add_button("여기를 주 기기로", True, "buy")
 
 
 class DialogAsker:
-    """OnlineService.asker: 충돌과 다른 기기 사용 중을 상자로 묻습니다."""
+    """OnlineService.asker: 충돌과 같이 치기 중 막힌 동작을 상자로 묻습니다."""
 
     def __init__(self, win):
         self.win = win
@@ -141,6 +143,6 @@ class DialogAsker:
         """LOCAL / SERVER / None(나중에)"""
         return ConflictDialog(self.win, local, server, save_dir).ask()
 
-    def other_device(self, name):
-        """True(여기서 이어 하기) / False"""
-        return bool(OtherDeviceDialog(self.win, name).ask())
+    def helper_blocked(self, text):
+        """True(여기를 주 기기로) / False"""
+        return bool(HelperBlockedDialog(self.win, text).ask())

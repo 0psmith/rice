@@ -1,6 +1,7 @@
 """온라인 화면 테스트용 가짜 Supabase (계정·기록·친구를 기억하는 서버). net_fake.FakeSupabase 위에 길을 정해 둡니다.
 토큰은 'acc-<사용자>' / 'ref-<사용자>', 로그인 코드는 'code-<사용자>' 모양입니다. 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -12,8 +13,17 @@ from ssalmeok.net.client import Client
 KEY = "sb_publishable_test"
 
 
+_last_iso = [0.0]
+_iso_lock = threading.Lock()
+
+
 def iso(t=None):
-    return datetime.datetime.fromtimestamp(time.time() if t is None else t, datetime.timezone.utc).isoformat()
+    """서버 시각 글자. t 를 주지 않으면 지금 (부를 때마다 조금씩이라도 늘어남: 비교해서 고치기(CAS) 확인용)"""
+    if t is None:
+        with _iso_lock:
+            t = max(time.time(), _last_iso[0] + 0.001)
+            _last_iso[0] = t
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
 
 
 class MemStore:
@@ -48,6 +58,11 @@ class FakeCloud:
         self.friend_rows = []
         self.farms = {}
         self.merged = []
+        self.inbox = {}             # uid -> {device_id: 우편함 줄}  (같이 치기)
+        self.lock = threading.RLock()   # 두 앱이 같은 가짜 서버를 동시에 쓸 때
+        self.drop_push_reply = 0    # 이 수만큼 push_presses 를 받아 더한 뒤 응답 대신 오류(503)를 돌려줌 (응답 잃음 흉내)
+        self.pushes = []            # 받은 push_presses 인자
+        self.slow_push = 0.0        # push_presses 를 이만큼 늦게 답함 (끌 때 시간 제한 확인)
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -58,6 +73,10 @@ class FakeCloud:
         s.on("PATCH", "/rest/v1/profiles", self._patch_profile)
         s.on("GET", "/rest/v1/saves", self._get_save)
         s.on("POST", "/rest/v1/saves", self._put_save)
+        s.on("PATCH", "/rest/v1/saves", self._patch_save)
+        s.on("GET", "/rest/v1/press_inbox", self._get_inbox)
+        s.on("POST", "/rest/v1/rpc/push_presses", self._push_presses)
+        s.on("POST", "/rest/v1/rpc/touch_save", self._touch_save)
         s.on("POST", "/functions/v1/account-merge", self._merge)
         s.on("POST", "/functions/v1/account-cleanup-new", self._cleanup)
         s.on("POST", "/functions/v1/account-delete", self._delete)
@@ -146,9 +165,78 @@ class FakeCloud:
         if self.slow_save:
             time.sleep(self.slow_save)
         uid = self.uid_of(req)
-        row = dict(req.json(), updated_at=iso())
-        self.users[uid]["save"] = row
+        with self.lock:
+            row = dict({"absorbed": {}}, **req.json(), updated_at=iso())
+            self.users[uid]["save"] = row
         return 201, [row]
+
+    def _patch_save(self, req):
+        """PATCH saves?user_id=eq.<나>&updated_at=eq.<시각>: 시각이 그대로일 때만 고침 (아니면 빈 목록)"""
+        if self.slow_save:
+            time.sleep(self.slow_save)
+        uid = self.uid_of(req)
+        if req.query.get("user_id", "")[3:] != uid:
+            return 200, []
+        with self.lock:
+            row = self.users.get(uid, {}).get("save")
+            want = req.query.get("updated_at")
+            if not row or (want is not None and want[3:] != row.get("updated_at")):
+                return 200, []
+            row = dict(row, **req.json(), updated_at=iso())
+            self.users[uid]["save"] = row
+        return 200, [dict(row)]
+
+    def set_save_time(self, uid, t):
+        """서버 기록의 시각을 옮김 (주 기기가 꺼진 지 오래된 것처럼)"""
+        with self.lock:
+            self.users[uid]["save"]["updated_at"] = iso(t)
+
+    def _get_inbox(self, req):
+        uid = req.query.get("user_id", "")[3:]
+        if uid != self.uid_of(req):
+            return 200, []
+        with self.lock:
+            rows = [dict(r) for _, r in sorted(self.inbox.get(uid, {}).items())]
+        return 200, [{k: r[k] for k in ("device_id", "device_name", "presses", "clicks", "updated_at")} for r in rows]
+
+    def _push_presses(self, req):
+        """서버 push_presses 와 같은 규칙: 기기마다 누적, 같은 번호(seq)는 한 번만 더함"""
+        if self.slow_push:
+            time.sleep(self.slow_push)
+        uid = self.uid_of(req)
+        b = req.json() or {}
+        if uid is None:
+            return err("not_logged_in")
+        p, c, seq = b.get("p_presses"), b.get("p_clicks"), b.get("p_seq")
+        if not isinstance(p, int) or not isinstance(c, int) or p < 0 or c < 0 or (seq is not None and seq < 1):
+            return err("presses_invalid")
+        if p > 200000 or c > 20000:
+            return err("presses_too_many")
+        with self.lock:
+            self.pushes.append(dict(b))
+            box = self.inbox.setdefault(uid, {})
+            cur = box.setdefault(b["p_device_id"], {"device_id": b["p_device_id"], "device_name": b.get("p_device_name"),
+                                                    "presses": 0, "clicks": 0, "seq": 0, "updated_at": iso()})
+            if seq is not None and seq <= cur["seq"]:
+                return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "seq": cur["seq"], "applied": False}
+            cur.update(presses=cur["presses"] + p, clicks=cur["clicks"] + c, seq=seq if seq is not None else cur["seq"],
+                       updated_at=iso())
+            if b.get("p_device_name"):
+                cur["device_name"] = b["p_device_name"]
+            if self.drop_push_reply:
+                self.drop_push_reply -= 1
+                return 503, {"message": "응답을 잃음"}
+            return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "seq": cur["seq"], "applied": True}
+
+    def _touch_save(self, req):
+        uid = self.uid_of(req)
+        dev = (req.json() or {}).get("p_device_id")
+        with self.lock:
+            row = self.users.get(uid, {}).get("save")
+            if not row or row.get("device_id") != dev:
+                return 200, None
+            row["updated_at"] = iso()
+            return 200, row["updated_at"]
 
     def _merge(self, req):
         uid = self.uid_of(req)

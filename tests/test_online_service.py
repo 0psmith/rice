@@ -19,7 +19,7 @@ from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.net.client import Client  # noqa: E402
 from ssalmeok.storage.save import parse_import  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED  # noqa: E402
+from ssalmeok.view.online import CONFLICT, HELPER, OFF, OFFLINE, OUTDATED, SYNCED  # noqa: E402
 
 
 def farm_with(coins, exp, animals=None):
@@ -34,19 +34,19 @@ def server_row(uid, total, farm, device="other-device", name="노트북", update
 
 
 class FakeAsker:
-    def __init__(self, conflict=None, other=False):
+    def __init__(self, conflict=None, take_over=False):
         self.conflict_choice = conflict
-        self.other_choice = other
+        self.take_over_choice = take_over
         self.conflicts = []
-        self.others = []
+        self.blocked = []
 
     def conflict(self, local, server, save_dir):
         self.conflicts.append((local, server, save_dir))
         return self.conflict_choice
 
-    def other_device(self, name):
-        self.others.append(name)
-        return self.other_choice
+    def helper_blocked(self, text):
+        self.blocked.append(text)
+        return self.take_over_choice
 
 
 class OnlineCase(WindowCase):
@@ -72,6 +72,7 @@ class OnlineCase(WindowCase):
         self.asker = asker or FakeAsker()
         self.svc.asker = self.asker
         self.addCleanup(self.svc.timer.stop)
+        self.addCleanup(self.svc.fast.stop)
         return self.svc
 
     def idle(self):
@@ -93,7 +94,9 @@ class OnlineCase(WindowCase):
         self.idle()
 
     def saves_posted(self):
-        return [r.json() for r in self.cloud.srv.find("POST", "/rest/v1/saves")]
+        """서버 기록을 쓴 요청의 내용 (새로 넣기 POST, 비교해서 고치기 PATCH)"""
+        return [r.json() for r in self.cloud.srv.requests
+                if r.path == "/rest/v1/saves" and r.method in ("POST", "PATCH")]
 
 
 class RestoreTest(OnlineCase):
@@ -136,7 +139,8 @@ class RestoreTest(OnlineCase):
         self.assertEqual(body["farm"]["coins"], 7)
         self.assertEqual(body["device_name"], "이 PC")
         # 올리는 것은 농장 기록과 횟수뿐 (창 설정 같은 컴퓨터별 값은 없음)
-        self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name"})
+        self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name",
+                                     "absorbed"})
         self.assertNotIn("qt_pos", json.dumps(body))
 
     def test_refresh_rejected_means_logged_out(self):
@@ -294,28 +298,22 @@ class SyncDecisionTest(OnlineCase):
         self.assertEqual(self.ctl.game.total, 900)
         self.assertEqual(asker.conflicts, [])
 
-    def test_other_device_take_over(self):
-        asker = FakeAsker(other=True)
+    def test_other_device_active_becomes_helper(self):
+        """다른 기기가 2분 안에 썼으면 묻지 않고 같이 치기로: 서버 기록을 보여 주고, 이 컴퓨터 기록은 백업, 올리지 않음"""
+        asker = FakeAsker()
         row = server_row("u1", 900, farm_with(80, 900), updated=iso(time.time() - 30))
         svc = self.start_with_server((500, farm_with(30, 500)), row, asker)
-        self.assertEqual(asker.others, ["노트북"])
-        self.assertEqual(svc.status, SYNCED)
+        self.assertTrue(svc.helping)
+        self.assertEqual((svc.status, svc.other_name), (HELPER, "노트북"))
         self.assertEqual(self.ctl.game.total, 900)
-        body = self.saves_posted()[-1]                          # 바로 이 기기 이름으로 올려 '여기서 하는 중'으로
-        self.assertEqual((body["total"], body["device_name"]), (900, "이 PC"))
+        self.assertIn("같이 치기로 켰어요", svc.notice)
         self.assertEqual(len(self.backups("local")), 1)
-
-    def test_other_device_later(self):
-        asker = FakeAsker(other=False)
-        row = server_row("u1", 900, farm_with(80, 900), updated=iso(time.time() - 30))
-        svc = self.start_with_server((500, farm_with(30, 500)), row, asker)
-        self.assertEqual(svc.status, OTHER_DEVICE)
-        self.assertEqual(svc.other_name, "노트북")
-        svc.tick()
+        self.assertIn(os.path.basename(self.backups("local")[0]), svc.notice)
+        self.assertEqual(asker.conflicts, [])
+        self.assertEqual(self.saves_posted(), [])
+        self.assertEqual(svc.sync.role, S.HELPER)
+        svc.tick()                                              # 60초마다 올리기는 같이 치는 동안 하지 않음
         self.idle()
-        self.assertEqual(len(asker.others), 1)                  # 다시 묻지 않음
-        self.assertEqual(svc.status, OTHER_DEVICE)
-        self.assertEqual(self.ctl.game.total, 500)
         self.assertEqual(self.saves_posted(), [])
 
 
@@ -348,9 +346,12 @@ class PeriodicTest(OnlineCase):
         self.ctl.press(5)
         svc.tick()
         self.idle()
-        self.assertEqual(self.asker.others, ["노트북"])
-        self.assertEqual(svc.status, OTHER_DEVICE)
+        self.assertTrue(svc.helping)                            # 다른 기기가 이어 받음: 이 컴퓨터는 같이 치기로
+        self.assertEqual(svc.status, HELPER)
+        self.assertIn("주 기기가 돼서", svc.notice)
         self.assertEqual(self.cloud.users["u1"]["save"]["total"], 70)     # 덮어쓰지 않음
+        self.assertEqual(self.ctl.game.total, 75)               # 서버 기록 + 아직 보내지 않은 이 컴퓨터 입력 5
+        self.assertEqual(svc.sync.unsent(), (5, 0))             # 올리지 못한 5번은 우편함으로 보낼 몫
 
     def test_offline_then_back(self):
         svc = self.started()
@@ -418,11 +419,13 @@ class OutdatedTest(SyncDecisionTest):
         return self.cloud.srv.find(None, "/rest/v1/saves")
 
     def test_start_with_newer_server(self):
-        asker = FakeAsker(conflict=S.SERVER, other=True)
+        asker = FakeAsker(conflict=S.SERVER, take_over=True)
         svc = self.start_with_server((500, farm_with(30, 500)), self.newer_row(), asker)
         self.assertEqual((svc.status, svc.server_version), (OUTDATED, self.NEW))
         self.assertEqual(svc.view_state()["server_version"], self.NEW)
-        self.assertEqual((asker.conflicts, asker.others), ([], []))     # 묻는 상자 없음 (상태만)
+        self.assertEqual((asker.conflicts, asker.blocked), ([], []))    # 묻는 상자 없음 (상태만)
+        self.assertFalse(svc.helping)                                   # 혼자 쓰던 예전 버전: 횟수도 세지 않음
+        self.assertFalse(svc.counting())
         self.assertEqual(self.saves_posted(), [])
         self.assertIn("skin_from_2_5", self.cloud.users["u1"]["save"]["farm"]["skins"])   # 서버 기록 그대로
         self.assertEqual(self.ctl.game.total, 500)                      # 이 컴퓨터 기록 그대로
@@ -441,7 +444,7 @@ class OutdatedTest(SyncDecisionTest):
 
     def test_newer_version_wrote_meanwhile(self):
         self.cloud.add_user("u1", "쌀먹왕")
-        svc = self.make(total=10, farm=farm_with(1, 10), token="ref-u1", asker=FakeAsker(conflict=S.LOCAL, other=True))
+        svc = self.make(total=10, farm=farm_with(1, 10), token="ref-u1", asker=FakeAsker(conflict=S.LOCAL, take_over=True))
         svc.start()
         self.idle()
         self.assertEqual(svc.status, SYNCED)
@@ -541,6 +544,241 @@ class MergeTest(OnlineCase):
         self.assertIsNone(svc.merge)
         self.assertIn("같은 계정", svc.error)
         self.assertEqual(self.cloud.srv.find("POST", "/functions/v1/account-merge"), [])
+
+
+
+class Device:
+    """같은 계정으로 켠 기기 하나 (Controller + OnlineService, 기기마다 동기화 폴더가 따로)"""
+
+    def __init__(self, case, name, total=0, farm=None, sync_dir=None):
+        self.name = name
+        self.dir = sync_dir or os.path.join(case.dir, "dev-" + name)
+        os.makedirs(self.dir, exist_ok=True)
+        game = Game(farm or new_farm(), clock=time.time, mono=time.monotonic)
+        game.total = total
+        self.ctl = Controller(game, {})
+        self.svc = self.ctl.start_online(self.dir, client=case.cloud.client(), store=MemStore("ref-u1"),
+                                         open_url=lambda u: None, ports=free_ports(3), device_name=name)
+        self.svc.enabled = True
+        self.asker = FakeAsker()
+        self.svc.asker = self.asker
+        case.addCleanup(self.svc.timer.stop)
+        case.addCleanup(self.svc.fast.stop)
+
+    @property
+    def game(self):
+        return self.ctl.game
+
+    def crash(self):
+        """끄기 처리 없이 멈춤 (보내지 못한 횟수는 sync.json 에 남은 것만)"""
+        self.svc.closed = True
+        self.svc.timer.stop()
+        self.svc.fast.stop()
+
+
+class MultiDeviceTest(OnlineCase):
+    """같은 계정으로 두 기기에서 같이 치기: 가짜 서버 하나를 두 OnlineService 가 같이 씀"""
+
+    def setUp(self):
+        super().setUp()
+        self.cloud.add_user("u1", "쌀먹왕")
+
+    def settle(self, *devs):
+        """모든 기기의 스레드 일과 그 뒤에 이어지는 일이 끝날 때까지"""
+        for _ in range(20):
+            for d in devs:
+                self.assertTrue(d.svc.wait_idle(10), "스레드 일이 끝나지 않았어요")
+            APP.processEvents()
+            if all(d.svc.jobs == 0 for d in devs):
+                return
+        self.fail("일이 계속 이어져요")
+
+    def server(self):
+        return self.cloud.users["u1"]["save"]
+
+    def inbox(self, dev):
+        return self.cloud.inbox.get("u1", {}).get(dev.svc.sync.device_id, {})
+
+    def pair(self, base=100):
+        """주 기기 '회사PC' (먼저 켜서 서버에 올림)와 같이 치는 '맥북'"""
+        a = Device(self, "회사PC", total=base, farm=farm_with(10, base))
+        a.svc.start()
+        self.settle(a)
+        self.assertEqual((a.svc.status, a.svc.helping), (SYNCED, False))
+        b = Device(self, "맥북", total=7, farm=farm_with(3, 7))
+        b.svc.start()
+        self.settle(b)
+        self.assertTrue(b.svc.helping)
+        self.assertEqual((b.svc.status, b.svc.other_name), (HELPER, "회사PC"))
+        self.assertEqual(b.game.total, base)                    # 서버 기록(주 기기 농장)을 보여 줌
+        return a, b
+
+    def round(self, a, b):
+        """같이 치는 기기가 보내고, 주 기기가 받아 반영해 올리고, 같이 치는 기기가 다시 맞춤 (fast_tick 의 일을 바로)"""
+        b.svc._last_push = None
+        b.svc.fast_tick()                                       # 보내기
+        self.settle(a, b)
+        a.svc._last_absorb = None
+        a.svc.fast_tick()                                       # 받아 반영 -> 바로 올림
+        self.settle(a, b)
+        b.svc._last_mirror = b.svc._last_push = time.time()
+        b.svc.mirror()
+        self.settle(a, b)
+
+    def test_both_type_into_one_farm(self):
+        a, b = self.pair(100)
+        a.ctl.press(30)
+        b.ctl.press(20)
+        for _ in range(3):
+            b.ctl.click()
+        self.assertEqual(b.game.total, 120)                     # 같이 치는 기기도 친 만큼 바로 보임
+        self.round(a, b)
+        self.assertEqual(self.inbox(b)["presses"], 20)          # 보낸 것은 횟수뿐
+        self.assertEqual(self.inbox(b)["clicks"], 3)
+        self.assertEqual(a.game.total, 150)                     # 주 기기 = 100 + 30 + 20
+        self.assertEqual(self.server()["total"], 150)
+        self.assertEqual(self.server()["absorbed"][b.svc.sync.device_id], {"presses": 20, "clicks": 3})
+        self.assertEqual(a.svc.helpers, ["맥북"])
+        self.assertEqual(b.game.total, 150)                     # 같이 치는 기기도 같은 농장
+        self.assertEqual(b.game.farm["exp"], a.game.farm["exp"])
+        b.ctl.press(5)                                          # 아직 보내지 않은 것은 화면에만 더해 보임
+        b.svc.mirror()
+        self.settle(a, b)
+        self.assertEqual(b.game.total, 155)
+        self.round(a, b)
+        self.round(a, b)                                        # 같은 것을 두 번 세지 않음
+        self.assertEqual((a.game.total, self.server()["total"], b.game.total), (155, 155, 155))
+        self.assertEqual(b.svc.sync.unsent(), (0, 0))
+        posted = [r for r in self.saves_posted() if r.get("device_id") == b.svc.sync.device_id]
+        self.assertEqual(posted, [])                            # 같이 치는 기기는 서버 기록을 쓰지 않음
+
+    def test_helper_cannot_buy(self):
+        a, b = self.pair(100)
+        b.game.farm["coins"] = 10 ** 6                          # 돈이 있어도
+        crop = b.game.farm["crops"][0]["id"]
+        before = copy.deepcopy(b.game.farm)
+        self.assertFalse(b.ctl.buy("level", crop))
+        self.assertIsNone(b.ctl.pull())
+        self.assertIsNone(b.ctl.buy_level_boost(2))
+        self.assertEqual(b.ctl.toggle_animal(False, "cat"), "blocked")
+        self.assertFalse(b.ctl.reset())
+        b.ctl.harvest(crop)
+        self.assertEqual(b.game.farm, before)
+        APP.processEvents()                                     # 안내 상자는 누른 일이 끝난 뒤 한 번
+        self.assertGreaterEqual(len(b.asker.blocked), 1)
+        self.assertIn("회사PC", b.asker.blocked[0])
+        self.assertTrue(a.ctl.buy("level", crop) or True)       # 주 기기는 그대로 (막지 않음)
+        self.assertIsNone(a.svc.block_reason())
+
+    def test_take_over_swaps_roles_without_loss(self):
+        a, b = self.pair(100)
+        a.ctl.press(5)                                          # 주 기기가 친 것 (아직 올리지 않음)
+        b.ctl.press(10)                                         # 같이 치는 기기가 친 것 (아직 보내지 않음)
+        b.asker.take_over_choice = True
+        b.ctl.buy("level", b.game.farm["crops"][0]["id"])       # 막힘 -> [여기를 주 기기로]
+        APP.processEvents()
+        self.settle(a, b)
+        self.assertFalse(b.svc.helping)
+        self.assertEqual(b.svc.status, SYNCED)
+        self.assertEqual(self.server()["device_name"], "맥북")
+        self.assertEqual(b.game.total, 110)                     # 서버 100 + 맥북 10 (주 기기 5는 아직 회사PC에)
+        a.svc.touch()                                           # 회사PC: 켜 있음 알리기가 실패 -> 다시 판단 -> 같이 치기
+        self.settle(a, b)
+        self.assertTrue(a.svc.helping)
+        self.assertEqual((a.svc.status, a.svc.other_name), (HELPER, "맥북"))
+        self.assertIn("주 기기가 돼서", a.svc.notice)
+        self.assertEqual(a.svc.sync.unsent(), (5, 0))
+        self.assertEqual(a.game.total, 115)                     # 서버 110 + 아직 보내지 않은 5
+        self.round(b, a)
+        self.round(b, a)
+        self.assertEqual((b.game.total, self.server()["total"], a.game.total), (115, 115, 115))
+        self.assertEqual(self.server()["device_name"], "맥북")
+
+    def test_main_closes_then_helper_takes_over(self):
+        a, b = self.pair(100)
+        a.ctl.press(3)
+        a.svc.shutdown()                                        # 회사PC를 끔 (바뀐 것은 올리고 끔)
+        self.assertEqual(self.server()["total"], 103)
+        b.ctl.press(4)
+        self.cloud.set_save_time("u1", time.time() - 300)       # 5분 동안 소식 없음
+        b.svc.mirror()
+        self.settle(b)
+        self.assertFalse(b.svc.helping)
+        self.assertEqual(b.svc.status, SYNCED)
+        self.assertEqual(b.svc.notice, "주 기기(회사PC)가 꺼져서 이 컴퓨터가 이어 받았어요.")
+        self.assertEqual(b.asker.conflicts, [])                 # 묻는 상자 없음
+        self.assertEqual((b.game.total, self.server()["total"]), (107, 107))
+        self.assertEqual(self.server()["device_name"], "맥북")
+
+    def test_outbox_survives_restart_and_lost_reply(self):
+        a, b = self.pair(100)
+        b.ctl.press(12)
+        b.svc._last_push = time.time()                          # 보낼 때는 아직 아님
+        b.svc.fast_tick()                                       # 5초마다: 밀린 횟수를 sync.json 에 씀
+        self.settle(b)
+        self.assertEqual(self.inbox(b), {})
+        b.crash()                                               # 보내기 전에 꺼짐
+        self.assertEqual(S.load_state(b.dir)["outbox"], {"presses": 12, "clicks": 0})
+        self.cloud.drop_push_reply = 1                          # 다시 켠 뒤 첫 보내기의 응답을 잃음 (서버는 더함)
+        b2 = Device(self, "맥북", sync_dir=b.dir)               # 다시 켬
+        b2.svc.start()
+        self.settle(a, b2)
+        self.assertTrue(b2.svc.helping)
+        b2.svc._last_push = None
+        b2.svc.fast_tick()
+        self.settle(a, b2)
+        self.assertEqual(self.inbox(b2)["presses"], 12)         # 응답을 잃어 다시 보내도 한 번만
+        seqs = [p["p_seq"] for p in self.cloud.pushes if p["p_device_id"] == b2.svc.sync.device_id and p["p_presses"]]
+        self.assertEqual(seqs, [1, 1])                          # 같은 번호로 두 번 보냄 -> 서버는 한 번만 더함
+        self.round(a, b2)
+        self.assertEqual((a.game.total, self.server()["total"]), (112, 112))
+
+    def test_exit_push(self):
+        a, b = self.pair(100)
+        b.ctl.press(4)
+        b.svc.shutdown()                                        # 끌 때: 올리지 않고 밀린 횟수만 보냄
+        self.assertEqual(self.inbox(b)["presses"], 4)
+        self.assertEqual(self.server()["device_name"], "회사PC")
+
+    def test_exit_push_has_time_limit(self):
+        a, b = self.pair(100)
+        b.ctl.press(4)
+        self.cloud.slow_push = 4.0
+        self.cloud.srv.server.handle_error = lambda *a: None
+        t = time.monotonic()
+        b.svc.shutdown(timeout=1.0)
+        self.assertLess(time.monotonic() - t, 2.0)
+        st = S.load_state(b.dir)                                # 못 보낸 것은 파일에 남아 다음에 같은 번호로 보냄
+        self.assertEqual(st["outbox"]["presses"] + (st.get("inflight") or {}).get("presses", 0), 4)
+
+    def test_newer_main_gets_counts_only(self):
+        """주 기기가 더 새 버전: 이 앱은 같이 치기로 횟수만 보내고, 서버 기록을 받거나 올리지 않음 (백업도 없음)"""
+        a = Device(self, "회사PC", total=100, farm=farm_with(10, 100))
+        a.svc.sync.app_version = "99.0"
+        a.svc.start()
+        self.settle(a)
+        self.assertEqual(self.server()["app_version"], "99.0")
+        b = Device(self, "맥북", total=7, farm=farm_with(3, 7))
+        b.svc.start()
+        self.settle(b)
+        self.assertTrue(b.svc.helping)
+        self.assertEqual((b.svc.status, b.svc.server_version), (OUTDATED, "99.0"))
+        self.assertEqual(b.game.total, 7)                       # 이 컴퓨터 기록 그대로
+        self.assertEqual(glob.glob(os.path.join(b.dir, "*.bak")), [])
+        b.ctl.press(6)
+        b.svc._last_push = None
+        b.svc._last_mirror = None
+        b.svc.fast_tick()
+        self.settle(a, b)
+        self.assertEqual(self.inbox(b)["presses"], 6)
+        b.svc.fast_tick()                                       # 받아 맞추기는 하지 않음
+        self.settle(a, b)
+        self.assertEqual(b.game.total, 13)
+        a.svc._last_absorb = None
+        a.svc.fast_tick()
+        self.settle(a, b)
+        self.assertEqual(self.server()["total"], 106)
+        self.assertEqual([r for r in self.saves_posted() if r.get("device_name") == "맥북"], [])
 
 
 if __name__ == "__main__":

@@ -13,18 +13,33 @@
   올리기 바로 전에는 늘 서버 행의 app_version 을 다시 봅니다 (60초마다 읽는 기기·시각 정보에 같이 읽음).
 동기화 상태는 저장 폴더의 sync.json 에 둡니다: {version, device_id, user_id, last_synced_server_updated_at,
 last_synced_local_hash}. 올리는 것은 농장 기록(farm)과 총 입력 횟수(total)뿐이고, 창 설정(settings)은 올리지 않습니다.
-어떤 키를 눌렀는지는 원래 어디에도 없고, 횟수만 있습니다."""
+어떤 키를 눌렀는지는 원래 어디에도 없고, 횟수만 있습니다.
+
+여러 기기에서 같이 치기 (2.5, docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md "변경: 여러 기기에서 같이 치기"):
+- 주 기기(MAIN): 서버 기록(saves)의 device_id 인 기기. 농장을 바꾸고(사기·수확·뽑기) 기록을 올리는 것은 주 기기뿐입니다.
+  아무것도 치지 않아도 TOUCH_EVERY 초마다 touch_save 로 '켜 있음'(updated_at)을 새로 해, 다른 기기가 꺼진 것으로 보지 않게 합니다.
+- 같이 치는 기기(HELPER): 주 기기가 켜 있을 때 켠 다른 기기. 키 입력·클릭 '횟수'만 우편함(press_inbox)에 보냅니다(push).
+  우편함 줄은 기기마다 '누적' 횟수이고 서버에서 줄이지 않습니다. 같은 묶음을 다시 보내도 번호(seq)로 한 번만 더합니다.
+- 주 기기는 우편함을 읽어 기기마다 어디까지 반영했는지(absorbed)와의 차이만 반영하고(inbox_delta), absorbed 를 기록과
+  같은 줄(saves.absorbed)에 같이 올립니다. 반영한 농장과 반영 위치가 한 번에 저장되므로, 응답이 끊기거나 주 기기가
+  바뀌는 순간에도 두 번 세거나 잃어버리지 않습니다 (주 기기가 바뀌면 새 주 기기의 반영 위치부터 다시 반영).
+- 기록 올리기는 마지막으로 본 서버 시각(updated_at)이 그대로일 때만 합니다(PATCH ... updated_at=eq.). 그 사이 다른 기기가
+  썼으면 LeaseLostError 로 멈추고, 화면이 다시 판단합니다 (다른 기기가 주 기기가 됐으면 이 기기는 같이 치기로).
+- 밀린 횟수(outbox)는 sync.json 에 남아, 오프라인이거나 갑자기 꺼져도 다음에 보냅니다.
+  주 기기의 outbox 는 '이 기기에서 쳤지만 아직 올리지 않은 횟수'이고, 같이 치기로 바뀌면 그대로 우편함으로 보냅니다."""
 import datetime
 import hashlib
 import json
 import os
 import platform
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import clean_farm_report
+from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, OnlineError, eq
 from ssalmeok.storage.save import build_export
 from ssalmeok.update.version import VERSION, is_newer
@@ -35,13 +50,34 @@ BACKUP_PREFIX = "data.json.sync-"
 UPLOAD_EVERY = 60               # 바뀐 것이 있으면 이 간격(초)으로 올림
 LEASE_SECS = 120                # 다른 기기가 이 시간 안에 올렸으면 그 기기가 쓰는 중으로 봄
 TABLE = "saves"
-COLUMNS = "user_id,farm,level,total,app_version,device_id,device_name,updated_at"
+COLUMNS = "user_id,farm,level,total,app_version,device_id,device_name,updated_at,absorbed"
 META_COLUMNS = "device_id,device_name,updated_at,app_version"     # 올리기 전 확인용 (가벼운 읽기)
+INBOX = "press_inbox"                                           # 같이 치는 기기의 우편함 (기기마다 누적 횟수)
+INBOX_COLUMNS = "device_id,device_name,presses,clicks,updated_at"
+
+# 여러 기기에서 같이 치기
+MAIN, HELPER = "main", "helper"         # 이 기기의 역할 (sync.json 의 role)
+PUSH_EVERY = 10                         # 같이 치는 기기: 밀린 횟수가 있으면 이 간격(초)으로 보냄
+PRESENCE_EVERY = 60                     # 같이 치는 기기: 밀린 것이 없어도 이 간격으로 0 을 보내 '같이 치는 중'을 알림
+MIRROR_EVERY = 20                       # 같이 치는 기기: 서버 기록(공유 농장)을 받아 화면을 맞추는 간격
+ABSORB_EVERY = 10                       # 주 기기: 같이 치는 기기가 있을 때 우편함을 읽는 간격
+ABSORB_IDLE_EVERY = 30                  # 주 기기: 같이 치는 기기가 없을 때 우편함을 읽는 간격
+TOUCH_EVERY = 30                        # 주 기기: 올리지 않은 채 이만큼 지나면 '켜 있음'만 새로 함 (LEASE_SECS 보다 충분히 짧게)
+PUSH_MAX_PRESSES = 200_000              # 한 번에 보내는 키 입력 상한 (서버 push_presses 와 같음)
+PUSH_MAX_CLICKS = 20_000                # 한 번에 보내는 클릭 상한 (서버와 같음)
+ABSORBED_MAX = 20                       # 반영 위치를 기억하는 기기 수 상한 (서버 우편함도 한 사람당 20줄)
 
 UPLOAD, DOWNLOAD, CONFLICT, NOTHING, OTHER_DEVICE = "upload", "download", "conflict", "nothing", "other_device"
 OUTDATED = "outdated"                   # 서버 기록을 더 새 버전이 썼음: 올리지도 받지도 않음
 LOCAL, SERVER = "local", "server"       # 충돌에서 고른 쪽
 _FETCH = object()                       # upload(checked=...) 를 주지 않음: 올리기 전에 서버 행을 새로 읽음
+
+
+class LeaseLostError(OnlineError):
+    """기록을 올리려는데 마지막으로 본 뒤 다른 기기가 서버 기록을 썼어요 (다른 기기가 주 기기가 됐을 수 있음). 올리지 않았습니다."""
+
+    def __init__(self):
+        super().__init__("다른 기기가 먼저 기록을 저장했어요. 잠시 뒤 다시 맞춰요.")
 
 
 class ServerNewerError(OnlineError):
@@ -184,6 +220,74 @@ def due(last_upload, now, every=UPLOAD_EVERY):
     return last_upload is None or now - last_upload >= every
 
 
+# ---------- 순수 규칙: 여러 기기에서 같이 치기 ----------
+def _count(v):
+    """서버·파일에서 읽은 횟수 (음수·이상한 값은 0)"""
+    if isinstance(v, bool):
+        return 0
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def clean_absorbed(value):
+    """반영 위치 {기기 id: {"presses": n, "clicks": m}} 를 정리합니다 (모양이 틀린 칸은 버리고, 기기는 ABSORBED_MAX 개까지)."""
+    out = {}
+    if not isinstance(value, dict):
+        return out
+    for dev, v in value.items():
+        if not isinstance(dev, str) or not dev or len(dev) > 100 or not isinstance(v, dict):
+            continue
+        out[dev] = {"presses": _count(v.get("presses")), "clicks": _count(v.get("clicks"))}
+    if len(out) > ABSORBED_MAX:                 # 큰 것(오래 같이 친 기기)부터 남김
+        keep = sorted(out, key=lambda d: (out[d]["presses"], out[d]["clicks"], d), reverse=True)[:ABSORBED_MAX]
+        out = {d: out[d] for d in sorted(keep)}
+    return out
+
+
+def inbox_delta(rows, absorbed, max_presses=REMOTE_MAX_PRESSES, max_clicks=REMOTE_MAX_CLICKS):
+    """주 기기가 이번에 반영할 양. rows: 우편함 줄(기기마다 누적 presses·clicks), absorbed: 지금까지 반영한 위치.
+    (키 입력, 클릭, 새 반영 위치) 를 돌려줍니다.
+    - 누적이 반영 위치보다 작으면(서버 줄이 지워졌다 새로 생김) 그 기기는 처음부터 셉니다.
+    - 한 번에 max_presses / max_clicks 까지만 반영하고, 나머지는 반영 위치를 덜 옮겨 다음 번에 반영합니다.
+    - 우편함에 없는 기기의 반영 위치는 지웁니다 (줄이 지워진 기기)."""
+    old = clean_absorbed(absorbed)
+    new = {}
+    tp = tc = 0
+    seen = [r for r in (rows or []) if isinstance(r, dict) and isinstance(r.get("device_id"), str) and r["device_id"]]
+    for r in sorted(seen, key=lambda r: r["device_id"]):
+        dev = r["device_id"]
+        cur_p, cur_c = _count(r.get("presses")), _count(r.get("clicks"))
+        a = old.get(dev, {"presses": 0, "clicks": 0})
+        restarted = cur_p < a["presses"] or cur_c < a["clicks"]
+        bp, bc = (0, 0) if restarted else (a["presses"], a["clicks"])
+        dp = min(cur_p - bp, max_presses - tp)
+        dc = min(cur_c - bc, max_clicks - tc)
+        new[dev] = {"presses": bp + dp, "clicks": bc + dc}
+        tp += dp
+        tc += dc
+    return tp, tc, clean_absorbed(new)
+
+
+def active_devices(rows, device_id, now, lease=LEASE_SECS):
+    """우편함 줄 중 lease 초 안에 보낸 다른 기기의 이름 목록 (같이 치는 중인 기기, 이름순)"""
+    names = []
+    for r in rows or []:
+        if not isinstance(r, dict) or r.get("device_id") in (None, "", device_id):
+            continue
+        t = parse_time(r.get("updated_at"))
+        if t is not None and now - t < lease:
+            names.append(str(r.get("device_name") or "이름 모름"))
+    return sorted(names)
+
+
+def absorbed_of(row, device_id):
+    """서버 기록 행의 반영 위치 중 이 기기 것 {"presses", "clicks"}"""
+    a = clean_absorbed(row.get("absorbed") if isinstance(row, dict) else None)
+    return a.get(device_id, {"presses": 0, "clicks": 0})
+
+
 # ---------- 파일 ----------
 def _atomic_write(path, text):
     tmp = path + ".tmp"
@@ -243,7 +347,8 @@ def write_backup(save_dir, total, farm, settings=None, label="", now=None):
 class SyncEngine:
     """로그인한 사용자 한 명의 기록 동기화. 네트워크를 쓰므로 화면은 스레드에서 부릅니다.
     auth: user_id 와 access_token() 을 가진 로그인 상태 (net.auth.Auth). save_dir: 저장 폴더 (sync.json, .bak 을 둠).
-    device_name: 다른 기기에 보여 줄 이 기기 이름 (기본은 컴퓨터 이름). clock: 벽시계 (테스트용)."""
+    device_name: 다른 기기에 보여 줄 이 기기 이름 (기본은 컴퓨터 이름). clock: 벽시계 (테스트용).
+    sync.json 내용(state)은 화면 스레드(키 입력 횟수 세기)와 일 스레드가 같이 고치므로 늘 self._lock 안에서 고치고 씁니다."""
 
     def __init__(self, client, auth, save_dir, device_name=None, clock=time.time, app_version=VERSION):
         self.client = client
@@ -252,8 +357,11 @@ class SyncEngine:
         self.device_name = device_name or platform.node() or "이 컴퓨터"
         self.clock = clock
         self.app_version = app_version
+        self._lock = threading.RLock()
         self.state = load_state(save_dir)
         self.last_upload = None             # 마지막으로 올린 시각 (due 판단용)
+        self.last_touch = None              # 마지막으로 '켜 있음'을 새로 한 시각
+        self._saved_outbox = self._outbox_key()
 
     @property
     def device_id(self):
@@ -264,6 +372,117 @@ class SyncEngine:
         if not uid or self.auth.access_token() is None:
             raise AuthError(401, "not_authenticated", "not_authenticated")
         return uid
+
+    def _save(self):
+        """sync.json 쓰기 (self._lock 을 잡은 채로 부름)"""
+        save_state(self.save_dir, self.state)
+        self._saved_outbox = self._outbox_key()
+
+    # ----- 같이 치기: 역할과 밀린 횟수 (화면 스레드에서도 부름) -----
+    @property
+    def role(self):
+        with self._lock:
+            return HELPER if self.state.get("role") == HELPER else MAIN
+
+    def _box(self, key):
+        b = self.state.get(key)
+        return {"presses": _count(b.get("presses")), "clicks": _count(b.get("clicks"))} if isinstance(b, dict) else \
+            {"presses": 0, "clicks": 0}
+
+    def _outbox_key(self):
+        with self._lock:
+            return (tuple(self._box("outbox").values()), json.dumps(self.state.get("inflight"), sort_keys=True))
+
+    def count(self, presses=0, clicks=0):
+        """이 기기에서 친 횟수를 밀린 횟수(outbox)에 더합니다 (파일에는 persist 때 씀). 키를 칠 때마다 부르므로 가볍게."""
+        if presses <= 0 and clicks <= 0:
+            return
+        with self._lock:
+            b = self._box("outbox")
+            b["presses"] += max(0, int(presses))
+            b["clicks"] += max(0, int(clicks))
+            self.state["outbox"] = b
+
+    def unsent(self):
+        """아직 서버에 닿지 않은 횟수 (키 입력, 클릭): 밀린 것 + 보내는 중(응답을 못 받은 것)"""
+        with self._lock:
+            b = self._box("outbox")
+            fl = self.state.get("inflight") if isinstance(self.state.get("inflight"), dict) else {}
+            return b["presses"] + _count(fl.get("presses")), b["clicks"] + _count(fl.get("clicks"))
+
+    def _uncount(self, counted):
+        """올린 기록에 들어간 횟수만큼 밀린 횟수에서 뺍니다 (올리는 동안 더 친 것은 남김)"""
+        if not counted:
+            return
+        b = self._box("outbox")
+        b["presses"] = max(0, b["presses"] - _count(counted[0]))
+        b["clicks"] = max(0, b["clicks"] - _count(counted[1]))
+        self.state["outbox"] = b
+
+    def _clear_outbox(self):
+        self.state["outbox"] = {"presses": 0, "clicks": 0}
+        self.state.pop("inflight", None)
+
+    def drop_unsent(self):
+        """밀린 횟수를 버립니다 (그 횟수가 이미 들어 있는 이 기기 기록을 통째로 올릴 때)"""
+        with self._lock:
+            self._clear_outbox()
+            self._save()
+
+    def persist(self):
+        """밀린 횟수가 바뀌었으면 sync.json 에 씁니다 (몇 초마다·끌 때). 썼으면 True"""
+        with self._lock:
+            if self._outbox_key() == self._saved_outbox:
+                return False
+            self._save()
+            return True
+
+    def absorbed(self):
+        """주 기기: 기기마다 반영한 위치 (복사본)"""
+        with self._lock:
+            return clean_absorbed(self.state.get("absorbed"))
+
+    def set_absorbed(self, absorbed):
+        with self._lock:
+            self.state["absorbed"] = clean_absorbed(absorbed)
+            self._save()
+
+    def pending(self, row):
+        """같이 치는 기기: 이 기기에서 쳤지만 서버 기록(row)에 아직 들어가지 않은 키 입력 수 (화면에만 더해 보여 줌).
+        = (우편함에 보낸 누적 - 주 기기가 row 까지 반영한 위치) + 보내는 중 + 밀린 것"""
+        mine = absorbed_of(row, self.device_id)["presses"]
+        with self._lock:
+            pushed = self._box("pushed")["presses"]
+        return max(0, pushed - mine) + self.unsent()[0]
+
+    def _check_owner(self, uid):
+        """다른 사용자의 같이 치기 정보(밀린 횟수 등)가 남아 있으면 지움 (다른 계정으로 로그인)"""
+        with self._lock:
+            if self.state.get("multi_user") not in (None, uid):
+                for k in ("role", "outbox", "inflight", "push_seq", "pushed", "absorbed"):
+                    self.state.pop(k, None)
+            self.state["multi_user"] = uid
+
+    def set_role(self, role):
+        uid = self._user()
+        self._check_owner(uid)
+        with self._lock:
+            self.state["role"] = role
+            self._save()
+
+    def become_helper(self, total, farm, settings=None):
+        """같이 치기로 바뀝니다. 이 기기가 주 기기였고 서버에 올리지 않은 것이 있으면 이 기기 기록을 .bak 으로 남깁니다
+        (그 사이 산 것은 주 기기 기록에 없으므로. 친 횟수는 밀린 횟수로 남아 우편함으로 갑니다). 남긴 경로 또는 None"""
+        uid = self._user()
+        self._check_owner(uid)
+        path = None
+        with self._lock:
+            was = self.state.get("role")
+            base = self.state.get("last_synced_local_hash")
+        if was != HELPER and total and record_hash(total, farm) != base:
+            path = write_backup(self.save_dir, total, farm, settings, "local", self.clock())
+        self.set_role(HELPER)
+        return path
 
     # ----- 서버 -----
     def fetch_server(self):
@@ -276,35 +495,49 @@ class SyncEngine:
         rows = self.client.select(TABLE, META_COLUMNS, {"user_id": eq(self._user())}, limit=1)
         return rows[0] if rows else None
 
+    def fetch_inbox(self):
+        """주 기기: 내 우편함 줄 목록 (기기마다 누적 횟수, RLS 로 내 것만)"""
+        return self.client.select(INBOX, INBOX_COLUMNS, {"user_id": eq(self._user())}, order="device_id") or []
+
     # ----- 판단 -----
     def check_start(self, total, farm, local_time=None):
         """켤 때·로그인 직후: (Decision, 서버 행). 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다."""
         uid = self._user()
+        self._check_owner(uid)
         server = self.fetch_server()
-        d = decide_start(self.state, total, farm, server, self.device_id, uid, self.clock(), local_time,
+        with self._lock:
+            state = dict(self.state)
+        d = decide_start(state, total, farm, server, self.device_id, uid, self.clock(), local_time,
                          self.app_version)
         if d.action == NOTHING and server:
-            self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+            with self._lock:
+                self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+                self._clear_outbox()        # 서버와 같음: 이 기기에서 친 것은 모두 서버 기록에 있음
+                self.state["role"] = MAIN
+                self._save()
         return d, server
 
     def _periodic(self, total, farm):
         uid = self._user()
         meta = self.fetch_meta()
-        d = decide_periodic(self.state, total, farm, meta, self.device_id, uid, self.clock(), self.app_version)
+        with self._lock:
+            state = dict(self.state)
+        d = decide_periodic(state, total, farm, meta, self.device_id, uid, self.clock(), self.app_version)
         return d, meta
 
     def check_periodic(self, total, farm):
         """60초마다·끌 때: Decision (서버에서는 기기·시각·버전만 읽음)"""
         return self._periodic(total, farm)[0]
 
-    def tick(self, total, farm, force=False):
+    def tick(self, total, farm, force=False, counted=None):
         """화면 타이머가 부르는 한 번: 때가 됐고(force 면 늘) 할 일이 UPLOAD 면 올립니다. 돌려주는 값: Decision
-        (UPLOAD 면 올린 뒤의 것, OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 화면이 묻기·알리기)"""
+        (UPLOAD 면 올린 뒤의 것, OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 화면이 묻기·알리기).
+        counted: 이 기록(total, farm)에 들어 있는 밀린 횟수 (올리면 밀린 횟수에서 뺌). 그 사이 다른 기기가 썼으면 LeaseLostError."""
         if not force and not due(self.last_upload, self.clock()):
             return Decision(NOTHING)
         d, meta = self._periodic(total, farm)
         if d.action == UPLOAD:
-            self.upload(total, farm, checked=meta)          # 방금 읽은 버전으로 확인 (다시 읽지 않음)
+            self.upload(total, farm, checked=meta, counted=counted)     # 방금 읽은 행으로 확인 (다시 읽지 않음)
         return d
 
     def _refuse_newer(self, row):
@@ -314,42 +547,62 @@ class SyncEngine:
             raise ServerNewerError(newer)
 
     # ----- 하기 -----
-    def upload(self, total, farm, checked=_FETCH):
-        """이 기기 기록을 서버에 올리고(upsert) 동기화 상태를 고칩니다. 서버가 돌려준 행.
+    def upload(self, total, farm, checked=_FETCH, counted=None):
+        """이 기기 기록을 서버에 올리고 동기화 상태를 고칩니다. 서버가 돌려준 행.
         checked: 방금 읽은 서버 행(전체 또는 기기·시각·버전, 없으면 None). 주지 않으면 올리기 전에 새로 읽습니다.
-        서버 기록을 더 새 버전이 썼으면 올리지 않고 ServerNewerError."""
+        서버 행이 있으면 그 행의 시각(updated_at)이 그대로일 때만 고칩니다 (그 사이 다른 기기가 썼으면 LeaseLostError).
+        서버 행이 없으면 새로 넣습니다. 서버 기록을 더 새 버전이 썼으면 올리지 않고 ServerNewerError.
+        반영 위치(absorbed)도 같이 올리고, 이 기기를 주 기기로 적습니다. counted: tick 과 같음."""
         uid = self._user()
         if checked is _FETCH:
             checked = self.fetch_meta()
         self._refuse_newer(checked)
         total, farm = normalize(total, farm)
         row = {"user_id": uid, "farm": farm, "level": level_of(farm["exp"]), "total": total,
-               "app_version": self.app_version, "device_id": self.device_id, "device_name": self.device_name}
+               "app_version": self.app_version, "device_id": self.device_id, "device_name": self.device_name,
+               "absorbed": self.absorbed()}
         try:
-            rows = self.client.upsert(TABLE, row, on_conflict="user_id")
+            seen = checked.get("updated_at") if isinstance(checked, dict) else None
+            if seen:
+                values = {k: v for k, v in row.items() if k != "user_id"}
+                rows = self.client.update(TABLE, values, {"user_id": eq(uid), "updated_at": eq(seen)})
+                if not rows:
+                    raise LeaseLostError()
+            else:
+                rows = self.client.upsert(TABLE, row, on_conflict="user_id")
         except ApiError as e:
             if e.matches("save_version_older"):     # 확인한 뒤 올리기 전 사이에 새 버전이 씀 (서버 트리거가 막음)
                 raise ServerNewerError(str(e.details or "?")) from e
             raise
         back = rows[0] if isinstance(rows, list) and rows else {}
-        self._mark(uid, back.get("updated_at"), record_hash(total, farm))
+        with self._lock:
+            self._mark(uid, back.get("updated_at"), record_hash(total, farm))
+            self._uncount(counted)
+            self.state["role"] = MAIN
+            self.state["multi_user"] = uid
+            self._save()
         self.last_upload = self.clock()
         return back
 
     def download(self, server=None):
         """서버 기록을 (total, farm) 으로 받아 동기화 상태를 고칩니다. 화면은 Game.replace 와 저장을 합니다.
-        server 를 주면 다시 받지 않고 그 행을 씁니다. 서버 기록이 없으면 None."""
+        server 를 주면 다시 받지 않고 그 행을 씁니다. 서버 기록이 없으면 None.
+        반영 위치도 그 기록의 것으로 바꾸고(농장과 반영 위치는 늘 같이 다님), 이 기기에서 밀린 횟수는 지웁니다."""
         uid = self._user()
         server = server or self.fetch_server()
         if not server:
             return None
         self._refuse_newer(server)                  # 모르는 것을 지운 채 이 컴퓨터에 쓰지 않음
         total, farm = normalize(server.get("total"), server.get("farm"))
-        self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+        with self._lock:
+            self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+            self.state["absorbed"] = clean_absorbed(server.get("absorbed"))
+            self._clear_outbox()
+            self._save()
         self.last_upload = self.clock()
         return total, farm
 
-    def resolve(self, choice, total, farm, server, settings=None):
+    def resolve(self, choice, total, farm, server, settings=None, counted=None):
         """CONFLICT 에서 고른 쪽으로 맞춥니다. 고르지 않은 쪽은 .bak 으로 남깁니다.
         choice=LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> (None, 남긴 경로)
         choice=SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> ((total, farm), 남긴 경로)
@@ -361,7 +614,7 @@ class SyncEngine:
             if server:
                 s_total, s_farm = normalize(server.get("total"), server.get("farm"))
                 path = write_backup(self.save_dir, s_total, s_farm, None, "server", self.clock())
-            self.upload(total, farm, checked=meta)
+            self.upload(total, farm, checked=meta, counted=counted)
             return None, path
         if choice == SERVER:
             self._refuse_newer(server)
@@ -383,13 +636,82 @@ class SyncEngine:
             self.upload(*(got or (total, farm)), checked=server)
         return got, path
 
+    # ----- 같이 치기 -----
+    def push(self, max_batches=10, presence=False):
+        """밀린 횟수를 우편함에 보냅니다 (같이 치는 기기). 한 번에 PUSH_MAX_* 씩, 응답을 못 받은 묶음은 같은 번호(seq)로
+        다시 보내 서버가 한 번만 더하게 합니다. presence: 밀린 것이 없어도 0 을 보내 '같이 치는 중'을 알림.
+        보낸 뒤 이 기기의 서버 누적 {"presses", "clicks"}."""
+        uid = self._user()
+        self._check_owner(uid)
+        for _ in range(max_batches):
+            with self._lock:
+                fl = self.state.get("inflight") if isinstance(self.state.get("inflight"), dict) else None
+                if fl is None:
+                    b = self._box("outbox")
+                    if not (b["presses"] or b["clicks"] or presence):
+                        break
+                    fl = {"seq": _count(self.state.get("push_seq")) + 1,
+                          "presses": min(b["presses"], PUSH_MAX_PRESSES), "clicks": min(b["clicks"], PUSH_MAX_CLICKS)}
+                    self._uncount((fl["presses"], fl["clicks"]))
+                    self.state["inflight"] = fl
+                    self._save()                    # 보내기 전에 적어 둠: 응답 전에 꺼져도 다음에 같은 번호로 다시
+                presence = False
+                fl = dict(fl)
+            res = self.client.rpc("push_presses", {"p_device_id": self.device_id, "p_device_name": self.device_name,
+                                                   "p_presses": _count(fl.get("presses")),
+                                                   "p_clicks": _count(fl.get("clicks")), "p_seq": _count(fl.get("seq"))})
+            res = res if isinstance(res, dict) else {}
+            seq = _count(res.get("seq"))
+            with self._lock:
+                if res.get("applied") is True or (seq and seq == fl["seq"]):     # 더했음 / 지난번에 이미 더했음
+                    self.state["push_seq"] = seq or fl["seq"]
+                    self.state["pushed"] = {"presses": _count(res.get("presses")), "clicks": _count(res.get("clicks"))}
+                    self.state.pop("inflight", None)
+                elif seq > fl["seq"]:               # 이 기기 번호가 서버보다 뒤처짐 (sync.json 을 잃음): 번호만 맞춰 다시
+                    self.state["push_seq"] = seq
+                    self.state["inflight"] = dict(fl, seq=seq + 1)
+                else:
+                    raise ApiError(200, "bad_push", "응답 모양이 이상해요")
+                self._save()
+        with self._lock:
+            return self._box("pushed")
+
+    def touch(self):
+        """주 기기가 '켜 있음'만 새로 합니다 (기록은 그대로). 새 서버 시각, 이 기기가 주 기기가 아니면(다른 기기가 이어 받음) None"""
+        uid = self._user()
+        t = self.client.rpc("touch_save", {"p_device_id": self.device_id})
+        self.last_touch = self.clock()
+        if not isinstance(t, str) or not t:
+            return None
+        with self._lock:
+            if self.state.get("user_id") == uid:    # 서버 내용은 그대로이므로 시각 기준점만 옮김
+                self.state["last_synced_server_updated_at"] = t
+                self._save()
+        return t
+
+    def claim(self, server):
+        """같이 치던 이 기기가 주 기기가 됩니다: 서버 기록(server, 방금 읽은 전체 행)을 그대로 이 기기 이름으로 올려
+        (그 사이 다른 기기가 쓰지 않았을 때만, 아니면 LeaseLostError) '여기가 주 기기'로 적고, 그 기록 (total, farm) 을 돌려줍니다.
+        반영 위치도 그 기록의 것을 이어 씁니다. 밀린 횟수는 먼저 push 해 두면 주 기기로서 우편함에서 반영합니다."""
+        self._user()
+        self._refuse_newer(server)
+        total, farm = normalize(server.get("total"), server.get("farm"))
+        with self._lock:
+            self.state["absorbed"] = clean_absorbed(server.get("absorbed"))
+        self.upload(total, farm, checked=server)
+        return total, farm
+
     def _mark(self, uid, server_updated_at, local_hash):
-        self.state.update({"user_id": uid, "last_synced_server_updated_at": server_updated_at,
-                           "last_synced_local_hash": local_hash})
-        save_state(self.save_dir, self.state)
+        """동기화 기준점을 고칩니다 (self._lock 을 잡은 채로 부르고, 쓰기는 부른 쪽이 함)"""
+        with self._lock:
+            self.state.update({"user_id": uid, "last_synced_server_updated_at": server_updated_at,
+                               "last_synced_local_hash": local_hash})
+            self._save()
 
     def forget(self):
-        """로그아웃·계정 삭제 뒤: 사용자 기준점을 지웁니다 (device_id 는 그대로)"""
-        self.state = {"device_id": self.device_id}
-        save_state(self.save_dir, self.state)
+        """로그아웃·계정 삭제 뒤: 사용자 기준점과 같이 치기 정보를 지웁니다 (device_id 는 그대로)"""
+        with self._lock:
+            self.state = {"device_id": self.device_id}
+            self._save()
         self.last_upload = None
+        self.last_touch = None

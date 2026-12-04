@@ -9,17 +9,23 @@
 - cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
 - settings  창 설정: 미니, 항상 위, 동물 표시, 배경 애니메이션, 모니터, 자동 업데이트 등
 - online    온라인 상태: 로그인, 닉네임·권한, 동기화 상태, 계정 창 진행 (ui/online.py 의 OnlineService 가 알림, 저장할 것 없음)
-- all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림"""
+- all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림
+
+같이 치기 (여러 기기, ui/online.py): 같은 계정의 다른 기기가 주 기기인 동안 이 컴퓨터는 '같이 치는 기기'입니다.
+농장을 바꾸는 동작(사기, 수확, 뽑기, 동물 칸, 스킨·글꼴 고르기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
+하지 않고 blocked(이유) 시그널만 보냅니다 (OnlineService 가 받아 안내 상자와 [여기를 주 기기로]를 보여 줌).
+키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다."""
 import copy
 import os
 import time
+from collections import deque
 from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, Signal
 
 import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMALS
-from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
@@ -42,6 +48,7 @@ SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": 
 
 class Controller(QObject):
     changed = Signal(object)                    # frozenset: 바뀐 종류 (위 docstring)
+    blocked = Signal(str)                       # 같이 치기 중이라 농장을 바꾸는 동작을 막음 (막은 이유 글)
 
     def __init__(self, game, settings, parent=None):
         super().__init__(parent)
@@ -55,6 +62,8 @@ class Controller(QObject):
         self._hold = 0
         self._held = set()
         self.online = None                      # 온라인 기능 (ui/online.py 의 OnlineService, start_online 이 만듦)
+        self.guard = None                       # () -> 농장을 바꾸지 못하게 막는 이유 글 또는 None (같이 치기 중)
+        self._clicks = deque()                  # 최근 1초 안에 센 클릭 시각 (같이 치기로 보낼 클릭도 초당 CLICK_CAP 까지)
         self.fix_looks()
 
     @classmethod
@@ -130,15 +139,74 @@ class Controller(QObject):
     def switch(self, key):
         return bool(self.settings.get(key, SWITCHES[key]))
 
+    # ----- 같이 치기 (여러 기기) -----
+    def _blocked(self):
+        """농장을 바꾸는 동작 앞에서: 막혀 있으면 blocked 를 알리고 True"""
+        reason = self.guard() if self.guard is not None else None
+        if reason:
+            self.blocked.emit(reason)
+            return True
+        return False
+
+    def _helping(self):
+        return self.online is not None and bool(getattr(self.online, "helping", False))
+
+    def _count(self, presses=0, clicks=0):
+        if self.online is not None:
+            self.online.count(presses, clicks)
+
+    def _click_counted(self):
+        """이 클릭을 셀지 (Game.click 과 같은 규칙: 1초에 CLICK_CAP 번까지)"""
+        now = self.game.mono()
+        cc = self._clicks
+        while cc and now - cc[0] > 1:
+            cc.popleft()
+        if len(cc) >= CLICK_CAP:
+            return False
+        cc.append(now)
+        return True
+
+    def remote_input(self, presses, clicks):
+        """주 기기: 같이 치는 기기에서 온 횟수를 반영합니다 (Game.remote_input). 화면은 키 입력처럼 flush() 에서 모아서."""
+        res = self.game.remote_input(presses, clicks)
+        if res["presses"] or res["gems"]:
+            self.unsaved = True
+            self._pending.add("money")
+            self.check_expired()
+        return res
+
+    def apply_mirror(self, total, farm, pending=0):
+        """같이 치는 기기: 서버 기록(공유 농장)으로 화면을 맞춥니다. 저장하고, 바뀐 종류만 알립니다.
+        pending: 이 컴퓨터에서 쳤지만 아직 서버 기록에 들어가지 않은 키 입력 수 (화면에만 더해 보여 줌, 올리지 않음).
+        이 컴퓨터의 초당 횟수·최고 기록은 그대로 둡니다 (20초마다 0 으로 돌아가지 않게)."""
+        g = self.game
+        old = g.farm
+        best, cps, recent, last = g.best, g.cur_cps, list(g.recent), g.last_press
+        g.replace(int(total), farm)
+        g.best, g.cur_cps, g.last_press = best, cps, last
+        g.recent.extend(recent)
+        if pending > 0:
+            g.remote_input(pending, 0)
+        self.fix_looks()
+        self.emit(_mirror_kinds(old, g.farm), save_now=True)
+
     # ----- 키 입력 / 클릭 / 시간 -----
     def press(self, n):
-        """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서."""
+        """키를 새로 n번 눌렀을 때 (KeyPoller). 화면 갱신은 flush()에서 모아서.
+        로그인해 동기화 중이면 횟수를 온라인 쪽에도 셉니다 (같이 치기로 보내거나, 주 기기를 넘길 때 보낼 몫)."""
         self.game.press(n)
         self.unsaved = True
         self._pending.add("money")
+        self._count(n, 0)
         self.check_expired()
 
     def click(self):
+        """마우스 클릭 1번. 같이 치는 중이면 보석은 주 기기가 정하므로 여기서는 세기만 합니다."""
+        counted = self._click_counted()
+        if counted:
+            self._count(0, 1)
+        if self._helping():
+            return
         if self.game.click():                  # 클릭 보석
             self.unsaved = True
             self._pending.add("money")
@@ -157,7 +225,7 @@ class Controller(QObject):
             self.flush()
 
     def harvest(self, name):
-        if self.game.harvest(name) is None:
+        if self._blocked() or self.game.harvest(name) is None:
             return None
         self.emit({"money"})
         return True
@@ -165,6 +233,8 @@ class Controller(QObject):
     # ----- 상점 (코인) -----
     def buy(self, act, arg=None):
         """상점에서 코인으로 사기. 스킨·글꼴은 사면 바로 적용, 효과는 바로 켜짐 (미리보기도 끝)."""
+        if self._blocked():
+            return False
         ok = self.game.buy(act, arg)
         self.check_expired()
         if not ok:
@@ -198,10 +268,14 @@ class Controller(QObject):
 
     def set_skin(self, skin_id):
         """산 스킨을 적용합니다 (미리보기 중이었으면 그것도 끝)."""
+        if self._blocked():
+            return
         self._select("skin", self.game.select_skin(skin_id))
 
     def set_font(self, font_id):
         """산 글꼴을 적용합니다 (미리보기 중이었으면 그것도 끝)."""
+        if self._blocked():
+            return
         self._select("font", self.game.select_font(font_id))
 
     def _select(self, kind, changed):
@@ -225,7 +299,9 @@ class Controller(QObject):
 
     # ----- 뽑기 창 (보석) -----
     def buy_level_boost(self, mult):
-        """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음"""
+        """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음 (같이 치기 중이어도 None)"""
+        if self._blocked():
+            return None
         res = self.game.buy_level_boost(mult)
         self.check_expired()
         if res == "ok":
@@ -233,13 +309,17 @@ class Controller(QObject):
         return res
 
     def buy_slot(self, walk=False):
+        if self._blocked():
+            return False
         ok = self.game.buy_walk_slot() if walk else self.game.buy_slot()
         if ok:
             self.emit({"money", "animals"}, save_now=True)
         return ok
 
     def pull(self):
-        """뽑기 1회. 결과(Game.do_pull) 또는 보석이 모자라면 None"""
+        """뽑기 1회. 결과(Game.do_pull) 또는 보석이 모자라면(같이 치기 중이면) None"""
+        if self._blocked():
+            return None
         res = self.game.do_pull()
         if res is not None:
             self.emit({"money", "animals"}, save_now=True)
@@ -247,6 +327,8 @@ class Controller(QObject):
 
     def exchange_dups(self):
         """중복 동물을 보석으로 바꿉니다. 받은 보석 수(없으면 0)"""
+        if self._blocked():
+            return 0
         before = self.game.gems
         if not self.game.exchange_dups():
             return 0
@@ -254,7 +336,9 @@ class Controller(QObject):
         return self.game.gems - before
 
     def toggle_animal(self, walk, aid):
-        """도감 칸을 눌렀을 때. Game.toggle_animal 결과: 'on' / 'off' / 'full' / None(가지지 않은 동물)"""
+        """도감 칸을 눌렀을 때. Game.toggle_animal 결과: 'on' / 'off' / 'full' / None(가지지 않은 동물) / 'blocked'(같이 치기 중)"""
+        if self._blocked():
+            return "blocked"
         res = self.game.toggle_animal(walk, aid)
         if res in ("on", "off"):
             self.emit({"animals"}, save_now=True)
@@ -295,15 +379,22 @@ class Controller(QObject):
 
     def reset(self):
         """기록 초기화. 타자 수, 코인, 작물, 스킨 등을 처음으로. 항상 위, 창 위치 같은 창 설정은 그대로."""
+        if self._blocked():
+            return False
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
         self._replace(0, new_farm())
+        return True
 
     def import_data(self, total, imported, farm):
-        """확인을 마친 기록으로 바꿉니다 (read_import 결과). 창 위치, 항상 위, 미니, 모니터 설정은 지금 값을 유지합니다."""
+        """확인을 마친 기록으로 바꿉니다 (read_import 결과). 창 위치, 항상 위, 미니, 모니터 설정은 지금 값을 유지합니다.
+        같이 치기 중이면 바꾸지 않고 False."""
+        if self._blocked():
+            return False
         new_settings = merge_settings(self.settings, imported)
         self.settings.clear()                        # 같은 dict를 그대로 써야 걷는 동물·업데이트 쪽도 새 값을 봅니다
         self.settings.update(new_settings)
         self._replace(total, farm)
+        return True
 
     def export_data(self, path):
         """지금 기록을 파일로 내보냅니다. 성공하면 None, 실패하면 이유 글."""
@@ -421,3 +512,16 @@ class Controller(QObject):
             moved = self._last_pos != (key, tuple(pos))
         if self.unsaved or moved:
             self.save_now()
+
+
+def _mirror_kinds(old, new):
+    """같이 치는 기기가 서버 기록으로 맞출 때 바뀐 종류 (늘 money. 작물·동물·모양이 달라졌을 때만 그 종류도)"""
+    kinds = {"money"}
+    if [(c.get("id"), c.get("level")) for c in old.get("crops", [])] != \
+            [(c.get("id"), c.get("level")) for c in new.get("crops", [])] or old.get("auto") != new.get("auto"):
+        kinds.add("crops")
+    if any(old.get(k) != new.get(k) for k in ("animals", "animal_on", "walk_on", "animal_slots", "walk_slots")):
+        kinds.add("animals")
+    if any(old.get(k) != new.get(k) for k in ("skin", "font", "skins", "fonts", "effects")):
+        kinds.add("cosmetics")
+    return kinds

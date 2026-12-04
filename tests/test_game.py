@@ -198,6 +198,57 @@ class InputTest(unittest.TestCase):
         self.assertEqual(g2.gems, 0)
 
 
+class RemoteInputTest(unittest.TestCase):
+    """같이 치는 기기에서 온 횟수(Game.remote_input)는 그만큼 한 번씩 누른 것과 같아야 함 (주 기기의 부스트·자동 수확 그대로)"""
+
+    def test_same_as_pressing_one_by_one(self):
+        import copy
+        from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+        from ssalmeok.core.balance.crops import CROPS
+        from ssalmeok.core.farm import new_crop
+        clk = Clock(1000.0)
+        for trial in range(120):
+            r = random.Random(trial)
+            f = new_farm()
+            f["crops"] = [new_crop(c["name"]) for c in r.sample(CROPS, r.randint(1, len(CROPS)))]
+            for st in f["crops"]:
+                st["stage"] = r.randint(0, 3)
+                st["progress"] = 0.0 if st["stage"] == 3 else float(r.randint(0, 2))
+            f["auto"] = r.random() < 0.7
+            a = Game(copy.deepcopy(f), clock=clk)
+            b = Game(copy.deepcopy(f), clock=clk)
+            if r.random() < 0.5:
+                bid = r.choice(BOOSTS)["id"]
+                a.start_boost(bid)
+                b.start_boost(bid)
+            if r.random() < 0.5:
+                lb = r.choice(LEVEL_BOOSTS)
+                a.start_level_boost(lb)
+                b.start_level_boost(lb)
+            n = r.randint(1, 2000)
+            for _ in range(n):
+                a.press(1)
+            res = b.remote_input(n)
+            with self.subTest(trial=trial, n=n, auto=f["auto"]):
+                self.assertEqual((a.total, a.exp, a.farm), (b.total, b.exp, b.farm))
+                self.assertEqual(res["presses"], n)
+
+    def test_clicks_roll_gems_without_click_cap(self):
+        g = make(rng=FakeRng(0.0))                       # 늘 당첨
+        res = g.remote_input(0, 25)                      # 1초에 10번 제한은 보낸 기기에서 이미 셈
+        self.assertEqual((res["clicks"], res["gems"], g.gems), (25, 25, 25))
+        g2 = make(rng=FakeRng(0.99))
+        self.assertEqual(g2.remote_input(5, 3)["gems"], 0)
+
+    def test_caps_and_bad_values(self):
+        from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
+        g = make()
+        res = g.remote_input(REMOTE_MAX_PRESSES * 3, REMOTE_MAX_CLICKS * 3)
+        self.assertEqual((res["presses"], res["clicks"]), (REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS))
+        self.assertEqual(g.total, REMOTE_MAX_PRESSES)
+        self.assertEqual(make().remote_input(-5, -1)["presses"], 0)
+
+
 class GachaTest(unittest.TestCase):
     def test_pull_animal_and_coin(self):
         rng = FakeRng(0.1, pick=0)                       # 0.1 < 0.2 이면 동물
