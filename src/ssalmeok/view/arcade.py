@@ -34,7 +34,11 @@ def result_lines(res):
              f"보석 {_n(gems)}개를 받았어요" if gems > 0 else "받은 보석이 없어요"]
     mode = res.get("mode")
     if mode == "server":
-        lines.append(f"이번 주 {_n(res['rank'])}등 · 내 최고 {_score(res['best'])}")
+        best = _score(res.get("best") or res["score"])
+        if res.get("rank"):
+            lines.append(f"이번 주 {_n(res['rank'])}등 · 내 최고 {best}")
+        else:                               # 순위 공개를 껐거나 순위에서 빠진 사람: 서버가 등수를 주지 않음
+            lines.append(f"이번 주 내 최고 {best}")
     elif mode == "short":
         lines.append(f"{int(res.get('min_seconds', 10))}초보다 짧은 판은 보석이 없어요")
     elif mode in _MODE_MESSAGES:

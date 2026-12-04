@@ -19,6 +19,9 @@ class ArcadeTextTest(unittest.TestCase):
         res = {"score": 1500, "gems": 5, "rank": 3, "best": 2400, "mode": "server"}
         self.assertEqual(arcade.result_lines(res), [
             "1,500점", "보석 5개를 받았어요", "이번 주 3등 · 내 최고 2,400점"])
+        # 순위 공개를 끈 사람: 등수 없음
+        res = {"score": 1500, "gems": 3, "rank": None, "best": None, "mode": "server"}
+        self.assertEqual(arcade.result_lines(res)[2], "이번 주 내 최고 1,500점")
 
     def test_result_no_gems_and_capped(self):
         res = {"score": 10, "gems": 0, "rank": 9, "best": 10, "mode": "server", "capped": True}
