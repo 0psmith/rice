@@ -295,15 +295,27 @@ class CleanTest(unittest.TestCase):
         for bad in (None, [], "x", 5):
             self.reply("arcade_finish", bad)
             self.assertEqual(self.api.finish(1, 5, GOOD)["gems"], 0)
+        # 거절된 판(또는 모르는 상태)이면 서버가 보석을 줬다고 해도 0
+        for st in ("rejected", "??", None):
+            self.reply("arcade_finish", {"gems": 9, "score": 5, "status": st})
+            self.assertEqual(self.api.finish(1, 5, GOOD)["gems"], 0, st)
+
+    def test_score_and_counts_are_clamped_to_server_limit(self):
+        self.reply("arcade_finish", {"status": "done"})
+        self.api.finish(1, 5 * 10 ** 12, {"words": 10 ** 10, "letters": 7, "stage": 1})
+        sent = self.srv.find("POST", "/rest/v1/rpc/arcade_finish")[-1].json()
+        self.assertEqual(sent["p_score"], 10 ** 9)
+        self.assertEqual(sent["p_counts"], {"words": 10 ** 9, "letters": 7, "stage": 1})
 
     def test_board(self):
         self.reply("arcade_board", {
             "week": "2026-12-14", "top": [{"rank": 1, "nickname": "가", "score": 10, "at": "2026-12-14T01:00:00+00:00"},
-                                          {"rank": "x", "nickname": None, "score": "7", "at": "no"}, "junk", None, {"score": None}],
+                                          {"rank": "2", "nickname": None, "score": "7", "at": "no"}, "junk", None, {"score": 9},
+                                          {"rank": "x", "score": 8}, {"rank": 0, "score": 8}],
             "me": {"best": 7, "rank": None}, "last": {"nickname": "나", "score": "5"}})
         got = self.api.board("word_rain")
         self.assertEqual(got["week"], "2026-12-14")
-        self.assertEqual([(t["rank"], t["nickname"], t["score"]) for t in got["top"]], [(1, "가", 10), (2, "", 7), (5, "", 0)])
+        self.assertEqual([(t["rank"], t["nickname"], t["score"]) for t in got["top"]], [(1, "가", 10), (2, "", 7)])       # 등수 없는 줄은 뺌
         self.assertIsNone(got["top"][1]["at"])
         self.assertEqual(got["me"], {"best": 7, "rank": None})
         self.assertEqual(got["last"], {"nickname": "나", "score": 5})
