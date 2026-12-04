@@ -7,6 +7,8 @@
   고르지 않은 쪽은 저장 폴더에 data.json.sync-<시각>.bak 으로 남깁니다 (불러오기로 다시 쓸 수 있는 모양).
 - 처음 로그인(이 기기에서 그 사용자와 동기화한 적 없음): 서버가 비었으면 올리고, 같으면 그대로, 다르면 CONFLICT.
   다만 이 기기 기록이 아직 아무것도 하지 않은 기록(총 입력 0)이면 묻지 않고 받습니다.
+- 이 컴퓨터 저장 파일이 앱 밖에서 바뀜(prefer_server, storage/save.py 의 last_load_edited): 서버 기록이 있으면 묻지 않고
+  서버 기록을 받습니다 (서버 기록이 기준, 주인 결정 2026-12-05). 서버 기록이 없으면 평소처럼 이 컴퓨터 기록을 올립니다.
 - 더 새 버전이 쓴 기록: 서버 행의 app_version 이 이 앱보다 새 버전이면(OUTDATED) 올리지도 받지도 않습니다.
   새 버전에서 생긴 작물·스킨·효과·동물을 이 앱은 몰라서 정리(clean_farm)하며 지워 버리고, 그것을 올리면 모든 기기에서
   산 것이 사라지기 때문입니다. 이 컴퓨터 기록은 그대로 두고, 앱을 업데이트하면(버전이 같거나 더 새 것) 다시 이어집니다.
@@ -204,9 +206,11 @@ def server_newer(row, app_version=VERSION):
 
 
 def decide_start(state, local_total, local_farm, server, device_id, user_id, now, local_time=None,
-                 app_version=VERSION):
+                 app_version=VERSION, prefer_server=False):
     """켤 때(또는 로그인 직후) 할 일. state: sync.json 내용(dict), server: saves 행(없으면 None).
-    app_version: 이 앱 버전 (서버 기록이 더 새 버전이면 OUTDATED: 올리지도 받지도 않음)."""
+    app_version: 이 앱 버전 (서버 기록이 더 새 버전이면 OUTDATED: 올리지도 받지도 않음).
+    prefer_server: 이 컴퓨터 저장 파일이 앱 밖에서 바뀌었음. 서버 기록이 있고 다르면 묻지 않고 DOWNLOAD
+    (OUTDATED / OTHER_DEVICE 는 평소대로: 어느 쪽도 이 컴퓨터 기록을 올리지 않음)."""
     local_hash = record_hash(local_total, local_farm)
     local_sum = summary(local_total, local_farm, local_time)
     if not server:
@@ -220,6 +224,8 @@ def decide_start(state, local_total, local_farm, server, device_id, user_id, now
     server_hash = record_hash(server.get("total"), server.get("farm"))
     if server_hash == local_hash:
         return Decision(NOTHING, local_sum, server_sum)
+    if prefer_server:
+        return Decision(DOWNLOAD, local_sum, server_sum)
     known = state.get("user_id") == user_id and state.get("last_synced_local_hash")
     if not known:                               # 이 기기에서 이 사용자와 처음
         if local_sum["total"] == 0:
@@ -629,9 +635,10 @@ class SyncEngine:
         return self.client.select(INBOX, INBOX_COLUMNS, {"user_id": eq(self._user())}, order="device_id") or []
 
     # ----- 판단 -----
-    def check_start(self, total, farm, local_time=None):
+    def check_start(self, total, farm, local_time=None, prefer_server=False):
         """켤 때·로그인 직후: (Decision, 서버 행). 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다.
-        지금 시즌도 읽어 season_plan 으로 맞춥니다 (그때 서버 행은 지금 시즌 것으로 바꾼 복사본일 수 있음)."""
+        지금 시즌도 읽어 season_plan 으로 맞춥니다 (그때 서버 행은 지금 시즌 것으로 바꾼 복사본일 수 있음).
+        prefer_server: decide_start 와 같음 (이 컴퓨터 저장 파일이 앱 밖에서 바뀜)."""
         uid = self._user()
         self._check_owner(uid)
         server = self.fetch_server()
@@ -639,7 +646,7 @@ class SyncEngine:
         with self._lock:
             state = dict(self.state)
         d = decide_start(state, total, farm, server, self.device_id, uid, self.clock(), local_time,
-                         self.app_version)
+                         self.app_version, prefer_server)
         d, server = season_plan(d, state, total, farm, server, season, uid)
         if d.action == NOTHING and server:
             with self._lock:

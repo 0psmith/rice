@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QPushButton  # noqa: 
 
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
+from ssalmeok.storage import save as store  # noqa: E402
 from ssalmeok.ui.controller import KINDS  # noqa: E402
 from ssalmeok.ui.windows.account import AccountWindow  # noqa: E402
 from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
@@ -545,7 +546,7 @@ class FlagNoticeTest(OnlineUICase):
     def test_texts_have_no_numbers(self):
         """기준 숫자(초당·하루 몇 번)는 화면 글 어디에도 쓰지 않음"""
         for text in (V.FLAG_TITLE, V.FLAG_DESC, V.FLAG_RANK_NOTE, V.TAMPER_DESC, V.TAMPER_RANK_NOTE,
-                     V.IMPORT_EDITED, V.IMPORT_DEBUG, V.IMPORT_MARKED):
+                     V.IMPORT_DEBUG, V.IMPORT_MARKED, store.IMPORT_EDITED, store.IMPORT_NO_SEAL):
             self.assertFalse(any(c.isdigit() for c in text), text)
 
     def test_account_flagged(self):
