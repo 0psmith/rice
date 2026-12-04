@@ -1,0 +1,468 @@
+"""쌀먹 Qt - 오락실 창 (ArcadeWindow). 한 창 안에서 화면 셋을 바꿔 보여 줍니다.
+- 목록: 게임 카드(그림, 이름, 설명, 내 이번 주 최고, [시작])와 그 아래 "오늘 받은 보석 12 / 30".
+  카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음). 로그인하지 않았으면 안내만.
+  주간 1등 보너스를 받으면(ctl.arcade.bonus) 맨 위에 안내 카드를 보입니다 (창이 닫혀 있으면 MainWindow 가 안내 상자로).
+- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
+- 결과: 점수, 받은 보석, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines) -> [다시] / [목록으로].
+판 시작·끝·보석·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
+판 도중에 창을 닫으면 그 판은 버립니다(ctl.arcade.cancel, 보석 없음). 창을 열 때마다 설정과 우편함을 다시 확인합니다(refresh)."""
+import random
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QFontMetrics, QPixmap
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES
+from ssalmeok.core.arcade.word_rain import load_words
+from ssalmeok.paths import resource_path
+from ssalmeok.ui.online import message
+from ssalmeok.ui.theme.consts import ARCADE_W, MONEY_IMG
+from ssalmeok.ui.theme.images import get_pixmap
+from ssalmeok.ui.theme.style import font_spec, qfont
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
+from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
+from ssalmeok.view.arcade import board_rows, card_lines, last_text, result_lines, today_text
+
+LIST_H = FIELD_H + 90           # 목록 화면 높이 (게임 화면과 비슷하게: 화면을 바꿔도 창 크기가 그대로)
+ICON = 32                       # 게임 카드 그림 크기
+BOARD_ROWS = 10                 # 펼친 순위에 보이는 줄 수 (내가 그 밖이면 아래에 내 줄 한 줄)
+NICK_W = 250                    # 순위 줄 닉네임 칸 너비 (넘으면 … 으로 줄임)
+LOGIN_HINT = "로그인하면 주간 순위를 볼 수 있어요"
+PRIVACY_HINT = "친 단어는 맞는지 비교하는 데만 쓰고, 어디에도 남기지 않아요."
+_WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
+
+
+def game_words(game_id):
+    """게임의 단어 목록 (처음 한 번만 파일을 읽음)"""
+    if game_id not in _WORDS:
+        _WORDS[game_id] = load_words(resource_path(f"arcade/{game_id}/words_ko.txt"))
+    return _WORDS[game_id]
+
+
+class GameCard(QFrame):
+    """누를 수 있는 게임 카드 (거의 안 움직이고 떼면 clicked). 안의 [시작] 버튼은 따로 눌림"""
+    clicked = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("shoprow")
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            e.accept()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+
+
+class ArcadeWindow(RowsMixin, PopupWindow):
+    KINDS = frozenset({"money", "online"})
+
+    def __init__(self, win):
+        super().__init__(win, "오락실", "arcadewin")
+        self.arcade = self.ctl.start_arcade()
+        self.arcade.changed.connect(self.on_config)
+        self.arcade.finished.connect(self.on_finished)
+        self.arcade.bonus.connect(self.on_bonus)
+        self.state = "list"             # list / game / waiting(서버 답을 기다림) / result
+        self.gid = None                 # 지금(마지막) 게임 id
+        self.views = {}                 # 게임 id -> 게임 화면 (한 번 만들어 다시 씀)
+        self.view = None
+        self.notice = ""                # 주간 1등 보너스 안내 (목록 맨 위, [닫기]로 지움)
+        self.expanded = None            # 순위를 펼친 게임 id
+        self.boards = {}                # 게임 id -> 받은 순위 (로그인하지 않았으면 None)
+        self.board_err = {}             # 게임 id -> 순위를 받지 못한 까닭 (한국어)
+        self.loading = set()            # 순위를 받는 중인 게임 id
+        self.best = {}                  # 게임 id -> 내 이번 주 최고 점수
+        self.user = None                # 순위·최고 점수를 받은 사용자 (로그인이 바뀌면 다 버림)
+        self.cards = []
+        self.today_lbl = None
+        self.result_today = None
+        self.last_score = 0
+
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("clear")
+        self.stack.setFixedWidth(ARCADE_W)
+        self.scroll = self.make_scroll(LIST_H)
+        self.scroll.setFixedSize(ARCADE_W, LIST_H)
+        self.stack.addWidget(self.scroll)
+        self.game_page = clear(QWidget())
+        self.game_lay = QVBoxLayout(self.game_page)
+        self.game_lay.setContentsMargins(0, 0, 0, 0)
+        self.stack.addWidget(self.game_page)
+        self.result_page = clear(QWidget())
+        self.result_lay = QVBoxLayout(self.result_page)
+        self.result_lay.setContentsMargins(0, 0, 0, 0)
+        self.result_box = None
+        self.stack.addWidget(self.result_page)
+        self.outer.addWidget(self.stack)
+        self.refresh_list()
+
+    # ----- 화면 바꾸기 -----
+    def page_name(self):
+        w = self.stack.currentWidget()
+        return "list" if w is self.scroll else "game" if w is self.game_page else "result"
+
+    def show_list(self):
+        if self.view is not None and self.view.running:
+            self.view.stop()
+            self.arcade.cancel()
+        self.state = "list"
+        self.refresh_list()
+        self.stack.setCurrentWidget(self.scroll)
+
+    def view_for(self, game_id):
+        view = self.views.get(game_id)
+        if view is None:
+            view = WordRainView(self.ctl, game_words(game_id), random.Random())
+            view.ended.connect(self.on_ended)
+            self.views[game_id] = view
+            self.game_lay.addWidget(view)
+        return view
+
+    def play(self, game_id, words=None, rng=None):
+        """게임 시작 (words / rng 는 테스트에서 바꿔 끼움)"""
+        if game_id not in GAME_BY_ID:
+            return
+        view = self.view_for(game_id)
+        if words is not None:
+            view.words = list(words)
+        view.rng = rng if rng is not None else random.Random()
+        for gid, v in self.views.items():
+            v.setVisible(gid == game_id)
+        self.gid = game_id
+        self.view = view
+        self.state = "game"
+        self.stack.setCurrentWidget(self.game_page)
+        self.arcade.begin(game_id)
+        view.start()
+        self.activateWindow()
+        view.edit.setFocus()
+
+    def on_ended(self, score, counts, seconds):
+        """판이 끝남: 결과는 ctl.arcade 가 finished 로 (바로 또는 서버 답이 온 뒤)"""
+        self.state = "waiting"
+        self.last_score = int(score)
+        self.show_result(None)
+        self.arcade.end(self.gid, score, counts, seconds)
+
+    def on_finished(self, res):
+        if res.get("best") is not None and self.gid is not None:     # 서버가 알려 준 이번 주 내 최고
+            self.best[self.gid] = res["best"]
+            self.boards.pop(self.gid, None)                              # 순위는 다음에 펼칠 때 다시 받음
+        if self.state != "waiting":         # 창을 닫았거나 새 판 중: 보석은 이미 들어감, 화면만 맞춤
+            if self.page_name() == "list" and self.isVisible():
+                self.refresh_list()
+            return
+        self.state = "result"
+        self.show_result(res)
+
+    def show_result(self, res):
+        """결과 화면. res 가 None 이면 '결과를 확인하는 중…'"""
+        if self.result_box is not None:
+            self.result_box.hide()
+            self.result_box.deleteLater()
+        box = clear(QWidget())
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(24, 24, 24, 24)
+        lay.setSpacing(10)
+        lay.addStretch(2)
+        game = GAME_BY_ID.get(self.gid) or {"name": ""}
+        lay.addWidget(label(game["name"], "hdr", Qt.AlignCenter))
+        lines = result_lines(res) if res is not None else [f"{self.last_score:,}점"]
+        lay.addWidget(label(lines[0], "total", Qt.AlignCenter))
+        if res is None:
+            lay.addWidget(label("결과를 확인하는 중…", "lsub", Qt.AlignCenter))
+        else:
+            row = clear(QWidget())
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(6)
+            rl.addStretch(1)
+            pm = get_pixmap("gem_16px", MONEY_IMG)
+            if pm is not None and res.get("gems"):
+                pic = QLabel()
+                pic.setObjectName("clear")
+                pic.setPixmap(pm)
+                rl.addWidget(pic)
+            rl.addWidget(label(lines[1], "gem" if res.get("gems") else "lsub"))
+            rl.addStretch(1)
+            lay.addWidget(row)
+            for text in lines[2:]:
+                lb = label(text, "ltext", Qt.AlignCenter)
+                lb.setWordWrap(True)
+                lay.addWidget(lb)
+        lay.addSpacing(6)
+        self.result_today = label(today_text(*self.arcade.today()), "lgold", Qt.AlignCenter)
+        lay.addWidget(self.result_today)
+        lay.addSpacing(18)
+        btns = clear(QWidget())
+        bl = QHBoxLayout(btns)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        bl.addStretch(1)
+        bl.addWidget(button("다시", "buy", lambda _=False: self.play(self.gid)))
+        bl.addWidget(button("목록으로", "ghost", lambda _=False: self.show_list()))
+        bl.addStretch(1)
+        lay.addWidget(btns)
+        lay.addStretch(3)
+        self.result_box = box
+        self.result_lay.addWidget(box)
+        self.stack.setCurrentWidget(self.result_page)
+
+    # ----- 순위 -----
+    def _check_user(self):
+        """로그인한 사용자가 바뀌었으면 받아 둔 순위·최고 점수를 버립니다. 바뀌었으면 True"""
+        on = getattr(self.ctl, "online", None)
+        uid = on.auth.user_id if on is not None and on.enabled and on.logged_in else None
+        if uid == self.user:
+            return False
+        self.user = uid
+        self.boards, self.board_err, self.best = {}, {}, {}
+        self.loading.clear()
+        return True
+
+    def reload(self):
+        """창을 열 때: 설정·우편함 확인, 로그인했으면 게임마다 이번 주 순위(내 최고 점수)를 다시 받음"""
+        self.arcade.refresh()
+        self._check_user()
+        self.boards.clear()
+        self.board_err.clear()
+        if self.user is not None:
+            for g in GAMES:
+                self.load_board(g["id"])
+        if self.state in ("list",):
+            self.refresh_list()
+
+    def toggle_board(self, game_id):
+        """카드를 누름: 순위를 펼치거나 접음"""
+        if self.expanded == game_id:
+            self.expanded = None
+        else:
+            self.expanded = game_id
+            if game_id not in self.boards:
+                self.load_board(game_id)
+        self.refresh_list()
+
+    def load_board(self, game_id):
+        if game_id in self.loading:
+            return
+        self.loading.add(game_id)
+        self.board_err.pop(game_id, None)
+        user = self.user
+
+        def done(board, err):
+            if user != self.user:
+                return                          # 그새 로그인이 바뀜
+            self.loading.discard(game_id)
+            if err is not None:
+                self.board_err[game_id] = message(err)
+                self.boards.pop(game_id, None)
+            else:
+                self.boards[game_id] = board
+                if board is not None:
+                    me = board.get("me")
+                    self.best[game_id] = me["best"] if me else None
+            if self.isVisible() and self.page_name() == "list":
+                self.refresh_list()
+        self.arcade.board(game_id, done)
+
+    # ----- 목록 -----
+    def refresh_list(self):
+        if modal_active():
+            self.defer({"all"})
+            return
+        self.take_pending()
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(12, 4, 12, 12)
+        lay.setSpacing(8)
+        if self.notice:
+            ml, rl = self.card(lay)
+            self.text_block(ml, "보너스", self.notice)
+            rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_notice()), 0, Qt.AlignRight)
+        self.cards = []
+        for g in GAMES:
+            self.cards.append(self.game_card(lay, g))
+            if self.expanded == g["id"]:
+                self.board_panel(lay, g["id"])
+        row = clear(QWidget())
+        tl = QHBoxLayout(row)
+        tl.setContentsMargins(4, 4, 4, 0)
+        tl.setSpacing(6)
+        pm = get_pixmap("gem_16px", MONEY_IMG)
+        if pm is not None:
+            pic = QLabel()
+            pic.setObjectName("clear")
+            pic.setPixmap(pm)
+            tl.addWidget(pic)
+        self.today_lbl = label(today_text(*self.arcade.today()), "ltext")
+        tl.addWidget(self.today_lbl)
+        tl.addStretch(1)
+        lay.addWidget(row)
+        note = label(PRIVACY_HINT, "tiny")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        lay.addStretch(1)
+        self.swap(self.scroll, content)
+
+    def clear_notice(self):
+        self.notice = ""
+        self.refresh_list()
+
+    def game_card(self, lay, g):
+        card = GameCard()
+        hl = QHBoxLayout(card)
+        hl.setContentsMargins(12, 10, 12, 10)
+        hl.setSpacing(12)
+        pm = QPixmap(resource_path(g["icon"]))
+        pic = QLabel()
+        pic.setObjectName("clear")
+        pic.setFixedSize(ICON, ICON)
+        if not pm.isNull():
+            pic.setPixmap(pm.scaled(ICON, ICON, Qt.KeepAspectRatio, Qt.FastTransformation))
+        hl.addWidget(pic, 0, Qt.AlignTop)
+        name, desc, best = card_lines(g, self.best.get(g["id"]))
+        mid = clear(QWidget())
+        ml = QVBoxLayout(mid)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(3)
+        ml.addWidget(label(name, "rname"))
+        d = label(desc, "rdesc")
+        d.setWordWrap(True)
+        ml.addWidget(d)
+        ml.addWidget(label(best, "price"))
+        hl.addWidget(mid, 1)
+        start = button("시작", "buy", lambda _=False, gid=g["id"]: self.play(gid))
+        hl.addWidget(start, 0, Qt.AlignVCenter)
+        card.clicked.connect(lambda gid=g["id"]: self.toggle_board(gid))
+        set_tip(card, "누르면 이번 주 순위를 펼쳐요" if self.expanded != g["id"] else "누르면 순위를 접어요")
+        lay.addWidget(card)
+        return card
+
+    def board_panel(self, lay, game_id):
+        box = QFrame()
+        box.setObjectName("lvcur")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(14, 10, 14, 10)
+        bl.setSpacing(4)
+        bl.addWidget(label("이번 주 순위", "hdr"))
+        lay.addWidget(box)
+
+        def note(text, obj="lsub"):
+            lb = label(text, obj)
+            lb.setWordWrap(True)
+            bl.addWidget(lb)
+
+        if game_id in self.board_err:
+            note(f"순위를 불러오지 못했어요. {self.board_err[game_id]}")
+            bl.addWidget(button("다시 불러오기", "ghost", lambda _=False: self.retry_board(game_id)), 0, Qt.AlignLeft)
+            return
+        if game_id in self.loading or game_id not in self.boards:
+            note("불러오는 중…")
+            return
+        board = self.boards[game_id]
+        if board is None:
+            note(LOGIN_HINT)
+            on = getattr(self.ctl, "online", None)
+            if on is not None and on.enabled:
+                bl.addWidget(button("계정 창 열기", "ghost", lambda _=False: self.win.open_account()), 0, Qt.AlignLeft)
+            return
+        me = board.get("me")
+        on = getattr(self.ctl, "online", None)
+        my_nick = on.nickname if on is not None else ""
+        rows = board_rows(board)
+        shown_me = False
+        for rank, nick, score, mine in rows[:BOARD_ROWS]:
+            mine = mine or bool(me and me.get("rank") == rank and nick == my_nick)
+            shown_me = shown_me or mine
+            bl.addWidget(self.board_row(rank, nick, score, mine))
+        if not rows:
+            note("이번 주 기록이 아직 없어요")
+        if me and not shown_me:
+            text = f"내 최고 {me['best']:,}점" + (f" · {me['rank']:,}등" if me.get("rank") else "")
+            note(text, "lhot")
+        note(last_text(board))
+
+    def board_row(self, rank, nick, score, mine):
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(8)
+        obj = "lhot" if mine else "ltext"
+        hl.addWidget(label(f"{rank}", obj, Qt.AlignRight | Qt.AlignVCenter, 36))
+        fm = QFontMetrics(qfont(font_spec(self.ctl.look_ids()[1], 10, "bold" if mine else None)))
+        shown = fm.elidedText(nick, Qt.ElideRight, NICK_W)
+        nl = label(shown, obj)
+        if shown != nick:
+            set_tip(nl, nick)
+        hl.addWidget(nl, 1)
+        hl.addWidget(label(score, "lgold", Qt.AlignRight | Qt.AlignVCenter))
+        return row
+
+    def retry_board(self, game_id):
+        self.load_board(game_id)
+        self.refresh_list()
+
+    # ----- 바뀜 -----
+    def on_changed(self, kinds):
+        changed_user = self._check_user()
+        if changed_user and self.user is not None:
+            for g in GAMES:
+                self.load_board(g["id"])
+        self.update_today()
+
+    def on_config(self):
+        self.update_today()
+
+    def update_today(self):
+        """오늘 받은 보석 글자 (게임 화면이면 건드리지 않음)"""
+        page = self.page_name()
+        if page == "list":
+            self.refresh_list()
+        elif page == "result" and self.result_today is not None:
+            self.result_today.setText(today_text(*self.arcade.today()))
+
+    def on_bonus(self, text):
+        """주간 1등 보너스 안내: 창이 보일 때만 목록 맨 위에 (닫혀 있으면 MainWindow 가 안내 상자로)"""
+        if not self.isVisible():
+            return
+        self.notice = f"{self.notice}\n{text}" if self.notice else text
+        if self.page_name() == "list":
+            self.refresh_list()
+
+    # ----- 멈춤 / 닫기 -----
+    def pause_game(self):
+        if self.view is not None and self.view.running:
+            self.view.pause()
+
+    def changeEvent(self, e):
+        t = e.type()
+        if t == QEvent.ActivationChange and not self.isActiveWindow():
+            self.pause_game()
+        elif t == QEvent.WindowStateChange and self.isMinimized():
+            self.pause_game()
+        super().changeEvent(e)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape and self.view is not None and self.view.running and not self.view.paused:
+            self.view.pause()                       # 판 중 Esc 는 멈춤 (멈춘 뒤 Esc 는 창 닫기)
+            return
+        super().keyPressEvent(e)
+
+    def hideEvent(self, e):
+        self.pause_game()
+        super().hideEvent(e)
+
+    def closeEvent(self, e):
+        """판 도중에 닫으면 그 판은 버립니다 (보석 없음). 다시 열면 목록"""
+        if self.view is not None and self.view.running:
+            self.view.stop()
+            self.arcade.cancel()
+        self.state = "list"
+        self.stack.setCurrentWidget(self.scroll)
+        super().closeEvent(e)

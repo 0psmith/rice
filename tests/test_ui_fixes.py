@@ -2,6 +2,7 @@
 화면 없이(offscreen) 돌고, 저장은 임시 폴더로 합니다.
 실행:  uv run python -m unittest discover tests"""
 import os
+import random
 import tempfile
 import unittest
 from unittest import mock
@@ -11,7 +12,7 @@ from test_window import APP, WindowCase
 from test_farm import rich_farm
 
 from PySide6.QtCore import QEvent, QPoint  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QHelpEvent, QMovie, QPixmap  # noqa: E402
+from PySide6.QtGui import QFontMetrics, QGuiApplication, QHelpEvent, QMovie, QPixmap  # noqa: E402
 from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QToolTip, QVBoxLayout, QWidget  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
@@ -23,7 +24,7 @@ from ssalmeok.core.fmt import fmt  # noqa: E402
 from ssalmeok.ui.main import animals as animals_mod  # noqa: E402
 from ssalmeok.ui.main.cards import inner_width  # noqa: E402
 from ssalmeok.ui.main.topbar import BUTTONS  # noqa: E402
-from ssalmeok.ui.theme.consts import BOOST_ROWS, NORMAL_W  # noqa: E402
+from ssalmeok.ui.theme.consts import ARCADE_H, ARCADE_W, BOOST_ROWS, NORMAL_W  # noqa: E402
 from ssalmeok.ui.theme.images import get_movie  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART, SkinArt, effect_folder, frame_key, pixmaps_bytes  # noqa: E402
 from ssalmeok.ui.theme import style  # noqa: E402
@@ -149,6 +150,66 @@ class FontFitTest(Case):
             heights.add(win.height())
         self.assertEqual(len(heights), 1, heights)                   # 글꼴을 바꿔도 창 높이는 그대로
 
+    def check_fits(self, page, fid, name):
+        """page 안의 보이는 글자가 잘리지 않고 ARCADE_W 를 넘지 않음"""
+        for lb in page.findChildren(QLabel):
+            if not lb.isVisibleTo(page) or not lb.text():
+                continue
+            what = f"{fid} {name} {lb.text()!r}"
+            right = lb.mapTo(page, lb.rect().topRight()).x()
+            self.assertLessEqual(right, ARCADE_W, what)
+            if lb.wordWrap():
+                self.assertGreaterEqual(lb.height(), lb.heightForWidth(lb.width()), what)
+            else:
+                self.assertGreaterEqual(lb.width(), lb.sizeHint().width(), what)
+                self.assertGreaterEqual(lb.height(), lb.sizeHint().height(), what)
+        for b in page.findChildren(QAbstractButton):
+            if b.isVisibleTo(page):
+                self.assertGreaterEqual(b.width(), b.sizeHint().width(), f"{fid} {name} {b.text()!r}")
+
+    def test_arcade_fits_every_font(self):
+        """오락실 목록(순위 펼침)·게임·결과 화면이 어느 글꼴로도 ARCADE_W 를 넘지 않고 글자가 잘리지 않음"""
+        register_fonts()
+        fonts = [f["id"] for f in FONTS if f["ok"]]
+        self.assertGreater(len(fonts), 1)
+        win = self.window(fonts=list(fonts))
+        win.open_arcade()
+        aw = win.arcade_win
+        widths = set()
+        for fid in fonts:
+            win.ctl.set_font(fid)
+            aw.show_list()
+            aw.notice = "지난 주 '단어 소나기' 1등! 보석 1,000개를 받았어요"
+            aw.expanded = None
+            aw.toggle_board("word_rain")                                   # 로그인 전 안내
+            APP.processEvents()
+            self.check_fits(aw.scroll.widget(), fid, "list")
+            widths.add(aw.width())
+            aw.play("word_rain", words=["모내기볍씨", "가을걷이논", "abcdef"], rng=random.Random(3))
+            view = aw.view
+            for _ in range(200):
+                view.advance(0.1)
+            APP.processEvents()
+            self.assertTrue(view.model.drops, fid)
+            self.check_fits(aw.game_page, fid, "game")
+            self.assertGreaterEqual(view.edit.height(), view.edit.sizeHint().height(), fid)
+            fm = QFontMetrics(view.field.word_font())
+            for d in view.model.drops:
+                r = view.word_rect(d, fm)
+                self.assertGreaterEqual(r.x(), 0, fid)
+                self.assertLessEqual(r.right(), ARCADE_W, fid)
+            widths.add(aw.width())
+            view.model.score = 123_456_789
+            view.model.hp = 1
+            while aw.page_name() == "game":
+                view.advance(0.1)
+            APP.processEvents()
+            self.check_fits(aw.result_page, fid, "result")
+            widths.add(aw.width())
+            self.assertLessEqual(aw.height(), ARCADE_H + 40, fid)
+        self.assertEqual(widths, {ARCADE_W + 2})                           # 둘레 테두리 1px 씩
+        aw.close()
+
 
 # ---------- U10: 키보드 포커스를 받는 컨트롤이 없음 ----------
 class FocusTest(Case):
@@ -212,6 +273,7 @@ class PopupPlaceTest(Case):
         win.move(ax + aw - win.width(), ay + ah - win.height())        # 미니 창을 오른쪽 아래 구석에
         APP.processEvents()
         for opener, attr in ((win.open_shop, "shop_win"), (win.open_gacha, "gacha_win"), (win.open_notice, "notice_win"),
+                             (win.open_arcade, "arcade_win"),
                              (win.open_levels, "levels_win"), (win.open_settings, "settings_win"),
                              (lambda: win.open_crop_info("데이지"), "crop_win")):
             opener()
@@ -585,7 +647,7 @@ class GifGlobTest(unittest.TestCase):
 
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
-    POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "공지·패치노트": "notice_win", "레벨 표": "levels_win",
+    POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "공지·패치노트": "notice_win", "레벨 표": "levels_win",
               "설정": "settings_win", "계정": "account_win", "친구·순위": "social_win"}
 
     @staticmethod
@@ -594,7 +656,7 @@ class MenuTest(Case):
 
     def check_menu(self, win, switch_text):
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["상점", "뽑기", "공지·패치노트", "레벨 표", "작물 레벨 표", "설정", "-",
+        self.assertEqual(self.texts(menu), ["상점", "뽑기", "오락실", "공지·패치노트", "레벨 표", "작물 레벨 표", "설정", "-",
                                             "계정", "친구·순위", "-",           # 온라인 (로그인 전: 권한·관리 없음)
                                             switch_text, "최소화", "-", "종료"])
         self.assertIs(menu.parentWidget(), win)                      # 창의 스타일시트(스킨 색·글꼴)를 물려받음

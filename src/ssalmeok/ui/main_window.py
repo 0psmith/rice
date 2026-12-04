@@ -1,6 +1,6 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
-여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
+여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·오락실·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
 상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함))를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
@@ -73,6 +73,8 @@ class MainWindow(QWidget):
         self.pet_sync = None
         self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.content_win = None             # 콘텐츠 관리 창 (관리자·주인, ui/windows/content)
+        self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
+        self.arcade_box = None              # 오락실 창이 닫혀 있을 때 띄운 주간 1등 보너스 안내 상자
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -119,6 +121,7 @@ class MainWindow(QWidget):
         self.online.start()                        # 기억해 둔 로그인 되살리기 (스레드, 오프라인이면 조용히)
         self.start_pet_sync()
         self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤 설정과 주간 1등 우편함 확인 (ui/arcade.py)
+        self.ctl.arcade.bonus.connect(self.arcade_bonus)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -460,7 +463,7 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.admin_win, self.content_win) if w is not None]
+                            self.roles_win, self.admin_win, self.content_win, self.arcade_win) if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -559,6 +562,33 @@ class MainWindow(QWidget):
         self.content_win.reload()
         self.show_popup(self.content_win, 80)
 
+    def open_arcade(self):
+        """오락실 창 (열 때마다 설정·우편함·이번 주 순위를 다시 확인)"""
+        if self.arcade_win is None:
+            from ssalmeok.ui.windows.arcade.window import ArcadeWindow
+            self.arcade_win = ArcadeWindow(self)
+        self.arcade_win.reload()
+        self.show_popup(self.arcade_win, 60)
+
+    def arcade_bonus(self, text):
+        """주간 1등 보너스 안내. 오락실 창이 보이면 그 창이 목록 맨 위에 보여 주고, 아니면 기다리지 않는 안내 상자
+        (이미 떠 있으면 그 상자에 한 줄 더함)."""
+        if self.arcade_win is not None and self.arcade_win.isVisible():
+            return
+        box = self.arcade_box
+        try:
+            if box is not None and box.isVisible():
+                box.setText(f"{box.text()}\n{text}")
+                box.raise_()
+                return
+        except RuntimeError:                        # 닫혀서 지워진 상자
+            pass
+        box = QMessageBox(QMessageBox.Information, "오락실", text, QMessageBox.Ok, self)
+        box.setWindowModality(Qt.NonModal)
+        box.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.arcade_box = box
+        box.show()
+
     def open_debug(self):
         """디버그 창 (디버그 모드에서만). ui/debug 는 여기서 처음 import 합니다 (exe 빌드에서는 빠져 있음)."""
         if not self.debug:
@@ -606,6 +636,7 @@ class MainWindow(QWidget):
         menu = QMenu(self)
         menu.addAction("상점", lambda: self.open_shop())
         menu.addAction("뽑기", lambda: self.open_gacha())
+        menu.addAction("오락실", lambda: self.open_arcade())
         menu.addAction("공지·패치노트", lambda: self.open_notice())
         menu.addAction("레벨 표", lambda: self.open_levels())
         crops = menu.addMenu("작물 레벨 표")              # 가진 작물마다 (기본 화면에서는 카드 이름을 눌러도 열림)
