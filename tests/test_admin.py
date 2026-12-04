@@ -811,11 +811,6 @@ class SeasonRanksTest(AdminUICase):
         self.assertIn("이번 시즌 · 12월 1일부터", t)                 # 시즌 이름을 못 받으면 순위 줄의 시작일
         self.assertEqual(sw.msg, "")                                 # 조용히
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ---------------------------------------------------------------------------
 # 오락실 탭 (view/admin.py 의 arcade_* + 관리 창 '오락실' 탭)
 # ---------------------------------------------------------------------------
@@ -1031,6 +1026,58 @@ class AdminArcadeTest(AdminUICase):
         self.assertIn(A.arcade_voided_text("빠른손"), t)
         self.assertEqual(len(self.calls("admin_arcade_top")), 2)
 
+    def test_game_switch_while_loading(self):
+        """상위 판을 받는 중에 다른 게임을 고르면, 받은 뒤 새 게임의 목록을 다시 받음"""
+        from ssalmeok.core import arcade as core_arcade
+        c = self.cloud
+        c.add_user("p1", "소나기손")
+        c.add_user("p2", "두번째손")
+        self.add_run("p1", 7000, 60.0)
+        self.add_run("p2", 3000, 60.0, game="second")
+        extra = {"id": "second", "name": "둘째 게임", "desc": "", "icon": ""}
+        games = core_arcade.GAMES + [extra]
+        with (mock.patch.object(core_arcade, "GAMES", games), mock.patch.object(A, "GAMES", games),
+              mock.patch.object(W, "GAMES", games), mock.patch.dict(core_arcade.GAME_BY_ID, {"second": extra}),
+              mock.patch.dict(type(c).ARCADE_GAMES, {"second": {}})):
+            win, aw = self.open_arcade()
+            self.assertIn("1등 소나기손", texts(aw))
+            self.assertEqual(len(buttons(aw, "둘째 게임")), 1)
+            aw.load_arcade_top()                                             # 받는 중 (결과는 아직 안 돌아옴)
+            self.assertIn("arc_top", aw.loading)
+            aw.pick_arc_game("second")                                       # 그 사이에 다른 게임을 고름
+            self.idle()
+            self.idle()
+            self.assertEqual(aw.arc_game, "second")
+            t = texts(aw)
+            self.assertIn("1등 두번째손", t)
+            self.assertNotIn("1등 소나기손", t)
+            self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "second"})
+            buttons(aw, "단어 소나기")[0].click()                            # 다시 돌아와도 맞음
+            self.idle()
+            self.idle()
+            self.assertIn("1등 소나기손", texts(aw))
+
+    def test_void_buttons_disabled_while_reloading(self):
+        self.cloud.add_user("p1", "빠른손")
+        self.add_run("p1", 9000, 75.0)
+        win, aw = self.open_arcade()
+        [b] = buttons(aw, A.VOID_TEXT)
+        self.assertTrue(b.isEnabled())
+        aw.load_arcade_top()                                                 # 무효 뒤 목록을 다시 받는 중
+        aw.refresh()
+        self.assertFalse(buttons(aw, A.VOID_TEXT)[0].isEnabled())
+        self.idle()
+        self.assertTrue(buttons(aw, A.VOID_TEXT)[0].isEnabled())
+
+    def test_apply_tip_explains_problem(self):
+        win, aw = self.open_arcade()
+        self.assertEqual(aw.arc_apply.toolTip(), "")
+        aw.arc_spins["gem_score"].setValue(50)
+        self.assertFalse(aw.arc_apply.isEnabled())
+        self.assertIn(A.arcade_problems({"gem_score": 50})[0], aw.arc_apply.toolTip())
+        aw.arc_spins["gem_score"].setValue(500)
+        self.assertEqual(aw.arc_apply.toolTip(), "")
+
     def test_empty_top(self):
         win, aw = self.open_arcade()
         self.assertIn(A.ARCADE_TOP_EMPTY, texts(aw))
@@ -1055,3 +1102,7 @@ class AdminArcadeTest(AdminUICase):
         win, aw = self.open_arcade()
         self.assertIn(A.ARCADE_FAILED, texts(aw))
         self.assertEqual(buttons(aw, "적용"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

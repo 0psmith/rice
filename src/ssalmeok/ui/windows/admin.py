@@ -21,7 +21,7 @@ from ssalmeok.net import policy as net_policy
 from ssalmeok.net.admin import RATE_KEYS, Admin
 from ssalmeok.net.arcade import Arcade
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
-from ssalmeok.ui.widgets.common import button, clear, label
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.widgets.when import WhenPicker
@@ -293,7 +293,9 @@ class AdminWindow(RowsMixin, PopupWindow):
         api, game = self.arc_api, self.arc_game
 
         def done(rows, err):
-            if not err and game == self.arc_game:
+            if game != self.arc_game:
+                self.load_arcade_top()              # 받는 사이에 다른 게임을 골랐음: 이 결과는 버리고 새 게임을 받음
+            elif not err:
                 self.arc_top = rows
         self._run("arc_top", lambda: api.admin_top(game), done)
 
@@ -414,6 +416,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 self.arc_problem.setVisible(bool(problems))
             if self.arc_apply is not None:
                 self.arc_apply.setEnabled(not problems and "arc_apply" not in self.loading)
+                set_tip(self.arc_apply, "\n".join(problems))     # 꺼진 까닭 (문제가 없으면 말풍선 없음)
         except RuntimeError:                        # 이미 지운 위젯
             pass
 
@@ -771,5 +774,5 @@ class AdminWindow(RowsMixin, PopupWindow):
             ml, rl = self.card(lay)
             self.text_block(ml, title, line)
             b = button(A.VOID_TEXT, "buy", lambda _=False, row=r: self.void_run(row))
-            b.setEnabled("void" not in self.loading)
+            b.setEnabled("void" not in self.loading and "arc_top" not in self.loading)     # 다시 받는 동안은 끔
             rl.addWidget(b, 0, Qt.AlignRight)
