@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QToo
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
-from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONTS  # noqa: E402
+from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, FONTS  # noqa: E402
 from ssalmeok.core.balance.crops import CROPS  # noqa: E402
 from ssalmeok.core.fmt import fmt  # noqa: E402
 from ssalmeok.ui.main import animals as animals_mod  # noqa: E402
@@ -26,7 +26,8 @@ from ssalmeok.ui.main.topbar import BUTTONS  # noqa: E402
 from ssalmeok.ui.theme.consts import BOOST_ROWS, NORMAL_W  # noqa: E402
 from ssalmeok.ui.theme.images import get_movie  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART, SkinArt, effect_folder, frame_key, pixmaps_bytes  # noqa: E402
-from ssalmeok.ui.theme.style import register_fonts, tip_stylesheet  # noqa: E402
+from ssalmeok.ui.theme import style  # noqa: E402
+from ssalmeok.ui.theme.style import font_spec, register_fonts, tip_stylesheet  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.ui.widgets.common import set_tip  # noqa: E402
 from ssalmeok.ui.widgets.popup import beside_pos, clamp_pos  # noqa: E402
@@ -104,6 +105,24 @@ class FontFitTest(Case):
     def _restore_ok(self):
         for f, ok in zip(FONTS, self._ok):
             f["ok"] = ok
+
+    def test_galmuri_sizes(self):
+        """도트 글꼴: 본문 11px, 이름·제목 14px(갈무리14), 큰 글자는 두 글꼴 배수 중 가까운 것, 아주 작은 표시는 기본 글꼴"""
+        register_fonts()
+        if not FONT_BY_ID["galmuri"]["ok"] or ("alt", "galmuri") not in style.FAMILY:
+            self.skipTest("갈무리 글꼴 파일 없음")
+        body, alt = style.FAMILY["galmuri"], style.FAMILY[("alt", "galmuri")]
+        self.assertNotEqual(body, alt)
+        sizes = {pt: font_spec("galmuri", pt)[:3] for pt in (9, 10, 12, 13, 14, 18, 30, 34)}
+        self.assertEqual(sizes[9], (body, "px", 11))
+        self.assertEqual(sizes[10], (body, "px", 11))
+        for pt in (12, 13, 14):
+            self.assertEqual(sizes[pt], (alt, "px", 14))
+        self.assertFalse(font_spec("galmuri", 12, "bold")[3])          # 흉내 낸 굵게는 쓰지 않음 (도트가 번짐)
+        self.assertEqual(sizes[18], (body, "px", 22))
+        self.assertEqual(sizes[30], (body, "px", 44))
+        self.assertEqual(sizes[34], (body, "px", 44))
+        self.assertEqual(font_spec("galmuri", 6)[:3], font_spec("default", 6)[:3])
 
     def test_topbar_fits_and_height_same_for_every_font(self):
         register_fonts()

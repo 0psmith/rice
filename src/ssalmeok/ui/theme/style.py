@@ -8,12 +8,19 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
+from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.skinart import ART
 
 FAMILY = {}        # 글꼴 id -> Qt에 등록된 실제 글꼴 이름 (register_fonts가 채움)
 _REGISTERED = {}   # (파일 경로, 크기, 고친 시각) -> 등록한 글꼴 이름 (등록에 실패했으면 None). 같은 파일은 한 번만 등록
 OUTLINE_PX = 3     # 배경 그림 위 글자(ui.widgets.outline.OutlineLabel)의 테두리 두께 (받침색 PANEL)
 GLASS_ALPHA = 190  # '작물 칸 반투명'을 켰을 때 작물 카드 바탕(PANEL)의 불투명도 (0~255, 약 75%)
+# 도트 글꼴의 큰 글자용 짝 글꼴 (내장 파일만): 글꼴 id -> (resources 안의 파일, 원래 크기 px). register_fonts 가 등록하고
+# 등록한 이름은 FAMILY[("alt", id)]. 서버에서 받은 글꼴에는 없음(본문 글꼴의 배수만 씀)
+PIXEL_ALT = {"galmuri": ("fonts/Galmuri14.ttf", 14)}
+BODY_MAX_PT = 11   # 도트 글꼴에서 이 크기(기본 글꼴 pt) 이하는 본문: 원래 크기 그대로
+MID_MAX_PT = 15    # 그 위로 이 크기까지(이름·제목·미니 시계)는 짝 글꼴(PIXEL_ALT)의 원래 크기
+PIXEL_MIN_PT = 8   # 도트 글꼴에서 이보다 작은 글자는 기본 글꼴로 (원래 크기보다 작게는 또렷하게 못 그림)
 
 
 def register_font_file(path):
@@ -57,6 +64,30 @@ def register_fonts():
         if family:
             FAMILY[f["id"]] = family
             f["ok"] = True
+    for fid, (rel, _px) in PIXEL_ALT.items():
+        alt = register_font_file(resource_path(rel))
+        if alt:
+            FAMILY[("alt", fid)] = alt
+        else:
+            FAMILY.pop(("alt", fid), None)
+
+
+def pixel_spec(font_id, family, px, size, weight=None):
+    """도트 글꼴의 (family, 'px', 크기, bold). 기본 글꼴 pt(size)를 픽셀로 바꾼 크기에 가장 가까운 '또렷한 크기'를 고릅니다.
+    또렷한 크기 = 원래 글꼴 크기의 정수 배. 같은 묶음의 큰 글꼴(PIXEL_ALT, 예: 갈무리14)이 있으면 그 크기의 배수도 쓸 수 있어
+    11px 다음이 22px로 건너뛰지 않습니다(제목·이름은 14px).
+    - 본문(BODY_MAX_PT 이하)은 늘 원래 크기 (글꼴마다 폭이 달라 화면이 넘치지 않게)
+    - 이름·제목(MID_MAX_PT 이하)은 짝 글꼴 원래 크기 (갈무리: 11px 본문 위 14px). 짝 글꼴은 굵은 파일이 없고,
+      흉내 낸 굵게는 도트가 번질 수 있어(Mac) 쓰지 않음
+    - 그보다 크면(큰 숫자·물음표) 본문 글꼴의 배수 (굵은 글꼴 그대로)
+    짝 글꼴이 없으면 예전처럼 원래 크기의 배수만 씁니다."""
+    if size <= BODY_MAX_PT:
+        return family, "px", px, False
+    alt = PIXEL_ALT.get(font_id)
+    alt_family = FAMILY.get(("alt", font_id))
+    if alt is not None and alt_family is not None and size <= MID_MAX_PT:
+        return alt_family, "px", alt[1], False
+    return family, "px", max(px, int(round(size * 4 / 3 / px)) * px), False
 
 
 def font_spec(font_id, size, weight=None):
@@ -67,8 +98,10 @@ def font_spec(font_id, size, weight=None):
         f = FONTS[0]
     family = FAMILY.get(f["id"], f["family"])
     px = f["pixel"]
+    if px and size < PIXEL_MIN_PT:      # 도트 글꼴은 원래 크기보다 작게 못 그림: 아주 작은 표시(미니 ▲▼)는 기본 글꼴로
+        return font_spec(FONTS[0]["id"], size, weight)
     if px:      # 도트 글꼴: 원래 크기의 정수 배(픽셀)로만 키워서 또렷하게 (굵게는 쓰지 않음)
-        return family, "px", max(px, int(round(size * 4 / 3 / px)) * px), False
+        return pixel_spec(f["id"], family, px, size, weight)
     pt = max(1, int(round(size * f["scale"])))
     bold = bool(f.get("bold")) or weight == "bold"      # 굵은 글꼴 파일을 쓰는 글꼴은 모든 글자를 굵게
     return family, "pt", pt, bold
