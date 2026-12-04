@@ -28,6 +28,11 @@ def key_source(hex_text):
 
 
 def main(environ=os.environ):
+    if hasattr(sys.stdout, "reconfigure"):          # GitHub 의 Windows 빌드 화면은 cp1252 라 한국어를 쓰면 멈춤
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            pass
     hex_text = environ.get("SAVE_SEAL_KEY", "")
     is_tag = environ.get("GITHUB_REF_TYPE", "") == "tag"
     if not hex_text.strip():

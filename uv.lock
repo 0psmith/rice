@@ -204,7 +204,7 @@ wheels = [
 
 [[package]]
 name = "ssalmeok"
-version = "2.7.0"
+version = "2.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
