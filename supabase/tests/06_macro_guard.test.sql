@@ -31,28 +31,28 @@ insert into public.profiles (user_id, nickname, public_rank) values
 
 -- ---------- 처음 기록 ----------
 insert into public.saves (user_id, farm, level, total) values
-  ('a6000000-0000-0000-0000-00000000000a', '{"coins": 1}', 1, 5000000);
+  ('a6000000-0000-0000-0000-00000000000a', '{"coins": 1}', 1, 900000);
 select is((select flagged from public.stats where user_id = 'a6000000-0000-0000-0000-00000000000a'), false,
-          '처음 올린 기록은 아무리 커도 표시 없음 (판단할 기준이 없음)');
+          '처음 올린 기록은 지나치게 크지 않으면 표시 없음 (큰 것은 10_tamper_guard)');
 select results_eq($$ select day_start, day_base, day_allow from public.stats
                      where user_id = 'a6000000-0000-0000-0000-00000000000a' $$,
-                  $$ values ((now() at time zone 'Asia/Seoul')::date, 5000000::bigint, 500000::bigint) $$,
+                  $$ values ((now() at time zone 'Asia/Seoul')::date, 900000::bigint, 500000::bigint) $$,
                   '처음 기록이 그날(한국 시각)의 기준');
 
 -- ---------- 속도: 초당 60 + 1000 ----------
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
-update public.saves set total = 5000000 + 1600, farm = '{"coins": 2}'
+update public.saves set total = 900000 + 1600, farm = '{"coins": 2}'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
 select is((select flagged from public.stats where user_id = 'a6000000-0000-0000-0000-00000000000a'), false,
           '10초에 1600 늘어난 것은 괜찮음 (한도 10*60+1000)');
 update public.stats set updated_at = now() - interval '10 seconds'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
-update public.saves set total = 5001600 + 1601, farm = '{"coins": 3}'
+update public.saves set total = 901600 + 1601, farm = '{"coins": 3}'
  where user_id = 'a6000000-0000-0000-0000-00000000000a';
 select is((select flagged from public.stats where user_id = 'a6000000-0000-0000-0000-00000000000a'), true,
           '10초에 1601 늘어나면 표시');
-select is((select total from public.saves where user_id = 'a6000000-0000-0000-0000-00000000000a'), 5003201::bigint,
+select is((select total from public.saves where user_id = 'a6000000-0000-0000-0000-00000000000a'), 903201::bigint,
           '표시만 하고 저장은 막지 않음');
 
 -- ---------- 하루 상한: 같은 날 500000 까지 (속도는 3시간 지난 것으로 넉넉히: 10800*60+1000) ----------
