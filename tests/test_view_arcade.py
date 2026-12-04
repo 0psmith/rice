@@ -50,11 +50,17 @@ class ArcadeTextTest(unittest.TestCase):
                  "me": {"best": 900, "rank": 2},
                  "last": {"nickname": "다", "score": 1234}}
         self.assertEqual(arcade.board_rows(board),
-                         [(1, "가", "12.35K점", False), (2, "나", "900점", True)])
+                         [(1, "가", "12,345점", False), (2, "나", "900점", True)])
         self.assertEqual(arcade.last_text(board), "지난 주 1등: 다 · 1,234점")
         self.assertEqual(arcade.last_text({"top": [], "me": None, "last": None}),
                          "지난 주 기록이 없어요")
         self.assertEqual(arcade.board_rows({"top": []}), [])
+
+    def test_full_digits(self):
+        res = {"score": 12345, "gems": 1234, "rank": 1, "best": 20000, "mode": "server"}
+        self.assertEqual(arcade.result_lines(res), [
+            "12,345점", "보석 1,234개를 받았어요", "이번 주 1등 · 내 최고 20,000점"])
+        self.assertEqual(arcade.today_text(12345, 30000), "오늘 받은 보석 12,345 / 30,000")
 
     def test_bonus(self):
         self.assertEqual(arcade.bonus_text("단어 소나기", 50),
