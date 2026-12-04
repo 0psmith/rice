@@ -39,7 +39,7 @@
 ## 로컬에서 설치 파일 만들기
 
 ```powershell
-._build.bat setup        # onedir 빌드 -> dist\쌀먹_qt\, 설치 파일 -> dist\ssalmeok_setup.exe
+.\1_build.bat setup        # onedir 빌드 -> dist\쌀먹_qt\, 설치 파일 -> dist\ssalmeok_setup.exe
 ```
 
 Inno Setup 6이 필요합니다. 없으면 관리자 권한 없이 설치할 수 있습니다.
