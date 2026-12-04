@@ -1,4 +1,6 @@
-"""쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다."""
+"""쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다.
+설정 '작물 칸 반투명'(card_translucent)을 켜면 카드에 glass 표시를 붙이고, 배경 그림이 있는 스킨이면 스타일시트
+(ui.theme.style.look_rules)가 카드 바탕을 반투명하게 칠합니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -8,7 +10,7 @@ from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
-from ssalmeok.ui.widgets.common import full_text, make_clickable, set_tip
+from ssalmeok.ui.widgets.common import full_text, make_clickable, set_bar_value, set_tip
 from ssalmeok.view.progress import crop_pct, crop_stage_text
 
 STRIP_SIDE = 3          # 카드 줄 좌우 둘레 여백 (4면 6장이 2px 넘침)
@@ -24,10 +26,11 @@ class CropCard(QFrame):
     """작물 카드 한 장: 그림, 이름, 작물 레벨·수확 코인, 단계, 진행 바 또는 수확 버튼"""
     harvest_clicked = Signal(str)
 
-    def __init__(self, crop_id, on_name_click=None, parent=None):
+    def __init__(self, crop_id, on_name_click=None, parent=None, glass=False):
         super().__init__(parent)
         self.crop_id = crop_id
         self.setObjectName("card")
+        self.setProperty("glass", bool(glass))     # 반투명 표시 (스타일시트의 QFrame#card[glass="true"])
         self.setFixedSize(CARD_W, CARD_H)
         self._img_key = None
         self._mode = None
@@ -122,7 +125,16 @@ class CropCard(QFrame):
                 self._mode = "grow"
             if self._last.get("bar") != pct:
                 self._last["bar"] = pct
-                self.bar.setValue(pct)
+                set_bar_value(self.bar, pct)          # 바로 다시 그리지 않고 모아서 (카드 줄 전체가 한 번에 그려짐)
+
+    def set_glass(self, on):
+        """반투명 표시를 붙이거나 뗍니다. 바뀌면 스타일을 다시 입힘."""
+        on = bool(on)
+        if bool(self.property("glass")) != on:
+            self.setProperty("glass", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.update()
 
 
 class CardStrip(QScrollArea):
@@ -146,12 +158,46 @@ class CardStrip(QScrollArea):
         self.row.setSpacing(CARD_GAP)
         self.setWidget(self.inner)
         self.cards = []
+        self.glass = False                        # 설정 '작물 칸 반투명' (bind 한 controller 에서 읽음)
+        self._ctl = None
+
+    # ----- 설정 '작물 칸 반투명' -----
+    def bind(self, ctl):
+        """controller 를 연결해 설정이 바뀌면 카드의 반투명 표시를 바로 맞춥니다 (한 번만 연결)."""
+        if ctl is None or ctl is self._ctl:
+            return
+        self._ctl = ctl
+        ctl.changed.connect(self.on_changed)
+        self.sync_glass()
+
+    def _auto_bind(self):
+        """아직 연결하지 않았으면 이 영역이 들어 있는 창(MainWindow)의 controller(ctl)에 연결합니다."""
+        if self._ctl is None:
+            ctl = getattr(self.window(), "ctl", None)
+            if ctl is not None and hasattr(ctl, "changed"):
+                self.bind(ctl)
+
+    def on_changed(self, kinds):
+        if kinds & {"settings", "all"}:
+            self.sync_glass()
+
+    def sync_glass(self):
+        on = bool(self._ctl is not None and self._ctl.switch("card_translucent"))
+        if on != self.glass:
+            self.glass = on
+            for c in self.cards:
+                c.set_glass(on)
+
+    def showEvent(self, e):
+        self._auto_bind()
+        super().showEvent(e)
 
     def card_ids(self):
         return [c.crop_id for c in self.cards]
 
     def rebuild(self, crops, on_harvest, on_name_click):
         """작물이 추가되거나 초기화될 때만 호출합니다. 카드를 처음부터 다시 만듭니다."""
+        self._auto_bind()
         hide_if_within(self)
         for c in self.cards:
             self.row.removeWidget(c)
@@ -159,7 +205,7 @@ class CardStrip(QScrollArea):
             c.deleteLater()
         self.cards = []
         for st in crops:
-            card = CropCard(st["id"], on_name_click)
+            card = CropCard(st["id"], on_name_click, glass=self.glass)
             card.harvest_clicked.connect(on_harvest)
             self.row.addWidget(card)
             card.show()                       # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함

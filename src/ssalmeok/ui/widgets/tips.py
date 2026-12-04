@@ -3,8 +3,10 @@
 - 마우스가 위젯에 들어가는 순간 바로 뜸 (위젯 위쪽: 왼쪽 끝 맞춤, 아래 끝이 위젯 위 2px / 위에 자리가 없으면 아래쪽)
 - 말풍선 창은 마우스를 받지 않아서(마우스가 지나가는 창) 커서와 겹쳐도 깜빡이지 않음
 - 떠 있는 동안 글자가 바뀌면 같이 고침
-말풍선 글자는 위젯의 setToolTip(set_tip)으로 정하고, 이 모듈은 보여 주는 때와 자리만 맡습니다."""
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+말풍선 글자는 위젯의 setToolTip(set_tip)으로 정하고, 이 모듈은 보여 주는 때와 자리만 맡습니다.
+이벤트 필터는 앱 전체가 아니라 set_tip 으로 말풍선을 단 위젯에만 붙입니다 (모든 위젯의 모든 이벤트를 파이썬이 보지 않게).
+그래서 말풍선은 꼭 set_tip 으로 답니다 (setToolTip 만 부르면 Qt 기본 말풍선이 뜸)."""
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt
 from PySide6.QtWidgets import QLabel, QWidget
 
 TIP_GAP = 2                # 말풍선과 위젯 사이 간격 (px)
@@ -114,6 +116,8 @@ def text_changed(w):
 
 
 class InstantTips(QObject):
+    """말풍선을 단 위젯에 붙는 이벤트 필터: 마우스가 들어가면 보이고, 나가면 숨기고, Qt 기본 말풍선은 막음"""
+
     def eventFilter(self, obj, ev):
         t = ev.type()
         if t == QEvent.Enter:
@@ -128,7 +132,24 @@ class InstantTips(QObject):
         return False
 
 
-def install(app):
+def _get_filter():
     global _filter
-    _filter = InstantTips(app)
-    app.installEventFilter(_filter)
+    if _filter is None:
+        _filter = InstantTips(QCoreApplication.instance())
+    return _filter
+
+
+def watch(w):
+    """w 에 말풍선 필터를 붙입니다 (set_tip 이 부름). 위젯마다 한 번만 붙이고, 위젯이 지워지면 Qt가 같이 뗍니다."""
+    if getattr(w, "_instant_tip", False):
+        return
+    w.installEventFilter(_get_filter())
+    w._instant_tip = True
+
+
+def install(app):
+    """앱을 켤 때 부릅니다: 말풍선 필터를 앱에 딸린 것으로 미리 만들어 둡니다. 앱 전체에 붙이지는 않습니다 (watch 참고)."""
+    global _filter
+    if _filter is None:
+        _filter = InstantTips(app)
+    return _filter

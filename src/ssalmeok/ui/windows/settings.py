@@ -141,11 +141,13 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.skin_rows(lay, False)
 
     def fill_backgrounds(self, lay):
-        """배경: 배경 애니메이션 스위치, 배경 그림이 있는 스킨, 효과"""
+        """배경: 배경 애니메이션·작물 칸 반투명 스위치, 배경 그림이 있는 스킨, 효과"""
         ctl = self.ctl
         farm = self.game.farm
         self.section(lay, "배경 스킨")
         self.switch(lay, "bg_anim", "배경 애니메이션", "배경 그림이 움직여요 (끄면 첫 장으로 멈춰요)")
+        self.switch(lay, "card_translucent", "작물 칸 반투명 (기본 화면)",
+                    "배경 그림이 작물 칸 뒤로 비쳐 보여요. 글씨가 잘 안 보이면 꺼 주세요.")
         self.skin_rows(lay, True)
         self.section(lay, "효과")
         for e in EFFECTS:

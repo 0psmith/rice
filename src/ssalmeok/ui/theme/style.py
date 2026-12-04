@@ -2,12 +2,15 @@
 색과 글꼴 목록은 core/balance/cosmetics.py 의 SKINS / FONTS 를 그대로 씁니다. (Tk 버전처럼 전역 변수를 바꾸지 않고, 스타일시트 문자열을 만들어 돌려줍니다.)"""
 import os
 
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, FONT_DIR, SKINS, SKIN_BY_ID
 from ssalmeok.paths import resource_path
+from ssalmeok.ui.theme.skinart import ART
 
 FAMILY = {}        # 글꼴 id -> Qt에 등록된 실제 글꼴 이름 (register_fonts가 채움)
+OUTLINE_PX = 3     # 배경 그림 위 글자(ui.widgets.outline.OutlineLabel)의 테두리 두께 (받침색 PANEL)
+GLASS_ALPHA = 190  # '작물 칸 반투명'을 켰을 때 작물 카드 바탕(PANEL)의 불투명도 (0~255, 약 75%)
 
 
 def register_fonts():
@@ -65,6 +68,36 @@ def font_css(spec):
 
 def skin_colors(skin_id):
     return (SKIN_BY_ID.get(skin_id) or SKINS[0])["colors"]
+
+
+def has_art(skin_id, kind):
+    """이 스킨에 그 화면(kind: 'normal' / 'mini')의 배경 그림이 있는지 (skins 폴더의 시트 파일로 정함)"""
+    return ART.count(skin_id, kind) > 0
+
+
+def outline_px(skin_id, kind):
+    """그 화면의 테두리 글자 두께: 배경 그림이 있으면 OUTLINE_PX, 단색 스킨이면 0(보통 글자)"""
+    return OUTLINE_PX if has_art(skin_id, kind) else 0
+
+
+def rgba(color, alpha):
+    """'#rrggbb' -> 스타일시트의 rgba(r, g, b, alpha)"""
+    q = QColor(color)
+    return f"rgba({q.red()}, {q.green()}, {q.blue()}, {alpha})"
+
+
+def look_rules(skin_id):
+    """배경 그림에 따라 달라지는 규칙: 테두리 글자 두께·색, 반투명 작물 카드.
+    테두리 두께는 단색 스킨에도 0으로 꼭 적습니다 (qproperty 는 스타일을 다시 입힐 때 적힌 것만 바꾸므로, 안 적으면 이전 값이 남음).
+    반투명 카드(QFrame#card[glass="true"])는 기본 화면 배경 그림이 있는 스킨에만 있고, glass 표시는 설정 '작물 칸 반투명'을 보고
+    ui.main.cards.CardStrip 이 붙입니다. 단색 스킨이면 표시가 있어도 규칙이 없어 그대로 불투명합니다."""
+    c = skin_colors(skin_id)
+    rules = [f"OutlineLabel {{ qproperty-outlineWidth: {outline_px(skin_id, 'normal')}; "
+             f"qproperty-outlineColor: {c['PANEL']}; }}",
+             f"QWidget#minipage OutlineLabel {{ qproperty-outlineWidth: {outline_px(skin_id, 'mini')}; }}"]
+    if has_art(skin_id, "normal"):
+        rules.append(f'QFrame#card[glass="true"] {{ background: {rgba(c["PANEL"], GLASS_ALPHA)}; }}')
+    return "\n".join(rules) + "\n"
 
 
 def tip_stylesheet(skin_id, font_id):
@@ -184,4 +217,4 @@ QMenu::item {{ padding: 5px 22px; background: transparent; }}
 QMenu::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
 QMenu::item:disabled {{ color: {c['SUB']}; }}
 QMenu::separator {{ height: 1px; background: {c['LINE']}; margin: 4px 8px; }}
-"""
+""" + look_rules(skin_id)

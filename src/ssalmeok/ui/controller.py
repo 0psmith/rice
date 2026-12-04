@@ -35,9 +35,9 @@ ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
              "boost": {"money"}}
-# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값
+# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. card_translucent: 배경 그림 스킨에서 기본 화면 작물 카드를 반투명하게
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "bg_anim": True, "mini_crops": True, "auto_update": True}
+            "bg_anim": True, "mini_crops": True, "auto_update": True, "card_translucent": False}
 
 
 class Controller(QObject):

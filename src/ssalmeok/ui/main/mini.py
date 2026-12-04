@@ -1,11 +1,12 @@
 """쌀먹 Qt - 미니 화면: 시계, 총 횟수, 레벨, 부스트 표시, 작물 칸(6열 x 2줄, 넘으면 휠로 한 줄씩).
 Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / update_mini_arrows / fit_total_font 자리입니다.
-다 자란 칸을 누르면 수확합니다 (클릭 처리는 MainWindow가 함). 게임 상태는 읽기만 합니다."""
+다 자란 칸을 누르면 수확합니다 (클릭 처리는 MainWindow가 함). 게임 상태는 읽기만 합니다.
+배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼, x2)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리)."""
 import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.crops import STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
@@ -16,6 +17,7 @@ from ssalmeok.ui.theme.images import crop_pixmap, get_movie
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
+from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.view.progress import crop_pct, exp_lines
 
 
@@ -111,13 +113,13 @@ class MiniPage(QWidget):
         lay.setSpacing(0)
         self.gap = QWidget()                     # 시계 자리 (시계는 따로 띄워 놓고, 총합계를 그 아래로 바짝 붙임)
         lay.addWidget(self.gap)
-        self.total_lbl = QLabel("0")
+        self.total_lbl = OutlineLabel("0")
         self.total_lbl.setObjectName("mtotal")
         self.total_lbl.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)    # 글자가 작아져도 아래 칸 위치는 그대로, 글자는 아래쪽에 맞춤
         self.total_lbl.setContentsMargins(MINI_TOTAL_PAD, 0, MINI_TOTAL_PAD, 0)
         lay.addWidget(self.total_lbl)
         lay.addSpacing(6)
-        self.lvl_lbl = QLabel("Lv. 1")
+        self.lvl_lbl = OutlineLabel("Lv. 1")
         self.lvl_lbl.setObjectName("mlvl")
         make_clickable(self.lvl_lbl, levels_action)          # 눌러서 레벨 표
         lay.addWidget(self.lvl_lbl, 0, Qt.AlignHCenter)
@@ -152,12 +154,12 @@ class MiniPage(QWidget):
         self.crops_on = True
 
         # 시계와 부스트 그림은 레이아웃 밖에 띄워 놓습니다 (시계 양옆: 레벨은 왼쪽, 작물은 오른쪽)
-        self.clock_lbl = QLabel("", self)
+        self.clock_lbl = OutlineLabel("", self)
         self.clock_lbl.setObjectName("mclock")
         self.boost = {}
         for kind in BOOST_ROWS:
             mv = get_movie(kind)
-            lb = QLabel("", self)
+            lb = OutlineLabel("", self)
             if mv is not None:
                 lb.setMovie(mv)
             else:                                            # 그림이 없으면 작은 x2 글자
@@ -176,7 +178,7 @@ class MiniPage(QWidget):
         slot.setFixedHeight(MINI_ARROW_H)
         sl = QHBoxLayout(slot)
         sl.setContentsMargins(0, 0, 0, 0)
-        lb = QLabel("")
+        lb = OutlineLabel("")
         lb.setObjectName("marrow")
         make_clickable(lb, lambda d=direction: self.scroll(d))
         sl.addWidget(lb, 0, Qt.AlignCenter)
@@ -268,7 +270,7 @@ class MiniPage(QWidget):
         if len(txt) == self._total_len:
             return
         self._total_len = len(txt)
-        avail = MINI_W - 2 * MINI_TOTAL_PAD - 4
+        avail = MINI_W - 2 * MINI_TOTAL_PAD - 4 - self.total_lbl.outlineWidth     # 테두리가 있으면 그만큼 덜
         size = 30
         spec = font_spec(self.font_id, size, "bold")
         while size > 10:

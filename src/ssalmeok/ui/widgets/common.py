@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import BOOST_NAMES, DRAG_START, MONEY_IMG, MONEY_NAME
 from ssalmeok.ui.theme.images import get_pixmap
-from ssalmeok.ui.widgets.tips import text_changed
+from ssalmeok.ui.widgets.tips import text_changed, watch
 
 
 def clear(widget):
@@ -69,10 +69,25 @@ def boost_text(game, kind):
 
 
 def set_tip(widget, text):
-    """말풍선 글자를 바뀐 경우에만 고칩니다 (빈 글자면 말풍선 없음)."""
+    """말풍선 글자를 바뀐 경우에만 고칩니다 (빈 글자면 말풍선 없음). 처음 부를 때 말풍선 필터를 붙입니다."""
+    watch(widget)
     if widget.toolTip() != text:
         widget.setToolTip(text)
         text_changed(widget)
+
+
+def set_bar_value(bar, value):
+    """진행 바 값을 바꿉니다. 같은 값이면 아무것도 안 합니다. 바뀌었으면 True.
+    QProgressBar.setValue 는 그 자리에서 바로 다시 그려서(repaint) 카드마다 화면을 한 번씩 따로 내보내므로,
+    다시 그리기를 잠깐 막고 값을 바꾼 뒤 풀어서(풀면 update 로 미뤄 둠) 이번에 바뀐 바들이 다음 그리기에서 한 번에 그려지게 합니다."""
+    if bar.value() == value:
+        return False
+    bar.setUpdatesEnabled(False)
+    try:
+        bar.setValue(value)
+    finally:
+        bar.setUpdatesEnabled(True)
+    return True
 
 
 def make_clickable(widget, action):

@@ -139,6 +139,58 @@ class DecidePeriodicTest(unittest.TestCase):
         self.assertEqual(d.device_name, "맥")
 
 
+class ServerNewerTest(unittest.TestCase):
+    """더 새 버전이 쓴 서버 기록: 이 앱은 그 기록의 새 작물·스킨 등을 몰라 정리하며 지우므로 올리지도 받지도 않음"""
+
+    def test_server_newer(self):
+        cases = [("2.5", "2.4", "2.5"), ("v2.5", "2.4", "2.5"), ("2.4.1", "2.4", "2.4.1"), ("10.0", "9.9", "10.0"),
+                 ("2.4", "2.4", ""), ("2.4.0", "2.4", ""), ("2.3", "2.4", ""),
+                 (None, "2.4", ""), ("", "2.4", ""), ("dev", "2.4", ""), ("2.5-beta", "2.4", ""), (3, "2.4", ""),
+                 ("2.5", "garbage", "")]
+        for server_v, app_v, want in cases:
+            with self.subTest(server=server_v, app=app_v):
+                self.assertEqual(S.server_newer({"app_version": server_v}, app_v), want)
+        self.assertEqual(S.server_newer({}, "2.4"), "")               # 버전 칸이 없음 (예전 기록)
+        self.assertEqual(S.server_newer(None, "2.4"), "")
+        self.assertIn("app_version", S.META_COLUMNS.split(","))     # 60초마다 읽는 가벼운 읽기에 같이 읽음
+
+    def test_decide_start(self):
+        synced_a = {"user_id": "u", "last_synced_local_hash": H_A, "last_synced_server_updated_at": "s1"}
+        new = dict(row(B, "s2"), app_version="2.5")
+        for name, state, local, server in [
+                ("서버만 바뀜", synced_a, A, new),
+                ("이 기기만 바뀜", synced_a, B, dict(row(A, "s1"), app_version="2.5")),
+                ("같아 보이는 기록", synced_a, B, new),
+                ("처음, 이 기기는 빈 기록", {}, (0, farm()), new),
+                ("처음, 다른 기록", {}, A, new),
+                ("다른 기기가 2분 안에 올림", synced_a, A, dict(new, updated_at=iso(NOW - 10)))]:
+            with self.subTest(name):
+                d = S.decide_start(state, *local, server, "me", "u", NOW, app_version="2.4")
+                self.assertEqual((d.action, d.server_version), (S.OUTDATED, "2.5"))
+                self.assertEqual(d.server["total"], server["total"])
+        # 같은 버전·예전 버전이면 평소대로
+        for v in ("2.4", "2.3", None, "garbage"):
+            with self.subTest(version=v):
+                d = S.decide_start(synced_a, *A, dict(row(B, "s2"), app_version=v), "me", "u", NOW, app_version="2.4")
+                self.assertEqual(d.action, S.DOWNLOAD)
+        self.assertEqual(S.decide_start({}, *A, None, "me", "u", NOW, app_version="2.4").action, S.UPLOAD)
+
+    def test_decide_periodic(self):
+        st = {"user_id": "u", "last_synced_local_hash": H_A, "last_synced_server_updated_at": "s1"}
+        mine = {"device_id": "me", "device_name": "나", "updated_at": "s1"}
+        for name, state, local, meta in [
+                ("이 기기가 바뀜, 서버 그대로인데 버전만 새것", st, B, dict(mine, app_version="2.5")),
+                ("다른 기기가 새 버전으로 올림", st, B, {"device_id": "x", "updated_at": iso(NOW - 600), "app_version": "2.5"}),
+                ("기준점 없음", {}, A, dict(mine, app_version="2.5"))]:
+            with self.subTest(name):
+                d = S.decide_periodic(state, *local, meta, "me", "u", NOW, app_version="2.4")
+                self.assertEqual((d.action, d.server_version), (S.OUTDATED, "2.5"))
+        self.assertEqual(S.decide_periodic(st, *B, dict(mine, app_version="2.4"), "me", "u", NOW, app_version="2.4").action,
+                         S.UPLOAD)
+        self.assertEqual(S.decide_periodic(st, *B, dict(mine, app_version="2.5"), "me", "u", NOW, app_version="2.5").action,
+                         S.UPLOAD)                                   # 업데이트하면 다시 올림
+
+
 class FakeAuth:
     def __init__(self, user_id="u"):
         self.user_id = user_id
@@ -265,6 +317,90 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(os.path.exists(path))
         self.eng.upload(total, f)                                    # 그 뒤부터 이 기기가 씀
         self.assertEqual(self.server_row["device_id"], self.eng.device_id)
+
+    # ----- 더 새 버전이 쓴 서버 기록 (엔진은 9.9) -----
+    def newer_row(self, rec=B, version="10.0", updated_at=None):
+        return dict(row(rec, updated_at or iso(NOW - 3600)), app_version=version)
+
+    def files(self):
+        return sorted(os.listdir(self.dir))
+
+    def test_newer_server_at_start_does_nothing(self):
+        self.server_row = self.newer_row()
+        before = self.files()
+        d, server = self.eng.check_start(*A)
+        self.assertEqual((d.action, d.server_version), (S.OUTDATED, "10.0"))
+        self.assertEqual(server["total"], 200)
+        self.assertEqual(self.srv.find("POST"), [])
+        self.assertNotIn("last_synced_local_hash", self.state_file())  # 기준점을 남기지 않음
+        self.assertEqual(self.files(), before)                         # 백업도 만들지 않음
+
+    def test_newer_server_meanwhile_stops_tick_and_exit_upload(self):
+        self.eng.upload(*A)
+        self.server_row = dict(self.server_row, app_version="10.0", device_id="mac", updated_at=iso(NOW - 600))
+        d = self.eng.tick(*B, force=True)                             # 60초마다 / 끌 때 같은 길
+        self.assertEqual((d.action, d.server_version), (S.OUTDATED, "10.0"))
+        self.assertEqual(len(self.srv.find("POST")), 1)
+        self.assertEqual(self.server_row["app_version"], "10.0")       # 서버 기록 그대로
+        self.assertEqual(self.srv.find("GET")[-1].query["select"], S.META_COLUMNS)
+
+    def test_upload_checks_version_first(self):
+        self.server_row = self.newer_row()
+        with self.assertRaises(S.ServerNewerError) as cm:
+            self.eng.upload(*A)
+        self.assertEqual(cm.exception.version, "10.0")
+        self.assertIn("v10.0", str(cm.exception))
+        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.srv.find("GET")[-1].query["select"], S.META_COLUMNS)
+        with self.assertRaises(S.ServerNewerError):                    # 미리 읽은 행을 줘도 확인
+            self.eng.upload(*A, checked=self.server_row)
+        self.assertEqual(self.srv.find("POST"), [])
+
+    def test_server_trigger_refusal_becomes_newer_error(self):
+        """확인과 올리기 사이에 새 버전이 써서 서버 트리거가 거절하면 ServerNewerError 로"""
+        self.srv.on("POST", "/rest/v1/saves", lambda req: (400, {"code": "P0001", "message": "save_version_older",
+                                                                 "details": "10.0", "hint": None}))
+        with self.assertRaises(S.ServerNewerError) as cm:
+            self.eng.upload(*A, checked=None)
+        self.assertEqual(cm.exception.version, "10.0")
+        self.assertFalse(self.state_file().get("last_synced_hash"))     # 올린 것으로 적지 않음
+
+    def test_download_refuses_newer(self):
+        self.server_row = self.newer_row()
+        with self.assertRaises(S.ServerNewerError):
+            self.eng.download()
+        self.assertNotIn("last_synced_local_hash", self.state_file())
+
+    def test_resolve_refuses_newer(self):
+        self.server_row = row(B, iso(NOW - 3600))                      # 고르기를 띄울 때는 예전 버전 기록
+        d, server = self.eng.check_start(*A)
+        self.assertEqual(d.action, S.CONFLICT)
+        self.server_row = self.newer_row(B)                            # 고르는 사이 새 버전이 씀
+        before = self.files()
+        with self.assertRaises(S.ServerNewerError):
+            self.eng.resolve(S.LOCAL, *A, server)
+        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.files(), before)
+        with self.assertRaises(S.ServerNewerError):
+            self.eng.resolve(S.SERVER, *A, self.newer_row(B))
+        self.assertEqual(self.files(), before)
+
+    def test_take_over_refuses_newer(self):
+        self.server_row = self.newer_row(updated_at=iso(NOW - 10))
+        before = self.files()
+        with self.assertRaises(S.ServerNewerError):
+            self.eng.take_over(*A, claim=True)
+        self.assertEqual(self.srv.find("POST"), [])
+        self.assertEqual(self.files(), before)
+
+    def test_same_or_older_version_is_normal(self):
+        for v in ("9.9", "9.8", None):
+            with self.subTest(version=v):
+                self.server_row = self.newer_row(B, version=v, updated_at=iso(NOW - 10))
+                got, _ = self.eng.take_over(*A, claim=True)
+                self.assertEqual(got[0], 200)
+                self.assertEqual((self.server_row["device_id"], self.server_row["app_version"]),
+                                 (self.eng.device_id, "9.9"))
 
     def test_backup_names_do_not_collide(self):
         p1 = S.write_backup(self.dir, *A, now=NOW)

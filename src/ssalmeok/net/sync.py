@@ -7,6 +7,10 @@
   고르지 않은 쪽은 저장 폴더에 data.json.sync-<시각>.bak 으로 남깁니다 (불러오기로 다시 쓸 수 있는 모양).
 - 처음 로그인(이 기기에서 그 사용자와 동기화한 적 없음): 서버가 비었으면 올리고, 같으면 그대로, 다르면 CONFLICT.
   다만 이 기기 기록이 아직 아무것도 하지 않은 기록(총 입력 0)이면 묻지 않고 받습니다.
+- 더 새 버전이 쓴 기록: 서버 행의 app_version 이 이 앱보다 새 버전이면(OUTDATED) 올리지도 받지도 않습니다.
+  새 버전에서 생긴 작물·스킨·효과·동물을 이 앱은 몰라서 정리(clean_farm)하며 지워 버리고, 그것을 올리면 모든 기기에서
+  산 것이 사라지기 때문입니다. 이 컴퓨터 기록은 그대로 두고, 앱을 업데이트하면(버전이 같거나 더 새 것) 다시 이어집니다.
+  올리기 바로 전에는 늘 서버 행의 app_version 을 다시 봅니다 (60초마다 읽는 기기·시각 정보에 같이 읽음).
 동기화 상태는 저장 폴더의 sync.json 에 둡니다: {version, device_id, user_id, last_synced_server_updated_at,
 last_synced_local_hash}. 올리는 것은 농장 기록(farm)과 총 입력 횟수(total)뿐이고, 창 설정(settings)은 올리지 않습니다.
 어떤 키를 눌렀는지는 원래 어디에도 없고, 횟수만 있습니다."""
@@ -21,9 +25,9 @@ from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import clean_farm_report
-from ssalmeok.net.client import AuthError, eq
+from ssalmeok.net.client import ApiError, AuthError, OnlineError, eq
 from ssalmeok.storage.save import build_export
-from ssalmeok.update.version import VERSION
+from ssalmeok.update.version import VERSION, is_newer
 
 STATE_NAME = "sync.json"
 STATE_VERSION = 1
@@ -32,20 +36,33 @@ UPLOAD_EVERY = 60               # 바뀐 것이 있으면 이 간격(초)으로 
 LEASE_SECS = 120                # 다른 기기가 이 시간 안에 올렸으면 그 기기가 쓰는 중으로 봄
 TABLE = "saves"
 COLUMNS = "user_id,farm,level,total,app_version,device_id,device_name,updated_at"
-META_COLUMNS = "device_id,device_name,updated_at"
+META_COLUMNS = "device_id,device_name,updated_at,app_version"     # 올리기 전 확인용 (가벼운 읽기)
 
 UPLOAD, DOWNLOAD, CONFLICT, NOTHING, OTHER_DEVICE = "upload", "download", "conflict", "nothing", "other_device"
+OUTDATED = "outdated"                   # 서버 기록을 더 새 버전이 썼음: 올리지도 받지도 않음
 LOCAL, SERVER = "local", "server"       # 충돌에서 고른 쪽
+_FETCH = object()                       # upload(checked=...) 를 주지 않음: 올리기 전에 서버 행을 새로 읽음
+
+
+class ServerNewerError(OnlineError):
+    """서버 기록을 이 앱보다 새 버전이 썼어요. 올리거나 받으면 새 버전에서 산 것이 지워지므로 멈춥니다.
+    version: 서버 기록을 쓴 버전"""
+
+    def __init__(self, version):
+        super().__init__(f"다른 기기에서 더 새 버전(v{version})으로 저장한 기록이 있어요. 쌀먹을 업데이트해 주세요.")
+        self.version = version
 
 
 @dataclass
 class Decision:
-    """할 일. action: UPLOAD / DOWNLOAD / CONFLICT / NOTHING / OTHER_DEVICE.
-    local / server: 기록 요약 (CONFLICT 때 화면이 보여 줌), device_name: OTHER_DEVICE 일 때 그 기기 이름"""
+    """할 일. action: UPLOAD / DOWNLOAD / CONFLICT / NOTHING / OTHER_DEVICE / OUTDATED.
+    local / server: 기록 요약 (CONFLICT 때 화면이 보여 줌), device_name: OTHER_DEVICE 일 때 그 기기 이름,
+    server_version: OUTDATED 일 때 서버 기록을 쓴 (더 새) 버전"""
     action: str
     local: dict = None
     server: dict = None
     device_name: str = ""
+    server_version: str = ""
 
 
 # ---------- 순수 규칙 ----------
@@ -95,13 +112,28 @@ def other_device_active(meta, device_id, now, lease=LEASE_SECS):
     return t is not None and now - t < lease
 
 
-def decide_start(state, local_total, local_farm, server, device_id, user_id, now, local_time=None):
-    """켤 때(또는 로그인 직후) 할 일. state: sync.json 내용(dict), server: saves 행(없으면 None)."""
+def server_newer(row, app_version=VERSION):
+    """서버 행(전체든 기기·시각만이든)의 app_version 이 app_version 보다 새 버전이면 그 버전 글자 (앞의 v 는 뺌), 아니면 ''.
+    버전이 없거나 버전 모양이 아니면 새 버전으로 보지 않습니다."""
+    v = row.get("app_version") if isinstance(row, dict) else None
+    if not isinstance(v, str):                  # 서버 칸은 글자(text): 다른 모양이면 버전으로 보지 않음
+        return ""
+    v = v.strip()
+    return v.lstrip("vV") if v and is_newer(v, app_version) else ""
+
+
+def decide_start(state, local_total, local_farm, server, device_id, user_id, now, local_time=None,
+                 app_version=VERSION):
+    """켤 때(또는 로그인 직후) 할 일. state: sync.json 내용(dict), server: saves 행(없으면 None).
+    app_version: 이 앱 버전 (서버 기록이 더 새 버전이면 OUTDATED: 올리지도 받지도 않음)."""
     local_hash = record_hash(local_total, local_farm)
     local_sum = summary(local_total, local_farm, local_time)
     if not server:
         return Decision(UPLOAD, local_sum)
     server_sum = summary(server.get("total"), server.get("farm"), server.get("updated_at"))
+    newer = server_newer(server, app_version)
+    if newer:                                   # 같은 내용처럼 보여도: 정리하며 모르는 것을 뺀 비교라 믿을 수 없음
+        return Decision(OUTDATED, local_sum, server_sum, server_version=newer)
     if other_device_active(server, device_id, now):
         return Decision(OTHER_DEVICE, local_sum, server_sum, str(server.get("device_name") or ""))
     server_hash = record_hash(server.get("total"), server.get("farm"))
@@ -125,10 +157,14 @@ def decide_start(state, local_total, local_farm, server, device_id, user_id, now
     return Decision(NOTHING, local_sum, server_sum)
 
 
-def decide_periodic(state, local_total, local_farm, meta, device_id, user_id, now):
-    """켜 있는 동안(60초마다, 끌 때) 할 일. meta: 서버 행의 {device_id, device_name, updated_at} (없으면 None).
+def decide_periodic(state, local_total, local_farm, meta, device_id, user_id, now, app_version=VERSION):
+    """켜 있는 동안(60초마다, 끌 때) 할 일. meta: 서버 행의 {device_id, device_name, updated_at, app_version} (없으면 None).
+    서버 기록을 더 새 버전이 썼으면 OUTDATED (올리지 않음).
     서버가 마지막 동기화 뒤 다른 기기 때문에 바뀌었으면 덮어쓰지 않고 OTHER_DEVICE(2분 안) / CONFLICT 를 돌려줍니다.
     CONFLICT 이면 화면은 decide_start 처럼 전체 기록을 받아 고르게 합니다 (check_start)."""
+    newer = server_newer(meta, app_version)
+    if newer:
+        return Decision(OUTDATED, server_version=newer)
     if state.get("user_id") != user_id or not state.get("last_synced_local_hash"):
         return Decision(CONFLICT) if meta else Decision(UPLOAD)
     if meta and meta.get("updated_at") != state.get("last_synced_server_updated_at"):
@@ -236,7 +272,7 @@ class SyncEngine:
         return rows[0] if rows else None
 
     def fetch_meta(self):
-        """내 서버 기록의 기기·시각만 (없으면 None)"""
+        """내 서버 기록의 기기·시각·버전만 (없으면 None)"""
         rows = self.client.select(TABLE, META_COLUMNS, {"user_id": eq(self._user())}, limit=1)
         return rows[0] if rows else None
 
@@ -245,34 +281,56 @@ class SyncEngine:
         """켤 때·로그인 직후: (Decision, 서버 행). 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다."""
         uid = self._user()
         server = self.fetch_server()
-        d = decide_start(self.state, total, farm, server, self.device_id, uid, self.clock(), local_time)
+        d = decide_start(self.state, total, farm, server, self.device_id, uid, self.clock(), local_time,
+                         self.app_version)
         if d.action == NOTHING and server:
             self._mark(uid, server.get("updated_at"), record_hash(total, farm))
         return d, server
 
-    def check_periodic(self, total, farm):
-        """60초마다·끌 때: Decision (서버에서는 기기·시각만 읽음)"""
+    def _periodic(self, total, farm):
         uid = self._user()
-        return decide_periodic(self.state, total, farm, self.fetch_meta(), self.device_id, uid, self.clock())
+        meta = self.fetch_meta()
+        d = decide_periodic(self.state, total, farm, meta, self.device_id, uid, self.clock(), self.app_version)
+        return d, meta
+
+    def check_periodic(self, total, farm):
+        """60초마다·끌 때: Decision (서버에서는 기기·시각·버전만 읽음)"""
+        return self._periodic(total, farm)[0]
 
     def tick(self, total, farm, force=False):
         """화면 타이머가 부르는 한 번: 때가 됐고(force 면 늘) 할 일이 UPLOAD 면 올립니다. 돌려주는 값: Decision
-        (UPLOAD 면 올린 뒤의 것, OTHER_DEVICE / CONFLICT 면 올리지 않았으니 화면이 묻기)"""
+        (UPLOAD 면 올린 뒤의 것, OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 화면이 묻기·알리기)"""
         if not force and not due(self.last_upload, self.clock()):
             return Decision(NOTHING)
-        d = self.check_periodic(total, farm)
+        d, meta = self._periodic(total, farm)
         if d.action == UPLOAD:
-            self.upload(total, farm)
+            self.upload(total, farm, checked=meta)          # 방금 읽은 버전으로 확인 (다시 읽지 않음)
         return d
 
+    def _refuse_newer(self, row):
+        """서버 행을 이 앱보다 새 버전이 썼으면 ServerNewerError (올리기·받기 전에 부름)"""
+        newer = server_newer(row, self.app_version)
+        if newer:
+            raise ServerNewerError(newer)
+
     # ----- 하기 -----
-    def upload(self, total, farm):
-        """이 기기 기록을 서버에 올리고(upsert) 동기화 상태를 고칩니다. 서버가 돌려준 행"""
+    def upload(self, total, farm, checked=_FETCH):
+        """이 기기 기록을 서버에 올리고(upsert) 동기화 상태를 고칩니다. 서버가 돌려준 행.
+        checked: 방금 읽은 서버 행(전체 또는 기기·시각·버전, 없으면 None). 주지 않으면 올리기 전에 새로 읽습니다.
+        서버 기록을 더 새 버전이 썼으면 올리지 않고 ServerNewerError."""
         uid = self._user()
+        if checked is _FETCH:
+            checked = self.fetch_meta()
+        self._refuse_newer(checked)
         total, farm = normalize(total, farm)
         row = {"user_id": uid, "farm": farm, "level": level_of(farm["exp"]), "total": total,
                "app_version": self.app_version, "device_id": self.device_id, "device_name": self.device_name}
-        rows = self.client.upsert(TABLE, row, on_conflict="user_id")
+        try:
+            rows = self.client.upsert(TABLE, row, on_conflict="user_id")
+        except ApiError as e:
+            if e.matches("save_version_older"):     # 확인한 뒤 올리기 전 사이에 새 버전이 씀 (서버 트리거가 막음)
+                raise ServerNewerError(str(e.details or "?")) from e
+            raise
         back = rows[0] if isinstance(rows, list) and rows else {}
         self._mark(uid, back.get("updated_at"), record_hash(total, farm))
         self.last_upload = self.clock()
@@ -285,6 +343,7 @@ class SyncEngine:
         server = server or self.fetch_server()
         if not server:
             return None
+        self._refuse_newer(server)                  # 모르는 것을 지운 채 이 컴퓨터에 쓰지 않음
         total, farm = normalize(server.get("total"), server.get("farm"))
         self._mark(uid, server.get("updated_at"), record_hash(total, farm))
         self.last_upload = self.clock()
@@ -293,24 +352,36 @@ class SyncEngine:
     def resolve(self, choice, total, farm, server, settings=None):
         """CONFLICT 에서 고른 쪽으로 맞춥니다. 고르지 않은 쪽은 .bak 으로 남깁니다.
         choice=LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> (None, 남긴 경로)
-        choice=SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> ((total, farm), 남긴 경로)"""
+        choice=SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> ((total, farm), 남긴 경로)
+        고르는 사이 더 새 버전이 서버에 썼거나 server 가 더 새 버전의 것이면 아무것도 하지 않고 ServerNewerError."""
         if choice == LOCAL:
+            meta = self.fetch_meta()                # 고르는 동안 시간이 지났을 수 있음: 올리기 전에 버전을 다시 봄
+            self._refuse_newer(meta)
             path = None
             if server:
                 s_total, s_farm = normalize(server.get("total"), server.get("farm"))
                 path = write_backup(self.save_dir, s_total, s_farm, None, "server", self.clock())
-            self.upload(total, farm)
+            self.upload(total, farm, checked=meta)
             return None, path
         if choice == SERVER:
+            self._refuse_newer(server)
             path = write_backup(self.save_dir, total, farm, settings, "local", self.clock())
             return self.download(server), path
         raise ValueError(f"choice 는 {LOCAL!r} / {SERVER!r} 중 하나예요")
 
-    def take_over(self, total, farm, settings=None):
+    def take_over(self, total, farm, settings=None, claim=False):
         """다른 기기에서 하던 것을 이 기기에서 이어 합니다: 이 기기 기록을 .bak 으로 남기고 서버 기록을 받습니다.
-        받은 기록 (total, farm) (서버 기록이 없으면 None), 남긴 경로"""
+        claim: 받은 기록(없으면 이 기기 기록)을 바로 이 기기 이름으로 올려 '여기서 하는 중'으로 표시 (같은 읽기로 버전 확인).
+        받은 기록 (total, farm) (서버 기록이 없으면 None), 남긴 경로.
+        서버 기록을 더 새 버전이 썼으면 아무것도 하지 않고 ServerNewerError."""
+        self._user()                                # 로그인 확인 (백업을 만들기 전에)
+        server = self.fetch_server()
+        self._refuse_newer(server)
         path = write_backup(self.save_dir, total, farm, settings, "local", self.clock())
-        return self.download(), path
+        got = self.download(server) if server else None
+        if claim:
+            self.upload(*(got or (total, farm)), checked=server)
+        return got, path
 
     def _mark(self, uid, server_updated_at, local_hash):
         self.state.update({"user_id": uid, "last_synced_server_updated_at": server_updated_at,

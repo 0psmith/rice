@@ -8,6 +8,9 @@
 - 서버 기록을 받아 쓸 때는 불러오기와 같은 길(Controller.apply_synced -> Game.replace, 저장, changed 'all')을 씁니다.
 - 충돌·다른 기기 사용 중이면 asker(ui/windows/sync_choice.py 의 DialogAsker)로 묻습니다. 고르지 않은 기록은
   저장 폴더에 data.json.sync-<시각>.bak 으로 남습니다 (net/sync.py).
+- 서버 기록을 더 새 버전이 썼으면(net.sync 의 OUTDATED / ServerNewerError) 상태만 'outdated' 로 두고 묻지 않습니다.
+  올리지도, 받아 쓰지도 않고(이 컴퓨터 기록은 그대로), 이번 실행 동안 다시 확인하지 않습니다 ([지금 동기화]로만).
+  업데이트로 앱을 다시 켜면 켤 때 판단부터 평소처럼 이어집니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -21,7 +24,7 @@ from ssalmeok.net.account import Account, AccountError
 from ssalmeok.net.auth import Auth, IdentityTakenError, LoginError
 from ssalmeok.net.client import AuthError, Client, NetError, OnlineError, eq
 from ssalmeok.net.social import Social
-from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, SYNCED, SYNCING, can_manage_pets
+from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING, can_manage_pets
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
@@ -70,6 +73,7 @@ class OnlineService(QObject):
         self.need_profile = False       # 로그인했지만 프로필이 없음 (처음 로그인: 닉네임 정하기)
         self.status = OFF               # 동기화 상태 (view/online.py 의 STATUSES)
         self.other_name = ""            # 다른 기기 이름 (status 가 other_device 일 때)
+        self.server_version = ""        # 서버 기록을 쓴 더 새 버전 (status 가 outdated 일 때)
         self.error = ""                 # 마지막 실패 글 (계정 창에 보임)
         self.notice = ""                # 마지막 안내 글 (백업 위치, 연결함 등)
         self.login_kind = None          # 브라우저 로그인 중: 'login' / 'link' / 'merge'
@@ -132,7 +136,7 @@ class OnlineService(QObject):
         """view/online.py 함수들이 읽는 상태"""
         return {"enabled": self.enabled, "logged_in": self.logged_in, "nickname": self.nickname, "role": self.role,
                 "need_profile": self.need_profile, "status": self.status, "other_name": self.other_name,
-                "login_kind": self.login_kind}
+                "server_version": self.server_version, "login_kind": self.login_kind}
 
     # ---------- 바탕: 스레드 일 ----------
     def run(self, work, done=None, name="online"):
@@ -270,6 +274,9 @@ class OnlineService(QObject):
         self.run(wrapped, after, name)
 
     def _sync_failed(self, err):
+        if isinstance(err, S.ServerNewerError):     # 올리기·받기 바로 전에 더 새 버전의 기록을 봄: 아무것도 안 함
+            self._outdated(err.version)
+            return
         self.status = OFFLINE
         if not isinstance(err, NetError):
             self.error = message(err)
@@ -300,6 +307,9 @@ class OnlineService(QObject):
             self._sync_failed(err)
             return
         d, server, got = res
+        if d.action == S.OUTDATED:
+            self._outdated(d.server_version)
+            return
         if d.action in (S.UPLOAD, S.DOWNLOAD, S.NOTHING):
             if got is not None:
                 self.ctl.apply_synced(*got)
@@ -325,7 +335,17 @@ class OnlineService(QObject):
         self.dismissed = False
         self.conflict = None
         self.other_name = ""
+        self.server_version = ""
         self.status = SYNCED
+        self.changed()
+
+    def _outdated(self, version):
+        """서버 기록을 더 새 버전이 썼음: 올리기를 멈추고 상태만 보여 줍니다 (묻는 상자 없음, 이 컴퓨터 기록은 그대로)."""
+        self.started = False
+        self.conflict = None
+        self.other_name = ""
+        self.server_version = version or ""
+        self.status = OUTDATED
         self.changed()
 
     def dirty(self, total, farm):
@@ -345,6 +365,8 @@ class OnlineService(QObject):
                 self._reload_profile()
             return
         if not self.started:
+            if self.status == OUTDATED:              # 이 앱이 바뀌지 않는 한 그대로: 서버에 다시 묻지 않음
+                return
             self.begin_sync(ask=not self.dismissed)
             return
         self.periodic()
@@ -368,6 +390,9 @@ class OnlineService(QObject):
             return
         if d.action in (S.UPLOAD, S.NOTHING):
             self._synced()
+            return
+        if d.action == S.OUTDATED:
+            self._outdated(d.server_version)
             return
         self.started = False
         if d.action == S.OTHER_DEVICE:
@@ -460,9 +485,8 @@ class OnlineService(QObject):
         self.changed()
 
         def work():
-            got, path = self.sync.take_over(total, farm, settings)
-            self.sync.upload(*(got or (total, farm)))       # 이제 이 기기가 쓰는 중이라고 서버에 알림
-            return got, path
+            # 받은 기록을 바로 이 기기 이름으로 올려 이제 이 기기가 쓰는 중이라고 서버에 알림 (더 새 버전 기록이면 멈춤)
+            return self.sync.take_over(total, farm, settings, claim=True)
 
         def done(res, err):
             if err is not None:
@@ -740,6 +764,7 @@ class OnlineService(QObject):
         self.dismissed = False
         self.status = OFF
         self.other_name = ""
+        self.server_version = ""
         self.conflict = None
         self.identity_taken = None
         self.merge = None

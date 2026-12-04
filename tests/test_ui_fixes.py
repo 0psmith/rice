@@ -10,12 +10,14 @@ import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QAppli
 from test_window import APP, WindowCase
 from test_farm import rich_farm
 
-from PySide6.QtGui import QGuiApplication, QMovie, QPixmap  # noqa: E402
-from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QVBoxLayout, QWidget  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QHelpEvent, QMovie, QPixmap  # noqa: E402
+from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QToolTip, QVBoxLayout, QWidget  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
+from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID  # noqa: E402
 from ssalmeok.core.balance.crops import CROPS  # noqa: E402
 from ssalmeok.core.fmt import fmt  # noqa: E402
 from ssalmeok.ui.main import animals as animals_mod  # noqa: E402
@@ -23,13 +25,15 @@ from ssalmeok.ui.main.cards import inner_width  # noqa: E402
 from ssalmeok.ui.main.topbar import BUTTONS  # noqa: E402
 from ssalmeok.ui.theme.consts import BOOST_ROWS, NORMAL_W  # noqa: E402
 from ssalmeok.ui.theme.images import get_movie  # noqa: E402
-from ssalmeok.ui.theme.skinart import ART, SkinArt, frame_key, pixmaps_bytes  # noqa: E402
+from ssalmeok.ui.theme.skinart import ART, SkinArt, effect_folder, frame_key, pixmaps_bytes  # noqa: E402
 from ssalmeok.ui.theme.style import tip_stylesheet  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.ui.widgets.common import set_tip  # noqa: E402
 from ssalmeok.ui.widgets.popup import clamp_pos  # noqa: E402
 
 A0 = ANIMALS[0]["id"]
+RAIN = ("rain", "normal", effect_folder(EFFECT_BY_ID["rain"]))      # ART.count 인자: 비 효과의 기본 화면 그림
+NO_FX = {e["group"]: None for e in EFFECT_BY_ID.values()}           # 설정 effect_pick: 효과를 모두 끔
 _patches = []
 
 
@@ -206,6 +210,49 @@ class TipsTest(Case):
             self.assertTrue(lbl.isVisible(), kind)
             self.assertTrue(lbl.toolTip(), kind)
 
+    def test_filter_only_on_tipped_widgets(self):
+        """앱 전체 이벤트 필터 없이, set_tip 으로 말풍선을 단 위젯만 필터를 받음. 들어가면 뜨고 나가면 숨고 Qt 기본 말풍선은 막음."""
+        tips.install(APP)
+        with mock.patch.object(tips, "_show", wraps=tips._show) as shown:
+            box = QWidget()
+            lay = QVBoxLayout(box)
+            plain, tipped, later = QLabel("a"), QLabel("b"), QLabel("c")
+            for w in (plain, tipped, later):
+                lay.addWidget(w)
+            plain.setToolTip("set_tip 이 아님")
+            set_tip(tipped, "말풍선")
+            box.show()
+            APP.processEvents()
+            shown.reset_mock()
+            APP.sendEvent(plain, QEvent(QEvent.Enter))
+            APP.sendEvent(box, QEvent(QEvent.Enter))
+            shown.assert_not_called()                                      # 앱 전체 필터가 없어서 set_tip 을 안 거친 위젯은 모름
+            self.assertFalse(tips._tip is not None and tips._tip.isVisible())
+
+            APP.sendEvent(tipped, QEvent(QEvent.Enter))
+            self.assertTrue(tips._tip.isVisible())
+            self.assertEqual(tips._tip.text(), "말풍선")
+            self.assertIs(tips._current, tipped)
+            for w, slow in ((tipped, False), (plain, True)):                # 느린 기본 말풍선은 set_tip 위젯에서만 막음
+                APP.sendEvent(w, QHelpEvent(QEvent.ToolTip, QPoint(1, 1), w.mapToGlobal(QPoint(1, 1))))
+                self.assertEqual(QToolTip.isVisible(), slow)
+            QToolTip.hideText()
+            set_tip(tipped, "새 글")                                         # 떠 있는 동안 글자가 바뀌면 같이 고침
+            self.assertEqual(tips._tip.text(), "새 글")
+            APP.sendEvent(tipped, QEvent(QEvent.Leave))
+            self.assertFalse(tips._tip.isVisible())
+
+            set_tip(later, "나중에")                                         # 창을 만든 뒤에 단 말풍선도 바로 뜸
+            set_tip(later, "나중에 2")
+            APP.sendEvent(later, QEvent(QEvent.Enter))
+            self.assertTrue(tips._tip.isVisible())
+            self.assertEqual(tips._tip.text(), "나중에 2")
+            APP.sendEvent(tipped, QEvent(QEvent.Enter))                     # 다른 위젯으로 옮기면 그 말풍선으로
+            self.assertIs(tips._current, tipped)
+            APP.sendEvent(later, QEvent(QEvent.Leave))                      # 지난 위젯에서 나간 것은 지금 말풍선을 안 숨김
+            self.assertTrue(tips._tip.isVisible())
+            box.close()
+
     def test_tip_stays_on_screen_at_right_edge(self):
         win = self.window()
         ax, ay, aw, ah = area_of(win)
@@ -266,7 +313,7 @@ class RenderPauseTest(Case):
     def running(self, win):
         """(이름, 켜져 있어야 하는지 확인할 수 있는지, 지금 켜져 있는지)"""
         bd = win.backdrop
-        out = {"bg": bd.bg_timer.isActive(), "fx": bd.fx_timer.isActive(), "strip": win.animals.timer.isActive()}
+        out = {"bg": bd.bg_on, "fx": bd.fx_on, "anim": bd.timer.isActive(), "strip": win.animals.timer.isActive()}
         for kind in BOOST_ROWS:
             mv = get_movie(kind)
             if mv is not None:
@@ -281,7 +328,7 @@ class RenderPauseTest(Case):
         win.tick()
         APP.processEvents()
         before = self.running(win)
-        expect = {"bg": ART.count("study", "normal") > 1, "fx": True, "strip": win.assets.available(A0)}
+        expect = {"bg": ART.count("study", "normal") > 1, "fx": True, "anim": True, "strip": win.assets.available(A0)}
         for k, v in expect.items():
             if v:
                 self.assertTrue(before[k], k)
@@ -331,6 +378,105 @@ class RenderPauseTest(Case):
         APP.processEvents()
         self.assertFalse(any(self.running(win).values()))
         self.assertTrue(win.tick_timer.isActive())
+
+
+# ---------- 배경·효과를 타이머 하나로: 그림이 바뀐 때만 다시 그림 ----------
+class AnimClockTest(Case):
+    def start(self, win, jitter=()):
+        """가짜 시계로 바꾸고 타이머를 처음부터 다시 맞춘 뒤, 타이머가 울리는 대신 tick 을 직접 부를 함수를 돌려줌.
+        돌려준 함수 run(초)는 (창 전체 다시 그리기 횟수, 효과만 다시 그리기 횟수)를 돌려줌."""
+        bd = win.backdrop
+        now = [1000.0]
+        bd.clock = lambda: now[0]
+        bd.timer.stop()
+        bd.bg_on = False
+        bd.sync_timer()
+        counts = {"win": 0, "fx": 0}
+        patches = [mock.patch.object(win, "update", lambda *a: counts.__setitem__("win", counts["win"] + 1)),
+                   mock.patch.object(bd.fx, "update", lambda *a: counts.__setitem__("fx", counts["fx"] + 1))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+        def run(secs):
+            counts["win"] = counts["fx"] = 0
+            ms = bd.timer.interval()
+            for i in range(round(secs * 1000 / ms)):
+                now[0] += ms / 1000 + (jitter[i % len(jitter)] if jitter else 0)
+                bd.tick()
+            return counts["win"], counts["fx"]
+        return run
+
+    def need(self, *keys):
+        for key in keys:
+            if ART.count(*key) <= 1:
+                self.skipTest(f"그림이 여러 장이 아님: {key}")
+
+    def test_skin_and_rain_share_one_timer(self):
+        """배경 4fps + 비 8fps: 타이머 하나(125ms), 초당 다시 그리기는 8번 (예전: 따로 돌아 12번). 배경은 초당 4장 그대로."""
+        self.need(("study", "normal"), RAIN)
+        win = self.window({"bg_anim": True}, skin="study")
+        win.ctl.preview("effect", "rain")
+        APP.processEvents()
+        bd = win.backdrop
+        self.assertTrue(bd.bg_on and bd.fx_on)
+        self.assertEqual(bd.timer.interval(), 125)
+        run = self.start(win, jitter=(0.006, -0.006, 0.004, -0.009))
+        i0 = bd.bg_i
+        whole, fx_only = run(4)
+        self.assertEqual(bd.bg_i - i0, 16)                         # 4초에 16장 (초당 4장)
+        self.assertEqual(whole, 16)                                # 배경이 넘어갈 때만 창 전체
+        self.assertEqual(whole + fx_only, 32)                      # 다시 그리기는 초당 8번 = 더 빠른 쪽
+
+    def test_fx_only_repaints_when_frame_changes(self):
+        """효과만 움직일 때도 프레임 번호가 바뀐 때만 다시 그림 (울리는 때가 조금 흔들려도 초당 fps 번)"""
+        self.need(RAIN)
+        win = self.window({"bg_anim": False}, skin="study")
+        win.ctl.preview("effect", "rain")
+        APP.processEvents()
+        bd = win.backdrop
+        self.assertFalse(bd.bg_on)
+        run = self.start(win, jitter=(0.01, -0.01, 0.0, 0.02, -0.02))
+        whole, fx_only = run(2)
+        self.assertEqual(whole, 0)
+        self.assertEqual(fx_only, 16)
+
+    def test_bg_only_keeps_speed(self):
+        """배경만 움직이면 250ms 타이머, 조금 일찍 울려도 매번 한 장씩 넘김"""
+        self.need(("study", "normal"))
+        win = self.window({"bg_anim": True, "effect_pick": NO_FX}, skin="study")
+        APP.processEvents()
+        bd = win.backdrop
+        self.assertFalse(bd.fx_on)
+        self.assertEqual(bd.timer.interval(), 250)
+        run = self.start(win, jitter=(-0.02, 0.02, -0.01))
+        i0 = bd.bg_i
+        whole, fx_only = run(3)
+        self.assertEqual(bd.bg_i - i0, 12)
+        self.assertEqual((whole, fx_only), (12, 0))
+
+    def test_switch_off_and_skin_change(self):
+        """배경 움직임을 끄면 효과만, 효과도 없으면 타이머가 멈춤. 스킨을 바꾸면 배경은 첫 장부터."""
+        self.need(("study", "normal"), RAIN)
+        win = self.window({"bg_anim": True, "effect_pick": NO_FX}, skin="study")
+        win.ctl.set_effect_on("rain", True)
+        APP.processEvents()
+        bd = win.backdrop
+        self.assertTrue(bd.bg_on and bd.fx_on)
+        win.ctl.set_switch("bg_anim", False)
+        APP.processEvents()
+        self.assertFalse(bd.bg_on)
+        self.assertTrue(bd.timer.isActive() and bd.fx_on)
+        win.ctl.set_effect_on("rain", False)
+        APP.processEvents()
+        self.assertFalse(bd.timer.isActive() or bd.fx_on or bd.bg_on)
+        win.ctl.set_switch("bg_anim", True)
+        APP.processEvents()
+        self.assertTrue(bd.timer.isActive() and bd.bg_on)
+        bd.bg_i = 7
+        win.ctl.preview("skin", next(k for k in ("spring", "summer", "autumn", "winter") if k != "study"))
+        APP.processEvents()
+        self.assertEqual(bd.bg_i, 0)
 
 
 # ---------- U13: 경로에 [ ] 가 있어도 64px GIF 를 찾음 ----------

@@ -19,7 +19,7 @@ from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.net.client import Client  # noqa: E402
 from ssalmeok.storage.save import parse_import  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, SYNCED  # noqa: E402
+from ssalmeok.view.online import CONFLICT, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED  # noqa: E402
 
 
 def farm_with(coins, exp, animals=None):
@@ -402,6 +402,96 @@ class PeriodicTest(OnlineCase):
         n = len(self.saves_posted())
         svc.shutdown()
         self.assertEqual(len(self.saves_posted()), n)
+
+
+class OutdatedTest(SyncDecisionTest):
+    """서버 기록을 더 새 버전(99.0)이 씀: 이 앱(지금 버전)은 올리지도 받지도 않고, 이 컴퓨터 기록은 그대로"""
+    NEW = "99.0"
+
+    def newer_row(self, total=900, coins=80, updated=None):
+        """새 버전에만 있는 스킨(이 앱은 몰라서 정리하며 뺌)과 동물을 가진 기록"""
+        f = farm_with(coins, total, {"dragon_2_5": 1})
+        f["skins"] = f["skins"] + ["skin_from_2_5"]
+        return dict(server_row("u1", total, f, updated=updated), app_version=self.NEW)
+
+    def save_requests(self):
+        return self.cloud.srv.find(None, "/rest/v1/saves")
+
+    def test_start_with_newer_server(self):
+        asker = FakeAsker(conflict=S.SERVER, other=True)
+        svc = self.start_with_server((500, farm_with(30, 500)), self.newer_row(), asker)
+        self.assertEqual((svc.status, svc.server_version), (OUTDATED, self.NEW))
+        self.assertEqual(svc.view_state()["server_version"], self.NEW)
+        self.assertEqual((asker.conflicts, asker.others), ([], []))     # 묻는 상자 없음 (상태만)
+        self.assertEqual(self.saves_posted(), [])
+        self.assertIn("skin_from_2_5", self.cloud.users["u1"]["save"]["farm"]["skins"])   # 서버 기록 그대로
+        self.assertEqual(self.ctl.game.total, 500)                      # 이 컴퓨터 기록 그대로
+        self.assertNotIn(frozenset({"all"}), self.kinds)
+        self.assertEqual(self.backups("local") + self.backups("server"), [])
+        n = len(self.save_requests())
+        self.ctl.press(5)
+        svc.tick()                                                      # 60초마다: 서버에 다시 묻지도 않음
+        self.idle()
+        self.assertEqual(len(self.save_requests()), n)
+        svc.shutdown()                                                  # 끌 때도 올리지 않음
+        self.assertEqual(self.saves_posted(), [])
+        self.assertEqual(self.ctl.game.total, 505)
+        self.ctl.save_now()
+        self.assertEqual(self.read_save()["total"], 505)                # 게임은 이 컴퓨터에 그대로 저장됨
+
+    def test_newer_version_wrote_meanwhile(self):
+        self.cloud.add_user("u1", "쌀먹왕")
+        svc = self.make(total=10, farm=farm_with(1, 10), token="ref-u1", asker=FakeAsker(conflict=S.LOCAL, other=True))
+        svc.start()
+        self.idle()
+        self.assertEqual(svc.status, SYNCED)
+        n = len(self.saves_posted())
+        self.cloud.users["u1"]["save"] = self.newer_row(70, 3)          # 다른 기기의 새 버전이 씀
+        self.ctl.press(5)
+        svc.tick()
+        self.idle()
+        self.assertEqual((svc.status, svc.server_version), (OUTDATED, self.NEW))
+        self.assertEqual(len(self.saves_posted()), n)
+        self.assertEqual(self.cloud.users["u1"]["save"]["total"], 70)   # 덮어쓰지 않음
+        self.assertIn("skin_from_2_5", self.cloud.users["u1"]["save"]["farm"]["skins"])
+        self.assertEqual(self.ctl.game.total, 15)
+        self.assertEqual(self.asker.conflicts, [])
+        self.ctl.press(1)
+        svc.shutdown()
+        self.assertEqual(len(self.saves_posted()), n)
+
+    def test_take_over_and_logout_do_not_upload(self):
+        svc = self.start_with_server((500, farm_with(30, 500)), self.newer_row(updated=iso(time.time() - 30)), FakeAsker())
+        self.assertEqual(svc.status, OUTDATED)
+        svc.take_over()                                                 # 화면에는 없지만 불러도 안전
+        self.idle()
+        self.assertEqual(svc.status, OUTDATED)
+        self.assertEqual(self.ctl.game.total, 500)
+        self.assertEqual(self.backups("local"), [])
+        svc.logout()
+        self.idle()
+        self.assertEqual(self.saves_posted(), [])
+
+    def test_resolve_raced_by_newer_version(self):
+        svc = self.start_with_server((500, farm_with(30, 500)), server_row("u1", 900, farm_with(80, 900)), FakeAsker())
+        self.assertEqual(svc.status, CONFLICT)
+        self.cloud.users["u1"]["save"] = self.newer_row()               # 고르는 사이 새 버전이 씀
+        svc.resolve(S.LOCAL)
+        self.idle()
+        self.assertEqual(svc.status, OUTDATED)
+        self.assertEqual(self.saves_posted(), [])
+        self.assertEqual(self.ctl.game.total, 500)
+
+    def test_resumes_after_update(self):
+        asker = FakeAsker(conflict=S.SERVER)
+        svc = self.start_with_server((500, farm_with(30, 500)), self.newer_row(), asker)
+        self.assertEqual(svc.status, OUTDATED)
+        svc.sync.app_version = self.NEW                                 # 업데이트한 앱 (같은 버전)
+        svc.sync_now()                                                  # [다시 확인] (업데이트 뒤에는 켤 때 판단)
+        self.idle()
+        self.assertEqual(len(asker.conflicts), 1)                       # 이제 평소처럼 고르기
+        self.assertEqual((svc.status, svc.server_version), (SYNCED, ""))
+        self.assertEqual(self.ctl.game.farm["animals"], {"dragon_2_5": 1})
 
 
 class MergeTest(OnlineCase):

@@ -1,5 +1,6 @@
 """쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼, 온라인 동기화 표시(작은 동그라미).
-Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다."""
+Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
+글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임)."""
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
@@ -9,7 +10,8 @@ from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
-from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_tip
+from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_bar_value, set_tip
+from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.view.progress import exp_tip_text, level_progress
 
 # 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼.
@@ -31,7 +33,7 @@ def pad(widget, left=0, top=0, right=0, bottom=0):
 
 # 동기화 상태 -> 동그라미 색 (스킨 색 이름). 로그인하지 않았으면 동그라미를 숨김
 SYNC_COLORS = {"synced": "HOT", "syncing": "GOLD", "offline": "SUB", "conflict": "GOLD", "other_device": "GOLD",
-               "off": "SUB"}
+               "outdated": "GOLD", "off": "SUB"}
 
 
 class SyncDot(QWidget):
@@ -96,16 +98,16 @@ class TopBar(QWidget):
         tl = QVBoxLayout(tbox)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(0)
-        self.total_lbl = QLabel("0")
+        self.total_lbl = OutlineLabel("0")
         self.total_lbl.setObjectName("total")
         tl.addWidget(self.total_lbl)
         exp_row = QWidget()
         er = QHBoxLayout(exp_row)
         er.setContentsMargins(0, 0, 0, 0)
         er.setSpacing(4)
-        self.exp_lbl = QLabel("")
+        self.exp_lbl = OutlineLabel("")
         self.exp_lbl.setObjectName("sub")
-        self.bonus_lbl = QLabel("")
+        self.bonus_lbl = OutlineLabel("")
         self.bonus_lbl.setObjectName("gold9")
         er.addWidget(self.exp_lbl)
         er.addWidget(self.bonus_lbl)
@@ -120,9 +122,9 @@ class TopBar(QWidget):
         vl.setSpacing(3)
         lv_row = QHBoxLayout()
         lv_row.setContentsMargins(0, 0, 0, 0)
-        self.lvl_lbl = QLabel("Lv. 1")
+        self.lvl_lbl = OutlineLabel("Lv. 1")
         self.lvl_lbl.setObjectName("lvl")
-        self.lvl_sub = QLabel("")
+        self.lvl_sub = OutlineLabel("")
         self.lvl_sub.setObjectName("sub")
         lv_row.addWidget(self.lvl_lbl)
         lv_row.addSpacing(12)
@@ -146,7 +148,7 @@ class TopBar(QWidget):
         lay.addWidget(pad(self.sync_dot, 0, 0, 8, 10), 0, Qt.AlignBottom)
 
         # ----- 초당 횟수 -----
-        self.cps_lbl = QLabel("")
+        self.cps_lbl = OutlineLabel("")
         self.cps_lbl.setObjectName("cps")
         self.cps_lbl.setAlignment(Qt.AlignRight)
         lay.addWidget(pad(self.cps_lbl, 0, 0, 18, 6), 0, Qt.AlignBottom)
@@ -175,7 +177,7 @@ class TopBar(QWidget):
                 gif.setMovie(movie)
                 set_tip(gif, BOOST_TIPS[kind])
                 xl.addWidget(gif)
-            text = QLabel("")
+            text = OutlineLabel("")
             text.setObjectName("boost")
             xl.addWidget(text)
             rl.addWidget(box)
@@ -202,7 +204,7 @@ class TopBar(QWidget):
                 pic.setPixmap(pm)
                 set_tip(pic, MONEY_NAME[kind])
                 rl.addWidget(pic)
-            lbl = QLabel("0")
+            lbl = OutlineLabel("0")
             lbl.setObjectName(kind)
             rl.addWidget(lbl)
             rl.addStretch(1)
@@ -265,7 +267,7 @@ class TopBar(QWidget):
         val = int(1000 * ratio)
         if self._last.get("lvl_bar") != val:
             self._last["lvl_bar"] = val
-            self.lvl_bar.setValue(val)
+            set_bar_value(self.lvl_bar, val)
         for kind, value in (("coin", game.farm["coins"]), ("gem", game.gems)):
             m = self.money[kind]
             text = fmt(value) if m["icon"] else f"{fmt(value)} {MONEY_NAME[kind]}"

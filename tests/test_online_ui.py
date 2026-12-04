@@ -265,6 +265,39 @@ class TopBarAndMenuTest(OnlineUICase):
         dot.click_action()                                            # 누르면 계정 창
         self.assertTrue(win.account_win.isVisible())
 
+    def test_outdated_server_record(self):
+        """다른 기기의 더 새 버전이 쓴 기록: 상자 없이 상태만, 계정 창에 안내와 [업데이트 확인]"""
+        row = dict(server_row("u1", 900, farm_with(80, 900)), app_version="99.0")
+        self.cloud.add_user("u1", "쌀먹왕", save=row)
+        win = self.window()
+        self.login_as("u1")
+        self.assertEqual(self.svc.status, V.OUTDATED)
+        self.assertEqual((self.svc.asker.conflicts, self.svc.asker.others), ([], []))
+        dot = win.topbar.sync_dot
+        self.assertIn("v99.0", dot.toolTip())
+        self.assertIn("업데이트", dot.toolTip())
+        self.assertIn("v99.0", V.account_line(self.svc.view_state()))
+        win.open_account()
+        self.idle()
+        acc = win.account_win
+        shown = texts(acc)
+        self.assertIn(V.status_text(V.OUTDATED, "", "99.0"), shown)
+        self.assertIn(V.outdated_text("99.0"), shown)
+        self.assertIn("업데이트하면 다시 이어져요", V.outdated_text("99.0"))
+        self.assertIn("지워지지 않게", V.outdated_text("99.0"))
+        self.assertEqual(buttons(acc, "여기서 이어 하기") + buttons(acc, "기록 고르기"), [])
+        self.shot(acc, "account_outdated")
+        with mock.patch.object(win.updates, "check") as check:
+            [upd] = buttons(acc, "업데이트 확인")
+            upd.click()
+        check.assert_called_once_with(True)                           # 설정 창의 '지금 확인'과 같은 길
+        win.updates.status = "최신 버전이에요"
+        win.updates.checked.emit(None, "", True)                      # 확인 결과가 오면 안내에 같이 보임
+        APP.processEvents()
+        self.assertTrue(any("최신 버전이에요" in t for t in texts(acc)))
+        self.assertEqual(self.cloud.users["u1"]["save"]["app_version"], "99.0")
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/saves"), [])
+
     def test_menu_by_role(self):
         self.cloud.add_user("u1", "쌀먹왕", role="user")
         win = self.window()

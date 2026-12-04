@@ -80,6 +80,7 @@ MESSAGES = {
     "too_many_requests": "보낸 친구 요청이 너무 많아요. 조금 기다려 주세요.",
     "pet_invalid": "펫 정보가 올바르지 않아요.",
     "pet_id_immutable": "펫 코드(id)는 바꿀 수 없어요.",
+    "save_version_older": "다른 기기에서 더 새 버전으로 저장한 기록이 있어요. 쌀먹을 업데이트해 주세요.",
     "same_user": "같은 계정끼리는 합칠 수 없어요.",
     "secondary_unauthorized": "합칠 계정의 로그인이 풀렸어요. 다시 로그인해 주세요.",
     "not_new": "이미 쓰던 계정이라 지우지 않았어요.",

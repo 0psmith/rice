@@ -12,8 +12,8 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.sync_choice import summary_card
-from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, PRIVACY_NOTE, SYNCED, SYNCING, provider_name,
-                                  role_name, status_text)
+from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED, SYNCING,
+                                  outdated_text, provider_name, role_name, status_text)
 
 STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
                SYNCING: "서버와 기록을 맞추고 있어요.",
@@ -35,6 +35,9 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.merge_pick = False         # 계정 합치기: 합칠 계정의 로그인 방법 고르는 중
         self.scroll = self.make_scroll(ACCOUNT_LIST_H)
         self.outer.addWidget(self.scroll)
+        mgr = getattr(win, "updates", None)         # 업데이트 확인 결과를 '더 새 버전 기록' 안내에 보여 줌
+        if mgr is not None:
+            mgr.checked.connect(self._update_checked)
         self.refresh()
 
     # ----- 갱신 -----
@@ -87,6 +90,11 @@ class AccountWindow(RowsMixin, PopupWindow):
             ml, rl = self.card(lay)
             self.text_block(ml, "안내", svc.notice)
             rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_messages()), 0, Qt.AlignRight)
+
+    def _update_checked(self, *_):
+        """업데이트 확인이 끝남: 더 새 버전 안내에 결과를 보여 줌 (숨겨져 있거나 확인 상자가 떠 있으면 미룸)"""
+        if self.svc is not None and self.svc.status == OUTDATED:
+            self._on_changed(frozenset({"online"}))
 
     def clear_messages(self):
         self.svc.error = self.svc.notice = ""
@@ -218,6 +226,9 @@ class AccountWindow(RowsMixin, PopupWindow):
     def fill_sync(self, lay):
         svc = self.svc
         self.section(lay, "기록 동기화")
+        if svc.status == OUTDATED:
+            self.fill_outdated(lay)
+            return
         ml, rl = self.card(lay)
         self.text_block(ml, status_text(svc.status, svc.other_name), STATUS_DESC.get(svc.status, ""))
         if svc.status == CONFLICT:
@@ -227,6 +238,25 @@ class AccountWindow(RowsMixin, PopupWindow):
         else:
             b = button("지금 동기화", "ghost", lambda _=False: svc.sync_now())
         b.setEnabled(not svc.sync_busy)
+        rl.addWidget(b, 0, Qt.AlignRight)
+
+    def fill_outdated(self, lay):
+        """서버 기록을 더 새 버전이 썼음: 안내와 [업데이트 확인] (설정 창의 '지금 확인'과 같은 UpdateManager.check)"""
+        svc = self.svc
+        ml, rl = self.card(lay)
+        self.text_block(ml, status_text(svc.status, svc.other_name, svc.server_version), outdated_text(svc.server_version))
+        mgr = getattr(self.win, "updates", None)
+        if mgr is not None:
+            if mgr.status:
+                note = label(f"업데이트: {mgr.status}", "rdesc")
+                note.setWordWrap(True)
+                ml.addWidget(note)
+            b = button("업데이트 확인", "buy", lambda _=False: mgr.check(True))
+            b.setEnabled(not (mgr.busy or mgr.downloading))
+            rl.addWidget(b, 0, Qt.AlignRight)
+        b = button("다시 확인", "ghost", lambda _=False: svc.sync_now())
+        b.setEnabled(not svc.sync_busy)
+        set_tip(b, "서버 기록의 버전을 다시 확인해요")
         rl.addWidget(b, 0, Qt.AlignRight)
 
     def fill_identities(self, lay):
