@@ -118,6 +118,7 @@ class MainWindow(QWidget):
         self.sync_online()
         self.online.start()                        # 기억해 둔 로그인 되살리기 (스레드, 오프라인이면 조용히)
         self.start_pet_sync()
+        self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤 설정과 주간 1등 우편함 확인 (ui/arcade.py)
 
     def every(self, ms, fn):
         t = QTimer(self)
