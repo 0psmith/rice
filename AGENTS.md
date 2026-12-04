@@ -142,6 +142,7 @@ core/                    게임 규칙과 데이터 (Qt 없음)
   balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표 (crops·cosmetics 는 내장 기본값, 서버 콘텐츠와 합쳐 씀)
   content.py             서버 콘텐츠 규칙: 스킨·효과·글꼴·작물 검사, 파일 검사, 내장 목록, 내장 + 서버 합치기, 파일 자리 찾기
   animals.py farm.py game.py fmt.py
+  arcade/                미니게임 오락실 규칙: __init__(GAMES 게임 목록, clean_config 서버 설정 정리, kst_day, gems_for 점수 -> 보석), word_rain(단어 소나기: 단어 뽑기·단계·점수·글자 맞춰 보기). 숫자는 balance/arcade.py
   petfiles.py            펫 파일 규칙: GIF/PNG 머리 읽기, zip 풀기, 모션 짐작, PetStore 인터페이스 (배포 앱도 씀)
 storage/save.py seal.py  저장 파일, 저장 파일 봉인 (seal: 앱 밖에서 고친 파일 알아보기)
 update/                  version.py, updater.py
@@ -149,11 +150,13 @@ net/                     온라인 (Qt 없음, 표준 라이브러리만): confi
                          auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장),
                          admin(관리자: 배율·시즌·매크로 의심 풀기), game(서버 배율·지금 시즌 받기, rates.json),
                          content(서버 콘텐츠 캐시 ContentCache, 서버에 저장 ServerContentStore),
+                         arcade(오락실: 설정·판 시작·끝·순위·우편함, 관리 설정·상위 판 무효),
                          policy(정책 번호·예약: policy_head·game_policy·policy_seen, 서버 시각 맞추기 ServerClock/CLOCK)
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자), record(설정 창 기록 탭의 평생 기록 한 줄),
-                         content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지)
+                         content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
+                         arcade(오락실 창 글자: 카드·결과·순위 줄, 보너스 안내)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
@@ -262,6 +265,16 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - `ui/debug/`: 디버그 창. 소스로 실행하면 늘 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
 - `ui/content_sync.py`: 서버 콘텐츠 반영. `Controller.from_disk`가 **농장을 읽기 전에** `apply_cached()`로 받아 둔 캐시(`<저장 폴더>/content/`)를 표에 넣습니다(서버 작물로 산 것이 바로 보이게). 서버 확인은 `PetSync`가 펫과 같은 때(켤 때·정책 번호가 바뀔 때·`check_now`) 같이 하고(`net/content.py`의 `ContentCache`, 로그인 없이). 행마다 `effective_at`·`prev`가 있어 서버 시각이 `effective_at` 전이면 `prev` 모습(없으면 아직 없음)을 쓰고(`items(now)`), `prev`의 파일도 받아 둡니다. 다음 바뀔 때는 `next_change(now)`. 관리자가 올리는 파일은 `<칸>_<sha8>.<ext>`처럼 내용마다 새 이름이고 덮어쓰지 않습니다(`file_name`, `x-upsert: false`), 바뀌면 `apply_items` → 그림 캐시 비우기(`ART.clear`, `images.clear`) → `register_fonts()`(새 파일만 등록, 파일 내용으로 등록해 파일을 잡지 않음) → `Controller.content_applied()`(작물 레벨 맞춤, 팔지 않는 미리보기 끄기, `changed(all)`). 관리자가 서버에 저장하는 곳은 `ServerContentStore`(검사 → 바뀐 파일만 올리기 → 행 쓰기, 지우기 없이 숨기기).
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격, 서버 확인 간격(`POLICY_CHECK_MS` 1분, `POLICY_SEEN_MS` 5분, 예전 서버 `PET_SYNC_EVERY_MS` 5분, `DUE_MAX_MS`)이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
+
+## 새 게임을 더하는 법 (오락실)
+
+게임 하나를 더할 때 고칠 곳은 다음과 같습니다. 창·서버 표·보석 흐름(`ui/arcade.py`)은 그대로 씁니다.
+
+1. `core/arcade/__init__.py`의 `GAMES`에 항목(`id`, `name`, `desc`, `icon`)을 더하고, 규칙은 `core/arcade/<id>.py`에 따로 둡니다(Qt 없음). 게임마다의 설정 숫자와 범위는 `core/balance/arcade.py`의 `GAME_DEFAULTS`·`GAME_RANGES`에 더합니다.
+2. 서버: 새 마이그레이션에서 `private.arcade_check_<id>(p_score, p_counts, p_seconds, p_cfg)`를 만들고(문제가 없으면 null, 있으면 이유), 서버 설정(`arcade_config`)의 `games`에 그 게임 칸을 더합니다. 서버는 이 함수가 있는 게임만 '아는 게임'으로 칩니다. 서버로 가는 것은 점수와 확인용 횟수뿐이고 친 글자는 보내지 않습니다.
+3. 화면: `ui/windows/arcade/<id>.py`에 게임 화면 클래스를 만들고 창(`window.py`)의 게임 연결에 더합니다. 판이 끝나면 `ctl.arcade.end(게임 id, 점수, 횟수, 걸린 초)`를 부릅니다. 목록·결과·순위 글자는 `view/arcade.py`가 게임 id로 같이 만듭니다.
+4. 그림과 단어 같은 파일은 `resources/arcade/<id>/`에 둡니다(`icon.png` 등).
+5. 관리 창 오락실 탭의 '고급'에 게임별 칸을 더하고, 테스트를 씁니다(`tests/test_arcade_core.py`, `test_word_rain.py` 같은 규칙 테스트, `test_arcade_service.py`, `test_arcade_ui.py`, `test_net_arcade.py`).
 
 ## 디버그 모드
 
