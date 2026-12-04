@@ -3,7 +3,7 @@
 -- 판 번호는 사용자 권한에서 받은 값을 set_config('arc.*') 에 두고 current_setting 으로 다시 씁니다.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(105);
+select plan(115);
 -- 최소 버전 막기(09)와 상관없는 검사이므로 끔
 delete from public.app_config where key = 'min_app_version';
 
@@ -131,6 +131,15 @@ select throws_ok($$ select public.arcade_finish(current_setting('arc.r4')::bigin
                  'P0001', 'arcade_run_invalid', '2시간 지난 판은 끝내지 못함');
 select ok(public.arcade_start('word_rain') ? 'run_id', '다시 시작하면 2시간 지난 열린 판을 정리함');
 reset role;
+-- 확인 함수가 없는 게임의 열린 판 (설정·서버에서 빠진 게임)
+with i as (insert into public.arcade_runs (user_id, game, started_at, week)
+           values ('a1500000-0000-0000-0000-00000000000a', 'ghost', now() - interval '60 seconds', pg_temp.wk(0)) returning id)
+select set_config('arc.rg', id::text, true) from i;
+set local role authenticated;
+select throws_ok($$ select public.arcade_finish(current_setting('arc.rg')::bigint, 100, '{"words": 1, "letters": 10, "stage": 1}') $$,
+                 'P0001', 'arcade_run_invalid', '모르는 게임의 판은 끝내지 못함');
+reset role;
+select is((select status from public.arcade_runs where id = current_setting('arc.rg')::bigint), 'open', '모르는 게임 판은 그대로');
 select is((select reason from public.arcade_runs where id = current_setting('arc.r3')::bigint), 'score', 'rejected 이유를 남김');
 select is((select status from public.arcade_runs where id = current_setting('arc.r4')::bigint), 'void', '2시간 지난 판은 void');
 select is((select gems from public.arcade_daily where user_id = 'a1500000-0000-0000-0000-00000000000a' and day = private.kst_today()),
@@ -156,6 +165,8 @@ select is((select gems from public.arcade_daily where user_id = 'b1500000-0000-0
 -- ---------- 자정 넘김 (Arc6: 어제 28개, 시작은 어제 23:59 KST 쪽) ----------
 -- 끝난 날(오늘)의 상한에 들어가야 함. 2시간 지나면 void 이므로 시작 시각은 (어제 23:59 KST)와 (지금 - 1시간 59분) 중 늦은 것:
 -- 지금이 0시~1시 59분 KST 면 실제로 자정을 넘긴 판, 그 밖에는 오늘 시작한 판.
+-- 부분 확인: 테스트 안의 now() 는 고정이라 자정을 넘긴 판은 이 테스트를 KST 0시~1시 59분에 돌릴 때만 만들어짐.
+-- 그 밖의 시각에는 "어제 칸이 차 있어도 오늘 칸에 들어감"(하루 = 끝낸 때의 kst_today)만 확인함.
 insert into public.arcade_daily (user_id, day, gems) values ('f1500000-0000-0000-0000-00000000000f', private.kst_today() - 1, 28);
 select set_config('request.jwt.claims', '{"sub":"f1500000-0000-0000-0000-00000000000f","role":"authenticated"}', true);
 set local role authenticated;
@@ -271,6 +282,15 @@ select is(jsonb_array_length(public.arcade_inbox()), 1, 'Arc2 우편함 하나 (
 reset role;
 select is((select count(*)::int from public.arcade_inbox), 3, '두 번 읽어도 우편함은 그대로');
 select is((select count(*)::int from public.arcade_weeks where week = pg_temp.wk(1)), 1, '정산함 표시는 주마다 하나');
+-- 정산한 뒤 가장 늦게 정산한 주(지난 주)보다 앞의 주에 들어온 done 판은 다시 보지 않음
+insert into public.arcade_runs (user_id, game, started_at, ended_at, score, week, status) values
+  ('f1500000-0000-0000-0000-00000000000f', 'word_rain', pg_temp.wk(5) + interval '1 day', pg_temp.wk(5) + interval '1 day 1 minute', 4000, pg_temp.wk(5), 'done');
+select set_config('request.jwt.claims', '{"sub":"f1500000-0000-0000-0000-00000000000f","role":"authenticated"}', true);
+set local role authenticated;
+select is(public.arcade_inbox(), '[]'::jsonb, '가장 늦게 정산한 주보다 앞의 주는 정산하지 않음');
+reset role;
+select is((select count(*)::int from public.arcade_weeks where week = pg_temp.wk(5)), 0, '앞의 주는 정산 표시도 없음');
+select is((select count(*)::int from public.arcade_weeks), 2, '정산한 주는 판이 있던 두 주뿐');
 
 select ok(set_config('arc.ids', (select array_agg(id)::text from public.arcade_inbox
                                     where user_id = 'a1500000-0000-0000-0000-00000000000a'), true) is not null, 'Arc1 보상 번호');
@@ -322,6 +342,17 @@ select is(public.arcade_config(),
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}}}'::jsonb,
           '이상한 칸만 기본값');
 reset role;
+
+-- ---------- app_config 값 길이: 'arcade' 만 4096자 ----------
+select lives_ok($$ update public.app_config set value = '{"gem_score": 450, "pad": "' || repeat('x', 1000) || '"}'
+                    where key = 'arcade' $$, 'arcade 설정은 256자를 넘어도 됨');
+select is(public.arcade_config() ->> 'gem_score', '450', '긴 설정도 읽음 (모르는 칸은 버림)');
+select throws_ok($$ update public.app_config set value = repeat('x', 4097) where key = 'arcade' $$,
+                 '23514', null, 'arcade 설정도 4096자는 넘지 못함');
+select throws_ok($$ insert into public.app_config (key, value) values ('arcade_len_test', repeat('x', 257)) $$,
+                 '23514', null, '다른 키는 그대로 256자까지');
+select lives_ok($$ insert into public.app_config (key, value) values ('arcade_len_test', repeat('x', 256)) $$,
+                '다른 키 256자는 됨');
 
 select * from finish();
 rollback;

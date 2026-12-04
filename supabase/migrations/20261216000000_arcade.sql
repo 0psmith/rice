@@ -1,7 +1,7 @@
 -- 미니게임 오락실: 판 시작·끝 확인, 보석 하루 상한, 게임마다 주간 순위, 지난 주 1등 우편함, 관리 RPC.
 -- 설계: docs/plans/2026-12-04-미니게임-오락실.md 의 "보석과 하루 상한", "주간 순위와 1등 보상", "서버" (주인 결정 2026-12-04)
 --
--- 1. 설정: app_config 'arcade' (JSON 글자). 누구나 arcade_config() 로 읽음(로그인 안 해도), 관리자만 admin_arcade_config 로 바꿈.
+-- 1. 설정: app_config 'arcade' (JSON 글자, 이 키만 4096자까지). 누구나 arcade_config() 로 읽음(로그인 안 해도), 관리자만 admin_arcade_config 로 바꿈.
 --    이상한 칸은 기본값. 정책 번호는 20261214000000_policy.sql 의 app_config 트리거가 값이 바뀔 때 올림 (따로 더할 것 없음).
 -- 2. 판: arcade_start 가 서버 시각으로 판을 열고, arcade_finish 가 흐른 시간·점수 확인(private.arcade_check_<게임>)으로
 --    done/rejected 를 정하고 보석을 정함. 보석 = min(floor(점수 / gem_score), daily_cap - 오늘 준 수), 흐른 시간이
@@ -96,6 +96,13 @@ begin
   return private.arcade_clean(raw);
 end
 $$;
+
+-- app_config 값 길이: 다른 키는 지금처럼 256자, 'arcade' 만 4096자 (게임이 늘어도 한 줄에 담기게).
+-- 같은 표에 두므로 값이 바뀌면 20261214 의 app_config 트리거가 정책 번호를 그대로 올림.
+alter table public.app_config drop constraint app_config_text_length;
+alter table public.app_config add constraint app_config_text_length check (
+  char_length(key) between 1 and 64
+  and char_length(value) <= case when key = 'arcade' then 4096 else 256 end);
 
 insert into public.app_config (key, value)
   values ('arcade', private.arcade_clean(null)::text)
@@ -264,9 +271,11 @@ declare
   top   int;
   win   uuid;
 begin
+  -- 가장 늦게 정산한 주보다 뒤의 주만 봄 (정산은 늘 오래된 주부터 한꺼번에 하므로, 그보다 앞의 주는 이미 끝남).
+  -- 정산한 뒤에 그보다 앞의 주에 들어온 done 판(주 경계에서 늦게 커밋된 끝내기 등)은 정산하지 않음.
   for w in select distinct r.week from public.arcade_runs r
             where r.game = p_game and r.status = 'done' and r.week < cur
-              and not exists (select 1 from public.arcade_weeks k where k.game = p_game and k.week = r.week)
+              and r.week > coalesce((select max(k.week) from public.arcade_weeks k where k.game = p_game), '-infinity'::date)
             order by 1 loop
     got := null;
     insert into public.arcade_weeks (game, week) values (p_game, w)
@@ -353,6 +362,9 @@ begin
   secs := extract(epoch from now() - run.started_at);
   if secs > 7200 then
     raise exception 'arcade_run_invalid' using errcode = 'P0001', detail = 'void';   -- 열린 채로 남고 다음 시작 때 void
+  end if;
+  if not private.arcade_known(run.game) then                     -- 확인 함수가 없는 게임 (설정에서 빠진 게임 등)
+    raise exception 'arcade_run_invalid' using errcode = 'P0001';
   end if;
   execute format('select private.%I($1, $2, $3, $4)', 'arcade_check_' || run.game)
     into why using p_score, p_counts, secs, cfg -> 'games' -> run.game;
@@ -509,7 +521,7 @@ begin
     end if;
   end loop;
   cur := private.arcade_clean(cur);
-  if char_length(cur::text) > 256 then                                     -- app_config 값 길이 한도
+  if char_length(cur::text) > 4096 then                                    -- app_config 'arcade' 값 길이 한도
     raise exception 'arcade_config_invalid' using errcode = 'P0001';
   end if;
   insert into public.app_config (key, value, updated_at) values ('arcade', cur::text, now())

@@ -331,9 +331,9 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
   - 점수 확인(`word_rain`, `p_counts` = `{"words", "letters", "stage"}`): `letters ≤ 흐른 초 × max_lps + 20`, `words ≤ letters`, `1 ≤ stage ≤ 1 + floor(words ÷ stage_words)`, `0 ≤ score ≤ letters × 10 × stage × 3`. 어기면 `rejected`(보석 0, 순위 없음)이고 이유(`letters`/`stage`/`score`, 횟수 모양이 틀리면 `counts`)는 서버에만 남습니다.
   - 보석 = `min(floor(score ÷ gem_score), daily_cap − 오늘 준 수)`. `rejected`이거나 흐른 시간이 `min_seconds`보다 짧으면 0입니다. 오늘 = 끝낸 때의 한국 시각 날짜. 상한은 모든 게임을 합친 것입니다.
 - 순위: 게임·주마다 한 사람의 `done` 판 최고 점수. 전체 순위 공개(`public_rank`), 매크로 의심 아님(`stats.flagged`), 농장에 `dev` 표시 없음인 사람만. 같은 점수는 같은 `rank`, 먼저 낸 사람이 위. 판의 주는 끝낸 때의 주입니다.
-- 정산(크론 없음): `arcade_board`·`arcade_inbox`가 끝난 주 중 아직 정산하지 않은 주를 그때 한 번 정산합니다. 1등(동점이면 모두)에게 `weekly_bonus` 보석이 우편함에 들어갑니다. 대상 판단은 정산하는 때의 상태입니다.
+- 정산(크론 없음): `arcade_board`·`arcade_inbox`가 끝난 주 중 아직 정산하지 않은 주를 그때 한 번 정산합니다. 1등(동점이면 모두)에게 `weekly_bonus` 보석이 우편함에 들어갑니다. 대상 판단은 정산하는 때의 상태입니다. 가장 늦게 정산한 주보다 앞의 주는 다시 보지 않습니다.
 - 표 `arcade_runs`, `arcade_daily`, `arcade_weeks`, `arcade_inbox`는 직접 읽거나 쓰지 못합니다(RPC로만).
-- 설정은 `app_config`의 `arcade`(JSON 글자, 256자까지)이고, 바뀌면 정책 번호가 오릅니다.
+- 설정은 `app_config`의 `arcade`(JSON 글자, 이 키만 4096자까지, 다른 키는 256자)이고, 바뀌면 정책 번호가 오릅니다.
 - 오류:
 
 | 코드 | 나오는 곳 | 뜻 |
@@ -341,8 +341,8 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `not_logged_in` | 로그인 RPC | 토큰 없이 부름 |
 | `arcade_game_invalid` | `arcade_start`, `arcade_board`, `admin_arcade_top` | 모르는 게임 |
 | `arcade_busy` | `arcade_start` | 1시간 안에 20번 넘게 시작 |
-| `arcade_run_invalid` | `arcade_finish`, `admin_arcade_void` | 내 판이 아님, 이미 끝남, 2시간 지남, 없는 판 |
-| `arcade_config_invalid` | `admin_arcade_config` | 객체가 아님, 모르는 칸·게임, 숫자가 아님, 범위 밖, 정수 칸에 소수, 저장하면 256자 넘음 |
+| `arcade_run_invalid` | `arcade_finish`, `admin_arcade_void` | 내 판이 아님, 이미 끝남, 2시간 지남, 없는 판, 판의 게임을 더는 모름 |
+| `arcade_config_invalid` | `admin_arcade_config` | 객체가 아님, 모르는 칸·게임, 숫자가 아님, 범위 밖, 정수 칸에 소수, 저장하면 4096자 넘음 |
 | `not_admin` | `admin_arcade_*` | 관리자·주인이 아님 |
 
 ### 서버 함수 (`POST /functions/v1/<이름>`, `Authorization: Bearer <access_token>`)
