@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QToo
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
-from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID  # noqa: E402
+from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONTS  # noqa: E402
 from ssalmeok.core.balance.crops import CROPS  # noqa: E402
 from ssalmeok.core.fmt import fmt  # noqa: E402
 from ssalmeok.ui.main import animals as animals_mod  # noqa: E402
@@ -26,7 +26,7 @@ from ssalmeok.ui.main.topbar import BUTTONS  # noqa: E402
 from ssalmeok.ui.theme.consts import BOOST_ROWS, NORMAL_W  # noqa: E402
 from ssalmeok.ui.theme.images import get_movie  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART, SkinArt, effect_folder, frame_key, pixmaps_bytes  # noqa: E402
-from ssalmeok.ui.theme.style import tip_stylesheet  # noqa: E402
+from ssalmeok.ui.theme.style import register_fonts, tip_stylesheet  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.ui.widgets.common import set_tip  # noqa: E402
 from ssalmeok.ui.widgets.popup import beside_pos, clamp_pos  # noqa: E402
@@ -92,6 +92,43 @@ class CardsFitTest(Case):
     def test_seven_cards_scroll(self):
         win = self.window(crops=crops(7))
         self.assertGreater(win.strip.horizontalScrollBar().maximum(), 0)
+
+
+# ---------- 글꼴마다 상단 바가 넘치거나 창 높이가 달라지지 않음 ----------
+class FontFitTest(Case):
+    def setUp(self):
+        super().setUp()
+        self._ok = [f["ok"] for f in FONTS]
+        self.addCleanup(self._restore_ok)
+
+    def _restore_ok(self):
+        for f, ok in zip(FONTS, self._ok):
+            f["ok"] = ok
+
+    def test_topbar_fits_and_height_same_for_every_font(self):
+        register_fonts()
+        fonts = [f["id"] for f in FONTS if f["ok"]]
+        self.assertGreater(len(fonts), 1)
+        f = rich_farm()
+        f.update(coins=123_456_789_012, fonts=list(fonts))
+        self.write_save(1_234_567_890, {"auto_update": False, "walk_normal": False, "walk_mini": False}, f)
+        win = self.make_window()
+        win.show()
+        APP.processEvents()
+        win.ctl.debug_boost("crop", BOOSTS[-1]["id"])          # 부스트 두 줄과 배율 표시까지 켠 가장 넓은 때
+        win.ctl.debug_boost("level", 5)
+        win.ctl.set_rates({"exp": 2.0, "grow": 1.5, "coin": 1.0, "gem": 1.0})
+        heights = set()
+        for fid in fonts:
+            win.ctl.set_font(fid)
+            win.tick()
+            win.ui_flush()
+            APP.processEvents()
+            tb = win.topbar
+            self.assertLessEqual(tb.layout().minimumSize().width(), tb.width(), fid)     # 넘치면 버튼이 눌려 밀림
+            self.assertTrue(tb.bonus_lbl.width() >= tb.bonus_lbl.sizeHint().width() or not tb.bonus_lbl.text(), fid)
+            heights.add(win.height())
+        self.assertEqual(len(heights), 1, heights)                   # 글꼴을 바꿔도 창 높이는 그대로
 
 
 # ---------- U10: 키보드 포커스를 받는 컨트롤이 없음 ----------

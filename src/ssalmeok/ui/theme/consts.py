@@ -4,7 +4,7 @@ from ssalmeok.core.content import CROP_IMG, EFFECT_DIR, SKIN_DIR  # noqa: F401  
 
 # ---------- 창·칸 크기 ----------
 NORMAL_W = 1008                # 기본 화면 너비 (고정, 작물 카드가 정확히 6장 보임). 높이는 내용에 맞춰 자동
-LV_BAR_W = 200                 # 레벨 진행 바 길이
+LV_BAR_W = 180                 # 레벨 진행 바 길이 (상단 바 폭 1006px 에 어느 글꼴·부스트·배율 표시로도 들어가게)
 CARD_W, CARD_H = 156, 196      # 작물 카드 크기 (그림 포함)
 CARD_IMG = 64                  # 작물 카드 그림 크기
 WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 픽셀
@@ -97,6 +97,8 @@ SOCIAL_TABS = ["순위", "친구"]       # 친구·순위 창 탭
 ROLES_LIST_H = 380                  # 권한 창 목록 높이
 ADMIN_LIST_H = 520                  # 관리 창 목록 높이
 ADMIN_TABS = ["배율", "시즌", "매크로 의심"]      # 관리 창 탭
+CONTENT_W = 600                     # 콘텐츠 관리 창 너비 (목록·편집기)
+CONTENT_LIST_H = 520                # 콘텐츠 관리 창 목록 높이 (편집기는 아래 버튼 줄을 뺀 만큼)
 FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크기
 SYNC_DOT = 10                       # 상단 바 동기화 표시(동그라미) 크기
 

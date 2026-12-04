@@ -409,8 +409,12 @@ class MainWindow(QWidget):
             self.mini_page.set_look(colors, f["id"])          # 미니는 시계·총합계 자리 높이를 글꼴로 정함
             for page in (self.normal_page, self.mini_page):
                 page.ensurePolished()
-                page.layout().invalidate()
-                page.layout().activate()
+                # 안쪽 레이아웃부터 모두 다시 잼 (바깥만 다시 재면 안쪽(상단 바 등)에 지난 글꼴의 크기가 남아
+                # 창을 띄우기 전에 높이를 작게 재고, 그 뒤 글꼴마다 창 높이가 달라짐)
+                for w in reversed([page] + page.findChildren(QWidget)):
+                    if w.layout() is not None:
+                        w.layout().invalidate()
+                        w.layout().activate()
             try:
                 best_normal = max(best_normal, int(self.normal_page.sizeHint().height()))
                 best_mini = max(best_mini, int(self.mini_page.sizeHint().height()))

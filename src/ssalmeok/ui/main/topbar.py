@@ -4,7 +4,7 @@ Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui �
 매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates)."""
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, SYNC_DOT
@@ -126,13 +126,10 @@ class TopBar(QWidget):
         self.exp_lbl.setObjectName("sub")
         self.bonus_lbl = OutlineLabel("")
         self.bonus_lbl.setObjectName("gold9")
-        self.rates_lbl = OutlineLabel("")         # 서버 배율이 1이 아닐 때만 보임 (예: '🎉 경험치 ×2', 말풍선에 전부)
-        self.rates_lbl.setObjectName("gold9")
-        self.rates_lbl.setVisible(False)
+        # 폭이 모자랄 때 줄어드는 곳은 여기 하나 (부스터 글자 끝이 잘리고 전체는 말풍선). 버튼·재화·부스트는 줄지 않음
+        self.bonus_lbl.setMinimumWidth(1)
         er.addWidget(self.exp_lbl)
         er.addWidget(self.bonus_lbl)
-        er.addSpacing(6)
-        er.addWidget(self.rates_lbl)
         er.addStretch(1)
         tl.addWidget(exp_row)
         lay.addWidget(tbox, 0, Qt.AlignBottom)
@@ -142,6 +139,15 @@ class TopBar(QWidget):
         vl = QVBoxLayout(self.lv_box)
         vl.setContentsMargins(0, 0, 0, 0)
         vl.setSpacing(3)
+        # 서버 배율이 1이 아닐 때만 보임 (예: '🎉 경험치 ×2', 말풍선에 전부). 'Lv.' 위 빈 곳에 둡니다:
+        # 왼쪽 숫자 묶음 옆에 두면 상단 바 폭이 모자라 오른쪽 버튼이 눌려 밀림. 숨겨도 자리는 그대로(레벨 글자가 움직이지 않게)
+        self.rates_lbl = OutlineLabel("")
+        self.rates_lbl.setObjectName("gold9")
+        rp = self.rates_lbl.sizePolicy()
+        rp.setRetainSizeWhenHidden(True)
+        self.rates_lbl.setSizePolicy(rp)
+        self.rates_lbl.setVisible(False)
+        vl.addWidget(self.rates_lbl, 0, Qt.AlignLeft)
         lv_row = QHBoxLayout()
         lv_row.setContentsMargins(0, 0, 0, 0)
         self.lvl_lbl = OutlineLabel("Lv. 1")
@@ -159,7 +165,7 @@ class TopBar(QWidget):
         self.lvl_bar.setFixedSize(LV_BAR_W, 6)
         vl.addWidget(self.lvl_bar, 0, Qt.AlignLeft)
         make_clickable(self.lv_box, actions["levels"])
-        lay.addWidget(pad(self.lv_box, 28, 0, 16, 8), 0, Qt.AlignBottom)
+        lay.addWidget(pad(self.lv_box, 18, 0, 14, 8), 0, Qt.AlignBottom)
 
         lay.addStretch(1)
 
@@ -173,7 +179,7 @@ class TopBar(QWidget):
         self.cps_lbl = OutlineLabel("")
         self.cps_lbl.setObjectName("cps")
         self.cps_lbl.setAlignment(Qt.AlignRight)
-        lay.addWidget(pad(self.cps_lbl, 0, 0, 18, 6), 0, Qt.AlignBottom)
+        lay.addWidget(pad(self.cps_lbl, 0, 0, 14, 6), 0, Qt.AlignBottom)
 
         # ----- 부스트 표시: 위 줄 작물 부스트, 아래 줄 레벨 부스터. 줄 자리는 고정, 켜진 것만 보임 -----
         boost_col = QWidget()
@@ -201,6 +207,7 @@ class TopBar(QWidget):
                 xl.addWidget(gif)
             text = OutlineLabel("")
             text.setObjectName("boost")
+            set_tip(text, BOOST_TIPS[kind])
             xl.addWidget(text)
             rl.addWidget(box)
             box.setVisible(False)
@@ -243,6 +250,7 @@ class TopBar(QWidget):
         self.buttons = {}
         for key, text, tip, primary in BUTTONS:
             hl.addWidget(self.make_btn(key, text, primary, actions[key], tip))
+        btnbox.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)     # 폭이 모자라도 버튼 묶음은 눌리지 않음
         lay.addWidget(pad(btnbox, 0, 0, 0, 6), 0, Qt.AlignBottom)
 
     def make_btn(self, key, text, primary, command, tip=""):
@@ -281,7 +289,7 @@ class TopBar(QWidget):
         set_tip(self.total_lbl, full_text(game.total, "회"))
         self._text("exp", self.exp_lbl, f"레벨 반영 {fmt(game.exp)}")
         bonus = game.exp - game.total
-        self._text("bonus", self.bonus_lbl, f"(+부스터 {fmt(bonus)})" if bonus > 0 else "")
+        self._text("bonus", self.bonus_lbl, f"+{fmt(bonus)}" if bonus > 0 else "")     # 짧게 (말풍선에 '(+부스터 …)')
         tip = exp_tip_text(game)
         set_tip(self.exp_lbl, tip)
         set_tip(self.bonus_lbl, tip)
@@ -326,7 +334,7 @@ class TopBar(QWidget):
             info = game.boost_info(kind)
             on = info is not None
             if on:
-                self._text("boost_" + kind, w["text"], boost_text(game, kind))
+                self._text("boost_" + kind, w["text"], boost_text(game, kind, name=w["movie"] is None))
             if on != w["on"]:
                 w["on"] = on
                 if not on:

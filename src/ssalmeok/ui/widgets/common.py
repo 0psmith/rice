@@ -59,13 +59,15 @@ def full_text(n, suffix=""):
     return "" if fmt(n) == f"{n:,}" else f"{n:,}{suffix}"
 
 
-def boost_text(game, kind):
-    """'작물 x2 · 28:41' / '레벨 x2 · 04:10' (부스트 중이 아니면 빈 글자)"""
+def boost_text(game, kind, name=True):
+    """'작물 x2 · 28:41' / '레벨 x2 · 04:10' (부스트 중이 아니면 빈 글자).
+    name=False 면 'x2 · 28:41' (상단 바: 옆의 움직이는 그림이 종류를 보여 주고, 이름은 말풍선에. 좁은 자리에 맞춤)"""
     info = game.boost_info(kind)
     if info is None:
         return ""
     left = max(0, int(math.ceil(game.boost_left(kind))))
-    return f"{BOOST_NAMES[kind]} x{info[0]} · {left // 60:02d}:{left % 60:02d}"
+    head = f"{BOOST_NAMES[kind]} " if name else ""
+    return f"{head}x{info[0]} · {left // 60:02d}:{left % 60:02d}"
 
 
 def set_tip(widget, text):

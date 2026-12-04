@@ -77,8 +77,8 @@ class CropCard(QFrame):
         self.stack.addWidget(page)            # 0: 자라는 중(진행 바)
         self.stack.addWidget(self.btn)        # 1: 다 자람(수확 버튼)
         wl.addWidget(self.stack)
+        lay.addStretch(1)                     # 진행 바·수확 버튼은 카드 바닥에 (글꼴마다 글자 높이가 달라도 같은 자리)
         lay.addWidget(wrap)
-        lay.addStretch(1)
         if on_name_click is not None:         # 이름을 (드래그 없이) 클릭하면 그 작물의 레벨 표
             make_clickable(self.name, lambda: on_name_click(self.crop_id))
         self.overlay = CardOverlay(self)      # 매크로 의심 경고 (평소에는 숨김)
@@ -110,10 +110,11 @@ class CropCard(QFrame):
             else:
                 self.pic.clear()
             self._img_key = (st["id"], stage)
-        self._text("info", self.info,
-                   f"Lv. {st['level']}{' (최고)' if st['level'] >= top else ''} · 수확 {fmt(coins)}코인")
+        top_lv = st["level"] >= top
+        # 카드 폭(156px)에 어느 글꼴로도 들어가게 짧게: 'Lv. 20 ★ · 10.88K코인'. 자세한 글은 말풍선
+        self._text("info", self.info, f"Lv. {st['level']}{' ★' if top_lv else ''} · {fmt(coins)}코인")
         tip = full_text(coins, " 코인")
-        set_tip(self.info, tip)
+        set_tip(self.info, f"수확하면 {int(coins):,} 코인" + (" · 최고 레벨" if top_lv else ""))
         set_tip(self.btn, tip)
         self._text("stage", self.stage, crop_stage_text(st))
         if stage >= 3:
