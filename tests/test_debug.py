@@ -1,4 +1,4 @@
-"""디버그 모드 화면 테스트 (offscreen): --debug 없이는 메뉴·F12 가 없는지, 디버그 창의 탭과 게임 조작,
+"""디버그 모드 화면 테스트 (offscreen): 디버그가 아니면(exe, --no-debug) 메뉴·F12 가 없는지, 디버그 창의 탭과 게임 조작,
 펫 편집기에 파일을 끌어다 놓고(놓기 이벤트를 흉내) 칸으로 옮긴 뒤 저장하면 목록에 나오는지, 수정·id 변경·삭제.
 펫 폴더는 임시 폴더로 바꿔서 resources/animals 는 건드리지 않습니다.
 실행:  uv run python -m unittest discover tests"""
@@ -60,9 +60,9 @@ class DebugFlagTest(WindowCase):
         return win
 
     def test_argv(self):
-        self.assertTrue(debug_requested(["app", "--debug"], frozen=False))
-        self.assertFalse(debug_requested(["app"], frozen=False))
-        self.assertFalse(debug_requested(["app", "--debug"], frozen=True))     # exe 에서는 무시
+        self.assertTrue(debug_requested(["app"], frozen=False))               # 소스 실행은 늘 디버그
+        self.assertFalse(debug_requested(["app", "--no-debug"], frozen=False))
+        self.assertFalse(debug_requested(["app"], frozen=True))                # exe 는 늘 아님
 
     def test_no_debug_without_flag(self):
         win = self.make(False)

@@ -39,7 +39,7 @@ def pick_height(hint, fixed):
 
 class MainWindow(QWidget):
     def __init__(self, debug=False):
-        """debug: 디버그 모드 (소스로 실행할 때 --debug, app.py 가 정함). 켜져 있을 때만 우클릭 메뉴의 '디버그'와 F12 가 있습니다."""
+        """debug: 디버그 모드 (소스로 실행하면 켜짐, --no-debug 로 끔. app.py 가 정함). 켜져 있을 때만 우클릭 메뉴의 '디버그'와 F12 가 있습니다."""
         super().__init__()
         self.debug = bool(debug)
         self.setAttribute(Qt.WA_TranslucentBackground, True) # 미니의 둥근 모서리 바깥을 투명하게 (창을 보이기 전에 정해야 함)
