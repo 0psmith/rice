@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
+import { versionPlugin } from './plugins/version.ts'
 
 const RESOURCES = resolve(import.meta.dirname, '../resources')
 // 웹에서 쓰는 것만 (arcade 는 PC 전용 게임 그림이라 뺌)
@@ -52,7 +53,7 @@ function resourcesPlugin(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [resourcesPlugin()],
+  plugins: [resourcesPlugin(), versionPlugin()],
   test: {
     include: ['test/**/*.test.ts'],
   },

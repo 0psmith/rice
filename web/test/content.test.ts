@@ -20,10 +20,10 @@ import {
   missingSlots,
   nextChange,
   parseRow,
-  parseTime,
   serverFileUrl,
   validate,
 } from '../src/core/content'
+import { parseTime } from '../src/core/time'
 
 const BASE = SERVER.url
 const FILES = (kind: string, id: string, slots: string[]) =>
@@ -493,6 +493,42 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
     const noPrevFiles = scheduled()
     noPrevFiles[0].prev.data = { ...skinData(), colors: {} } // 예전 모습이 이 앱 규칙에 안 맞음
     expect(nextChange(noPrevFiles, new Date(NOW))?.getTime()).toBe(NOW + 1800_000)
+  })
+
+  describe('행 하나가 이 앱 규칙에 맞지 않으면 행째로 뺀다 (파이썬 ContentCache._sync: 지금 모습과 prev 둘 다 검사)', () => {
+    const BAD = { ...skinData(), colors: {} } // 색이 모자라 validate 에 걸림
+
+    it('지금 모습이 이상하면 예약 전(prev 를 보일 때)에도 그 행은 없음', () => {
+      const rows = scheduled()
+      rows[0].data = BAD
+      expect(byId(rows, NOW).neon).toBeUndefined() // prev 는 멀쩡해도 행째로 뺌
+      expect(byId(rows, NOW + 3601_000).neon).toBeUndefined()
+      expect(byId(rows, NOW).blueberry).toBeUndefined() // 다른 행은 그대로 (작물은 아직 나타나기 전)
+      expect(byId(rows, NOW + 1801_000).blueberry).toBeDefined()
+    })
+
+    it('아직 적용 전인 예약의 prev 가 이상하면 행째로 뺌, 적용된 뒤에는 prev 를 보지 않아 나타남', () => {
+      const rows = scheduled()
+      rows[0].prev.data = BAD
+      expect(byId(rows, NOW).neon).toBeUndefined() // 적용 전: prev 도 검사 대상이라 행째로 뺌
+      expect(byId(rows, NOW + 3599_999).neon).toBeUndefined()
+      expect(nameOf(byId(rows, NOW + 3600_000).neon)).toBe('새 네온') // 적용됨: prev 는 받지 않음
+      expect(nameOf(byId(rows, NOW + 7200_000).neon)).toBe('새 네온')
+    })
+
+    it('적용 시각이 없는 행(이미 적용됨)의 prev 는 이상해도 상관없음', () => {
+      const rows = scheduled()
+      rows[0].effective_at = iso(NOW - 1000)
+      rows[0].prev.data = BAD
+      expect(nameOf(byId(rows, NOW).neon)).toBe('새 네온')
+    })
+
+    it('꼭 있어야 할 그림 칸이 모자라도 행째로 뺌', () => {
+      const rows = scheduled()
+      delete rows[1].files.seed // 작물은 세 칸 다 있어야 함
+      expect(byId(rows, NOW + 1801_000).blueberry).toBeUndefined()
+      expect(nameOf(byId(rows, NOW + 1801_000).neon)).toBe('옛 네온') // 다른 행은 그대로
+    })
   })
 
   it('예전 서버(적용 시각 없음)는 늘 지금 칸', () => {

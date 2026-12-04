@@ -17,6 +17,7 @@
 //  - 관리 창용 규칙(id 를 주고 하는 validate 의 이름 겹침 검사, 파일 머리 검사 check_file/sniff)은 웹에 편집기가 없어 옮기지 않았습니다.
 import { BUNDLED, CONTENT, CROPS, DATA, DEFAULTS, SERVER } from './data'
 import { type Dict, ID_RE, dget, isDict, pyInt, pyRegex, pyStrip, pyTruthy } from './farm'
+import { parseTime } from './time'
 
 export type Kind = 'skin' | 'effect' | 'font' | 'crop'
 
@@ -466,38 +467,6 @@ function resFilesAsIs(kind: Kind, files: Record<string, string | null>): Record<
 
 // ---------- 서버 행 읽기 ----------
 
-/** 서버 시각 글자('2026-12-04T05:07:00+00:00', 'Z', 공백, 짧은 시간대(+09)도 됨) -> Date. 숫자는 epoch 초.
- * 시간대가 없으면 UTC. 읽지 못하면 null (파이썬 net/policy.py parse_time).
- * 파이썬과 다른 점: 1000분의 1초 아래는 버리고, 붙여 쓴 모양(20261204)은 읽지 않습니다 (서버는 늘 위 모양으로 줌). */
-export function parseTime(v: unknown): Date | null {
-  if (typeof v === 'number') {
-    if (!Number.isFinite(v)) return null
-    const d = new Date(v * 1000)
-    return Number.isFinite(d.getTime()) ? d : null
-  }
-  if (typeof v !== 'string') return null
-  const m = TIME_RE.exec(pyStrip(v))
-  if (!m) return null
-  const [y, mo, da, h = 0, mi = 0, s = 0] = [m[1], m[2], m[3], m[4], m[5], m[6]].map((x) => (x === undefined ? 0 : Number(x)))
-  const ms = m[7] ? Number((m[7] + '00').slice(0, 3)) : 0
-  let offset = 0 // 분
-  if (m[8] && m[8].toUpperCase() !== 'Z') {
-    const sign = m[8][0] === '-' ? -1 : 1
-    const digits = m[8].slice(1).replace(':', '')
-    const oh = Number(digits.slice(0, 2))
-    const om = digits.length > 2 ? Number(digits.slice(2, 4)) : 0
-    if (oh > 23 || om > 59) return null
-    offset = sign * (oh * 60 + om)
-  }
-  const d = new Date(0)
-  d.setUTCFullYear(y, mo - 1, da)
-  d.setUTCHours(h, mi, s, ms)
-  // 달·날짜·시각이 넘쳐서 다른 날로 밀렸으면 없는 시각 (2026-13-01, 2월 30일, 24시 등)
-  if (mo < 1 || mo > 12 || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== da || h > 23 || mi > 59 || s > 59) return null
-  return new Date(d.getTime() - offset * 60_000)
-}
-const TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i
-
 function isShaText(v: unknown): v is string {
   return typeof v === 'string' && v.length >= 8 && v.length <= 64 && /^[0-9a-f]+$/.test(v)
 }
@@ -583,15 +552,29 @@ function lookUsable(kind: Kind, id: string, look: Look): boolean {
   return validate(kind, look.data).errors.length === 0 && missingSlots(kind, id, Object.keys(look.files)).length === 0
 }
 
+/** 아직 적용되지 않은 예약인지 (파이썬 pending) */
+function isPending(r: ParsedRow, now: number): boolean {
+  return r.at !== null && now < r.at.getTime()
+}
+
+/** 행 하나가 이 앱 규칙에 맞는지 (파이썬 ContentCache._sync): 지금 모습이 맞아야 하고, 아직 적용 전인 예약이면 prev 도 맞아야 합니다.
+ * 하나라도 안 맞으면 행째로 빼서 반쪽만 쓰지 않습니다 (파이썬은 이때 받아 둔 예전 것을 그대로 두지만, 웹은 받아 둔 것이 없어 그 항목이 없는 것으로 칩니다).
+ * 이미 적용된 행의 prev 는 파이썬이 받지도 않으므로 보지 않습니다. */
+function rowUsable(r: ParsedRow, now: number): boolean {
+  if (!lookUsable(r.kind, r.id, r)) return false
+  return r.prev === null || !isPending(r, now) || lookUsable(r.kind, r.id, r.prev)
+}
+
 /** 서버 시각 serverNow 에 쓸 모습으로 정한 서버 항목들 (파이썬 ContentCache.items(now)).
  * 적용 시각(effective_at) 전이면 prev(없으면 그 시각에 처음 나타나는 항목이라 빠짐), 아니면 지금 칸.
- * rows 는 서버에서 받은 행 그대로(이상한 행은 건너뜀). 결과는 merge 에 넣습니다. */
+ * rows 는 서버에서 받은 행 그대로(이상한 행은 건너뜀). 규칙에 맞지 않는 행은 행째로 뺍니다(rowUsable). 결과는 merge 에 넣습니다. */
 export function itemsAt(rows: readonly unknown[], serverNow: Date): ServerItem[] {
   const now = serverNow.getTime()
   const out: ServerItem[] = []
   for (const r of parsedRows(rows)) {
+    if (!rowUsable(r, now)) continue
     let look: Look | null = r
-    if (r.at !== null && now < r.at.getTime()) {
+    if (isPending(r, now)) {
       look = r.prev
       if (look === null) continue
     }
@@ -617,7 +600,7 @@ export function nextChange(rows: readonly unknown[], serverNow: Date): Date | nu
   for (const r of parsedRows(rows)) {
     const at = r.at === null ? null : r.at.getTime()
     if (at === null || at <= now) continue
-    if (!lookUsable(r.kind, r.id, r) || (r.prev !== null && !lookUsable(r.kind, r.id, r.prev))) continue
+    if (!rowUsable(r, now)) continue // at > now 라 늘 적용 전 (prev 도 검사)
     if (best === null || at < best) best = at
   }
   return best === null ? null : new Date(best)
