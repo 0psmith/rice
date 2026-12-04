@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 
+from ssalmeok.net import tls
 from ssalmeok.update.version import VERSION, is_newer, parse_version
 
 REPO = "0psmith/rice"
@@ -56,7 +57,18 @@ OFFLINE_TEXT = "인터넷에 연결되지 않아 확인하지 못했어요."
 
 
 class UpdateError(Exception):
-    """사용자에게 그대로 보여 줄 수 있는 한국어 오류"""
+    """사용자에게 그대로 보여 줄 수 있는 한국어 오류. detail: 로그에만 남길 진짜 까닭 (예: 'SSLCertVerificationError: ...', 없으면 '')"""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail
+
+
+def describe(e):
+    """오류를 로그 한 줄로: '클래스 이름: 내용'. URLError 는 안에 든 진짜 까닭(인증서·연결 거부 등)을 보여 줍니다 (길이 제한, 줄바꿈 없음)"""
+    inner = e.reason if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException) else e
+    text = f"{inner.__class__.__name__}: {inner}" if str(inner) else inner.__class__.__name__
+    return " ".join(text.split())[:300]
 
 
 def _net_reason(e, what):
@@ -116,7 +128,7 @@ def api_url():
 
 def _open(url, timeout):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout, context=tls.context())
 
 
 def fetch_releases(timeout=CHECK_TIMEOUT):
@@ -125,7 +137,7 @@ def fetch_releases(timeout=CHECK_TIMEOUT):
         with _open(api_url(), timeout) as r:
             raw = r.read()
     except Exception as e:
-        raise UpdateError(_net_reason(e, "확인하지") or f"업데이트 정보를 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "확인하지") or f"업데이트 정보를 받지 못했어요 ({e.__class__.__name__})", describe(e)) from e
     try:
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as e:   # 프록시·로그인 페이지(HTML)가 대신 답함
@@ -193,7 +205,7 @@ def _read_sha(url, timeout):
         with _open(url, timeout) as r:
             text = r.read().decode("utf-8", errors="replace")
     except Exception as e:
-        raise UpdateError(_net_reason(e, "받지") or f"확인용 값(sha256)을 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "받지") or f"확인용 값(sha256)을 받지 못했어요 ({e.__class__.__name__})", describe(e)) from e
     word = text.strip().split()[0].lower() if text.strip() else ""
     if len(word) != 64 or any(c not in "0123456789abcdef" for c in word):
         raise UpdateError("확인용 값(sha256) 모양이 이상해요")
@@ -229,7 +241,7 @@ def download(info, dest, progress=None, cancelled=None, timeout=DOWNLOAD_TIMEOUT
         raise
     except Exception as e:
         _remove(dest)
-        raise UpdateError(_net_reason(e, "받지") or f"새 파일을 받지 못했어요 ({e.__class__.__name__})") from e
+        raise UpdateError(_net_reason(e, "받지") or f"새 파일을 받지 못했어요 ({e.__class__.__name__})", describe(e)) from e
     return dest
 
 

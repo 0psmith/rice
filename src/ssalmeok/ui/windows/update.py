@@ -1,7 +1,7 @@
 """쌀먹 Qt - 자동 업데이트 화면. 확인·받기는 update/updater.py(화면 없음)가 하고, 여기서는 언제 확인할지, 창, 다시 켜기를 맡습니다.
 - 켠 지 UPDATE_FIRST_MS 뒤에 한 번, 그 뒤 UPDATE_EVERY_MS 마다 확인 (설정 auto_update 가 꺼져 있으면 안 함)
 - 새 버전이 있으면 업데이트 창(노트 + [업데이트] / [나중에])을 띄움. 나중에를 누른 버전은 이번 실행 동안 다시 안 띄움
-- 인터넷이 없거나 막힌 망이면 확인이 updater.CHECK_TIMEOUT 안에 조용히 실패하고, 설정 창의 상태 글만 바뀜 (창·로그 없음)
+- 인터넷이 없거나 막힌 망이면 확인이 updater.CHECK_TIMEOUT 안에 조용히 실패하고, 설정 창의 상태 글만 바뀜 (창 없음. 진짜 까닭은 로그 한 줄, 같은 까닭은 다시 적지 않음)
 - [업데이트] (포터블): <exe>.new 로 받고 sha256 확인 -> 이름 바꿔 교체 -> 진행 중인 부스트 남은 시간을 carry.json 에 적음
   -> 저장 -> 새 exe 를 띄우고 이 프로그램은 끝남 (새 프로그램이 부스트를 이어 받음)
 - [업데이트] (설치판): 설치 파일을 임시 폴더로 받고 sha256 확인 -> carry.json -> 저장 -> 설치 파일을 조용히 띄우고 이 프로그램은 끝남
@@ -11,6 +11,7 @@
 - 시간을 기다리는 타이머는 모두 이 관리자(QObject)가 가진 QTimer 라서 관리자가 사라지면 같이 멈춤"""
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QWidget
@@ -23,6 +24,21 @@ from ssalmeok.update.version import VERSION
 
 
 RESTART_DELAY_MS = 300           # 파일을 바꾼 뒤 다시 켜기까지
+
+
+def _log(msg):
+    """조용한 기록: exe 에서는 qt_log.txt 로 갑니다 (platform/log.py 가 stderr 를 돌려 둠). 토큰·주소는 적지 않음"""
+    try:
+        print(f"[업데이트 {time.strftime('%H:%M:%S')}] {msg}", file=sys.stderr)
+    except Exception:
+        pass
+
+
+def _why(e):
+    """로그에 적을 진짜 까닭 (UpdateError 는 updater 가 붙여 둔 detail, 없으면 한국어 글, 그 밖의 오류는 클래스 이름: 내용)"""
+    if isinstance(e, updater.UpdateError):
+        return e.detail or str(e)
+    return updater.describe(e)
 
 
 def _mb(n):
@@ -63,6 +79,7 @@ class UpdateManager(QObject):
         self.exe = ""
         self.dl_edition = None
         self.setup = ""                          # 설치판: 받아서 확인한 설치 파일 (다시 켜기 대신 이것을 띄움)
+        self._logged = None                      # 마지막으로 로그에 적은 확인 실패 (같은 것은 다시 적지 않음)
 
     @staticmethod
     def _emit(signal, *args):
@@ -87,13 +104,22 @@ class UpdateManager(QObject):
         def work():
             try:
                 res = (updater.check(), "")
+                self._logged = None
             except updater.UpdateError as e:         # 인터넷이 없으면 짧은 글(updater.OFFLINE_TEXT)만, 창은 띄우지 않음
                 res = (None, str(e))
+                self._log_once(f"확인 실패: {_why(e)}")
             except Exception as e:                   # 예상 못 한 오류도 화면을 멈추게 하지 않음
                 res = (None, f"확인하지 못했어요 ({e.__class__.__name__})")
+                self._log_once(f"확인 실패: {_why(e)}")
             self._emit(self.checked, res[0], res[1], manual)
 
         threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def _log_once(self, msg):
+        """확인 실패 로그: 30분마다 같은 까닭이 이어지면 처음 한 번만 적음 (스레드에서 불러도 됨)"""
+        if msg != self._logged:
+            self._logged = msg
+            _log(msg)
 
     def on_checked(self, info, err, manual):
         self.busy = False
@@ -148,8 +174,11 @@ class UpdateManager(QObject):
                 res = (dest, "")
             except updater.UpdateError as e:
                 res = ("", str(e))
+                if not self.cancel:
+                    _log(f"받기 실패: {_why(e)}")
             except Exception as e:
                 res = ("", f"받지 못했어요 ({e.__class__.__name__})")
+                _log(f"받기 실패: {_why(e)}")
             self._emit(self.downloaded, *res)
 
         threading.Thread(target=work, name="update-download", daemon=True).start()

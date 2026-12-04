@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ssalmeok.net import config
+from ssalmeok.net import config, tls
 from ssalmeok.update.version import VERSION
 
 USER_AGENT = f"ssalmeok/{VERSION}"
@@ -225,7 +225,7 @@ class Client:
         """요청 한 번: (상태, 헤더, 본문). HTTP 오류도 (상태, ...)로 돌려주고, 닿지 않으면 OSError 계열을 그대로 냄"""
         req = urllib.request.Request(full_url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=timeout, context=tls.context()) as r:
                 return r.status, dict(r.headers), r.read()
         except urllib.error.HTTPError as e:
             try:
