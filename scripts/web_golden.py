@@ -19,7 +19,7 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   harvest{name}          -> Game.harvest(name)                      결과: 얻은 코인 / null
   buy{act, arg}          -> Game.buy(act, arg)                      결과: true/false (auto 는 arg 가 null)
   level_boost{mult}      -> Game.buy_level_boost(mult)              결과: "ok" / "blocked" / null
-  skin{id} / font{id}    -> Game.select_skin / select_font          결과: true / false / null
+  skin{id} / font{id}    -> Game.select_skin / select_font          결과: true(바뀜) / false(이미 그 스킨·글꼴) / null(가지지 않았거나 표에 없어 못 고름)
   slot / walk_slot       -> Game.buy_slot / buy_walk_slot           결과: true/false
   pull                   -> Game.do_pull()                          결과: {"kind":"animal","id","count"} / {"kind":"coin","amount"} / null
   exchange               -> Game.exchange_dups()                    결과: 바꾼 중복 수
@@ -46,16 +46,15 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
 
 [그 밖의 약속]
   - 글꼴 파일이 있는 내장 글꼴은 화면(Qt)이 등록해 봐야 ok 가 켜지는데, 장면은 등록에 성공한 것으로 보고 돌립니다 (웹은 글꼴을 늘 쓸 수 있음).
+  - 숫자는 값으로 비교합니다 (파이썬이 5.0 으로 적어도 TS 의 5 와 같음. 문자열로 비교하지 않음).
   - 농장 dict 는 파이썬이 낸 모양 그대로이고 키 순서는 비교에 쓰지 않습니다. 소수는 파이썬 repr 그대로 (0.0 은 0.0 으로 적힘).
   - 파일은 UTF-8(한글 그대로), 줄바꿈 LF, 끝에 줄바꿈 하나. 단계마다 한 줄이라 바뀐 곳을 찾기 쉽습니다."""
 import bisect
 import copy
-import importlib.util
 import itertools
 import json
 import math
 import pathlib
-import random
 
 from ssalmeok.core import animals, content
 from ssalmeok.core.balance.cosmetics import FONT_BY_ID

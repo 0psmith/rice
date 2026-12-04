@@ -163,17 +163,26 @@ class ScenarioTest(unittest.TestCase):
         self.assertTrue({"ok", "blocked", None} <= set(lv))
         for op in ("skin", "font"):
             self.assertTrue({True, None} <= {r for s, r in results(g, op)}, op)
-        # 레벨이 모자라 못 사는 작물이 있음: 코인은 충분한데 안 사짐
-        fails = [(s, a) for s, a in zip(g["steps"], g["after"])
-                 if s["op"] == "buy" and s["act"] == "crop" and a["result"] is False]
-        self.assertTrue(fails)
+        # 레벨이 모자라 못 사는 작물: 고추는 코인은 충분한데(그 단계 직전 코인 >= 가격) 안 사짐 = 레벨 때문
+        from ssalmeok.core.balance.crops import CROP_BY_NAME
+        from ssalmeok.core.balance.levels import level_of
+        before = [g["start"]] + g["after"][:-1]
+        hits = [(b, s, a) for b, s, a in zip(before, g["steps"], g["after"])
+                if s["op"] == "buy" and s["act"] == "crop" and s["arg"] == "고추"]
+        self.assertTrue(hits)
+        for b, s, a in hits:
+            self.assertIs(a["result"], False)
+            self.assertGreaterEqual(b["farm"]["coins"], CROP_BY_NAME["고추"]["price"])
+            self.assertLess(level_of(b["farm"]["exp"]), CROP_BY_NAME["고추"]["unlock"])
+            self.assertEqual(a["farm"]["coins"], b["farm"]["coins"])
 
     def test_round_price_half_even(self):
         g = load("round_price_half_even")
         from ssalmeok.core.balance.gacha import GACHA_COIN_RATIO
         from ssalmeok.core.game import Game
         from ssalmeok.core.farm import clean_farm
-        game = Game(clean_farm(g["start"]["farm"]), clock=lambda: 0.0)
+        with wg._Tables():                  # 내장 표만 (서버 콘텐츠가 남아 있어도 결과가 안 바뀌게)
+            income = Game(clean_farm(g["start"]["farm"]), clock=lambda: 0.0).income_per_1000()
         rate = 1.0
         seen = 0
         even_floor = 0
@@ -181,7 +190,7 @@ class ScenarioTest(unittest.TestCase):
             if step["op"] == "rates":
                 rate = step["rates"].get("gacha_coin", rate)
             if step["op"] == "pull" and after["result"] and after["result"]["kind"] == "coin":
-                x = game.income_per_1000() * GACHA_COIN_RATIO * rate
+                x = income * GACHA_COIN_RATIO * rate
                 digits = len(str(int(x)))
                 unit = 10 ** (digits - 2) if digits > 2 else 1
                 q = x / unit
