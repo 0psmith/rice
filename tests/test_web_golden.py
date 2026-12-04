@@ -1,0 +1,240 @@
+"""웹 규칙 점검용 정답 파일(web/test/golden/*.json) 테스트.
+파이썬 Game 이 만든 정답과 커밋된 파일이 같은지, 장면마다 보려던 것이 정말 들어 있는지 확인합니다.
+실행:  uv run python -m unittest discover -s tests -p "test_web_golden.py" """
+import importlib.util
+import json
+import math
+import pathlib
+import random
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GOLDEN = ROOT / "web" / "test" / "golden"
+
+_spec = importlib.util.spec_from_file_location("web_golden", ROOT / "scripts" / "web_golden.py")
+wg = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(wg)
+
+NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
+         "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids"]
+
+
+def load(name):
+    return json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def results(g, op):
+    """장면 g 에서 op 단계의 (단계, 결과) 목록"""
+    return [(s, a["result"]) for s, a in zip(g["steps"], g["after"]) if s["op"] == op]
+
+
+class FilesTest(unittest.TestCase):
+    def test_scenario_names(self):
+        self.assertEqual(sorted(wg.SCENARIOS), sorted(NAMES))
+        files = sorted(p.stem for p in GOLDEN.glob("*.json"))
+        self.assertEqual(files, sorted(NAMES))
+
+    def test_committed_files_match_regenerated(self):
+        built = wg.build_all()
+        for name in NAMES:
+            with self.subTest(name=name):
+                have = (GOLDEN / f"{name}.json").read_text(encoding="utf-8").replace("\r\n", "\n")
+                self.assertEqual(have, wg.dump(built[name]))
+
+    def test_stale_message_none_when_fresh(self):
+        self.assertIsNone(wg.stale_message())
+
+    def test_deterministic(self):
+        self.assertEqual({k: wg.dump(v) for k, v in wg.build_all().items()},
+                         {k: wg.dump(v) for k, v in wg.build_all().items()})
+
+    def test_shape_and_bytes(self):
+        for name in NAMES:
+            with self.subTest(name=name):
+                raw = (GOLDEN / f"{name}.json").read_bytes().replace(b"\r\n", b"\n")     # git 이 CRLF 로 바꿔 받아도 같게 봄
+                self.assertNotIn(b"\r", raw)
+                self.assertTrue(raw.endswith(b"\n"))
+                g = json.loads(raw)
+                self.assertEqual(list(g), ["name", "start", "rates", "rng", "steps", "after"])
+                self.assertEqual(g["name"], name)
+                self.assertEqual(sorted(g["start"]), ["farm", "total"])
+                self.assertEqual(len(g["steps"]), len(g["after"]))
+                self.assertGreater(len(g["steps"]), 3)
+                for a in g["after"]:
+                    self.assertTrue({"total", "farm", "result", "suspect"} <= set(a))
+
+    def test_korean_not_escaped(self):
+        self.assertIn("데이지".encode("utf-8"), (GOLDEN / "crops_grow_harvest.json").read_bytes())
+
+
+class ScriptRngTest(unittest.TestCase):
+    def test_random_pops_in_order_and_runs_out(self):
+        r = wg.ScriptRng([0.5, 0.25])
+        self.assertEqual((r.random(), r.random()), (0.5, 0.25))
+        with self.assertRaises(RuntimeError):
+            r.random()
+
+    def test_choices_same_as_cpython(self):
+        """파이썬 random.choices(weights, k=1) 와 같은 고르기: 난수 목록만 같으면 같은 것을 고름"""
+        class Scripted(random.Random):
+            def __init__(self, nums):
+                super().__init__(0)
+                self.nums = list(nums)
+
+            def random(self):
+                return self.nums.pop(0)
+
+        gen = random.Random(2026)
+        pools = [[1.0], [1.0, 1.0, 1.0], [0.4, 0.5, 0.5, 1.0, 1.0, 0.3], [1.0] * 20 + [0.4, 0.5] * 5, [0.1, 7.0, 0.1]]
+        for weights in pools:
+            pool = list(range(len(weights)))
+            for _ in range(300):
+                x = gen.random()
+                want = Scripted([x]).choices(pool, weights=weights)
+                got = wg.ScriptRng([x]).choices(pool, weights=weights)
+                self.assertEqual(got, want, (weights, x))
+
+    def test_choices_boundary_goes_right(self):
+        pool = ["a", "b", "c"]
+        w = [1.0, 1.0, 1.0]
+        # 누적 [1,2,3], 합 3: 난수 x 에 대해 x*3 == 1.0 이면 bisect_right 라서 b
+        self.assertEqual(wg.ScriptRng([1 / 3]).choices(pool, weights=w), ["b"])
+        self.assertEqual(wg.ScriptRng([math.nextafter(1 / 3, 0)]).choices(pool, weights=w), ["a"])
+
+    def test_choices_keeps_one_returns_list(self):
+        self.assertEqual(wg.ScriptRng([0.99]).choices(["x", "y"], weights=[1, 1]), ["y"])
+
+
+class ScenarioTest(unittest.TestCase):
+    def test_macro_cap_first_step_total_90(self):
+        g = load("macro_cap")
+        self.assertEqual(g["steps"][0]["op"], "press")
+        self.assertEqual(g["steps"][0]["n"], 120)
+        self.assertEqual(g["after"][0]["total"], 90)
+        self.assertEqual(g["after"][0]["result"], 90)
+
+    def test_macro_cap_has_both_paths(self):
+        g = load("macro_cap")
+        self.assertTrue(any("times" in s for s in g["steps"]))
+        self.assertTrue(any(s["op"] == "press" and "times" not in s and s["n"] > 20 for s in g["steps"]))
+        self.assertTrue(any(s["op"] == "press" and "times" not in s and s["n"] <= 20 for s in g["steps"]))
+
+    def test_suspect_turns_on_clears_and_returns(self):
+        g = load("suspect")
+        flags = [a["suspect"] for a in g["after"]]
+        self.assertFalse(flags[0])
+        edges = [i for i in range(1, len(flags)) if flags[i] != flags[i - 1]]
+        self.assertGreaterEqual(len(edges), 4)              # 켜짐, 풀림, 다시 켜짐, 다시 풀림
+        self.assertEqual([flags[i] for i in edges][:4], [True, False, True, False])
+        on = edges[0]
+        self.assertLess(g["after"][on]["result"], g["steps"][on]["n"])      # 켜지는 입력에서 일부만 셈
+        self.assertEqual(g["after"][on + 1]["result"], 0)                   # 의심 중에는 하나도 안 셈
+
+    def test_crops_grow_harvest_auto_and_batches(self):
+        g = load("crops_grow_harvest")
+        self.assertFalse(g["start"]["farm"]["auto"])
+        sizes = {s["n"] for s in g["steps"] if s["op"] in ("press", "count")}
+        self.assertGreaterEqual(len(sizes), 6)
+        self.assertTrue(any(s["op"] == "buy" and s["act"] == "auto" for s in g["steps"]))
+        auto_on = next(i for i, a in enumerate(g["after"]) if a["farm"]["auto"])
+        auto_counts = [a["result"] for s, a in zip(g["steps"][auto_on:], g["after"][auto_on:]) if s["op"] == "count"]
+        self.assertTrue(any(r and r > 0 for r in auto_counts))      # 자동 수확이 일어남
+        manual = [r for s, r in results(g, "harvest")]
+        self.assertTrue(any(r is None for r in manual) and any(r for r in manual))
+
+    def test_rates_fraction_keeps_fractions(self):
+        g = load("rates_fraction")
+        self.assertEqual(g["rates"], {"exp": 1.3, "coin": 0.7, "grow": 2.5})
+        exps = [a["farm"]["exp"] for a in g["after"]]
+        self.assertTrue(all(isinstance(e, int) for e in exps))
+        progress = [st["progress"] for a in g["after"] for st in a["farm"]["crops"]]
+        self.assertTrue(any(isinstance(p, float) and p != int(p) for p in progress))     # 자람 2.5: 소수 진행
+        self.assertTrue(any(s["op"] == "rates" for s in g["steps"]))
+
+    def test_shop_all_covers_buys(self):
+        g = load("shop_all")
+        acts = {s["act"] for s in g["steps"] if s["op"] == "buy"}
+        self.assertTrue({"crop", "level", "auto", "boost", "skin", "font", "effect"} <= acts)
+        self.assertTrue(any(s["op"] == "level_boost" for s in g["steps"]))
+        buys = [r for s, r in results(g, "buy")]
+        self.assertIn(True, buys)
+        self.assertIn(False, buys)
+        lv = [r for s, r in results(g, "level_boost")]
+        self.assertTrue({"ok", "blocked", None} <= set(lv))
+        for op in ("skin", "font"):
+            self.assertTrue({True, None} <= {r for s, r in results(g, op)}, op)
+        # 레벨이 모자라 못 사는 작물이 있음: 코인은 충분한데 안 사짐
+        fails = [(s, a) for s, a in zip(g["steps"], g["after"])
+                 if s["op"] == "buy" and s["act"] == "crop" and a["result"] is False]
+        self.assertTrue(fails)
+
+    def test_round_price_half_even(self):
+        g = load("round_price_half_even")
+        from ssalmeok.core.balance.gacha import GACHA_COIN_RATIO
+        from ssalmeok.core.game import Game
+        from ssalmeok.core.farm import clean_farm
+        game = Game(clean_farm(g["start"]["farm"]), clock=lambda: 0.0)
+        rate = 1.0
+        seen = 0
+        even_floor = 0
+        for step, after in zip(g["steps"], g["after"]):
+            if step["op"] == "rates":
+                rate = step["rates"].get("gacha_coin", rate)
+            if step["op"] == "pull" and after["result"] and after["result"]["kind"] == "coin":
+                x = game.income_per_1000() * GACHA_COIN_RATIO * rate
+                digits = len(str(int(x)))
+                unit = 10 ** (digits - 2) if digits > 2 else 1
+                q = x / unit
+                self.assertEqual(q - math.floor(q), 0.5, (x, unit))      # 정확히 .5
+                self.assertEqual(after["result"]["amount"], int(round(q)) * unit)
+                seen += 1
+                if math.floor(q) % 2 == 0:
+                    even_floor += 1
+                    self.assertNotEqual(after["result"]["amount"], int(math.floor(q + 0.5)) * unit)   # 반올림과 다름
+        self.assertGreaterEqual(seen, 6)
+        self.assertGreaterEqual(even_floor, 4)
+
+    def test_gacha_has_animal_dup_coin_and_none(self):
+        g = load("gacha")
+        self.assertEqual(g["rates"], {"gacha_cost": 1.5, "gacha_animal": 0.5, "gacha_coin": 2})
+        pulls = [r for s, r in results(g, "pull")]
+        self.assertTrue(any(r and r["kind"] == "animal" and r["count"] >= 2 for r in pulls))
+        self.assertTrue(any(r and r["kind"] == "coin" for r in pulls))
+        self.assertIn(None, pulls)                                    # 보석이 모자람
+        ops = {s["op"] for s in g["steps"]}
+        self.assertTrue({"exchange", "slot", "walk_slot", "toggle"} <= ops)
+        toggles = {r for s, r in results(g, "toggle")}
+        self.assertTrue({"on", "off", "full", None} <= toggles)
+        self.assertTrue(any(r > 0 for s, r in results(g, "exchange")))
+
+    def test_remote_gems(self):
+        g = load("remote_gems")
+        rs = [r for s, r in results(g, "remote")]
+        self.assertTrue(any(r["gems"] > 0 and r["clicks"] > 0 for r in rs))
+        self.assertTrue(any(s["gems"] and s["gems"] > 1000 for s, r in results(g, "remote")))
+        self.assertTrue(any(r["gems"] == 1000 for r in rs))           # 한 번에 받는 상한
+        self.assertTrue(any(r["harvested"] > 0 for r in rs))
+
+    def test_season_reset(self):
+        g = load("season_reset")
+        i = next(i for i, s in enumerate(g["steps"]) if s["op"] == "season")
+        before, after = g["after"][i - 1], g["after"][i]
+        self.assertEqual(after["total"], 0)
+        self.assertEqual(after["farm"]["coins"], 0)
+        self.assertEqual(after["farm"]["gems"], before["farm"]["gems"])
+        self.assertEqual(after["farm"]["counts"], before["farm"]["counts"])
+        self.assertEqual(after["farm"]["season"], g["steps"][i]["n"])
+
+    def test_unknown_ids_stay(self):
+        g = load("unknown_ids")
+        last = g["after"][-1]["farm"]
+        self.assertIn("망고", [c["id"] for c in last["crops"]])
+        self.assertIn("neon_x", last["skins"])
+        self.assertEqual(last["dev"], "edited")
+        self.assertIn("ghost_cat", last["animals"])
+        mango = next(c for c in last["crops"] if c["id"] == "망고")
+        self.assertEqual((mango["stage"], mango["progress"], mango["level"]), (1, 5.0, 3))   # 자라지 않음
+
+
+if __name__ == "__main__":
+    unittest.main()

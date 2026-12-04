@@ -207,6 +207,22 @@ def check_web_data():
         fail(msg)
 
 
+def check_web_golden():
+    """웹 버전 규칙 점검용 정답 파일(web/test/golden/*.json)이 지금 파이썬 Game 규칙으로 다시 만든 것과 같은지 봄.
+    규칙이나 숫자를 바꾸고 파일을 다시 만들지 않으면 웹이 옛 규칙을 정답으로 믿기 때문 (scripts/web_golden.py)"""
+    print("웹 정답 파일: web/test/golden/*.json")
+    spec = importlib.util.spec_from_file_location("web_golden", ROOT / "scripts" / "web_golden.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 정답 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
 def run_tests():
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     res = unittest.TextTestRunner(verbosity=1).run(suite)
@@ -224,6 +240,7 @@ def main():
     check_layers()
     check_mac_imports()
     check_web_data()
+    check_web_golden()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")
