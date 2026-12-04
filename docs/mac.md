@@ -4,11 +4,29 @@ Mac판은 Apple Silicon(M1 이후 칩) Mac에서 돌아갑니다. macOS 14(Sonom
 
 ## 처음 설치하기
 
+### 가장 쉬운 방법: 터미널에 한 줄 붙여 넣기
+
+**응용 프로그램 → 유틸리티 → 터미널**을 열고 아래 한 줄을 붙여 넣은 뒤 Enter를 누릅니다. 최신 버전을 받아 응용 프로그램 폴더에 넣고 켭니다.
+
+```bash
+rm -rf /tmp/ssalmeok_new && curl -fL https://github.com/0psmith/rice/releases/latest/download/ssalmeok_mac.zip -o /tmp/ssalmeok_mac.zip && ditto -x -k /tmp/ssalmeok_mac.zip /tmp/ssalmeok_new && rm -rf /Applications/쌀먹.app && mv /tmp/ssalmeok_new/쌀먹.app /Applications/ && open /Applications/쌀먹.app
+```
+
+- 이렇게 받으면 "인터넷에서 받은 파일" 표시가 붙지 않아서, 아래 "손상되었기 때문에 열 수 없습니다" 경고가 뜨지 않습니다.
+- 이미 있는 쌀먹 앱은 지우고 새 것으로 바꿉니다. 기록은 앱 밖(`~/Library/Application Support/쌀먹`)에 있어서 그대로입니다.
+
+### 브라우저로 받아서 설치하기
+
 1. GitHub 릴리스 페이지(https://github.com/0psmith/rice/releases)에서 `ssalmeok_mac.zip`을 받습니다.
 2. 받은 zip을 두 번 눌러 풉니다. `쌀먹` 앱이 생깁니다.
 3. `쌀먹` 앱을 Finder의 **응용 프로그램** 폴더로 끌어다 놓습니다.
    - 꼭 옮겨 주세요. 다운로드 폴더에서 바로 켜면 macOS가 앱을 임시 위치에서 켜기 때문에 자동 업데이트가 되지 않습니다.
-4. 처음 한 번은 **우클릭(또는 Control+클릭) → 열기**로 켭니다.
+4. **"'쌀먹'이(가) 손상되었기 때문에 열 수 없습니다"** 라는 창이 뜨면, 앱이 망가진 것이 아닙니다.
+   브라우저로 받은 서명 없는 앱에 macOS가 붙이는 표시 때문입니다. 이때는 우클릭 → 열기로도 안 열리므로, [취소]를 누르고 터미널에서 아래 명령을 한 번 실행한 뒤 다시 켭니다.
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/쌀먹.app
+   ```
+5. "확인되지 않은 개발자" 경고가 뜨면 처음 한 번은 **우클릭(또는 Control+클릭) → 열기**로 켭니다.
    - 쌀먹은 Apple의 유료 개발자 인증을 받지 않은 앱이라서, 그냥 두 번 누르면 "확인되지 않은 개발자" 경고가 뜨고 열리지 않습니다.
    - 우클릭 → 열기를 하면 경고 창에 [열기] 버튼이 생깁니다. 한 번 열고 나면 다음부터는 그냥 두 번 눌러 켜면 됩니다.
    - macOS 15 이상에서 [열기] 버튼이 보이지 않으면: **시스템 설정 → 개인정보 보호 및 보안**을 열고, 아래쪽의 "쌀먹이(가) 차단되었습니다" 옆 [그래도 열기]를 누릅니다.
