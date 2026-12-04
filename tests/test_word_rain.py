@@ -212,8 +212,8 @@ class WordFileTest(unittest.TestCase):
         with open(WORD_FILE, "rb") as f:
             raw = f.read()
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "BOM 없이 저장해야 합니다")
-        self.assertNotIn(b"\r", raw)
-        lines = [ln for ln in raw.decode("utf-8").split("\n") if ln and not ln.startswith("#")]
+        # 줄바꿈은 LF/CRLF 어느 쪽이든 됨 (Windows 의 GitHub 자동 빌드는 받아 올 때 CRLF 로 바꿈, load_words 는 둘 다 읽음)
+        lines = [ln for ln in raw.decode("utf-8").splitlines() if ln and not ln.startswith("#")]
         self.assertEqual(lines, words)
 
 
