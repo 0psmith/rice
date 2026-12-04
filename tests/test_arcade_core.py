@@ -1,0 +1,313 @@
+"""오락실 목록과 보석 규칙(core/arcade, core/balance/arcade.py), 농장 'arcade' 항목 테스트. 화면 없이 가짜 시계로 돌립니다."""
+import copy
+import json
+import unittest
+
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES, clean_config, gems_for, kst_day
+from ssalmeok.core.balance.arcade import CLAIMED_KEEP, DEFAULT_CONFIG, GAME_DEFAULTS
+from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_reset
+from ssalmeok.core.game import Game
+from ssalmeok.net import sync as S
+
+DAY = 86400
+T0 = 1733324400 + 3600        # 2024-12-05 10:00 (KST)
+
+
+class Clock:
+    def __init__(self, t=T0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def make(clock=None):
+    return Game(new_farm(), clock=clock or Clock())
+
+
+CFG = clean_config({})
+
+
+class ConfigTest(unittest.TestCase):
+    def test_games_list(self):
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain"])
+        g = GAME_BY_ID["word_rain"]
+        self.assertEqual(g["name"], "단어 소나기")
+        self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
+        self.assertTrue(g["desc"])
+
+    def test_defaults(self):
+        self.assertEqual(DEFAULT_CONFIG, {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})
+        self.assertEqual(CLAIMED_KEEP, 20)
+        cfg = clean_config({})
+        for k, v in DEFAULT_CONFIG.items():
+            self.assertEqual(cfg[k], v)
+        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}})
+        self.assertEqual(GAME_DEFAULTS["word_rain"], {"max_lps": 10, "stage_words": 15})
+
+    def test_not_dict_is_default(self):
+        for bad in (None, [], "x", 3):
+            self.assertEqual(clean_config(bad), clean_config({}))
+
+    def test_good_values_kept(self):
+        raw = {"gem_score": 1000, "daily_cap": 0, "weekly_bonus": 1000, "min_seconds": 600,
+               "games": {"word_rain": {"max_lps": 30, "stage_words": 100}}}
+        self.assertEqual(clean_config(raw), raw)
+
+    def test_out_of_range_is_default(self):
+        raw = {"gem_score": 0, "daily_cap": 501, "weekly_bonus": -1, "min_seconds": 601,
+               "games": {"word_rain": {"max_lps": 31, "stage_words": 4}}}
+        self.assertEqual(clean_config(raw), clean_config({}))
+        for k in DEFAULT_CONFIG:
+            self.assertEqual(clean_config({k: 100001})[k], DEFAULT_CONFIG[k])
+
+    def test_edges(self):
+        self.assertEqual(clean_config({"gem_score": 1})["gem_score"], 1)
+        self.assertEqual(clean_config({"gem_score": 100000})["gem_score"], 100000)
+        self.assertEqual(clean_config({"gem_score": 100001})["gem_score"], 500)
+        self.assertEqual(clean_config({"games": {"word_rain": {"max_lps": 1, "stage_words": 5}}})["games"]["word_rain"],
+                         {"max_lps": 1, "stage_words": 5})
+
+    def test_wrong_types_are_default(self):
+        raw = {"gem_score": "700", "daily_cap": True, "weekly_bonus": None, "min_seconds": 3.5,
+               "games": {"word_rain": {"max_lps": "9", "stage_words": [20]}}}
+        self.assertEqual(clean_config(raw), clean_config({}))
+
+    def test_whole_float_is_ok(self):
+        self.assertEqual(clean_config({"gem_score": 700.0})["gem_score"], 700)
+
+    def test_missing_and_bad_game_entries(self):
+        self.assertEqual(clean_config({"games": {}})["games"], clean_config({})["games"])
+        self.assertEqual(clean_config({"games": []})["games"], clean_config({})["games"])
+        self.assertEqual(clean_config({"games": {"word_rain": 5}})["games"], clean_config({})["games"])
+        part = clean_config({"games": {"word_rain": {"max_lps": 20}}})["games"]["word_rain"]
+        self.assertEqual(part, {"max_lps": 20, "stage_words": 15})
+
+    def test_unknown_game_dropped(self):
+        cfg = clean_config({"games": {"ghost": {"max_lps": 5}}})
+        self.assertEqual(list(cfg["games"]), ["word_rain"])
+
+    def test_json_round_trip(self):
+        cfg = clean_config({"gem_score": 800})
+        self.assertEqual(clean_config(json.loads(json.dumps(cfg))), cfg)
+
+    def test_input_not_changed(self):
+        raw = {"games": {"word_rain": {"max_lps": 20}}}
+        before = copy.deepcopy(raw)
+        clean_config(raw)
+        self.assertEqual(raw, before)
+
+
+class GemsForTest(unittest.TestCase):
+    def test_gems_for(self):
+        self.assertEqual(gems_for(999, 60, CFG), 1)             # 999 // 500
+        self.assertEqual(gems_for(1000, 60, CFG), 2)
+        self.assertEqual(gems_for(5000, 9.9, CFG), 0)
+
+    def test_min_seconds_edge_and_zero(self):
+        self.assertEqual(gems_for(5000, 10, CFG), 10)
+        self.assertEqual(gems_for(499, 60, CFG), 0)
+        self.assertEqual(gems_for(-50, 60, CFG), 0)
+
+    def test_uses_cfg(self):
+        cfg = clean_config({"gem_score": 100, "min_seconds": 0})
+        self.assertEqual(gems_for(350, 0, cfg), 3)
+
+
+class KstDayTest(unittest.TestCase):
+    def test_kst_day(self):
+        self.assertEqual(kst_day(1733324399), "2024-12-04")     # UTC 2024-12-04 14:59:59
+        self.assertEqual(kst_day(1733324400), "2024-12-05")     # KST 자정
+
+
+class RewardTest(unittest.TestCase):
+    def test_reward_cap(self):
+        g = make()
+        self.assertEqual(g.arcade_left(CFG), 30)
+        self.assertEqual(g.arcade_reward(25, CFG), 25)
+        self.assertEqual(g.arcade_left(CFG), 5)
+        self.assertEqual(g.arcade_reward(10, CFG), 5)
+        self.assertEqual(g.farm["arcade"]["gems"], 30)
+        self.assertEqual(g.farm["arcade"]["day"], kst_day(T0))
+        self.assertEqual(g.gems, 30)
+        self.assertEqual(g.arcade_left(CFG), 0)
+        self.assertEqual(g.arcade_reward(3, CFG), 0)
+        self.assertEqual(g.gems, 30)
+
+    def test_next_day_resets(self):
+        clock = Clock()
+        g = make(clock)
+        g.arcade_reward(30, CFG)
+        clock.t += DAY
+        self.assertEqual(g.arcade_left(CFG), 30)
+        self.assertEqual(g.arcade_reward(4, CFG), 4)
+        self.assertEqual(g.farm["arcade"], {"day": kst_day(clock.t), "gems": 4, "claimed": []})
+        self.assertEqual(g.gems, 34)
+
+    def test_day_changes_at_kst_midnight(self):
+        clock = Clock(1733324399)
+        g = make(clock)
+        g.arcade_reward(30, CFG)
+        self.assertEqual(g.arcade_left(CFG), 0)
+        clock.t = 1733324400
+        self.assertEqual(g.arcade_left(CFG), 30)
+
+    def test_zero_and_negative(self):
+        g = make()
+        self.assertEqual(g.arcade_reward(0, CFG), 0)
+        self.assertEqual(g.arcade_reward(-5, CFG), 0)
+        self.assertEqual(g.gems, 0)
+
+    def test_cap_zero_gives_nothing(self):
+        g = make()
+        cfg = clean_config({"daily_cap": 0})
+        self.assertEqual(g.arcade_left(cfg), 0)
+        self.assertEqual(g.arcade_reward(5, cfg), 0)
+
+    def test_cap_lowered_after_earning(self):
+        g = make()
+        g.arcade_reward(20, CFG)
+        self.assertEqual(g.arcade_left(clean_config({"daily_cap": 10})), 0)
+
+    def test_left_does_not_write(self):
+        g = make()
+        before = copy.deepcopy(g.farm)
+        g.arcade_left(CFG)
+        self.assertEqual(g.farm, before)
+
+    def test_does_not_touch_claimed(self):
+        g = make()
+        g.arcade_bonus(7, 50)
+        g.arcade_reward(5, CFG)
+        self.assertEqual(g.farm["arcade"]["claimed"], [7])
+
+    def test_does_not_save_or_emit(self):
+        """Game 은 상태만 바꿉니다 (저장·알림은 Controller 몫)."""
+        g = make()
+        self.assertIsInstance(g.arcade_reward(1, CFG), int)
+        self.assertEqual(g.farm["arcade"]["gems"], 1)
+
+
+class BonusTest(unittest.TestCase):
+    def test_bonus_once(self):
+        g = make()
+        self.assertTrue(g.arcade_bonus(11, 50))
+        self.assertFalse(g.arcade_bonus(11, 50))
+        self.assertEqual(g.gems, 50)
+        self.assertEqual(g.farm["arcade"]["claimed"], [11])
+
+    def test_claimed_keeps_last_20(self):
+        g = make()
+        for i in range(25):
+            self.assertTrue(g.arcade_bonus(i, 1))
+        self.assertEqual(len(g.farm["arcade"]["claimed"]), CLAIMED_KEEP)
+        self.assertEqual(g.farm["arcade"]["claimed"], list(range(5, 25)))
+        self.assertEqual(g.gems, 25)
+        self.assertFalse(g.arcade_bonus(24, 1))       # 최근 것은 여전히 막힘
+
+    def test_bonus_ignores_daily_cap(self):
+        g = make()
+        g.arcade_reward(30, CFG)
+        self.assertTrue(g.arcade_bonus(1, 50))
+        self.assertEqual(g.gems, 80)
+        self.assertEqual(g.farm["arcade"]["gems"], 30)      # 하루 상한 셈에는 넣지 않음
+        self.assertEqual(g.arcade_left(CFG), 0)
+
+    def test_bad_args(self):
+        g = make()
+        self.assertFalse(g.arcade_bonus(True, 50))
+        self.assertFalse(g.arcade_bonus("3", 50))
+        self.assertFalse(g.arcade_bonus(3, -5))
+        self.assertEqual(g.gems, 0)
+        self.assertEqual(g.farm["arcade"]["claimed"], [])
+
+
+class FarmArcadeTest(unittest.TestCase):
+    def test_new_farm(self):
+        self.assertEqual(new_farm()["arcade"], {"day": "", "gems": 0, "claimed": []})
+        self.assertIsNot(new_farm()["arcade"], new_farm()["arcade"])
+        self.assertIsNot(new_farm()["arcade"]["claimed"], new_farm()["arcade"]["claimed"])
+
+    def test_farm_arcade_clean(self):
+        old = new_farm()
+        del old["arcade"]
+        farm, problems = clean_farm_report(old)
+        self.assertEqual(farm["arcade"], {"day": "", "gems": 0, "claimed": []})
+        self.assertEqual(problems, [])
+        bad = new_farm()
+        bad["arcade"] = {"gems": -3, "day": 5, "claimed": ["x", 2]}
+        farm, problems = clean_farm_report(bad)
+        self.assertEqual(farm["arcade"], {"day": "", "gems": 0, "claimed": [2]})
+        self.assertIn("arcade", problems)
+        with self.assertRaises(ValueError) as cm:
+            clean_farm(bad, strict=True)
+        self.assertIn("arcade", str(cm.exception))
+
+    def test_good_value_round_trip(self):
+        f = new_farm()
+        f["arcade"] = {"day": "2024-12-05", "gems": 12, "claimed": [3, 9]}
+        self.assertEqual(clean_farm(json.loads(json.dumps(f)), strict=True), f)
+
+    def test_not_dict(self):
+        f = new_farm()
+        f["arcade"] = "x"
+        farm, problems = clean_farm_report(f)
+        self.assertEqual(farm["arcade"], new_farm()["arcade"])
+        self.assertIn("arcade", problems)
+
+    def test_bad_parts(self):
+        for arcade in ({"day": "2024-13-45x", "gems": 0, "claimed": []},
+                       {"day": "", "gems": 1.5, "claimed": []},
+                       {"day": "", "gems": True, "claimed": []},
+                       {"day": "", "gems": 0, "claimed": "x"},
+                       {"day": "", "gems": 0, "claimed": [True, 2.5, None]}):
+            f = new_farm()
+            f["arcade"] = arcade
+            farm, problems = clean_farm_report(f)
+            self.assertIn("arcade", problems, arcade)
+            self.assertEqual(farm["arcade"]["claimed"], [])
+            self.assertEqual(farm["arcade"]["gems"], 0)
+            self.assertEqual(farm["arcade"]["day"], "")
+
+    def test_claimed_trimmed_and_unique(self):
+        f = new_farm()
+        f["arcade"] = {"day": "", "gems": 0, "claimed": list(range(30)) + [29]}
+        farm, problems = clean_farm_report(f)
+        self.assertEqual(farm["arcade"]["claimed"], list(range(10, 30)))
+        self.assertEqual(problems, [])
+
+    def test_unknown_key_dropped_quietly(self):
+        f = new_farm()
+        f["arcade"]["extra"] = 1
+        farm, problems = clean_farm_report(f)
+        self.assertNotIn("extra", farm["arcade"])
+        self.assertEqual(problems, [])
+
+    def test_season_keeps_arcade(self):
+        f = new_farm()
+        f["arcade"] = {"day": "2024-12-05", "gems": 12, "claimed": [3, 9]}
+        out = season_reset(f, 2)
+        self.assertEqual(out["arcade"], f["arcade"])
+        self.assertIsNot(out["arcade"], f["arcade"])
+        self.assertEqual(out["season"], 2)
+
+    def test_replace_keeps_working(self):
+        g = make()
+        g.arcade_reward(3, CFG)
+        g.reset()
+        self.assertEqual(g.farm["arcade"], new_farm()["arcade"])
+
+
+class HashTest(unittest.TestCase):
+    def test_default_arcade_not_in_hash(self):
+        """arcade 를 모르는 예전 앱의 기록과 해시가 같아야 업데이트만 했는데 바뀐 것으로 보지 않습니다."""
+        old = new_farm()
+        del old["arcade"]
+        self.assertEqual(S.record_hash(5, new_farm()), S.record_hash(5, old))
+        used = new_farm()
+        used["arcade"]["gems"] = 1
+        self.assertNotEqual(S.record_hash(5, used), S.record_hash(5, old))
+
+
+if __name__ == "__main__":
+    unittest.main()
