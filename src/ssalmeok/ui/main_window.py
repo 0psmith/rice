@@ -67,6 +67,7 @@ class MainWindow(QWidget):
         self.online = self.ctl.start_online()      # 온라인 기능 (아래에서 켬. 로그인하지 않았으면 아무 일도 없음)
         self._online_key = None                     # 마지막으로 본 (로그인 여부, 권한): 바뀌면 서버 펫 확인
         self.pet_sync = None
+        self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.pets_win = None                # 펫 관리 창 (펫 담당·주인, ui/windows/pets)
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
@@ -282,6 +283,12 @@ class MainWindow(QWidget):
         svc = self.online
         st = svc.view_state()
         self.topbar.sync_dot.set_state(st["status"], bool(svc.enabled and st["logged_in"]), status_tip(st))
+        need_nick = bool(st["logged_in"] and svc.need_profile)
+        if need_nick and not self._nick_asked:       # 처음 로그인: 닉네임부터 정하도록 계정 창을 바로 엶
+            self._nick_asked = True
+            QTimer.singleShot(0, self.open_account)
+        elif not need_nick:
+            self._nick_asked = False
         key = (st["logged_in"], st["role"])
         if key != self._online_key:
             self._online_key = key

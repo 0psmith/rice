@@ -151,6 +151,32 @@ class AccountWindowTest(OnlineUICase):
         self.assertIn("새 농부", texts(acc))
         self.assertTrue(buttons(acc, "닉네임 바꾸기"))
 
+    def test_first_login_opens_nickname(self):
+        """닉네임이 없는 계정으로 로그인하면 계정 창이 저절로 열려 닉네임부터 정함 (같은 로그인에서 한 번만)"""
+        win = self.window()
+        self.assertIsNone(win.account_win)
+        self.login_as("new")
+        self.idle()
+        acc = win.account_win
+        self.assertIsNotNone(acc)
+        self.assertTrue(acc.isVisible())
+        self.assertTrue(buttons(acc, "시작하기"))
+        acc.close()
+        self.svc.changed()                          # 다른 바뀜이 와도 닫은 창을 또 열지 않음
+        self.idle()
+        self.assertFalse(acc.isVisible())
+        acc.nick_edit.setText("새 농부")
+        buttons(acc, "시작하기")[0].click()
+        self.idle()
+        self.assertFalse(win._nick_asked)            # 닉네임을 정하면 표시가 풀림
+
+    def test_named_login_does_not_open_account(self):
+        self.cloud.add_user("u1", "쌀먹왕", providers=("google",))
+        win = self.window()
+        self.login_as("u1")
+        self.idle()
+        self.assertTrue(win.account_win is None or not win.account_win.isVisible())
+
     def test_unlink_only_with_two_methods(self):
         self.cloud.add_user("u1", "쌀먹왕", providers=("google",))
         win = self.window()

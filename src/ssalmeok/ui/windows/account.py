@@ -1,7 +1,7 @@
 """쌀먹 Qt - 계정 창. 로그인(Google·카카오·디스코드), 처음 로그인의 닉네임 정하기, 닉네임·순위 공개, 기록 동기화 상태,
 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제를 한 목록(구역별 카드)으로 보여 줍니다.
 일은 모두 ctl.online(ui/online.py 의 OnlineService)이 하고, 이 창은 changed 'online' 을 받아 다시 그립니다."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.net import config
@@ -150,6 +150,7 @@ class AccountWindow(RowsMixin, PopupWindow):
         ml, _ = self.card(lay)
         self.text_block(ml, "처음이에요", "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요.")
         self.nick_box(ml, "시작하기", self.submit_new)
+        QTimer.singleShot(0, self.nick_edit, self.nick_edit.setFocus)   # 바로 입력할 수 있게 (창이 다시 그려져 없어지면 안 부름)
         ml, rl = self.card(lay)
         self.text_block(ml, "다른 방법으로 이미 가입했어요",
                         "방금 만들어진 빈 계정을 지우고 로그아웃해요. 원래 쓰던 방법으로 로그인한 뒤, "
