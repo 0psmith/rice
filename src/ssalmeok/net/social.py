@@ -1,9 +1,15 @@
 """쌀먹 - 친구와 순위 (화면과 무관). 서버 약속: friendships 표와 RPC find_profiles / send_friend_request /
-respond_friend_request / remove_friend / leaderboard / friend_farm / set_role.
+respond_friend_request / remove_friend / leaderboard / period_leaderboard / my_periods / friend_farm / set_role.
+기간 순위(오늘·이번 주·이번 달)는 supabase/migrations/20261208000000_period_stats.sql: 날짜는 한국 시각, 주는 월요일 시작,
+기간은 [d_from, d_to) (d_to 는 그 기간 다음 날).
 서버가 보낸 오류(not_friend, not_owner 등)는 client.ApiError 그대로 올라가고, err.matches("not_friend") 로 고릅니다."""
+import datetime
+
 from ssalmeok.net.client import AuthError, eq, in_
 
 SCOPES = ("all", "friends")                 # 순위표: 전체 / 친구
+PERIODS = ("day", "week", "month")          # 기간 순위: 오늘 / 이번 주 / 이번 달
+BACK_MAX = 366                              # 기간 순위 back(몇 번 전 기간)의 서버 한도
 ROLES = ("user", "pet_admin", "owner")
 LEADERBOARD_LIMIT = 50
 PENDING, ACCEPTED = "pending", "accepted"
@@ -35,6 +41,45 @@ def split_friendships(rows, me, nicknames=None):
     return out
 
 
+def parse_day(value):
+    """서버 날짜 글자('2026-12-04', 뒤에 시각이 붙어도 됨) -> datetime.date. 모르는 값이면 None"""
+    if isinstance(value, datetime.date):
+        return value
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _count(value):
+    """횟수 칸: 0 이상 정수 (모르는 값이면 0). 서버 bigint 가 글자로 올 때도 받음"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(n, 0)
+
+
+def clean_period_row(r):
+    """기간 순위 한 줄 정리 (순수 함수): presses 는 0 이상 정수, d_from / d_to 는 date (모르면 None). dict 가 아니면 None"""
+    if not isinstance(r, dict):
+        return None
+    return dict(r, presses=_count(r.get("presses")), d_from=parse_day(r.get("d_from")), d_to=parse_day(r.get("d_to")))
+
+
+def clean_my_periods(rows):
+    """my_periods 결과 -> {"day"|"week"|"month": {"presses", "d_from", "d_to"}} (순수 함수). 모르는 기간·이상한 줄은 뺌"""
+    out = {}
+    for r in rows or []:
+        if not isinstance(r, dict) or r.get("period") not in PERIODS or r["period"] in out:
+            continue
+        out[r["period"]] = {"presses": _count(r.get("presses")),
+                            "d_from": parse_day(r.get("d_from")), "d_to": parse_day(r.get("d_to"))}
+    return out
+
+
 class Social:
     """auth: user_id 와 access_token() 을 가진 로그인 상태 (net.auth.Auth)"""
 
@@ -54,6 +99,25 @@ class Social:
         # 서버(leaderboard RPC)는 전체 순위를 'global' 로 받음
         rows = self.client.rpc("leaderboard", {"scope": "global" if scope == "all" else scope, "lim": int(limit)})
         return [r for r in rows or [] if isinstance(r, dict)]
+
+    def period_leaderboard(self, scope="all", period="day", back=0, limit=LEADERBOARD_LIMIT):
+        """기간 순위표 [{rank, user_id, nickname, presses, level, animal_count, skin, d_from, d_to}] (clean_period_row 모양).
+        period: 'day' / 'week' / 'month', back: 0 = 이번, 1 = 지난번. 그 기간에 친 수(presses) 순이고 0 인 사람은 빠집니다."""
+        if scope not in SCOPES:
+            raise ValueError(f"scope 는 {SCOPES} 중 하나예요")
+        if period not in PERIODS:
+            raise ValueError(f"period 는 {PERIODS} 중 하나예요")
+        if isinstance(back, bool) or not isinstance(back, int) or not 0 <= back <= BACK_MAX:
+            raise ValueError(f"back 은 0~{BACK_MAX} 정수예요")
+        self._need_login()
+        rows = self.client.rpc("period_leaderboard", {"scope": "global" if scope == "all" else scope,
+                                                      "period": period, "back": back, "lim": int(limit)})
+        return [c for c in (clean_period_row(r) for r in rows or []) if c is not None]
+
+    def my_periods(self):
+        """내 오늘·이번 주·이번 달 친 수 {"day"|"week"|"month": {"presses", "d_from", "d_to"}} (clean_my_periods 모양)"""
+        self._need_login()
+        return clean_my_periods(self.client.rpc("my_periods"))
 
     def find_profiles(self, query):
         """닉네임으로 사람 찾기 [{user_id, nickname, role}]. 빈 글이면 []"""

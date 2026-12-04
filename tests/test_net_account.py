@@ -1,12 +1,13 @@
 """계정(net/account.py)과 친구·순위(net/social.py) 테스트: 닉네임 검사, 서버 오류를 알기 쉬운 오류로 바꾸기,
 Edge Function 부르기, 친구 목록 나누기. 가짜 Supabase 서버만 씁니다."""
+import datetime
 import unittest
 
 from net_fake import FakeSupabase
 
 from ssalmeok.net.account import Account, AccountError, check_nickname
 from ssalmeok.net.client import ApiError, AuthError, Client
-from ssalmeok.net.social import Social, split_friendships
+from ssalmeok.net.social import Social, clean_my_periods, clean_period_row, parse_day, split_friendships
 
 KEY = "sb_publishable_test"
 
@@ -203,6 +204,64 @@ class SocialTest(Base):
         self.assertEqual(self.srv.requests[1].json(), {"scope": "global", "lim": 5})
         with self.assertRaises(ValueError):
             self.soc.leaderboard("world")
+
+    def test_period_leaderboard(self):
+        self.srv.on("POST", "/rest/v1/rpc/period_leaderboard", (200, [
+            {"rank": 1, "user_id": "a", "nickname": "가", "presses": "1234", "level": 3,
+             "d_from": "2026-11-30", "d_to": "2026-12-07"},
+            {"rank": 2, "user_id": "b", "presses": None, "d_from": "bad", "d_to": None},
+            "junk"]))
+        rows = self.soc.period_leaderboard("all", "week")
+        self.assertEqual(self.srv.requests[0].json(), {"scope": "global", "period": "week", "back": 0, "lim": 50})
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["presses"], 1234)
+        self.assertEqual((rows[0]["d_from"], rows[0]["d_to"]),
+                         (datetime.date(2026, 11, 30), datetime.date(2026, 12, 7)))
+        self.assertEqual(rows[0]["nickname"], "가")
+        self.assertEqual((rows[1]["presses"], rows[1]["d_from"], rows[1]["d_to"]), (0, None, None))
+        self.soc.period_leaderboard("friends", "month", back=1, limit=10)
+        self.assertEqual(self.srv.requests[1].json(), {"scope": "friends", "period": "month", "back": 1, "lim": 10})
+
+    def test_period_leaderboard_checks_args(self):
+        for kw in ({"scope": "world"}, {"period": "year"}, {"back": -1}, {"back": 367}, {"back": "1"}, {"back": True}):
+            with self.assertRaises(ValueError, msg=kw):
+                self.soc.period_leaderboard(**kw)
+        self.assertEqual(self.srv.requests, [])                    # 잘못된 값은 보내지 않음
+        self.auth.user_id = None
+        with self.assertRaises(AuthError):
+            self.soc.period_leaderboard()
+        with self.assertRaises(AuthError):
+            self.soc.my_periods()
+
+    def test_period_server_errors(self):
+        self.srv.on("POST", "/rest/v1/rpc/period_leaderboard", (400, {"code": "P0001", "message": "period_invalid"}))
+        with self.assertRaises(ApiError) as cm:
+            self.soc.period_leaderboard("all", "day")
+        self.assertTrue(cm.exception.matches("period_invalid"))
+
+    def test_my_periods(self):
+        self.srv.on("POST", "/rest/v1/rpc/my_periods", (200, [
+            {"period": "day", "presses": 12, "d_from": "2026-12-04", "d_to": "2026-12-05"},
+            {"period": "week", "presses": "300", "d_from": "2026-11-30", "d_to": "2026-12-07"},
+            {"period": "month", "presses": -5, "d_from": "2026-12-01", "d_to": "2027-01-01"},
+            {"period": "day", "presses": 99},                              # 같은 기간 두 번: 처음 것
+            {"period": "year", "presses": 1}, "junk"]))
+        got = self.soc.my_periods()
+        self.assertEqual(sorted(got), ["day", "month", "week"])
+        self.assertEqual(got["day"], {"presses": 12, "d_from": datetime.date(2026, 12, 4),
+                                      "d_to": datetime.date(2026, 12, 5)})
+        self.assertEqual(got["week"]["presses"], 300)
+        self.assertEqual(got["month"]["presses"], 0)
+        self.assertEqual(got["month"]["d_to"], datetime.date(2027, 1, 1))
+        self.assertEqual(self.srv.requests[0].path, "/rest/v1/rpc/my_periods")
+
+    def test_period_parsing_helpers(self):
+        self.assertEqual(parse_day("2026-12-04T00:00:00+09:00"), datetime.date(2026, 12, 4))
+        self.assertEqual(parse_day(datetime.date(2026, 1, 2)), datetime.date(2026, 1, 2))
+        for bad in (None, "", "2026-13-01", 20261204):
+            self.assertIsNone(parse_day(bad))
+        self.assertIsNone(clean_period_row("junk"))
+        self.assertEqual(clean_my_periods(None), {})
 
     def test_find_profiles(self):
         self.assertEqual(self.soc.find_profiles("  "), [])

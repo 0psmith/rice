@@ -180,3 +180,116 @@ def farm_lines(farm):
             ("총 입력", f"{int(farm.get('total') or 0):,}회"),
             ("스킨", skin_name(farm.get("skin"))),
             ("동물", f"{int(farm.get('animal_count') or len(farm.get('animals') or []))}종")]
+
+
+# ----- 기간 순위 (오늘·이번 주·이번 달) -----
+# 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 세 기간
+TOTAL = "total"
+PERIOD_TABS = ((TOTAL, "누적"), ("day", "오늘"), ("week", "이번 주"), ("month", "이번 달"))
+PERIOD_NAMES = {"day": "오늘", "week": "이번 주", "month": "이번 달"}
+PREV_NAMES = {"day": "어제", "week": "지난주", "month": "지난달"}     # back = 1
+PERIOD_EMPTY = "아직 이 기간에 친 기록이 없어요."
+WEEKDAYS = "월화수목금토일"
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def kst_today(now=None):
+    """지금 한국 시각 날짜 (서버의 기간 계산과 같은 기준). now: 벽시계 초 (테스트용)"""
+    t = datetime.datetime.now(KST) if now is None else datetime.datetime.fromtimestamp(now, KST)
+    return t.date()
+
+
+def _as_day(value):
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if isinstance(value, str) and len(value) >= 10:
+        try:
+            return datetime.date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def period_range(period, today, back=0):
+    """기간 [시작, 끝) 을 date 두 개로 (서버 private.period_range 와 같은 규칙: 주는 월요일 시작). 모르는 기간이면 None.
+    서버가 날짜를 주지 않았을 때(순위가 비었을 때) 기간 글을 만들려고 씁니다."""
+    today = _as_day(today)
+    back = int(back or 0)
+    if today is None:
+        return None
+    if period == "day":
+        s = today - datetime.timedelta(days=back)
+        return s, s + datetime.timedelta(days=1)
+    if period == "week":
+        s = today - datetime.timedelta(days=today.weekday() + 7 * back)
+        return s, s + datetime.timedelta(days=7)
+    if period == "month":
+        m = today.year * 12 + (today.month - 1) - back
+        s = datetime.date(m // 12, m % 12 + 1, 1)
+        m += 1
+        return s, datetime.date(m // 12, m % 12 + 1, 1)
+    return None
+
+
+def day_text(d, weekday=False):
+    """date -> '12월 4일' (weekday 면 '12월 4일(금)')"""
+    return f"{d.month}월 {d.day}일" + (f"({WEEKDAYS[d.weekday()]})" if weekday else "")
+
+
+def range_text(period, d_from, d_to):
+    """기간 글: 하루 '12월 4일', 주 '11월 30일(월) ~ 12월 6일(일)', 달 '12월'. d_to 는 그 기간 다음 날(포함 안 함).
+    날짜를 모르면 ''"""
+    a, b = _as_day(d_from), _as_day(d_to)
+    if a is None or b is None or b <= a:
+        return ""
+    last = b - datetime.timedelta(days=1)
+    if period == "month" and a.day == 1 and b.day == 1:
+        return f"{a.month}월"
+    if a == last:
+        return day_text(a)
+    if period == "week":
+        return f"{day_text(a, True)} ~ {day_text(last, True)}"
+    return f"{day_text(a)} ~ {day_text(last)}"
+
+
+def period_title(period, back=0):
+    """'이번 주' / 지난번이면 '지난주'"""
+    return (PREV_NAMES if back else PERIOD_NAMES).get(period, "")
+
+
+def period_head(period, back, d_from, d_to):
+    """순위표 위의 기간 한 줄: '이번 주 · 11월 30일(월) ~ 12월 6일(일)' (날짜를 모르면 이름만)"""
+    rng = range_text(period, d_from, d_to)
+    return f"{period_title(period, back)} · {rng}" if rng else period_title(period, back)
+
+
+def back_button_text(period, back):
+    """지난번 / 이번 바꾸기 버튼 글: 이번을 보고 있으면 '◀ 지난주', 지난번을 보고 있으면 '이번 주 ▶'"""
+    return f"{PERIOD_NAMES.get(period, '')} ▶" if back else f"◀ {PREV_NAMES.get(period, '')}"
+
+
+def presses_text(n):
+    """기간에 친 수: 1234 -> '1,234번'"""
+    try:
+        n = max(int(n or 0), 0)
+    except (TypeError, ValueError):
+        n = 0
+    return f"{n:,}번"
+
+
+def my_periods_text(mine):
+    """내 기록 한 줄 (net.social.Social.my_periods 결과): '오늘 1,234번 · 이번 주 5,678번 · 이번 달 9,999번'. 없으면 ''"""
+    if not mine:
+        return ""
+    return " · ".join(f"{PERIOD_NAMES[p]} {presses_text((mine.get(p) or {}).get('presses'))}"
+                      for p in ("day", "week", "month"))
+
+
+def period_cells(row):
+    """기간 순위표 한 줄의 칸 글자: (순위, 닉네임, 레벨, 그 기간에 친 수)"""
+    return (f"{int(row.get('rank') or 0)}",
+            str(row.get("nickname") or "?"),
+            f"Lv. {int(row.get('level') or 1)}",
+            presses_text(row.get("presses")))

@@ -67,6 +67,12 @@ class FakeCloud:
         self.stats_fail = False     # stats 읽기를 서버 오류(500)로 답함 (표시를 못 읽는 경우)
         self.devices = []           # 받은 report_device (사용자, 인자)
         self.devices_fail = False   # report_device 를 서버 오류(500)로 답함
+        # 기간 순위 (period_leaderboard / my_periods). 날짜는 today(한국 시각 날짜 흉내) 기준으로 서버와 같은 규칙으로 셈
+        self.today = datetime.date(2026, 12, 4)
+        self.period_rows = {}       # (scope 'global'|'friends', period, back) -> 줄 목록 (d_from / d_to 는 여기서 붙임)
+        self.my_presses = {}        # period -> 내가 그 기간(이번)에 친 수
+        self.period_fail = False    # period_leaderboard 를 서버 오류(500)로 답함
+        self.mine_fail = False      # my_periods 를 서버 오류(500)로 답함
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -87,6 +93,8 @@ class FakeCloud:
         s.on("POST", "/functions/v1/account-cleanup-new", self._cleanup)
         s.on("POST", "/functions/v1/account-delete", self._delete)
         s.on("POST", "/rest/v1/rpc/leaderboard", lambda r: (200, self.leaders))
+        s.on("POST", "/rest/v1/rpc/period_leaderboard", self._period_leaderboard)
+        s.on("POST", "/rest/v1/rpc/my_periods", self._my_periods)
         s.on("POST", "/rest/v1/rpc/my_friends", lambda r: (200, self.friend_rows))
         s.on("POST", "/rest/v1/rpc/friend_farm", self._friend_farm)
         s.on("POST", "/rest/v1/rpc/find_profiles", self._find)
@@ -284,6 +292,50 @@ class FakeCloud:
     def _delete(self, req):
         self.users.pop(self.uid_of(req), None)
         return 200, {"ok": True}
+
+    def period_range(self, period, back):
+        """서버 private.period_range 흉내: [시작, 끝) 날짜 두 개 (주는 월요일 시작). 모르는 기간이면 None"""
+        t = self.today
+        if period == "day":
+            s = t - datetime.timedelta(days=back)
+            return s, s + datetime.timedelta(days=1)
+        if period == "week":
+            s = t - datetime.timedelta(days=t.weekday()) - datetime.timedelta(days=7 * back)
+            return s, s + datetime.timedelta(days=7)
+        if period == "month":
+            y, m = t.year, t.month - back
+            while m < 1:
+                y, m = y - 1, m + 12
+            s = datetime.date(y, m, 1)
+            return s, datetime.date(y + (m == 12), m % 12 + 1, 1)
+        return None
+
+    def _period_leaderboard(self, req):
+        if self.uid_of(req) is None:
+            return err("not_logged_in")
+        b = req.json() or {}
+        scope, period, back = b.get("scope"), b.get("period"), b.get("back", 0)
+        if scope not in ("global", "friends"):
+            return err("scope_invalid")
+        if not isinstance(back, int) or not 0 <= back <= 366 or self.period_range(period, back) is None:
+            return err("period_invalid")
+        if self.period_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        f, t = self.period_range(period, back)
+        lim = min(max(int(b.get("lim") or 50), 1), 100)
+        rows = self.period_rows.get((scope, period, back), [])[:lim]
+        return 200, [dict(r, d_from=f.isoformat(), d_to=t.isoformat()) for r in rows]
+
+    def _my_periods(self, req):
+        if self.uid_of(req) is None:
+            return err("not_logged_in")
+        if self.mine_fail:
+            return 500, {"message": "서버 오류 흉내"}
+        out = []
+        for p in ("day", "week", "month"):
+            f, t = self.period_range(p, 0)
+            out.append({"period": p, "presses": self.my_presses.get(p, 0), "d_from": f.isoformat(), "d_to": t.isoformat()})
+        return 200, out
 
     def _friend_farm(self, req):
         other = (req.json() or {}).get("other")

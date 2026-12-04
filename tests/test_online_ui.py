@@ -1,5 +1,5 @@
 """온라인 화면 테스트 (offscreen): 계정 창의 상태별 모습(로그인 전 / 로그인 중 / 닉네임 정하기 / 로그인 뒤 로그인 방법 1개·2개),
-계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 친구·순위 창, 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
+계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 친구·순위 창(누적·기간 순위), 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
 import os
@@ -13,7 +13,7 @@ from online_fake import FakeCloud, browser_return
 from test_online_service import FakeAsker, farm_with, server_row
 from test_window import APP, WindowCase
 
-from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QPushButton  # noqa: E402
 
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
@@ -610,6 +610,192 @@ class FlagNoticeTest(OnlineUICase):
         win.social_win.reload()
         self.idle()
         self.assertEqual(self.warn_rows(win.social_win), [])
+
+
+class PeriodRanksTest(OnlineUICase):
+    """친구·순위 창 순위 탭의 기간 고르기 (누적 / 오늘 / 이번 주 / 이번 달). 가짜 서버의 오늘은 2026-12-04(금)"""
+
+    def setup_periods(self):
+        c = self.cloud
+        c.add_user("u1", "쌀먹왕")
+        c.add_user("u2", "친구1")
+        c.add_user("u3", "모르는사람")
+        c.leaders = [
+            {"rank": 1, "user_id": "u3", "nickname": "모르는사람", "level": 20, "total": 99999, "animal_count": 9},
+            {"rank": 2, "user_id": "u1", "nickname": "쌀먹왕", "level": 3, "total": 500, "animal_count": 1}]
+        c.friend_rows = [{"id": 1, "user_id": "u2", "nickname": "친구1", "status": "accepted", "direction": "friend"}]
+        c.farms["u2"] = {"user_id": "u2", "nickname": "친구1", "level": 12, "total": 12345, "animal_count": 0,
+                         "animals": [], "skin": "green"}
+        c.period_rows = {
+            ("global", "day", 0): [
+                {"rank": 1, "user_id": "u2", "nickname": "친구1", "presses": 4321, "level": 12},
+                {"rank": 2, "user_id": "u1", "nickname": "쌀먹왕", "presses": 1234, "level": 3},
+                {"rank": 3, "user_id": "u3", "nickname": "모르는사람", "presses": 7, "level": 20}],
+            ("friends", "day", 0): [
+                {"rank": 1, "user_id": "u2", "nickname": "친구1", "presses": 4321, "level": 12},
+                {"rank": 2, "user_id": "u1", "nickname": "쌀먹왕", "presses": 1234, "level": 3}],
+            ("global", "week", 0): [
+                {"rank": 1, "user_id": "u1", "nickname": "쌀먹왕", "presses": 23456, "level": 3}],
+            ("global", "week", 1): [
+                {"rank": 1, "user_id": "u3", "nickname": "모르는사람", "presses": 99000, "level": 20}],
+            ("global", "month", 0): [
+                {"rank": 1, "user_id": "u3", "nickname": "모르는사람", "presses": 1234567, "level": 20},
+                {"rank": 2, "user_id": "u1", "nickname": "쌀먹왕", "presses": 54321, "level": 3}]}
+        c.my_presses = {"day": 1234, "week": 23456, "month": 54321}
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        return win, win.social_win
+
+    @staticmethod
+    def rows(sw):
+        return [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+
+    def calls(self, name):
+        return [r.json() for r in self.cloud.srv.find("POST", f"/rest/v1/rpc/{name}")]
+
+    def pick(self, sw, text):
+        [b] = buttons(sw, text)
+        b.click()
+        self.idle()
+
+    def test_total_unchanged_by_default(self):
+        win, sw = self.setup_periods()
+        self.assertEqual(sw.period, "total")
+        t = texts(sw)
+        for name in ("누적", "오늘", "이번 주", "이번 달", "전체", "친구", "새로 고침"):
+            self.assertIn(name, t)
+        self.assertIn("100K회", t)                             # 누적 순위 (레벨·총 입력) 그대로
+        self.assertIn("동물 9", t)
+        self.assertNotIn(V.my_periods_text({"day": {}}), " ".join(t))
+        self.assertEqual(self.calls("period_leaderboard"), [])  # 누적만 볼 때는 기간 순위를 묻지 않음
+        self.assertEqual(self.calls("my_periods"), [])
+        self.assertEqual([b.isChecked() for b in buttons(sw, "누적")], [True])
+
+    def test_day_week_month(self):
+        win, sw = self.setup_periods()
+        self.pick(sw, "오늘")
+        t = texts(sw)
+        self.assertIn("오늘 · 12월 4일", t)
+        self.assertIn("내 기록: 오늘 1,234번 · 이번 주 23,456번 · 이번 달 54,321번", t)
+        self.assertIn("4,321번", t)
+        self.assertIn("1,234번", t)
+        self.assertIn("Lv. 12", t)                              # 레벨은 작게 같이
+        self.assertNotIn("100K회", t)
+        rows = self.rows(sw)
+        self.assertEqual([r.property("me") for r in rows], [None, "true", None])       # 내 줄 강조
+        self.assertIn("쌀먹왕 (나)", t)
+        self.assertEqual(self.calls("period_leaderboard")[-1], {"scope": "global", "period": "day", "back": 0, "lim": 50})
+        self.assertEqual(len(self.calls("my_periods")), 1)
+        self.shot(sw, "period_day")
+        rows[0].clicked.emit()                                  # 친구 줄을 누르면 농장 요약 (누적과 같음)
+        self.idle()
+        self.assertIn("친구1님의 농장", texts(sw))
+        sw.close_farm()
+
+        sw.set_scope("friends")                                 # 전체 / 친구도 기간 순위에 그대로 ('친구'는 창 탭에도 있음)
+        self.idle()
+        self.assertEqual(self.calls("period_leaderboard")[-1]["scope"], "friends")
+        self.assertEqual(len(self.rows(sw)), 2)
+        self.shot(sw, "period_day_friends")
+        self.pick(sw, "전체")
+        n_mine = len(self.calls("my_periods"))                 # 전체 / 친구를 바꾸면 창 전체를 다시 받음 (누적과 같음)
+
+        self.pick(sw, "이번 주")
+        t = texts(sw)
+        self.assertIn("이번 주 · 11월 30일(월) ~ 12월 6일(일)", t)
+        self.assertIn("23,456번", t)
+        self.assertEqual(len(self.rows(sw)), 1)
+        self.shot(sw, "period_week")
+        self.pick(sw, "◀ 지난주")                               # 바로 전 기간
+        t = texts(sw)
+        self.assertIn("지난주 · 11월 23일(월) ~ 11월 29일(일)", t)
+        self.assertIn("99,000번", t)
+        self.assertTrue(buttons(sw, "이번 주 ▶"))
+        self.assertEqual(self.calls("period_leaderboard")[-1], {"scope": "global", "period": "week", "back": 1, "lim": 50})
+        self.shot(sw, "period_week_prev")
+        self.pick(sw, "이번 주 ▶")
+        self.assertIn("23,456번", texts(sw))
+
+        self.pick(sw, "이번 달")
+        t = texts(sw)
+        self.assertIn("이번 달 · 12월", t)
+        self.assertIn("1,234,567번", t)
+        self.assertTrue(buttons(sw, "◀ 지난달"))               # 기간을 바꾸면 다시 '이번'
+        self.shot(sw, "period_month")
+        self.assertEqual(len(self.calls("my_periods")), n_mine)     # 기간을 바꿀 때는 내 기록을 다시 묻지 않음
+
+        self.pick(sw, "누적")
+        t = texts(sw)
+        self.assertIn("100K회", t)
+        self.assertFalse([x for x in t if x.startswith("내 기록")])
+
+    def test_empty_period(self):
+        win, sw = self.setup_periods()
+        self.pick(sw, "이번 주")
+        sw.set_scope("friends")                                 # 친구 범위의 이번 주 기록 없음
+        self.idle()
+        t = texts(sw)
+        self.assertIn(V.PERIOD_EMPTY, t)
+        self.assertEqual(self.rows(sw), [])
+        self.assertIn("이번 주 · 11월 30일(월) ~ 12월 6일(일)", t)     # 날짜는 내 기록 줄에서
+        self.pick(sw, "◀ 지난주")
+        t = texts(sw)
+        self.assertIn(V.PERIOD_EMPTY, t)
+        self.assertIn("지난주 · 11월 23일(월) ~ 11월 29일(일)", t)
+        self.shot(sw, "period_empty")
+
+    def test_fetch_failed_quiet(self):
+        self.cloud.period_fail = True
+        self.cloud.mine_fail = True
+        win, sw = self.setup_periods()
+        with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("상자를 띄우면 안 됨")):
+            self.pick(sw, "오늘")
+            t = texts(sw)
+            self.assertIn("순위를 불러오지 못했어요.", t)        # 누적 순위와 같은 조용한 안내
+            self.assertFalse([x for x in t if x.startswith("내 기록")])    # 내 기록 줄은 없으면 그냥 안 보임
+            self.assertIn("오늘 · 12월 4일", t)
+            self.assertEqual(self.svc.error, "")
+            self.shot(sw, "period_failed")
+            self.cloud.period_fail = False
+            self.cloud.mine_fail = False
+            self.pick(sw, "새로 고침")
+            t = texts(sw)
+        self.assertIn("4,321번", t)
+        self.assertIn("내 기록: 오늘 1,234번 · 이번 주 23,456번 · 이번 달 54,321번", t)
+
+    def test_period_remembered_while_running(self):
+        win, sw = self.setup_periods()
+        self.pick(sw, "이번 달")
+        sw.close()
+        n = len(self.calls("period_leaderboard"))
+        win.open_social()                                       # 다시 열면 같은 기간을 다시 받음
+        self.idle()
+        self.assertIs(win.social_win, sw)
+        self.assertEqual(sw.period, "month")
+        self.assertEqual([b.isChecked() for b in buttons(sw, "이번 달")], [True])
+        self.assertEqual(self.calls("period_leaderboard")[n:], [{"scope": "global", "period": "month", "back": 0, "lim": 50}])
+        self.assertEqual(len(self.calls("my_periods")), 2)       # 창을 열 때(새로 고침) 내 기록도 다시
+        self.assertIn("1,234,567번", texts(sw))
+        self.assertNotIn("period", win.ctl.settings)            # 저장하지 않음
+
+    def test_flag_notice_stays(self):
+        self.cloud.flagged.add("u1")
+        win, sw = self.setup_periods()
+        self.pick(sw, "오늘")
+        rows = [f for f in sw.findChildren(QFrame, "warnrow") if f.isVisibleTo(sw)]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(texts(rows[0]), [V.FLAG_RANK_NOTE])
+        self.shot(sw, "period_flagged")
+
+    def test_logout_clears_periods(self):
+        win, sw = self.setup_periods()
+        self.pick(sw, "오늘")
+        self.svc.logout()
+        self.idle()
+        self.assertEqual((sw.periods, sw.mine), ({}, None))
+        self.assertTrue(buttons(sw, "계정 창 열기"))
 
 
 class RolesWindowTest(OnlineUICase):

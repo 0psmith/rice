@@ -1,6 +1,7 @@
 """화면 없이 계산하는 view/ 함수 테스트 (4단계에서 Qt 모듈 밖으로 옮긴 규칙들): 효과 고르기, 동물 움직임,
-모니터 고르기, 스킨·글꼴 보유 상태, 진행 글자, 상점 줄 열쇠, 뽑기 창 글자.
+모니터 고르기, 스킨·글꼴 보유 상태, 진행 글자, 상점 줄 열쇠, 뽑기 창 글자, 기간 순위 글자(오늘·이번 주·이번 달).
 실행:  uv run python -m unittest discover tests"""
+import datetime
 import unittest
 
 from ssalmeok.core.animals import ANIMALS
@@ -9,7 +10,7 @@ from ssalmeok.core.balance.crops import STAGE_NAMES
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
-from ssalmeok.view import cosmetics, effects, gacha, monitors, progress, shop, sprites
+from ssalmeok.view import cosmetics, effects, gacha, monitors, online, progress, shop, sprites
 
 NO_ART = lambda sid: False                     # noqa: E731
 
@@ -203,6 +204,79 @@ class GachaViewTest(unittest.TestCase):
         self.assertIsNone(gacha.exchange_question(game()))
         self.assertEqual(gacha.toggle_message("full", False), "칸이 가득 찼어요 (기능 탭에서 칸을 늘릴 수 있어요)")
         self.assertEqual(gacha.toggle_message("on", False), "")
+
+
+D = datetime.date
+
+
+class PeriodViewTest(unittest.TestCase):
+    """친구·순위 창의 기간 순위 글자 (view/online.py)"""
+
+    def test_period_range_like_server(self):
+        fri = D(2026, 12, 4)
+        self.assertEqual(online.period_range("day", fri), (D(2026, 12, 4), D(2026, 12, 5)))
+        self.assertEqual(online.period_range("day", fri, 1), (D(2026, 12, 3), D(2026, 12, 4)))
+        self.assertEqual(online.period_range("week", fri), (D(2026, 11, 30), D(2026, 12, 7)))     # 월요일 시작
+        self.assertEqual(online.period_range("week", D(2026, 11, 30)), (D(2026, 11, 30), D(2026, 12, 7)))   # 월요일 당일
+        self.assertEqual(online.period_range("week", D(2026, 12, 6)), (D(2026, 11, 30), D(2026, 12, 7)))    # 일요일
+        self.assertEqual(online.period_range("week", fri, 1), (D(2026, 11, 23), D(2026, 11, 30)))
+        self.assertEqual(online.period_range("month", fri), (D(2026, 12, 1), D(2027, 1, 1)))      # 해 넘김
+        self.assertEqual(online.period_range("month", D(2027, 1, 15), 1), (D(2026, 12, 1), D(2027, 1, 1)))
+        self.assertEqual(online.period_range("month", D(2027, 3, 31), 1), (D(2027, 2, 1), D(2027, 3, 1)))
+        self.assertEqual(online.period_range("day", D(2027, 1, 1), 1), (D(2026, 12, 31), D(2027, 1, 1)))
+        self.assertEqual(online.period_range("day", "2026-12-04"), (D(2026, 12, 4), D(2026, 12, 5)))
+        self.assertIsNone(online.period_range("year", fri))
+        self.assertIsNone(online.period_range("day", None))
+
+    def test_kst_today(self):
+        # 2026-12-03 15:30 UTC = 2026-12-04 00:30 한국 시각
+        t = datetime.datetime(2026, 12, 3, 15, 30, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(online.kst_today(t), D(2026, 12, 4))
+        self.assertEqual(online.kst_today(t - 3600), D(2026, 12, 3))
+
+    def test_range_text(self):
+        self.assertEqual(online.range_text("day", D(2026, 12, 4), D(2026, 12, 5)), "12월 4일")
+        self.assertEqual(online.range_text("week", D(2026, 11, 30), D(2026, 12, 7)), "11월 30일(월) ~ 12월 6일(일)")
+        self.assertEqual(online.range_text("week", D(2026, 12, 28), D(2027, 1, 4)), "12월 28일(월) ~ 1월 3일(일)")
+        self.assertEqual(online.range_text("month", D(2026, 12, 1), D(2027, 1, 1)), "12월")
+        self.assertEqual(online.range_text("month", D(2027, 2, 1), D(2027, 3, 1)), "2월")
+        self.assertEqual(online.range_text("week", "2026-11-30", "2026-12-07"), "11월 30일(월) ~ 12월 6일(일)")
+        for a, b in ((None, D(2026, 12, 5)), (D(2026, 12, 5), D(2026, 12, 5)), ("bad", "2026-12-05")):
+            self.assertEqual(online.range_text("day", a, b), "")
+        # 모든 주가 월요일에 시작해 일요일에 끝남
+        for i in range(60):
+            f, t = online.period_range("week", D(2026, 10, 1) + datetime.timedelta(days=i))
+            text = online.range_text("week", f, t)
+            self.assertTrue(text.split(" ~ ")[0].endswith("(월)") and text.endswith("(일)"), text)
+
+    def test_head_and_buttons(self):
+        self.assertEqual(online.period_head("week", 0, D(2026, 11, 30), D(2026, 12, 7)),
+                         "이번 주 · 11월 30일(월) ~ 12월 6일(일)")
+        self.assertEqual(online.period_head("week", 1, D(2026, 11, 23), D(2026, 11, 30)),
+                         "지난주 · 11월 23일(월) ~ 11월 29일(일)")
+        self.assertEqual(online.period_head("day", 1, D(2026, 12, 3), D(2026, 12, 4)), "어제 · 12월 3일")
+        self.assertEqual(online.period_head("month", 0, None, None), "이번 달")
+        self.assertEqual(online.back_button_text("week", 0), "◀ 지난주")
+        self.assertEqual(online.back_button_text("week", 1), "이번 주 ▶")
+        self.assertEqual(online.back_button_text("day", 0), "◀ 어제")
+        self.assertEqual(online.back_button_text("month", 1), "이번 달 ▶")
+        self.assertEqual([n for _, n in online.PERIOD_TABS], ["누적", "오늘", "이번 주", "이번 달"])
+
+    def test_numbers(self):
+        self.assertEqual(online.presses_text(1234), "1,234번")
+        self.assertEqual(online.presses_text(0), "0번")
+        self.assertEqual(online.presses_text(1234567), "1,234,567번")
+        self.assertEqual(online.presses_text(None), "0번")
+        self.assertEqual(online.presses_text(-3), "0번")
+        self.assertEqual(online.presses_text("x"), "0번")
+        mine = {"day": {"presses": 12}, "week": {"presses": 3400}, "month": {"presses": 56789}}
+        self.assertEqual(online.my_periods_text(mine), "오늘 12번 · 이번 주 3,400번 · 이번 달 56,789번")
+        self.assertEqual(online.my_periods_text({"day": {"presses": 5}}), "오늘 5번 · 이번 주 0번 · 이번 달 0번")
+        self.assertEqual(online.my_periods_text(None), "")
+        self.assertEqual(online.my_periods_text({}), "")
+        self.assertEqual(online.period_cells({"rank": 2, "nickname": "가", "level": 7, "presses": 1234}),
+                         ("2", "가", "Lv. 7", "1,234번"))
+        self.assertEqual(online.period_cells({}), ("0", "?", "Lv. 1", "0번"))
 
 
 if __name__ == "__main__":

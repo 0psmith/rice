@@ -1,5 +1,8 @@
 """쌀먹 Qt - 친구·순위 창. 탭 두 개:
-- 순위: 전체 / 친구 순위표 (순위, 닉네임, 레벨, 총 입력, 동물 수). 내 줄은 강조. 줄을 누르면 그 사람의 농장 요약
+- 순위: 위에서 기간(누적 / 오늘 / 이번 주 / 이번 달)과 전체 / 친구를 고름. 내 줄은 강조. 줄을 누르면 그 사람의 농장 요약
+  - 누적: 순위, 닉네임, 레벨, 총 입력, 동물 수 (서버 leaderboard)
+  - 오늘·이번 주·이번 달: 순위, 닉네임, 레벨(작게), 그 기간에 친 수 (서버 period_leaderboard). 위에 기간 날짜와
+    내 오늘·이번 주·이번 달 친 수(my_periods), [◀ 지난주]로 바로 전 기간을 봄. 고른 기간은 앱이 켜 있는 동안만 기억합니다.
 - 친구: 닉네임으로 찾아 친구 요청, 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기)
 농장 요약은 레벨·총 입력·스킨과 가진 동물 그림(그림이 없으면 이름)입니다. 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
 서버가 '매크로 의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다.
@@ -12,10 +15,13 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.account import warn_row
-from ssalmeok.view.online import FLAG_RANK_NOTE, animal_name, farm_lines, rank_cells
+from ssalmeok.view.online import (FLAG_RANK_NOTE, PERIOD_EMPTY, PERIOD_TABS, TOTAL, animal_name, back_button_text,
+                                  farm_lines, kst_today, my_periods_text, period_cells, period_head, period_range,
+                                  rank_cells)
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
 FARM_ANIMALS_MAX = 40           # 농장 요약에 보여 줄 동물 수
+RANK_GROUP_GAP = 14             # 순위 탭 위 줄: 기간 버튼과 전체/친구 버튼 사이 틈
 
 
 class ClickRow(QFrame):
@@ -44,14 +50,18 @@ class SocialWindow(RowsMixin, PopupWindow):
         self.svc = self.ctl.online
         self.tab = 0
         self.scope = "all"
+        self.period = TOTAL             # 순위 기간: 'total'(누적) / 'day' / 'week' / 'month' (저장하지 않음)
+        self.back = 0                   # 기간 순위: 0 = 이번, 1 = 지난번
         self.user = None                # 이 자료를 받은 사용자 (로그인이 바뀌면 다 버림)
-        self.ranks = {}                 # scope -> 순위 줄 목록
+        self.ranks = {}                 # scope -> 순위 줄 목록 (누적)
+        self.periods = {}               # (scope, period, back) -> 기간 순위 줄 목록
+        self.mine = None                # 내 오늘·이번 주·이번 달 친 수 (Social.my_periods), 못 받았으면 None
         self.friends = None             # {"friends", "incoming", "outgoing"}
         self.results = None             # 찾기 결과
         self.search_text = ""
         self.farm = None                # 보고 있는 농장: {"user_id", "nickname", "data"}
         self.msg = ""                   # 마지막 결과·오류 안내
-        self.loading = set()            # 받는 중인 것: 'all' / 'friends' / 'list' / 'search' / 'farm'
+        self.loading = set()            # 받는 중인 것: 'all' / 'friends' / 'list' / 'search' / 'farm' / 'mine' / 기간 순위 키
         self.search_edit = None
         self.tab_btns = self.make_tabs(SOCIAL_TABS, self.select_tab)
         self.scroll = self.make_scroll(SOCIAL_LIST_H)
@@ -74,6 +84,23 @@ class SocialWindow(RowsMixin, PopupWindow):
         self.scope = scope
         self.reload()
 
+    def set_period(self, period):
+        """기간 고르기: 그 기간의 이번 순위만 받습니다 (내 기록 줄은 없을 때만)"""
+        self.period = period
+        self.back = 0
+        self.msg = ""
+        if self.ready():
+            self.load_list()
+        self.refresh()
+
+    def toggle_back(self):
+        """기간 순위: 이번 <-> 지난번"""
+        self.back = 0 if self.back else 1
+        self.msg = ""
+        if self.ready():
+            self.load_list()
+        self.refresh()
+
     # ----- 받기 -----
     def ready(self):
         svc = self.svc
@@ -84,6 +111,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         if uid != self.user:
             self.user = uid
             self.ranks, self.friends, self.results, self.farm = {}, None, None, None
+            self.periods, self.mine = {}, None
             self.loading.clear()
 
     def reload(self):
@@ -92,11 +120,21 @@ class SocialWindow(RowsMixin, PopupWindow):
         if self.ready():
             self.svc.refresh_flag()
             if self.tab == 0:
-                self.load_ranks(self.scope)
+                self.load_list(mine=True)
             self.load_friends()
         self.refresh()
 
-    def _get(self, key, work, done):
+    def load_list(self, mine=False):
+        """순위 탭에서 지금 고른 기간·범위의 순위를 받습니다. 기간 순위면 내 기록 줄도 (mine 이거나 아직 없을 때)"""
+        if self.period == TOTAL:
+            self.load_ranks(self.scope)
+            return
+        self.load_period(self.scope, self.period, self.back)
+        if mine or self.mine is None:
+            self.load_mine()
+
+    def _get(self, key, work, done, quiet=False):
+        """quiet: 실패해도 안내 글을 띄우지 않음 (내 기록 줄처럼 없어도 되는 것)"""
         if key in self.loading:
             return
         self.loading.add(key)
@@ -106,7 +144,7 @@ class SocialWindow(RowsMixin, PopupWindow):
             self.loading.discard(key)
             if user != self.user:
                 return                              # 그새 로그인이 바뀜
-            if err:
+            if err and not quiet:
                 self.msg = err
             done(res, err)
             self.refresh()
@@ -119,6 +157,26 @@ class SocialWindow(RowsMixin, PopupWindow):
             if not err:
                 self.ranks[scope] = rows or []
         self._get(scope, lambda: social.leaderboard(scope), done)
+
+    @staticmethod
+    def period_key(scope, period, back):
+        return f"period-{scope}-{period}-{back}"
+
+    def load_period(self, scope, period, back):
+        social = self.svc.social
+
+        def done(rows, err):
+            if not err:
+                self.periods[(scope, period, back)] = rows or []
+        self._get(self.period_key(scope, period, back), lambda: social.period_leaderboard(scope, period, back), done)
+
+    def load_mine(self):
+        social = self.svc.social
+
+        def done(mine, err):
+            if not err:
+                self.mine = mine or {}
+        self._get("mine", social.my_periods, done, quiet=True)
 
     def load_friends(self):
         social = self.svc.social
@@ -162,7 +220,7 @@ class SocialWindow(RowsMixin, PopupWindow):
                 self.msg = ok_msg(res) if callable(ok_msg) else ok_msg
                 self.load_friends()
                 if self.tab == 0:
-                    self.load_ranks(self.scope)
+                    self.load_list()
         self._get(f"act-{id(work)}", work, done)
 
     def send_request(self, user_id):
@@ -250,21 +308,35 @@ class SocialWindow(RowsMixin, PopupWindow):
     def friend_ids(self):
         return {f["user_id"] for f in (self.friends or {}).get("friends", [])}
 
+    @staticmethod
+    def tab_buttons(bl, items, current, on_select):
+        """'tab' 모양 고르기 버튼들을 줄에 붙임 (items: (값, 이름))"""
+        for value, name in items:
+            b = button(name, "tab", lambda _=False, v=value: on_select(v))
+            b.setCheckable(True)
+            b.setChecked(value == current)
+            bl.addWidget(b)
+
     def fill_ranks(self, lay):
         bar = clear(QWidget())
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(4)
-        for scope, name in SCOPES:
-            b = button(name, "tab", lambda _=False, s=scope: self.set_scope(s))
-            b.setCheckable(True)
-            b.setChecked(scope == self.scope)
-            bl.addWidget(b)
+        self.tab_buttons(bl, PERIOD_TABS, self.period, self.set_period)
+        bl.addSpacing(RANK_GROUP_GAP)
+        self.tab_buttons(bl, SCOPES, self.scope, self.set_scope)
         bl.addStretch(1)
         bl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()))
         lay.addWidget(bar)
         if self.svc.flagged:
             lay.addWidget(warn_row(self.ctl, FLAG_RANK_NOTE))
+        if self.period == TOTAL:
+            self.fill_total(lay)
+        else:
+            self.fill_period(lay)
+
+    def fill_total(self, lay):
+        """누적 순위 (레벨·총 입력)"""
         rows = self.ranks.get(self.scope)
         if rows is None:
             self.note(lay, "불러오는 중..." if self.scope in self.loading else "순위를 불러오지 못했어요.")
@@ -278,20 +350,77 @@ class SocialWindow(RowsMixin, PopupWindow):
         for r in rows:
             self.rank_row(lay, r, r.get("user_id") == me, r.get("user_id") in friends)
 
-    def rank_row(self, lay, r, mine, friend):
-        row = ClickRow()
+    def period_dates(self, rows):
+        """보고 있는 기간의 [시작, 끝): 서버 순위 줄 > 내 기록 줄(이번 기간)에서 옮겨 셈 > 이 컴퓨터의 한국 시각 날짜"""
+        for r in rows or []:
+            if r.get("d_from") and r.get("d_to"):
+                return r["d_from"], r["d_to"]
+        cur = (self.mine or {}).get(self.period) or {}
+        base = cur.get("d_from") or kst_today()
+        return period_range(self.period, base, self.back) or (None, None)
+
+    def fill_period(self, lay):
+        """오늘·이번 주·이번 달 순위 (그 기간에 친 수)"""
+        key = (self.scope, self.period, self.back)
+        rows = self.periods.get(key)
+        head = clear(QWidget())
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(4, 0, 0, 0)
+        hl.setSpacing(8)
+        info = clear(QWidget())
+        il = QVBoxLayout(info)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(2)
+        il.addWidget(label(period_head(self.period, self.back, *self.period_dates(rows)), "tbold"))
+        mine = my_periods_text(self.mine)
         if mine:
-            row.setProperty("me", "true")
-        gl = QGridLayout(row)
-        gl.setContentsMargins(12, 6, 12, 6)
-        gl.setHorizontalSpacing(10)
+            il.addWidget(label(f"내 기록: {mine}", "lsub"))
+        hl.addWidget(info, 1)
+        hl.addWidget(button(back_button_text(self.period, self.back), "ghost", lambda _=False: self.toggle_back()),
+                     0, Qt.AlignTop)
+        lay.addWidget(head)
+        if rows is None:
+            loading = self.period_key(*key) in self.loading
+            self.note(lay, "불러오는 중..." if loading else "순위를 불러오지 못했어요.")
+            return
+        if not rows:
+            self.note(lay, PERIOD_EMPTY)
+            return
+        me = self.svc.auth.user_id
+        friends = self.friend_ids()
+        for r in rows:
+            self.period_row(lay, r, r.get("user_id") == me, r.get("user_id") in friends)
+
+    def rank_row(self, lay, r, mine, friend):
         rank, nick, lv, total, animals = rank_cells(r)
+        row, gl = self.row_frame(r, mine, friend)
         gl.addWidget(label(rank, "lhot", Qt.AlignRight | Qt.AlignVCenter, 28), 0, 0)
         gl.addWidget(label(nick + (" (나)" if mine else ""), "tbold"), 0, 1)
         gl.addWidget(label(lv, "ltext", Qt.AlignRight | Qt.AlignVCenter, 56), 0, 2)
         gl.addWidget(label(total, "lgold", Qt.AlignRight | Qt.AlignVCenter, 90), 0, 3)
         gl.addWidget(label(animals, "lsub", Qt.AlignRight | Qt.AlignVCenter, 60), 0, 4)
         gl.setColumnStretch(1, 1)
+        lay.addWidget(row)
+
+    def period_row(self, lay, r, mine, friend):
+        """기간 순위 한 줄: 순위, 닉네임 (레벨은 작게), 그 기간에 친 수"""
+        rank, nick, lv, presses = period_cells(r)
+        row, gl = self.row_frame(r, mine, friend)
+        gl.addWidget(label(rank, "lhot", Qt.AlignRight | Qt.AlignVCenter, 28), 0, 0)
+        gl.addWidget(label(nick + (" (나)" if mine else ""), "tbold"), 0, 1)
+        gl.addWidget(label(lv, "lsub", Qt.AlignRight | Qt.AlignVCenter, 56), 0, 2)
+        gl.addWidget(label(presses, "lgold", Qt.AlignRight | Qt.AlignVCenter, 110), 0, 3)
+        gl.setColumnStretch(1, 1)
+        lay.addWidget(row)
+
+    def row_frame(self, r, mine, friend):
+        """순위 한 줄의 틀 (내 줄 강조, 나·친구면 눌러서 농장 보기)"""
+        row = ClickRow()
+        if mine:
+            row.setProperty("me", "true")
+        gl = QGridLayout(row)
+        gl.setContentsMargins(12, 6, 12, 6)
+        gl.setHorizontalSpacing(10)
         uid, name = r.get("user_id"), r.get("nickname") or ""
         if mine or friend:
             set_tip(row, "눌러서 농장 보기")
@@ -299,7 +428,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         else:
             set_tip(row, "친구가 되면 농장을 볼 수 있어요")
             row.setCursor(Qt.ArrowCursor)
-        lay.addWidget(row)
+        return row, gl
 
     def note(self, lay, text):
         lb = label(text, "lsub")
