@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 넷:
+"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 다섯:
 - 배율: 경험치 / 작물 자라는 속도 / 수확 코인 / 클릭 보석 확률 / 뽑기 코인 / 뽑기 가격을 0.1 ~ 10, 뽑기 동물 확률을 1% ~ 100% 로
   정하고 [적용]. 바로 바뀌지 않고 예약됩니다 (적용 시각: 비우면 2분 뒤, 켜 있는 모든 앱이 같은 서버 시각에 바뀜).
   창을 열 때 서버의 지금 값과 예약(game_policy)을 받아, 예약이 있으면 예약 값을 칸에 넣습니다 (다음에 바뀔 값에서 고치게).
@@ -7,13 +7,19 @@
 - 매크로 의심: 표시된 사람 목록 (닉네임, 레벨, 총 입력, 까닭, 마지막으로 올린 때)과 [풀기].
 - 적용 현황: "켜 있는 N명 중 M명이 최신 정책을 받았어요", 다음 배율 예약, 예약 중인 콘텐츠, 켜 있는 사람 목록
   (admin_policy_status). 이 탭이 보이는 동안 STATUS_EVERY_MS 마다 다시 받습니다.
+- 오락실: 점수당 보석·하루 상한·1등 보상·최소 판 시간 (고급: 게임별 초당 최대 글자·단계당 단어)을 정하고 [적용]
+  (바꾼 칸만 admin_arcade_config 로. 서버가 준 칸만 바꾸고 나머지는 그대로 둠), 게임을 골라 이번 주 상위 10판
+  (admin_arcade_top)을 보고 [무효] (확인 뒤 admin_arcade_void). 범위 밖 값이면 문제 글이 보이고 [적용]이 꺼짐.
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QMessageBox, QSpinBox, QVBoxLayout,
+                               QWidget)
 
+from ssalmeok.core.arcade import GAMES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.admin import RATE_KEYS, Admin
+from ssalmeok.net.arcade import Arcade
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
@@ -24,8 +30,10 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view import admin as A
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS = 0, 1, 2, 3   # 탭 번호 (ADMIN_TABS 순서)
+RATES, SEASON, FLAGS, STATUS, ARCADE = 0, 1, 2, 3, 4   # 탭 번호 (ADMIN_TABS 순서)
 SPIN_W = 74                             # 배율 입력 칸 너비
+ARCADE_SPIN_W = 92                      # 오락실 숫자 칸 너비 (여섯 자리까지)
+ARCADE_SPIN_MAX = 10_000_000            # 오락실 숫자 칸이 받는 가장 큰 값 (범위 검사는 view.admin.arcade_problems 가 해서 문제 글을 보임)
 STATUS_EVERY_MS = 30 * 1000             # 적용 현황 탭이 보이는 동안 다시 받는 간격
 
 
@@ -59,6 +67,23 @@ class RateBox(QDoubleSpinBox):
 
     def set_rate(self, v):
         self.setValue(round(float(v) * 100) if self.percent else float(v))
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class ArcadeBox(QSpinBox):
+    """오락실 숫자 칸 (정수). 서버 범위 밖 값도 쓸 수 있게 두고 (문제 글과 [적용] 끄기는 창이 함), 휠은 목록 스크롤로 넘김"""
+
+    def __init__(self, key, value):
+        super().__init__()
+        self.key = key
+        self.setRange(0, ARCADE_SPIN_MAX)
+        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.setAlignment(Qt.AlignRight)
+        self.setFixedWidth(ARCADE_SPIN_W)
+        self.setKeyboardTracking(True)
+        self.setValue(int(value))
 
     def wheelEvent(self, e):
         e.ignore()
@@ -118,8 +143,17 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.season = None              # 지금 시즌 (net.social.clean_season 모양)
         self.flagged = None             # 매크로 의심 목록 (net.admin.clean_flagged 모양)
         self.status = None              # 적용 현황 (net.admin.clean_status 모양)
+        self.arc_cfg = None             # 서버 오락실 설정 (core.arcade.clean_config 모양, 못 받았으면 None)
+        self.arc_base = {}              # 서버 값을 입력 칸에 넣은 값 {칸 키: 정수} (바뀐 칸만 보내려고)
+        self.arc_vals = {}              # 입력 칸의 지금 값
+        self.arc_top = None             # 고른 게임의 이번 주 상위 판 (net.arcade.clean_top 모양, 못 받았으면 None)
+        self.arc_game = GAMES[0]["id"]  # 상위 판을 보는 게임
+        self.arc_adv = False            # '고급' 펼침
+        self.arc_spins = {}             # 그려 둔 오락실 숫자 칸 (키 -> ArcadeBox)
+        self.arc_problem = None         # 그려 둔 문제 글
+        self.arc_apply = None           # 그려 둔 오락실 [적용] 버튼
         self.msg = ""                   # 마지막 결과·오류 안내
-        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear'
+        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
         self.picker = None              # 그려 둔 적용 시각 고르기 (WhenPicker)
         self.at_state = (False, None)   # 적용 시각 고르기의 값 (다시 그려도 이어 씀)
@@ -142,12 +176,17 @@ class AdminWindow(RowsMixin, PopupWindow):
     def admin(self):
         return Admin(self.svc.client, self.svc.auth)
 
+    @property
+    def arc_api(self):
+        return Arcade(self.svc.client, self.svc.auth)
+
     def _check_user(self):
         uid = self.svc.auth.user_id if self.svc is not None else None
         if uid != self.user:
             self.user = uid
             self.rates, self.base, self.values, self.season, self.flagged = None, {}, {}, None, None
             self.next, self.status, self.at_state = None, None, (False, None)
+            self.arc_cfg, self.arc_base, self.arc_vals, self.arc_top = None, {}, {}, None
             self.msg = ""
             self.loading.clear()
 
@@ -165,7 +204,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         """지금 탭의 자료를 서버에서 다시 받습니다 (창을 열 때, 탭을 바꿀 때, [새로 고침])"""
         self._check_user()
         if self.allowed():
-            (self.load_rates, self.load_season, self.load_flagged, self.load_status)[self.tab]()
+            (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade)[self.tab]()
         self.refresh()
 
     def _run(self, key, work, done):
@@ -233,6 +272,30 @@ class AdminWindow(RowsMixin, PopupWindow):
             if not err:
                 self.flagged = rows or []
         self._run("flagged", admin.flagged, done)
+
+    def load_arcade(self):
+        """오락실 설정(누구나 읽는 arcade_config)과 고른 게임의 이번 주 상위 판을 받음. 설정을 다시 받으면 칸의 값은 서버 값으로"""
+        api = self.arc_api
+
+        def done(cfg, err):
+            if not err:
+                self.set_arcade(cfg)
+        self._run("arcade", api.config, done)
+        self.load_arcade_top()
+
+    def set_arcade(self, cfg):
+        """서버 설정을 받아 입력 칸 값으로"""
+        self.arc_cfg = cfg
+        self.arc_base = A.arcade_values(cfg)
+        self.arc_vals = dict(self.arc_base)
+
+    def load_arcade_top(self):
+        api, game = self.arc_api, self.arc_game
+
+        def done(rows, err):
+            if not err and game == self.arc_game:
+                self.arc_top = rows
+        self._run("arc_top", lambda: api.admin_top(game), done)
 
     # ----- 동작 -----
     def confirm(self, title, text, yes):
@@ -338,6 +401,82 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._run("clear", lambda: admin.clear_flag(uid), done)
         self.refresh()
 
+    def set_arc_value(self, key, value):
+        self.arc_vals[key] = value
+        self.update_arc_state()
+
+    def update_arc_state(self):
+        """입력이 바뀔 때마다: 문제 글을 보이고, 문제가 있으면 [적용]을 끔 (다시 그리지 않아 입력 중인 칸이 그대로)"""
+        problems = A.arcade_problems(A.arcade_changed(self.arc_vals, self.arc_base))
+        try:
+            if self.arc_problem is not None:
+                self.arc_problem.setText("\n".join(problems))
+                self.arc_problem.setVisible(bool(problems))
+            if self.arc_apply is not None:
+                self.arc_apply.setEnabled(not problems and "arc_apply" not in self.loading)
+        except RuntimeError:                        # 이미 지운 위젯
+            pass
+
+    def toggle_arc_adv(self):
+        self.take_arc_values()
+        self.arc_adv = not self.arc_adv
+        self.refresh()
+
+    def take_arc_values(self):
+        """칸에 쓰는 중인 글도 값으로 (Enter 를 누르지 않았어도)"""
+        for spin in self.arc_spins.values():
+            try:
+                spin.interpretText()
+                self.arc_vals[spin.key] = spin.value()
+            except RuntimeError:
+                pass
+
+    def apply_arcade(self):
+        if self.arc_cfg is None or "arc_apply" in self.loading:
+            return
+        self.take_arc_values()
+        send = A.arcade_changed(self.arc_vals, self.arc_base)
+        if not send:
+            self.msg = A.ARCADE_SAME
+            self.refresh()
+            return
+        if A.arcade_problems(send):
+            self.refresh()
+            return
+        self.msg = ""
+        api = self.arc_api
+
+        def done(cfg, err):
+            if not err:
+                self.set_arcade(cfg)
+                self.msg = A.ARCADE_DONE
+        self._run("arc_apply", lambda: api.admin_config(send), done)
+        self.refresh()
+
+    def pick_arc_game(self, gid):
+        if gid == self.arc_game:
+            return
+        self.arc_game = gid
+        self.arc_top = None
+        self.load_arcade_top()
+        self.refresh()
+
+    def void_run(self, row):
+        if "void" in self.loading:
+            return
+        if not self.confirm("판 무효", A.arcade_void_confirm(row), A.VOID_TEXT):
+            return
+        self.msg = ""
+        api = self.arc_api
+        rid, nick = row.get("run_id"), row.get("nickname")
+
+        def done(_, err):
+            if not err:
+                self.msg = A.arcade_voided_text(nick)
+                self.load_arcade_top()
+        self._run("void", lambda: api.admin_void(rid), done)
+        self.refresh()
+
     # ----- 그리기 -----
     def on_changed(self, kinds):
         before = self.user
@@ -358,6 +497,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             except RuntimeError:                    # 이미 지운 위젯
                 pass
         self.spins = {}
+        self.arc_spins, self.arc_problem, self.arc_apply = {}, None, None
         self.picker = None
         content = QWidget()
         lay = QVBoxLayout(content)
@@ -371,7 +511,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 ml, rl = self.card(lay)
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
-            (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status)[self.tab](lay)
+            (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
@@ -539,3 +679,97 @@ class AdminWindow(RowsMixin, PopupWindow):
             ml, _ = self.card(lay)
             self.text_block(ml, name, line)
             ml.addWidget(label(when, "rdesc"))
+
+    def arc_row(self, lay, key, name, desc, unit):
+        """숫자 칸 카드 한 장 (이름, 설명과 범위 / 오른쪽 입력 칸과 단위)"""
+        ml, rl = self.card(lay)
+        self.text_block(ml, name, desc)
+        ml.addWidget(label(A.arcade_range_line(key), "gold9"))
+        box = clear(QWidget())
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        spin = ArcadeBox(key, self.arc_vals.get(key, 0))
+        spin.valueChanged.connect(lambda v, k=key: self.set_arc_value(k, v))
+        hl.addWidget(spin)
+        hl.addWidget(label(unit, "lsub"))
+        rl.addWidget(box, 0, Qt.AlignRight)
+        self.arc_spins[key] = spin
+
+    def fill_arcade(self, lay):
+        head = clear(QWidget())
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        info = clear(QWidget())
+        il = QVBoxLayout(info)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(2)
+        il.addWidget(label(A.ARCADE_HEAD, "hdr"))
+        d = label(A.ARCADE_DESC, "lsub")
+        d.setWordWrap(True)
+        il.addWidget(d)
+        hl.addWidget(info, 1)
+        hl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()), 0, Qt.AlignTop)
+        lay.addSpacing(6)
+        lay.addWidget(head)
+        if self.arc_cfg is None:
+            self.busy_note(lay, "arcade", A.ARCADE_FAILED)
+        else:
+            for key, name, desc, unit in A.ARCADE_ROWS:
+                self.arc_row(lay, key, name, desc, unit)
+            ml, rl = self.card(lay)
+            self.text_block(ml, A.ARCADE_ADV, A.ARCADE_ADV_DESC)
+            rl.addWidget(button("접기" if self.arc_adv else "펼치기", "ghost", lambda _=False: self.toggle_arc_adv()),
+                         0, Qt.AlignRight)
+            if self.arc_adv:
+                for g in GAMES:
+                    self.section(lay, g["name"])
+                    for field, name, desc, unit in A.GAME_ROWS:
+                        self.arc_row(lay, f"{g['id']}.{field}", name, desc, unit)
+            self.note(lay, A.ARCADE_NOTE)
+            self.arc_problem = label("", "gold9")
+            self.arc_problem.setWordWrap(True)
+            lay.addWidget(self.arc_problem)
+            bar = clear(QWidget())
+            bl = QHBoxLayout(bar)
+            bl.setContentsMargins(0, 4, 0, 0)
+            bl.setSpacing(6)
+            if "arc_apply" in self.loading:
+                bl.addWidget(label("적용하는 중...", "lsub"))
+            bl.addStretch(1)
+            self.arc_apply = button(A.APPLY_TEXT, "buy", lambda _=False: self.apply_arcade())
+            bl.addWidget(self.arc_apply)
+            lay.addWidget(bar)
+            self.update_arc_state()
+        self.fill_arcade_top(lay)
+
+    def fill_arcade_top(self, lay):
+        self.section(lay, A.ARCADE_TOP_HEAD)
+        self.note(lay, A.ARCADE_TOP_DESC)
+        if len(GAMES) > 1:
+            pick = clear(QWidget())
+            pl = QHBoxLayout(pick)
+            pl.setContentsMargins(0, 0, 0, 0)
+            pl.setSpacing(2)
+            for g in GAMES:
+                b = button(g["name"], "tab", lambda _=False, gid=g["id"]: self.pick_arc_game(gid))
+                b.setCheckable(True)
+                b.setChecked(g["id"] == self.arc_game)
+                pl.addWidget(b)
+            pl.addStretch(1)
+            lay.addWidget(pick)
+        else:
+            self.note(lay, GAMES[0]["name"])
+        if self.arc_top is None:
+            self.busy_note(lay, "arc_top", A.ARCADE_TOP_FAILED)
+            return
+        if not self.arc_top:
+            self.note(lay, A.ARCADE_TOP_EMPTY)
+            return
+        for i, r in enumerate(self.arc_top, 1):
+            title, line = A.arcade_top_row(i, r)
+            ml, rl = self.card(lay)
+            self.text_block(ml, title, line)
+            b = button(A.VOID_TEXT, "buy", lambda _=False, row=r: self.void_run(row))
+            b.setEnabled("void" not in self.loading)
+            rl.addWidget(b, 0, Qt.AlignRight)

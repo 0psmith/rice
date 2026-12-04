@@ -1,9 +1,11 @@
 """쌀먹 - 관리 창(ui/windows/admin.py)에 보일 글자와 줄 계산 (Qt 없음).
-탭 넷: 배율 / 시즌 / 매크로 의심 / 적용 현황. 서버 일은 net/admin.py, 설계는 docs/plans/2026-12-04-관리자-기능.md,
+탭 다섯: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실. 서버 일은 net/admin.py, 설계는 docs/plans/2026-12-04-관리자-기능.md,
 docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고, 남은 시간은 서버 시각 추정값(net/policy.py)으로 셉니다.
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
 import math
 
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES
+from ssalmeok.core.balance.arcade import CONFIG_RANGES, GAME_RANGES
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
 from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
@@ -311,3 +313,160 @@ def clear_confirm(r):
 
 def cleared_text(nickname):
     return f"{nickname or '그 사람'}님의 표시를 풀었어요."
+
+
+# ----- 오락실 -----
+ARCADE_HEAD = "오락실"
+ARCADE_DESC = "미니게임으로 받는 보석의 숫자를 정해요. 바꾼 칸만 서버에 보내요."
+ARCADE_NOTE = "서버는 새 숫자를 다음에 끝나는 판부터 적용하고, 켜 있는 앱은 1분 안에 새 숫자를 받아요."
+ARCADE_SAME = "바뀐 값이 없어요."
+ARCADE_DONE = "적용했어요. 다음에 끝나는 판부터 새 숫자로 계산돼요."
+ARCADE_FAILED = "오락실 설정을 불러오지 못했어요."
+ARCADE_ADV = "고급"
+ARCADE_ADV_DESC = "게임마다 판이 정상인지 가리는 숫자예요. 잘 모르면 그대로 두세요."
+ARCADE_TOP_HEAD = "이번 주 상위 10판"
+ARCADE_TOP_DESC = "수상한 판은 [무효]로 순위에서 뺄 수 있어요. 이미 준 보석은 되돌리지 않아요."
+ARCADE_TOP_EMPTY = "이번 주에 순위에 오른 판이 아직 없어요."
+ARCADE_TOP_FAILED = "상위 판을 불러오지 못했어요."
+VOID_TEXT = "무효"
+ARCADE_CONFIG_KEYS = ("gem_score", "daily_cap", "weekly_bonus", "min_seconds")
+ARCADE_RANGES = dict(CONFIG_RANGES, gem_score=(100, 100000))      # 점수당 보석은 관리 창에서 100 부터
+# (키, 이름, 설명, 단위)
+ARCADE_ROWS = (("gem_score", "점수당 보석", "점수가 이만큼 쌓일 때마다 보석 1개를 줘요.", "점"),
+               ("daily_cap", "하루 상한", "한 사람이 하루(한국 시간 자정부터)에 오락실로 벌 수 있는 보석이에요. 0이면 못 벌어요.", "개"),
+               ("weekly_bonus", "1등 보상", "매주 1등에게 주는 보석이에요. 하루 상한과 따로 줘요.", "개"),
+               ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 보석을 주지 않아요.", "초"))
+GAME_ROWS = (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
+             ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개"))
+
+
+def arcade_range(key):
+    """칸의 (작은 값, 큰 값). key 는 'gem_score' 또는 'word_rain.max_lps'"""
+    if "." in key:
+        return GAME_RANGES[key.split(".", 1)[1]]
+    return ARCADE_RANGES[key]
+
+
+def arcade_name(key):
+    """칸 이름: 'gem_score' -> '점수당 보석', 'word_rain.max_lps' -> '단어 소나기 초당 최대 글자'"""
+    if "." in key:
+        gid, field = key.split(".", 1)
+        game = (GAME_BY_ID.get(gid) or {}).get("name", gid)
+        return f"{game} {next((n for k, n, _, _ in GAME_ROWS if k == field), field)}"
+    return next((n for k, n, _, _ in ARCADE_ROWS if k == key), key)
+
+
+def arcade_unit(key):
+    rows = GAME_ROWS if "." in key else ARCADE_ROWS
+    return next((u for k, _, _, u in rows if k == key.split(".", 1)[-1]), "")
+
+
+def arcade_range_line(key):
+    """입력 칸 아래 줄: '정할 수 있는 값: 100 ~ 100,000 (점)'"""
+    lo, hi = arcade_range(key)
+    return f"정할 수 있는 값: {lo:,} ~ {hi:,}{arcade_unit(key)}"
+
+
+def arcade_keys(advanced=True):
+    """입력 칸 키 차례: 공통 칸, (advanced 면) 게임마다 'id.칸'"""
+    keys = list(ARCADE_CONFIG_KEYS)
+    if advanced:
+        keys += [f"{g['id']}.{k}" for g in GAMES for k, _, _, _ in GAME_ROWS]
+    return keys
+
+
+def arcade_values(cfg):
+    """서버 설정(core.arcade.clean_config 모양) -> 입력 칸 값 {키: 정수}"""
+    cfg = cfg or {}
+    out = {k: cfg[k] for k in ARCADE_CONFIG_KEYS if k in cfg}
+    for gid, fields in (cfg.get("games") or {}).items():
+        out.update({f"{gid}.{k}": v for k, v in fields.items()})
+    return out
+
+
+def arcade_changed(values, base):
+    """보낼 설정: values(입력 칸) 중 base 와 다른 것만, 서버 모양으로 {키: 값, "games": {게임: {칸: 값}}}.
+    서버는 준 칸만 바꾸고 나머지는 그대로 두므로 바뀌지 않은 칸은 보내지 않습니다. base 를 모르는 키는 보냄"""
+    out = {}
+    for key in arcade_keys():
+        if key not in values:
+            continue
+        if key in (base or {}) and base[key] == values[key]:
+            continue
+        if "." in key:
+            gid, field = key.split(".", 1)
+            out.setdefault("games", {}).setdefault(gid, {})[field] = values[key]
+        else:
+            out[key] = values[key]
+    return out
+
+
+def _whole_number(v):
+    """정수로 읽을 수 있는 숫자인지 (참/거짓, 글자, NaN, 소수는 아님)"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    return math.isfinite(v) and v == int(v)
+
+
+def _range_problem(key, v):
+    lo, hi = arcade_range(key)
+    if not _whole_number(v) or not lo <= v <= hi:
+        return f"{arcade_name(key)}: {lo:,}부터 {hi:,}까지 정수로 정해 주세요."
+    return None
+
+
+def arcade_problems(cfg):
+    """보낼 오락실 설정(바꿀 칸만 담은 dict, 서버 모양)의 문제 글 목록 (없으면 [])"""
+    out = []
+    for k, v in (cfg or {}).items():
+        if k == "games":
+            if not isinstance(v, dict):
+                out.append("게임 설정 모양이 맞지 않아요.")
+                continue
+            for gid, fields in v.items():
+                if gid not in GAME_BY_ID or not isinstance(fields, dict):
+                    out.append(f"모르는 게임이에요: {gid}")
+                    continue
+                for f, fv in fields.items():
+                    if f not in GAME_RANGES:
+                        out.append(f"모르는 항목이에요: {arcade_name(gid)} {f}")
+                        continue
+                    p = _range_problem(f"{gid}.{f}", fv)
+                    if p:
+                        out.append(p)
+        elif k in ARCADE_RANGES:
+            p = _range_problem(k, v)
+            if p:
+                out.append(p)
+        else:
+            out.append(f"모르는 항목이에요: {k}")
+    return out
+
+
+def seconds_text(secs):
+    """걸린 시간 글: 45초 / 1분 15초 / 1분 / 1시간 2분 (초 단위로 반올림, 음수는 0초)"""
+    n = max(0, int(round(secs or 0)))
+    if n < 60:
+        return f"{n}초"
+    mins, sec = divmod(n, 60)
+    if mins < 60:
+        return f"{mins}분 {sec}초" if sec else f"{mins}분"
+    hours, m = divmod(mins, 60)
+    return f"{hours}시간 {m}분" if m else f"{hours}시간"
+
+
+def arcade_top_row(rank, r):
+    """상위 판 한 줄 (제목, 설명): ('1등 빠른손', '9,000점 · 걸린 시간 1분 15초 · 12월 4일 14:06')"""
+    nick = r.get("nickname") or NO_NICK
+    return (f"{rank}등 {nick}",
+            f"{int(r.get('score') or 0):,}점 · 걸린 시간 {seconds_text(r.get('seconds'))} · {when_text(r.get('at'))}")
+
+
+def arcade_void_confirm(r):
+    """[무효] 확인 상자 글"""
+    return (f"{r.get('nickname') or NO_NICK}님의 {int(r.get('score') or 0):,}점 판을 무효로 할까요?\n"
+            "이번 주 순위에서 빠져요. 이미 받은 보석은 그대로예요.")
+
+
+def arcade_voided_text(nickname):
+    return f"{nickname or NO_NICK}님의 판을 무효로 했어요."
