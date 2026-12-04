@@ -27,9 +27,9 @@
   서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(5분)에서 새 시즌을
   알게 되면(season_seen) 바로 다시 판단합니다. 화면 기록이 새 시즌으로 바뀌면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
   같이 치는 기기는 주 기기가 바꾼 기록을 받아 맞추기만 합니다. 로그인하지 않았으면 아무 일도 없습니다.
-- 앱 밖에서 바뀐 저장 파일 (주인 결정 2026-12-05, Controller.prefer_server): 켤 때 읽은 기록 그대로이면(Controller.prefers_server)
-  켤 때 판단이 서버 기록이 있으면 묻지 않고 받습니다 (net.sync.decide_start 의 prefer_server). 그 뒤 계속 쳐서 기록이 바뀌었으면
-  평소대로 판단합니다(충돌이면 묻기). 바뀐 파일의 기록을 그대로 쓰는 중이면(Controller.edited_in_use) 그 기록은 다시 가져올 수
+- 앱 밖에서 바뀐 저장 파일 (주인 결정 2026-12-05, Controller.prefer_server): 켤 때 판단이 서버 기록이 있으면 묻지 않고
+  받습니다 (net.sync.decide_start 의 prefer_server, 언제인지는 Controller.prefers_server). 바뀐 파일의 기록을 그대로 쓰는 중이면 늘,
+  정상 기록으로 되돌렸으면 켤 때 기록 그대로일 때만 (그 뒤 계속 쳤으면 평소대로 판단, 충돌이면 묻기). 바뀐 파일의 기록을 그대로 쓰는 중이면(Controller.edited_in_use) 그 기록은 다시 가져올 수
   있는 백업으로도 남기지 않습니다. 판단을 한 번 마치면(서버 기록을 받거나 맞추거나 올림, 같이 치기, 더 새 버전) 또는 로그아웃하면
   prefer_server 를 끕니다 (Controller.drop_prefer_server).
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""

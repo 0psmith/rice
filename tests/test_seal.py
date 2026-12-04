@@ -555,6 +555,8 @@ class FromDiskTest(TempSave):
             self.write(d)
             ctl, _ = Controller.from_disk(clock=Clock(1000.0))
             self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (True, True))
+            ctl.game.total += 1                                         # 계속 쳐도 바뀐 기록 위라 서버 기록을 씀
+            self.assertTrue(ctl.prefers_server(*ctl.snapshot()))
             ctl.reset()
             self.assertEqual((ctl.prefer_server, ctl.edited_in_use, ctl.load_hash), (False, False, None))
 

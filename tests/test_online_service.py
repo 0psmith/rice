@@ -606,6 +606,20 @@ class EditedSaveTest(OnlineCase):
         self.assertEqual(self.ctl.game.total, 501)
         self.assertEqual(self.saves_posted(), [])
 
+    def test_edited_in_use_takes_server_even_after_playing(self):
+        """바뀐 파일의 기록을 그대로 쓰는 중(정상 기록 없음)이면 켠 뒤 계속 쳤어도 서버 기록을 받음 (백업 없음)"""
+        local = farm_with(10**9, 500)
+        local["dev"] = "edited"
+        asker = FakeAsker(conflict=None)
+        svc = self.start_edited((500, local), server_row("u1", 900, farm_with(80, 900)), asker, used_edited=True,
+                                played=True)
+        self.assertEqual(asker.conflicts, [])
+        self.assertEqual(svc.status, SYNCED)
+        self.assertEqual((self.ctl.game.total, self.ctl.game.farm["coins"]), (900, 80))
+        self.assertEqual(self.backups("local"), [])
+        self.assertEqual(self.saves_posted(), [])
+        self.assertFalse(self.ctl.prefer_server)
+
     def test_after_take_over_later_sync_does_not_download_silently(self):
         """같이 치기 -> 여기를 주 기기로 (서버 기록을 이어 받음) 뒤에는 바뀐 저장 파일 규칙이 끝남: 나중 판단은 평소대로"""
         asker = FakeAsker(conflict=None)

@@ -108,8 +108,14 @@ class Controller(QObject):
         self.load_hash = record_hash(self.game.total, self.game.farm) if edited else None
 
     def prefers_server(self, total, farm):
-        """켤 때 동기화가 서버 기록을 묻지 않고 받을지: 바뀐 저장 파일을 만났고, 그 뒤 기록(total, farm)이 그대로일 때만."""
-        if not self.prefer_server or self.load_hash is None:
+        """켤 때 동기화가 서버 기록을 묻지 않고 받을지. 바뀐 파일의 기록을 그대로 쓰는 중(edited_in_use)이면 늘
+        (그 위에 쌓은 것도 고친 숫자에서 나온 것이므로). 정상 기록으로 되돌렸으면 그 뒤 기록(total, farm)이 그대로일 때만
+        (계속 쳤으면 평소대로 판단해 정상 플레이를 말없이 잃지 않게)."""
+        if not self.prefer_server:
+            return False
+        if self.edited_in_use:
+            return True
+        if self.load_hash is None:
             return False
         from ssalmeok.net.sync import record_hash
         return record_hash(total, farm) == self.load_hash
