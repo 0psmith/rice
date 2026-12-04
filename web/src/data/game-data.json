@@ -1926,7 +1926,20 @@
    "counts",
    "arcade"
   ],
-  "ID_RE": "^[a-z0-9_]{1,32}$"
+  "ID_RE": "^[a-z0-9_]{1,32}$",
+  "DEV_MARKS": [
+   "debug",
+   "edited"
+  ],
+  "COUNT_KEYS": [
+   "keys",
+   "clicks"
+  ],
+  "ARCADE_DAY_RE": "\\d{4}-\\d{2}-\\d{2}"
+ },
+ "arcade": {
+  "ARCADE_GEMS_MAX": 10000,
+  "CLAIMED_KEEP": 20
  },
  "animals": [
   {

@@ -1,0 +1,479 @@
+// 농장 저장 데이터 만들기와 정리 (저장 형식). 파이썬 core/farm.py 를 그대로 옮긴 것이라 같은 입력은 같은 결과가 나와야 합니다.
+// 예전 저장 파일이 깨지지 않게 항목마다 따로 확인하고, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값으로 합니다.
+// 숫자(상한, 시즌 초기화에서 남길 항목 등)는 파이썬에서 뽑은 game-data.json 에서만 읽습니다 (data.ts).
+//
+// 파이썬과 다른 점 (자바스크립트에는 정수와 소수의 구별이 없어서):
+//  - 5.0 은 정수 5 와 같게 봅니다. 파이썬은 'arcade.claimed' 의 5.0 을 이상한 값으로 보지만 여기서는 받아 줍니다.
+//  - 글자 숫자는 아스키 숫자만 읽습니다 ("５" 같은 전각 숫자는 이상한 값).
+//  - 크기 제한이 없는 파이썬 정수 대신 일반 숫자를 씁니다 (2^53 넘는 값은 오차가 생김. 상한이 있는 칸은 문제 없음).
+// 웹은 농장에 'dev' 표시를 새로 붙이지 않습니다 (붙어 있는 표시는 지우지 않음).
+import { ARCADE, CROPS, DEFAULTS, FARM, GACHA } from './data'
+
+/** 작물 표에서 이 모듈이 읽는 칸 (서버 작물과 합친 표도 이 모양이면 됨) */
+export interface CropLike {
+  name: string
+  price: number
+  unlock: number
+  levels: readonly unknown[]
+}
+
+/** 농장 속 작물 하나의 상태 (id 는 작물 이름) */
+export interface CropState {
+  id: string
+  level: number
+  stage: number
+  progress: number
+}
+
+export interface Counts {
+  keys: number
+  clicks: number
+}
+
+export interface Arcade {
+  day: string
+  gems: number
+  claimed: number[]
+}
+
+export type DevMark = 'debug' | 'edited'
+
+/** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
+export interface Farm {
+  coins: number
+  crops: CropState[]
+  auto: boolean
+  skins: string[]
+  skin: string
+  effects: string[]
+  fonts: string[]
+  font: string
+  gems: number
+  exp: number
+  animals: Record<string, number>
+  animal_slots: number
+  animal_on: string[]
+  walk_slots: number
+  walk_on: string[]
+  season: number
+  counts: Counts
+  arcade: Arcade
+  dev?: DevMark
+}
+
+const UNKNOWN_CROP_NAME = FARM.UNKNOWN_CROP_NAME
+const DEV_MARKS = FARM.DEV_MARKS as readonly string[]
+const COUNT_KEYS = FARM.COUNT_KEYS as ['keys', 'clicks']
+const COUNT_MAX = FARM.COUNT_MAX
+const SEASON_KEEP = FARM.SEASON_KEEP
+const UNKNOWN_LEVEL_TOP = 10 ** 9 // 표에 없는 작물은 위를 자르지 않음
+
+// 파이썬 re.match(ID_RE, v): 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤
+const ID_RE = new RegExp(FARM.ID_RE.replace(/\$$/, '\\n?$'))
+// 파이썬 \d 는 모든 나라 숫자(Nd)라서 같게 맞춤. fullmatch 라 앞뒤를 딱 붙임
+const ARCADE_DAY_RE = new RegExp('^' + FARM.ARCADE_DAY_RE.replace(/\\d/g, '\\p{Nd}') + '$', 'u')
+
+// 파이썬 str.strip() 이 떼는 빈칸들 (자바스크립트 trim 과 조금 다름)
+const PY_SPACE = '\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
+const BLANK_RE = new RegExp(`^[${PY_SPACE}]*$`)
+const INT_TEXT = new RegExp(`^[${PY_SPACE}]*([+-]?\\d+(?:_\\d+)*)[${PY_SPACE}]*$`)
+const DIGITS = '\\d+(?:_\\d+)*'
+const FLOAT_TEXT = new RegExp(
+  `^[${PY_SPACE}]*([+-]?(?:${DIGITS}(?:\\.(?:${DIGITS})?)?|\\.${DIGITS})(?:[eE][+-]?${DIGITS})?)[${PY_SPACE}]*$`,
+)
+
+// ---------- 작은 도우미 ----------
+
+type Dict = Record<string, unknown>
+
+/** 파이썬 isinstance(v, dict) */
+function isDict(v: unknown): v is Dict {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/** dict.get(key, default): 이 객체가 직접 가진 칸만 (JSON 에서 온 값) */
+function dget(d: Dict, key: string, dflt?: unknown): unknown {
+  return Object.hasOwn(d, key) ? d[key] : dflt
+}
+
+/** 'animals' 같은 id 가 키인 객체에 칸을 넣음. '__proto__' 도 그냥 평범한 칸으로 */
+function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(o, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
+/** 파이썬 int(v) 가 되는 값이면 그 정수, 안 되면(TypeError·ValueError·OverflowError) null */
+function pyInt(v: unknown): number | null {
+  if (typeof v === 'boolean') return v ? 1 : 0
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) + 0 : null // + 0: -0 을 0 으로
+  if (typeof v === 'string') {
+    const m = INT_TEXT.exec(v)
+    if (!m) return null
+    const n = Number(m[1].replace(/_/g, ''))
+    return Number.isFinite(n) ? n + 0 : null
+  }
+  return null
+}
+
+/** 파이썬 float(v) 가 되는 값이면 그 실수, 안 되면 null (NaN·무한대 글자도 어차피 거르므로 null) */
+function pyFloat(v: unknown): number | null {
+  if (typeof v === 'boolean') return v ? 1 : 0
+  if (typeof v === 'number') return v
+  if (typeof v === 'string') {
+    const m = FLOAT_TEXT.exec(v)
+    return m ? Number(m[1].replace(/_/g, '')) : null
+  }
+  return null
+}
+
+/** 0 이상의 정수 하나를 읽습니다. 숫자가 아니거나(NaN·무한대 포함) 음수면 dflt 를 쓰고 problems 에 이름을 적습니다.
+ * "5" -> 5, 3.7 -> 3, true -> 1 처럼 파이썬 int() 가 받아 주는 값은 받습니다. */
+export function readCount(v: unknown, dflt: number, problems: string[], name: string): number {
+  const n = pyInt(v) ?? -1
+  if (n < 0) {
+    problems.push(name)
+    return dflt
+  }
+  return n
+}
+
+/** 0 이상의 유한한 실수 하나 (아니면 dflt, problems 에 이름) */
+function readFloat(v: unknown, dflt: number, problems: string[], name: string): number {
+  const x = pyFloat(v) ?? -1
+  if (!Number.isFinite(x) || x < 0) {
+    problems.push(name)
+    return dflt
+  }
+  return x + 0
+}
+
+/** 목록 항목. 없으면 빈 목록, 목록이 아니면(null 등) 빈 목록으로 하고 problems 에 이름을 적습니다. */
+function readList(d: Dict, key: string, problems: string[]): unknown[] {
+  const v = dget(d, key, [])
+  if (Array.isArray(v)) return v
+  problems.push(key)
+  return []
+}
+
+// ---------- 새 농장 ----------
+
+export function newCrop(name: string): CropState {
+  return { id: name, level: 1, stage: 0, progress: 0.0 }
+}
+
+/** 처음부터 가진 작물 이름 (가격 0, 해금 1) */
+export function starterNames(crops: readonly CropLike[] = CROPS): string[] {
+  return crops.filter((c) => c.price === 0 && c.unlock <= 1).map((c) => c.name)
+}
+
+export function newCounts(): Counts {
+  return { keys: 0, clicks: 0 }
+}
+
+export function newArcade(): Arcade {
+  return { day: '', gems: 0, claimed: [] }
+}
+
+export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
+  return {
+    coins: 0,
+    crops: starterNames(crops).map(newCrop),
+    auto: false,
+    skins: [DEFAULTS.DEFAULT_SKIN],
+    skin: DEFAULTS.DEFAULT_SKIN,
+    effects: [],
+    fonts: [DEFAULTS.DEFAULT_FONT],
+    font: DEFAULTS.DEFAULT_FONT,
+    gems: 0,
+    exp: 0,
+    animals: {},
+    animal_slots: GACHA.SLOT_START,
+    animal_on: [],
+    walk_slots: GACHA.WALK_SLOT_START,
+    walk_on: [],
+    season: 1,
+    counts: newCounts(),
+    arcade: newArcade(),
+  }
+}
+
+/** 농장에 'dev' 표시(kind: "debug" / "edited")를 남깁니다. 이미 같거나 더 강한 표시가 있으면 그대로 둡니다
+ * (예: "edited" 를 "debug" 로 낮추지 않음). 표시가 바뀌었으면 true. (웹은 부르지 않음: 있는 표시를 지키는 데만 씀) */
+export function markDev(farm: Farm, kind: DevMark): boolean {
+  if (!DEV_MARKS.includes(kind)) throw new Error(`모르는 표시: ${String(kind)}`)
+  const cur = farm.dev
+  if (cur !== undefined && DEV_MARKS.includes(cur) && DEV_MARKS.indexOf(cur) >= DEV_MARKS.indexOf(kind)) return false
+  farm.dev = kind
+  return true
+}
+
+// ---------- 작물 표 ----------
+
+/** 농장 작물 중 지금 표에 있는 것만 (보이고 자라는 작물). 표에 없는 작물은 기록에만 남아 있음 */
+export function knownCrops(farm: { crops: CropState[] }, crops: readonly CropLike[] = CROPS): CropState[] {
+  const names = new Set(crops.map((c) => c.name))
+  return farm.crops.filter((st) => names.has(st.id))
+}
+
+/** 표가 바뀐 뒤(서버 콘텐츠) 작물 레벨을 표의 최고 레벨 안으로 맞춥니다. 바꾼 게 있으면 true */
+export function fitCrops(farm: { crops: CropState[] }, crops: readonly CropLike[] = CROPS): boolean {
+  const byName = new Map(crops.map((c) => [c.name, c]))
+  let changed = false
+  for (const st of farm.crops) {
+    const row = byName.get(st.id)
+    if (!row) continue
+    const top = row.levels.length
+    if (st.level > top) {
+      st.level = top
+      changed = true
+    }
+  }
+  return changed
+}
+
+// ---------- 평생 횟수, 오락실 ----------
+
+/** 농장 'counts' 를 맞춥니다: 없거나 모양이 이상하면 0으로 만들고, keys 는 총 키 입력 횟수(total) 이상으로.
+ * (이 항목이 생기기 전 기록은 지금 total 부터 시작합니다.) farm 을 그 자리에서 고치고 counts 를 돌려줍니다. */
+export function fitCounts(farm: { counts?: unknown }, total: number): Counts {
+  let c = farm.counts
+  if (!isDict(c)) {
+    c = farm.counts = newCounts()
+  }
+  const counts = c as unknown as Dict
+  for (const k of COUNT_KEYS) {
+    const v = counts[k]
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) counts[k] = 0
+  }
+  const t = Number.isFinite(total) ? Math.max(0, Math.trunc(total)) : 0
+  counts.keys = Math.max(counts.keys as number, t)
+  return counts as unknown as Counts
+}
+
+/** 농장 'arcade' 가 없거나 dict 가 아니면 기본값으로 채웁니다 (손으로 만든 농장·예전 기록이 문제를 내지 않게).
+ * farm 을 그 자리에서 고치고 arcade 를 돌려줍니다. 안의 값은 cleanFarm 이 이미 정리했다고 보고 건드리지 않습니다. */
+export function fitArcade(farm: { arcade?: unknown }): Arcade {
+  let a = farm.arcade
+  if (!isDict(a)) {
+    a = farm.arcade = newArcade()
+  }
+  const arcade = a as Dict
+  const dflt = newArcade() as unknown as Dict
+  for (const k of Object.keys(dflt)) if (!Object.hasOwn(arcade, k)) arcade[k] = dflt[k]
+  return arcade as unknown as Arcade
+}
+
+// ---------- 시즌 ----------
+
+/** 농장의 시즌 번호 (없거나 이상하면 1) */
+export function seasonOf(farm: unknown): number {
+  const v = isDict(farm) ? dget(farm, 'season', 1) : 1
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return 1
+  return v
+}
+
+/** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치)만 처음으로 돌리고
+ * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다.
+ * 총 횟수는 부른 쪽이 0으로 합니다. */
+export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS): Farm {
+  if (!Number.isFinite(season)) throw new RangeError(`시즌 번호가 숫자가 아니에요: ${season}`)
+  const out = newFarm(crops) as unknown as Dict
+  const src = farm as unknown as Dict
+  for (const k of SEASON_KEEP) if (Object.hasOwn(src, k)) out[k] = structuredClone(src[k])
+  out.season = Math.max(1, Math.trunc(season))
+  return out as unknown as Farm
+}
+
+// ---------- 정리 (저장 파일 읽기) ----------
+
+/** id 목록 (스킨·글꼴·효과): first(기본으로 가진 것)로 시작해 한 번씩. 글자가 아닌 항목은 problems 에.
+ * 표에 없는 id 도 콘텐츠 id 모양(영문 소문자·숫자·밑줄)이면 남깁니다 (서버 콘텐츠를 아직 받지 않았어도 산 것이 사라지지 않게).
+ * 그 모양도 아니면 조용히 뺍니다. (파이썬의 '표에 있는 id' 는 모두 id 모양이라 따로 보지 않음) */
+function readIds(d: Dict, key: string, first: string[], problems: string[]): string[] {
+  const out = [...first]
+  readList(d, key, problems).forEach((v, i) => {
+    if (typeof v !== 'string') problems.push(`${key}[${i}]`)
+    else if (ID_RE.test(v) && !out.includes(v)) out.push(v)
+  })
+  return out
+}
+
+/** 파이썬 not name.strip() (빈칸뿐인 글자) */
+function isBlank(s: string): boolean {
+  return BLANK_RE.test(s)
+}
+
+/** 작물 목록. 이상한 작물 하나는 그 작물만 빼고, 빠진 기본 작물은 뒤에 채웁니다.
+ * 표에 없는 작물(서버 작물을 아직 받지 않음, 숨김 등)도 지우지 않고 그대로 남깁니다 (레벨은 표가 없어 위를 자르지 않음). */
+function readCrops(d: Dict, problems: string[], table: readonly CropLike[]): CropState[] {
+  const byName = new Map(table.map((c) => [c.name, c]))
+  const out: CropState[] = []
+  const seen = new Set<string>()
+  readList(d, 'crops', problems).forEach((st, i) => {
+    if (!isDict(st)) {
+      problems.push(`crops[${i}]`)
+      return
+    }
+    const name = dget(st, 'id')
+    if (typeof name !== 'string' || isBlank(name) || [...name].length > UNKNOWN_CROP_NAME || seen.has(name)) return
+    seen.add(name)
+    const row = byName.get(name)
+    const top = row ? row.levels.length : UNKNOWN_LEVEL_TOP
+    const stage = Math.min(3, readCount(dget(st, 'stage', 0), 0, problems, `crops[${i}].stage`))
+    const progress = readFloat(dget(st, 'progress', 0), 0.0, problems, `crops[${i}].progress`)
+    out.push({
+      id: name,
+      level: Math.max(1, Math.min(top, readCount(dget(st, 'level', 1), 1, problems, `crops[${i}].level`))),
+      stage,
+      progress: stage >= 3 ? 0.0 : progress,
+    })
+  })
+  for (const name of starterNames(table)) if (!seen.has(name)) out.push(newCrop(name))
+  return out
+}
+
+/** 가진 동물 {id: 마릿수}. 목록에서 빠진 id도 기록은 지우지 않음. 마릿수가 이상한 동물만 뺌. */
+function readAnimals(d: Dict, problems: string[]): Record<string, number> {
+  const raw = dget(d, 'animals', {})
+  if (!isDict(raw)) {
+    problems.push('animals')
+    return {}
+  }
+  const animals: Record<string, number> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    const n = readCount(v, 0, problems, `animals.${k}`)
+    if (n >= 1) setOwn(animals, k, n)
+  }
+  return animals
+}
+
+/** 켜 둔 동물 (가진 것만, 칸 수까지) */
+function readOn(d: Dict, key: string, animals: Record<string, number>, slots: number, problems: string[]): string[] {
+  const on: string[] = []
+  for (const k of readList(d, key, problems)) {
+    if (typeof k === 'string' && Object.hasOwn(animals, k) && !on.includes(k) && on.length < slots) on.push(k)
+  }
+  return on
+}
+
+/** 평생 횟수 {"keys", "clicks"}. 없으면(예전 저장 파일) 0. dict 가 아니면 0으로 하고 problems 에 'counts'.
+ * 칸마다 0 이상 COUNT_MAX 이하의 정수만 (참/거짓, 소수, 글자, 음수, 너무 큰 값은 그 칸만 0, problems 에 'counts.<칸>').
+ * 모르는 칸은 조용히 뺍니다. keys >= total 은 total 을 아는 쪽(Game, 저장 파일 읽기)이 fitCounts 로 맞춥니다. */
+function readCounts(d: Dict, problems: string[]): Counts {
+  const raw = dget(d, 'counts')
+  const out = newCounts()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('counts')
+    return out
+  }
+  for (const k of COUNT_KEYS) {
+    const v = dget(raw, k, 0)
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > COUNT_MAX) {
+      problems.push(`counts.${k}`)
+      continue
+    }
+    out[k] = v + 0
+  }
+  return out
+}
+
+/** 오락실 {"day", "gems", "claimed"}. 없으면(예전 저장 파일) 기본값. 이상하면 그 칸만 기본값으로 하고 problems 에 'arcade'
+ * (한 번만). day 는 'YYYY-MM-DD' 모양이거나 "", gems 는 0 이상 ARCADE_GEMS_MAX 이하의 정수, claimed 는 0 이상의 정수 목록
+ * (이상한 항목은 빼고, 같은 번호는 한 번만, 뒤에서 CLAIMED_KEEP 개). 모르는 칸은 조용히 뺍니다. */
+function readArcade(d: Dict, problems: string[]): Arcade {
+  const raw = dget(d, 'arcade')
+  const out = newArcade()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('arcade')
+    return out
+  }
+  let bad = false
+  const day = dget(raw, 'day', '')
+  if (typeof day === 'string' && (day === '' || ARCADE_DAY_RE.test(day))) out.day = day
+  else bad = true
+  const gems = dget(raw, 'gems', 0)
+  if (typeof gems !== 'number' || !Number.isInteger(gems) || gems < 0 || gems > ARCADE.ARCADE_GEMS_MAX) bad = true
+  else out.gems = gems + 0
+  let claimed = dget(raw, 'claimed', [])
+  if (!Array.isArray(claimed)) {
+    bad = true
+    claimed = []
+  }
+  for (const v of claimed as unknown[]) {
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) bad = true
+    else if (!out.claimed.includes(v)) out.claimed.push(v + 0)
+  }
+  out.claimed = out.claimed.slice(-ARCADE.CLAIMED_KEEP)
+  if (bad) problems.push('arcade')
+  return out
+}
+
+/** cleanFarm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
+ * 항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다.
+ * crops 는 지금 쓰는 작물 표 (서버 작물과 합친 것). 안 주면 앱에 들어 있는 기본 표. */
+export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS): { farm: Farm; problems: string[] } {
+  const problems: string[] = []
+  if (!isDict(d)) return { farm: newFarm(crops), problems: ['farm'] }
+  // 항목을 읽는 차례는 파이썬 clean_farm_report 와 같아야 문제 이름 목록도 같음
+  const cropList = readCrops(d, problems, crops)
+  const skins = readIds(d, 'skins', [DEFAULTS.DEFAULT_SKIN], problems)
+  const wantSkin = dget(d, 'skin')
+  const skin = typeof wantSkin === 'string' && skins.includes(wantSkin) ? wantSkin : DEFAULTS.DEFAULT_SKIN
+  const fonts = readIds(d, 'fonts', [DEFAULTS.DEFAULT_FONT], problems) // 예전 저장 파일에는 글꼴 항목이 없어도 됨
+  const wantFont = dget(d, 'font')
+  const font = typeof wantFont === 'string' && fonts.includes(wantFont) ? wantFont : DEFAULTS.DEFAULT_FONT
+  const effects = readIds(d, 'effects', [], problems) // 산 효과 (예전 저장 파일에는 없어도 됨)
+  const animals = readAnimals(d, problems)
+  const slots = Math.max(
+    GACHA.SLOT_START,
+    Math.min(GACHA.SLOT_MAX, readCount(dget(d, 'animal_slots', GACHA.SLOT_START), GACHA.SLOT_START, problems, 'animal_slots')),
+  )
+  const wslots = Math.max(
+    GACHA.WALK_SLOT_START,
+    Math.min(
+      GACHA.WALK_SLOT_MAX,
+      readCount(dget(d, 'walk_slots', GACHA.WALK_SLOT_START), GACHA.WALK_SLOT_START, problems, 'walk_slots'),
+    ),
+  )
+  let auto = dget(d, 'auto', false)
+  if (typeof auto !== 'boolean' && !(typeof auto === 'number' && Number.isInteger(auto))) {
+    problems.push('auto')
+    auto = false
+  }
+  const farm: Farm = {
+    coins: readCount(dget(d, 'coins', 0), 0, problems, 'coins'),
+    crops: cropList,
+    auto: Boolean(auto),
+    skins,
+    skin,
+    effects,
+    fonts,
+    font,
+    gems: readCount(dget(d, 'gems', 0), 0, problems, 'gems'), // 보석 (희귀 재료)
+    exp: readCount(dget(d, 'exp', 0), 0, problems, 'exp'), // 레벨 경험치 (레벨 부스터 때문에 총 타자 수와 따로)
+    animals,
+    animal_slots: slots,
+    animal_on: readOn(d, 'animal_on', animals, slots, problems), // 화면에 나올 동물
+    walk_slots: wslots,
+    walk_on: readOn(d, 'walk_on', animals, wslots, problems), // 작업표시줄 위를 걸을 동물
+    season: 1,
+    counts: newCounts(),
+    arcade: newArcade(),
+  }
+  farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
+  farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
+  farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
+  const dev = dget(d, 'dev')
+  if (typeof dev === 'string' && DEV_MARKS.includes(dev)) farm.dev = dev as DevMark // 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
+  return { farm, problems }
+}
+
+/** 저장된 농장 데이터를 읽되, 설정표가 바뀌어도 깨지지 않게 정리합니다.
+ * strict=true(기록 불러오기)면 값이 이상한 항목이 하나라도 있을 때 조용히 고치지 않고 오류(항목 이름들)를 냅니다.
+ * 지금 표에 없는 작물·스킨 등(서버 콘텐츠, 다른 버전)은 문제로 보지 않고 그대로 남깁니다. */
+export function cleanFarm(d: unknown, strict = false, crops: readonly CropLike[] = CROPS): Farm {
+  const { farm, problems } = cleanFarmReport(d, crops)
+  if (strict && problems.length) throw new Error(problems.join(', '))
+  return farm
+}

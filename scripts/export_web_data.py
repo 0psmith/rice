@@ -7,6 +7,7 @@ import json
 import pathlib
 
 from ssalmeok.core import animals, content, farm
+from ssalmeok.core.balance import arcade as arcade_balance
 from ssalmeok.core.balance import boosts, cosmetics, crops, gacha, levels, macro, rates, shake
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
@@ -74,7 +75,11 @@ def build():
         "fonts": bundled("font"),
         "defaults": _consts(cosmetics, ("DEFAULT_SKIN", "DEFAULT_FONT")),
         "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
-                 "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern},
+                 "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern,
+                 "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),
+                 "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern},
+        # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김)
+        "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
         "animals": plain([animals._clean_entry(a) for a in animals.BUILTIN]),
         "shake": _consts(shake, ("SHAKE_GAP_MIN", "SHAKE_GAP_MAX", "SHAKE_WINDOW", "SHAKE_NEED", "SHAKE_DAY_MAX",
                                  "SHAKE_TAP_NEED")),

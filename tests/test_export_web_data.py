@@ -9,7 +9,7 @@ import sys
 import unittest
 
 from ssalmeok.core import farm
-from ssalmeok.core.balance import gacha, levels, macro, rates, shake
+from ssalmeok.core.balance import arcade, gacha, levels, macro, rates, shake
 from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.net import config
 from ssalmeok.update.version import VERSION
@@ -58,6 +58,10 @@ class ExportWebDataTest(unittest.TestCase):
         self.assertEqual(d["farm"]["COUNT_MAX"], farm.COUNT_MAX)
         self.assertEqual(d["farm"]["SEASON_KEEP"], list(farm.SEASON_KEEP))
         self.assertEqual(d["farm"]["ID_RE"], r"^[a-z0-9_]{1,32}$")
+        self.assertEqual(d["farm"]["DEV_MARKS"], list(farm.DEV_MARKS))
+        self.assertEqual(d["farm"]["COUNT_KEYS"], list(farm.COUNT_KEYS))
+        self.assertEqual(d["farm"]["ARCADE_DAY_RE"], farm.ARCADE_DAY_RE.pattern)
+        self.assertEqual(d["arcade"], {"ARCADE_GEMS_MAX": arcade.ARCADE_GEMS_MAX, "CLAIMED_KEEP": arcade.CLAIMED_KEEP})
 
     def test_shake_numbers(self):
         s = self.data["shake"]
@@ -98,7 +102,8 @@ class ExportWebDataTest(unittest.TestCase):
             self.assertNotIsInstance(v, (tuple, set, pathlib.PurePath, bytes), path)
             self.assertTrue(v is None or isinstance(v, (str, int, float, bool, list, dict)), path)
             if isinstance(v, str):
-                self.assertNotIn("\\", v, path)
+                if not path.endswith("_RE"):                    # 정규식(ARCADE_DAY_RE 의 \d 등)은 역슬래시가 글자 그대로 들어감
+                    self.assertNotIn("\\", v, path)
                 self.assertNotIn(":/", v.replace("https://", ""), path)     # 컴퓨터 절대 경로가 섞이지 않음
             if isinstance(v, dict):
                 self.assertTrue(all(isinstance(k, str) for k in v), path)
