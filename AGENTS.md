@@ -288,5 +288,5 @@ uv run python scripts/check.py            # Windows와 같은 확인
 - 이 PC가 Windows여도 Mac 순수 로직 테스트는 돕니다. 실제 Mac 동작(이벤트 탭, 권한, Dock 위치, `ditto`/`open`/`codesign`, 자동 실행)은 GitHub의 `build-mac` job과 사용자의 Mac에서만 확인할 수 있습니다. 이것을 사용자에게 분명히 말합니다.
 - Windows 동작·빌드·설치판·자산 이름·업데이트 경로는 Mac 작업으로 바뀌면 안 됩니다. Mac 분기는 `sys.platform == "darwin"`으로만 고릅니다.
 - `*.command` 파일은 줄바꿈이 LF여야 하고(`.gitattributes`), 실행 권한이 있어야 Finder에서 두 번 눌러 켜집니다. 새로 만들면 `git update-index --chmod=+x <파일>`로 권한을 기록합니다.
-- 서명: secret `MAC_CERT_P12`(base64 p12), `MAC_CERT_PASSWORD`가 있으면 그 셀프 서명 인증서로, 없으면 ad-hoc 서명입니다. ad-hoc이면 업데이트 뒤 입력 모니터링 권한을 다시 줘야 할 수 있습니다. 유료 Apple 개발자 계정과 공증은 쓰지 않습니다(사용자 결정).
+- 서명: secret `MAC_CERT_P12`(base64 p12), `MAC_CERT_PASSWORD`가 있으면 그 셀프 서명 인증서로, 없으면 ad-hoc 서명입니다. 2.5.0 다음 버전부터 셀프 서명 인증서 "Ssalmeok Code Signing"을 씁니다(백업은 `.env`, 바꾸지 않음. 바꾸면 모든 Mac 사용자가 입력 모니터링 권한을 다시 줘야 함). ad-hoc이면 업데이트 뒤 입력 모니터링 권한을 다시 줘야 할 수 있습니다. 유료 Apple 개발자 계정과 공증은 쓰지 않습니다(사용자 결정).
 - Mac에서 시험할 때도 진짜 기록(`~/Library/Application Support/쌀먹`)은 건드리지 않습니다. 임시 `HOME`으로 켭니다.
