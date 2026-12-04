@@ -96,6 +96,11 @@ class AnimalAssets:
         fps.update({k: float(v) for k, v in info.get("fps", {}).items()})
         return {"frames": frames, "fps": fps}
 
+    def clear(self):
+        """읽어 둔 그림을 모두 잊습니다 (디버그 창에서 동물 그림·목록을 바꾼 뒤 다시 읽게)."""
+        self.sheets.clear()
+        self.cache.clear()
+
     def available(self, aid):
         """걷는 그림이나 서 있는 그림이 하나라도 있는 동물인지 (화면 안 줄과 작업표시줄이 같이 씀)"""
         return bool(self.frames(aid, "walk", False) or self.frames(aid, "idle", False))

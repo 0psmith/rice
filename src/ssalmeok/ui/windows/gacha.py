@@ -153,6 +153,7 @@ class GachaWindow(PopupWindow):
         if "all" in kinds:                         # 초기화·불러오기: 예전 결과와 안내는 지움
             self.result = None
             self.dex_msg = ""
+            self._stills.clear()                   # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
         self.refresh("all" in kinds or (self.tab == 2 and "animals" in kinds))
 
     def shape(self):

@@ -64,6 +64,8 @@ if defined ONEDIR (
   set OPTS=%OPTS% --onefile
 )
 rem 쓰지 않는 큰 모듈은 빼서 용량을 줄임
+rem 디버그 모드 모듈(디버그 창, 펫 관리 도구)은 소스 실행 전용이라 뺌 (exe 는 --debug 도 무시함)
+set OPTS=%OPTS% --exclude-module ssalmeok.ui.debug --exclude-module ssalmeok.devtools
 set OPTS=%OPTS% --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia --exclude-module PySide6.QtPdf --exclude-module PySide6.QtDesigner --exclude-module PySide6.QtSql
 rem 그림·글꼴·아이콘(resources)과 공지·패치노트(release)는 폴더째로 묶음. exe 안에서도 같은 모양 (ssalmeok.paths 의 resource_path / release_path)
 set OPTS=%OPTS% --add-data "resources;resources" --add-data "releases;releases"

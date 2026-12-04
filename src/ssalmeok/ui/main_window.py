@@ -5,7 +5,7 @@
 import time
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QIcon, QMovie
+from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.cosmetics import FONTS
@@ -38,8 +38,10 @@ def pick_height(hint, fixed):
 
 
 class MainWindow(QWidget):
-    def __init__(self):
+    def __init__(self, debug=False):
+        """debug: 디버그 모드 (소스로 실행할 때 --debug, app.py 가 정함). 켜져 있을 때만 우클릭 메뉴의 '디버그'와 F12 가 있습니다."""
         super().__init__()
+        self.debug = bool(debug)
         self.setAttribute(Qt.WA_TranslucentBackground, True) # 미니의 둥근 모서리 바깥을 투명하게 (창을 보이기 전에 정해야 함)
         self.bg = "#141a10"             # 창 바탕색 / 테두리색 (apply_style가 스킨 색으로 바꿈). 바탕은 paintEvent가 직접 칠함
         self.line = "#2f3d27"
@@ -55,6 +57,7 @@ class MainWindow(QWidget):
         self.drag = WindowDrag(self)    # 빈 곳을 끌면 창 이동, 거의 안 움직이면 클릭
         self.settings_win = self.shop_win = self.gacha_win = None
         self.levels_win = self.crop_win = self.notice_win = self.update_win = None
+        self.debug_win = None
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -92,6 +95,8 @@ class MainWindow(QWidget):
             app.commitDataRequest.connect(self.save_on_quit, Qt.DirectConnection)
         if self.load_note:
             QTimer.singleShot(0, self.show_load_note)
+        if self.debug:                             # F12: 어느 쌀먹 창에서 눌러도 디버그 창
+            self.debug_key = QShortcut(QKeySequence(Qt.Key_F12), self, self.open_debug, context=Qt.ApplicationShortcut)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -372,7 +377,7 @@ class MainWindow(QWidget):
     def popups(self):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
-                            self.settings_win, self.update_win) if w is not None]
+                            self.settings_win, self.update_win, self.debug_win) if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -423,6 +428,16 @@ class MainWindow(QWidget):
         self.notice_win.refresh()                   # 열 때마다 파일을 다시 읽음
         self.show_popup(self.notice_win, 70)
 
+    def open_debug(self):
+        """디버그 창 (디버그 모드에서만). ui/debug 는 여기서 처음 import 합니다 (exe 빌드에서는 빠져 있음)."""
+        if not self.debug:
+            return
+        if self.debug_win is None:
+            from ssalmeok.ui.debug.window import DebugWindow
+            self.debug_win = DebugWindow(self)
+        self.debug_win.refresh()
+        self.show_popup(self.debug_win, 40)
+
     # ----- 마우스: 빈 곳을 끌면 창 이동, 거의 안 움직이면 클릭 / 휠: 작물 카드 좌우 / 우클릭: 메뉴 -----
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -470,6 +485,9 @@ class MainWindow(QWidget):
         to_mini = not self.mini
         menu.addAction("미니 화면으로" if to_mini else "기본 화면으로", lambda: self.set_mode(to_mini))
         menu.addAction("최소화", lambda: self.showMinimized())
+        if self.debug:
+            menu.addSeparator()
+            menu.addAction("디버그", lambda: self.open_debug())
         menu.addSeparator()
         menu.addAction("종료", lambda: self.close())
         return menu

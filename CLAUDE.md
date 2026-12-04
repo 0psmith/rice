@@ -45,6 +45,7 @@ core/                    게임 규칙과 데이터 (Qt 없음)
   animals.py farm.py game.py fmt.py
 storage/save.py          저장 파일
 update/                  version.py, updater.py
+devtools/pets.py         펫(동물) 관리 도구 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors
 platform/                Windows API: keys, single_instance, log, autostart
 ui/                      Qt 화면
@@ -54,9 +55,10 @@ ui/                      Qt 화면
   widgets/               common, tips, popup
   main/                  topbar, cards, mini, animals, walkers, backdrop
   windows/               shop, gacha, settings, info, update
+  debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭), pets(목록·편집기), frames(미리보기)
 ```
 
-**층 규칙:** `core`, `storage`, `update`, `view`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
+**층 규칙:** `core`, `storage`, `update`, `view`, `devtools`, `paths.py`는 `PySide6`, `ssalmeok.ui`, `ssalmeok.platform`을 import하지 않습니다. `scripts/check.py`가 검사하고, 알고 있는 예외는 그 파일의 `ALLOWED`에 적습니다(지금은 없음).
 
 ## 핵심 코드 (Qt 없음)
 
@@ -95,7 +97,16 @@ ui/                      Qt 화면
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 위젯의 tooltip(`set_tip`)으로 정합니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
 - `ui/main/animals.py`: 동물 그림과 기본 화면 아래 동물 줄입니다. 움직임 규칙(`view/sprites.py`의 `step_sprites`)은 `ui/main/walkers.py`도 같이 쓰고, `walkers.py`는 작업표시줄 위를 걷는 동물을 투명하고 클릭이 통과하는 창에 그립니다. 같은 폴더의 `topbar.py`, `cards.py`, `mini.py`는 상단 바, 작물 카드, 미니 화면입니다.
+- `ui/debug/`: 디버그 창. 소스로 실행할 때 `--debug`(`2_run.bat debug`)를 주면 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
 - `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
+
+## 디버그 모드
+
+- 켜기: `.\2_run.bat debug` 또는 `uv run python -m ssalmeok --debug` (`app.debug_requested`). exe(`sys.frozen`)에서는 `--debug`를 무시하고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
+- 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다.
+- 펫 관리는 `resources/animals`를 직접 고칩니다. GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일·json 규칙은 `devtools/pets.py`에 있습니다.
+- 고친 뒤에는 `core/animals.reload()`가 `ANIMALS`/`ANIMAL_BY_ID`를 그 자리에서 다시 채우고, 그림 캐시(`AnimalAssets.clear`)를 비운 뒤 `changed(all)`을 보냅니다. 앱을 다시 켤 필요가 없습니다.
+- 계획: `docs/plans/2026-12-04-디버그-모드와-펫-관리.md`
 
 ## 그림 파일과 규칙
 
@@ -128,12 +139,13 @@ GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지
 ```powershell
 uv sync                                   # .venv 만들기/맞추기
 .\2_run.bat                               # 소스로 실행 (= uv run python -m ssalmeok)
+.\2_run.bat debug                         # 디버그 모드 (= uv run python -m ssalmeok --debug)
 .\1_build.bat                             # exe 빌드 -> dist\쌀먹_qt.exe  (폴더 방식: .\1_build.bat dir)
 .\1_build.bat setup                       # 폴더 방식 빌드 + Inno Setup -> dist\ssalmeok_setup.exe (ISCC 필요)
 uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 층 규칙 + 단위 테스트 (CI와 같음)
 uv run python -m unittest discover tests  # 단위 테스트만
 ```
 
-빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요).
+빌드 설정의 기준은 `1_build.bat`입니다. `resources/`와 `releases/`를 폴더째 묶고, 쓰지 않는 PySide6 모듈은 뺍니다. 먼저 `uv sync --frozen`으로 `.venv`를 맞춘 뒤 PyInstaller를 돌립니다. 환경 변수 `CI`가 있으면 `pause`로 멈추지 않습니다. `쌀먹_qt.spec`, `build\`, `dist\`는 빌드 결과물이라 커밋하지 않습니다. 진입점은 `src\ssalmeok\__main__.py`이고, PyInstaller가 import를 따라가 패키지 전체를 묶으므로 모듈을 추가해도 `1_build.bat`을 고칠 필요가 없습니다(문자열로만 import하는 모듈을 만들면 `--hidden-import`가 필요). 반대로 디버그 전용 패키지(`ssalmeok.ui.debug`, `ssalmeok.devtools`)는 `--exclude-module`로 뺍니다.
 
-단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 설치판, 부스트 넘김, 버전, 공지 읽기, 한 번만 실행, 로그, 화면 결함 회귀, 오프스크린 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.
+단위 테스트는 `tests/`에 있습니다(Game 규칙, 농장 정리, 저장, 상점·뽑기 줄 계산, view 함수, controller 알림과 창 갱신, 업데이터, 설치판, 부스트 넘김, 버전, 공지 읽기, 한 번만 실행, 로그, 화면 결함 회귀, 오프스크린 창, 펫 관리 도구, 디버그 창). 그 밖의 핵심 코드(`core/`, `view/`, `ui/theme/skinart.py`의 순수 함수)도 화면 없이 확인할 수 있게 만들어져 있습니다. 예를 들어 `Game(new_farm(), clock=가짜_시계, rng=가짜_난수)`를 만들어 확인합니다. 화면을 그림으로 확인할 때는 `QT_QPA_PLATFORM=offscreen`에서 창을 만들고 `widget.grab().save(...)`로 `.ai/`에 저장합니다.

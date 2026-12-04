@@ -2,7 +2,9 @@
 python -m ssalmeok 과 exe 는 __main__.py 를 거쳐 여기 main() 을 부릅니다.
 업데이트로 다시 켜질 때는 --after-update <이전 pid> 를 받아 (포터블은 이전 프로그램이, 설치판은 설치 파일이 넘겨 줌), 이전 프로그램이 끝나기를 기다린 뒤 지난 exe를 지우고 공지(패치노트)를 엽니다.
 이때 이전 프로그램이 carry.json 에 적어 둔 부스트 남은 시간도 이어 받습니다 (storage/save.py).
-이미 켜져 있으면 새로 켜지 않고 켜진 창을 앞으로 가져옵니다 (platform/single_instance.py)."""
+이미 켜져 있으면 새로 켜지 않고 켜진 창을 앞으로 가져옵니다 (platform/single_instance.py).
+소스로 실행할 때 --debug 를 주면(2_run.bat debug) 디버그 모드입니다: 우클릭 메뉴의 '디버그'와 F12 로 디버그 창(ui/debug/)을 엽니다.
+exe 에서는 --debug 를 무시합니다 (디버그 모듈은 빌드에서 빠져 있음)."""
 import ctypes
 import os
 import sys
@@ -18,6 +20,13 @@ from ssalmeok.ui.widgets.tips import install as install_tips
 from ssalmeok.update import updater
 
 SINGLE_WAIT_AFTER_UPDATE = 8.0      # 업데이트로 다시 켜질 때 이전 프로그램이 뮤텍스를 놓기를 기다리는 시간(초)
+
+
+def debug_requested(argv, frozen=None):
+    """--debug 로 켰고 소스로 실행 중이면 True. exe(sys.frozen)에서는 늘 False."""
+    if frozen is None:
+        frozen = getattr(sys, "frozen", False)
+    return "--debug" in argv[1:] and not frozen
 
 
 def main():
@@ -40,7 +49,7 @@ def main():
     app = QApplication(sys.argv)
     install_tips(app)           # 말풍선을 바로 띄움 (ui/widgets/tips.py)
     register_fonts()            # QApplication을 만든 뒤, 창을 만들기 전에
-    win = MainWindow()
+    win = MainWindow(debug=debug_requested(sys.argv))
     if prev_pid:
         win.ctl.restore_carry(prev_pid)         # 업데이트 때문에 다시 켜진 것이면 이전 프로그램이 넘긴 부스트를 이어 줌
     else:

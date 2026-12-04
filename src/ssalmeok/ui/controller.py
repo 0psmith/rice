@@ -16,6 +16,8 @@ from contextlib import contextmanager
 from PySide6.QtCore import QObject, Signal
 
 import ssalmeok.storage.save as store
+from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
@@ -322,6 +324,55 @@ class Controller(QObject):
     def discard_carry(self):
         """업데이트가 아닌 보통 시작: 남아 있던 carry.json 은 쓸 수 없으니 지웁니다."""
         store.discard_carry()
+
+    # ----- 디버그 모드 전용 (ui/debug 의 디버그 창만 부름. 보통 실행에서는 아무도 부르지 않음) -----
+    def debug_add(self, coins=0, gems=0, presses=0):
+        """코인·보석을 더하고, 키 입력 presses 번을 한 번에 넣습니다 (총 횟수·경험치·작물 성장. 초당 횟수에는 안 넣음)."""
+        g = self.game
+        g.farm["coins"] = max(0, g.farm["coins"] + int(coins))
+        g.gems = max(0, g.gems + int(gems))
+        kinds = {"money"}
+        if presses > 0:
+            g.total += int(presses)
+            g.exp += int(presses)
+            g.grow(int(presses))
+            kinds.add("crops")                  # 레벨이 오르면 새 작물이 열림
+        self.emit(kinds, save_now=True)
+
+    def debug_grow_all(self):
+        """가진 작물을 모두 다 자란 상태로 만듭니다."""
+        for st in self.game.farm["crops"]:
+            st["stage"] = 3
+            st["progress"] = 0.0
+        self.emit({"money"}, save_now=True)
+
+    def debug_boost(self, kind, arg):
+        """부스트를 값을 치르지 않고 켭니다. kind 'crop': arg = 부스트 id / 'level': arg = 배수"""
+        if kind == "crop":
+            self.game.start_boost(arg)
+        else:
+            lb = next((b for b in LEVEL_BOOSTS if b["mult"] == arg), None)
+            if lb is None:
+                return
+            if self.game.lboost_active() and self.game.lboost["mult"] != arg:
+                self.game.lboost = None         # 다른 배수가 켜져 있으면 끄고 새로
+            self.game.start_level_boost(lb)
+        self.emit({"money"})
+
+    def debug_grant_animals(self):
+        """목록의 모든 동물을 한 마리씩 줍니다 (이미 있는 것은 그대로). 준 마릿수."""
+        owned = self.game.farm["animals"]
+        given = 0
+        for a in ANIMALS:
+            if owned.get(a["id"], 0) <= 0:
+                owned[a["id"]] = 1
+                given += 1
+        self.emit({"animals"}, save_now=True)
+        return given
+
+    def debug_animals_reloaded(self):
+        """동물 목록(animals.json)을 다시 읽은 뒤: 모든 화면을 처음부터 다시 그리게 알립니다 (저장할 것은 없음)."""
+        self.changed.emit(ALL)
 
     # ----- 저장 -----
     def save_now(self):
