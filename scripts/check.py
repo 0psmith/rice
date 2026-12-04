@@ -1,5 +1,5 @@
-"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 릴리스 자산 이름, 모든 모듈이 import 되는지, 층 규칙,
-pyobjc(macOS 전용)를 함수 안에서만 import 하는지, 단위 테스트. Windows 와 macOS 에서 같은 내용으로 돕니다.
+"""CI 확인 (빌드 전에): 버전이 한곳으로 맞는지, 노트 파일이 있는지, 릴리스 자산 이름, 봉인 키 파일이 커밋되지 않는지,
+모든 모듈이 import 되는지, 층 규칙, pyobjc(macOS 전용)를 함수 안에서만 import 하는지, 단위 테스트. Windows 와 macOS 에서 같은 내용으로 돕니다.
 사용법:  uv run python scripts/check.py [태그]      예: scripts/check.py v2.3  (태그를 주면 태그와 버전이 같은지도 봄)
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
@@ -7,6 +7,7 @@ import importlib
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import unittest
 
@@ -14,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PKG = ROOT / "src" / "ssalmeok"
 VERSION_FILE = "src/ssalmeok/update/version.py"
 WORKFLOW_FILE = ".github/workflows/build.yml"
+SEAL_KEY_FILE = "src/ssalmeok/storage/_seal_key.py"     # 저장 파일 봉인 키 (빌드 때만 생김, 저장소가 공개라 커밋 금지)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ssalmeok.update.updater import ASSET_NAME, MAC_ASSET_NAME, SETUP_ASSET_NAME  # noqa: E402
@@ -75,6 +77,31 @@ def check_asset_name():
             fail(f"{WORKFLOW_FILE} 의 최상위 env.{env} 을 찾지 못했어요")
         elif a.group(1) != value:
             fail(f"{WORKFLOW_FILE} 의 {env}({a.group(1)})이 updater.{const}({value})과 달라요")
+
+
+def _git(*args):
+    """git 명령 결과 (종료 코드, 출력). git 이 없으면 None"""
+    try:
+        r = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    except OSError:
+        return None
+    return r.returncode, r.stdout.strip()
+
+
+def check_seal_key():
+    """봉인 키 파일(SEAL_KEY_FILE)이 git 에 올라가 있지 않고, .gitignore 로 빠져 있는지 봄 (키 값은 읽지 않음).
+    키가 공개 저장소에 올라가면 누구나 저장 파일을 고친 뒤 다시 봉인할 수 있음 (src/ssalmeok/storage/seal.py)"""
+    print(f"봉인 키 파일: {SEAL_KEY_FILE} (커밋 금지)")
+    tracked = _git("ls-files", "--", SEAL_KEY_FILE)
+    if tracked is None or tracked[0] != 0:
+        print("  - git 을 쓸 수 없어 건너뜀")
+        return
+    if tracked[1]:
+        fail(f"{SEAL_KEY_FILE} 가 git 에 올라가 있어요. git rm --cached 로 빼고 주인에게 알려 주세요 "
+             "(GitHub 에 저장된 적이 있으면 키가 공개된 것이라 봉인이 더 이상 막지 못함)")
+    ignored = _git("check-ignore", "-q", "--no-index", "--", SEAL_KEY_FILE)
+    if ignored is None or ignored[0] != 0:
+        fail(f"{SEAL_KEY_FILE} 가 .gitignore 에 없어요")
 
 
 def module_name(path):
@@ -175,6 +202,7 @@ def main():
     tag = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else ""
     check_version(tag)
     check_asset_name()
+    check_seal_key()
     check_imports()
     check_layers()
     check_mac_imports()

@@ -1,6 +1,6 @@
 [project]
 name = "ssalmeok"
-version = "2.6.0"
+version = "2.7.0"
 description = "쌀먹(키보드 농장) - Windows·macOS 키보드 방치형 게임"
 requires-python = ">=3.13,<3.16"
 dependencies = [

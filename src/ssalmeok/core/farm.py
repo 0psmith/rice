@@ -1,10 +1,29 @@
 """쌀먹 - 농장 저장 데이터 만들기와 정리 (저장 형식). 예전 저장 파일이 깨지지 않게 항목마다 따로 확인합니다.
-농장 데이터에 항목을 추가하면 new_farm() 과 clean_farm_report() 를 같이 고칩니다."""
+농장 데이터에 항목을 추가하면 new_farm() 과 clean_farm_report() 를 같이 고칩니다.
+
+'dev' 표시 (선택 항목, 새 농장에는 없음): 디버그 메뉴로 숫자를 바꾼 농장은 "debug", 저장 파일이 앱 밖에서 바뀐 농장은 "edited".
+서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다 (supabase/migrations/20261210000000_tamper_guard.sql).
+한 번 붙으면 초기화(new_farm) 전까지 남고, "edited" 가 "debug" 보다 강합니다 (mark_dev)."""
 import math
 
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
+
+
+DEV_MARKS = ("debug", "edited")     # 농장 'dev' 표시. 뒤에 있을수록 강함 (edited > debug)
+
+
+def mark_dev(farm, kind):
+    """농장에 'dev' 표시(kind: "debug" / "edited")를 남깁니다. 이미 같거나 더 강한 표시가 있으면 그대로 둡니다
+    (예: "edited" 를 "debug" 로 낮추지 않음). 표시가 바뀌었으면 True."""
+    if kind not in DEV_MARKS:
+        raise ValueError(f"모르는 표시: {kind!r}")
+    cur = farm.get("dev")
+    if cur in DEV_MARKS and DEV_MARKS.index(cur) >= DEV_MARKS.index(kind):
+        return False
+    farm["dev"] = kind
+    return True
 
 
 def new_crop(name):
@@ -143,6 +162,8 @@ def clean_farm_report(d):
             "animal_on": _read_on(d, "animal_on", animals, slots, problems),    # 화면에 나올 동물
             "walk_slots": wslots,
             "walk_on": _read_on(d, "walk_on", animals, wslots, problems)}       # 작업표시줄 위를 걸을 동물
+    if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
+        farm["dev"] = d["dev"]
     return farm, problems
 
 

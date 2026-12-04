@@ -20,7 +20,7 @@ from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: �
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
-from ssalmeok.view.online import account_line
+from ssalmeok.view.online import account_line, import_warning
 
 GACHA_DEX_TAB = 2           # 뽑기 창의 '내 동물' 탭 번호
 
@@ -280,16 +280,19 @@ class SettingsWindow(RowsMixin, PopupWindow):
         if not path:
             return
         try:
-            total, imported, farm = read_import(path)
+            total, imported, farm, mark = read_import(path, report=True)
         except ValueError as e:
             self.msg = "불러오지 못했어요: " + str(e) + " (기록은 그대로예요)"
             self.refresh()
             return
         lv = level_of(farm["exp"])
-        text = (f"이 파일로 기록을 바꿀까요?\n\n총 입력 {total:,} · 코인 {farm['coins']:,} · 레벨 {lv}\n\n"
+        warn = import_warning(mark, farm)         # 봉인이 맞지 않는 파일 등: 가져오면 온라인 순위에서 빠진다고 먼저 알림
+        ask = f"{warn}\n\n그래도 이 파일로 기록을 바꿀까요?" if warn else "이 파일로 기록을 바꿀까요?"
+        text = (f"{ask}\n\n총 입력 {total:,} · 코인 {farm['coins']:,} · 레벨 {lv}\n\n"
                 "지금 기록은 이 파일의 기록으로 덮어써지고 되돌릴 수 없어요 (되돌리려면 먼저 내보내기를 해 두세요). "
                 "창 위치와 항상 위 같은 창 설정은 그대로 유지돼요.")
-        if not self.confirm("기록 불러오기", text, "바꾸기", "취소", QMessageBox.Question):
+        icon = QMessageBox.Warning if warn else QMessageBox.Question
+        if not self.confirm("기록 불러오기", text, "바꾸기", "취소", icon):
             return
         self.msg = "불러왔어요."
         if not self.ctl.import_data(total, imported, farm):   # 바뀐 기록으로 이 창도 다시 그려짐 (changed 'all')

@@ -1,5 +1,5 @@
 """쌀먹 - 내 계정 (프로필, 계정 지우기, 새 계정 정리, 계정 합치기). 화면과 무관.
-서버 약속: profiles 표, stats 표(본인 줄의 flagged 읽기)와 RPC my_profile / create_profile / report_device, Edge Function account-delete / account-cleanup-new / account-merge.
+서버 약속: profiles 표, stats 표(본인 줄의 flagged, flag_reason 읽기)와 RPC my_profile / create_profile / report_device, Edge Function account-delete / account-cleanup-new / account-merge.
 실패는 AccountError(code) 로 바꿔 화면이 code 로 고르고 str(err) 를 그대로 보여 줄 수 있게 합니다."""
 import sys
 import unicodedata
@@ -78,12 +78,26 @@ class Account:
             raise _map(e) from e
 
     def my_flag(self):
-        """서버가 내 기록에 '매크로 의심' 표시를 했는지 (True 면 전체 순위에서 빠짐, 친구 순위에는 나옴).
-        순위 요약(stats)의 본인 줄 flagged 를 읽습니다 (RLS 로 본인 줄은 늘 보임). 기록을 올린 적이 없으면 False.
-        표시는 서버 트리거만 정하고, 앱은 읽기만 합니다 (supabase/migrations/20261207000000_macro_guard.sql)."""
+        """서버가 내 기록에 '의심' 표시를 했는지: (표시 여부, 까닭). 표시가 있으면 전체 순위에서 빠짐 (친구 순위에는 나옴).
+        순위 요약(stats)의 본인 줄 flagged, flag_reason 을 읽습니다 (RLS 로 본인 줄은 늘 보임). 기록을 올린 적이 없으면 (False, None).
+        까닭: 'speed' / 'day' / 'first' / 'level' / 'debug' / 'edited' 또는 None (예전 표시, 표시 없음, 모르는 모양).
+        flag_reason 열이 없는 예전 서버(400)면 flagged 만 다시 읽습니다.
+        표시는 서버 트리거만 정하고, 앱은 읽기만 합니다 (supabase/migrations/20261207000000_macro_guard.sql,
+        20261210000000_tamper_guard.sql)."""
         self._need_login()
-        row = _one(self.client.select("stats", "flagged", {"user_id": eq(self.auth.user_id)}))
-        return bool(row and row.get("flagged") is True)
+        mine = {"user_id": eq(self.auth.user_id)}
+        try:
+            row = _one(self.client.select("stats", "flagged,flag_reason", mine))
+        except AuthError:
+            raise
+        except ApiError as e:
+            if e.status != 400:
+                raise
+            row = _one(self.client.select("stats", "flagged", mine))
+        if not (row and row.get("flagged") is True):
+            return False, None
+        reason = row.get("flag_reason")
+        return True, reason if isinstance(reason, str) and reason else None
 
     def report_device(self, device_id, device_name, app_version=VERSION, os=None, edition=None):
         """이 기기의 앱 버전·운영체제·판을 서버(devices 표)에 알립니다 (로그인했을 때만 부름, 화면은 없음).

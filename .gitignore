@@ -16,3 +16,6 @@ dist/
 # 비밀 값 (Supabase 비밀번호 등). 커밋하지 않음
 .env
 .env.*
+
+# 저장 파일 봉인 키 (빌드할 때 GitHub secret SAVE_SEAL_KEY 로 만듦, scripts/write_seal_key.py). 저장소가 공개라 절대 커밋하지 않음
+src/ssalmeok/storage/_seal_key.py

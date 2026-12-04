@@ -21,6 +21,7 @@
   - 더 새 버전이 주 기기면: 같이 치기로 바뀌어 횟수만 보냅니다 (서버 기록을 받거나 올리지 않음). 혼자이던 기기는 위처럼 멈춤.
 - 매크로 의심 표시(flagged): 서버가 사람이 치기 어려운 속도의 기록에 남긴 표시를 읽기만 합니다(refresh_flag).
   프로필을 받은 뒤와 계정 창·친구·순위 창을 열 때만 읽고, 못 읽으면 표시 없음으로 둡니다. 게임은 막지 않습니다.
+  까닭(flag_reason)도 같이 읽어, 디버그 기능·저장 파일 변경('debug' / 'edited')이면 화면이 다른 안내를 보여 줍니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -101,6 +102,7 @@ class OnlineService(QObject):
         self.helping = False            # 같이 치는 기기로 도는 중 (주 기기는 other_name)
         self.helpers = []               # 주 기기: 지금 같이 치는 다른 기기 이름
         self.flagged = False            # 서버가 내 기록에 '매크로 의심' 표시를 함 (전체 순위에서 빠짐). 못 읽으면 False
+        self.flag_reason = None         # 표시한 까닭 (stats.flag_reason: 'debug' / 'edited' 면 안내 글이 다름). 모르면 None
 
         # 안쪽 상태
         self.jobs = 0                   # 돌고 있는 스레드 일 수
@@ -171,7 +173,8 @@ class OnlineService(QObject):
         return {"enabled": self.enabled, "logged_in": self.logged_in, "nickname": self.nickname, "role": self.role,
                 "need_profile": self.need_profile, "status": self.status, "other_name": self.other_name,
                 "server_version": self.server_version, "login_kind": self.login_kind,
-                "helping": self.helping, "helpers": list(self.helpers), "flagged": self.flagged}
+                "helping": self.helping, "helpers": list(self.helpers), "flagged": self.flagged,
+                "flag_reason": self.flag_reason}
 
     # ---------- 같이 치기: 화면 쪽 입구 ----------
     def block_reason(self):
@@ -1045,13 +1048,14 @@ class OnlineService(QObject):
             try:
                 return self.account.my_flag()
             except OnlineError:
-                return False
+                return False, None
 
-        def done(flag, err):
+        def done(res, err):
             self._flag_busy = False
             if user != self.auth.user_id or not self.logged_in:
                 return                              # 그새 로그아웃하거나 다른 계정으로 바뀜
-            self.set_flagged(err is None and flag is True)
+            flag, reason = res if err is None and isinstance(res, tuple) else (False, None)
+            self.set_flagged(flag is True, reason)
         self.run(work, done, "flag")
 
     # ---------- 기기 버전 알리기 ----------
@@ -1071,9 +1075,11 @@ class OnlineService(QObject):
                 pass
         self.run(work, None, "report-device")
 
-    def set_flagged(self, on):
-        if bool(on) != self.flagged:
+    def set_flagged(self, on, reason=None):
+        reason = reason if on else None
+        if bool(on) != self.flagged or reason != self.flag_reason:
             self.flagged = bool(on)
+            self.flag_reason = reason
             self.changed()
 
     # ---------- 계정 ----------
@@ -1208,6 +1214,7 @@ class OnlineService(QObject):
         self.helping = False
         self.helpers = []
         self.flagged = False
+        self.flag_reason = None
         self._reported = None
         self._mirror_hash = None
         self._was_main = False

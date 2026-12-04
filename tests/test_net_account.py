@@ -62,15 +62,27 @@ class AccountTest(Base):
         self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
 
     def test_my_flag(self):
-        """매크로 의심 표시: stats 의 본인 줄 flagged 만 읽음. 줄이 없거나(기록을 올린 적 없음) 모양이 이상하면 False"""
-        self.srv.on("GET", "/rest/v1/stats", (200, [{"flagged": True}]), (200, [{"flagged": False}]), (200, []),
+        """의심 표시: stats 의 본인 줄 flagged, flag_reason 만 읽음. 줄이 없거나(기록을 올린 적 없음) 모양이 이상하면 (False, None)"""
+        self.srv.on("GET", "/rest/v1/stats", (200, [{"flagged": True, "flag_reason": "speed"}]),
+                    (200, [{"flagged": True, "flag_reason": None}]), (200, [{"flagged": True}]),
+                    (200, [{"flagged": True, "flag_reason": 3}]),
+                    (200, [{"flagged": False, "flag_reason": "edited"}]), (200, []),
                     (200, [{"flagged": "true"}]), (200, None))
-        self.assertTrue(self.acc.my_flag())
+        self.assertEqual(self.acc.my_flag(), (True, "speed"))
+        for _ in range(3):
+            self.assertEqual(self.acc.my_flag(), (True, None))     # 예전 표시(까닭 없음)·이상한 모양
         for _ in range(4):
-            self.assertFalse(self.acc.my_flag())
+            self.assertEqual(self.acc.my_flag(), (False, None))
         q = self.srv.requests[0].query
-        self.assertEqual(q, {"select": "flagged", "user_id": "eq.me"})
+        self.assertEqual(q, {"select": "flagged,flag_reason", "user_id": "eq.me"})
         self.assertEqual(self.srv.requests[0].headers["authorization"], "Bearer jwt")
+
+    def test_my_flag_old_server(self):
+        """flag_reason 열이 없는 예전 서버(400)면 flagged 만 다시 읽음"""
+        self.srv.on("GET", "/rest/v1/stats", (400, {"code": "42703", "message": "column stats.flag_reason does not exist"}),
+                    (200, [{"flagged": True}]))
+        self.assertEqual(self.acc.my_flag(), (True, None))
+        self.assertEqual([r.query["select"] for r in self.srv.requests], ["flagged,flag_reason", "flagged"])
 
     def test_my_flag_errors(self):
         self.srv.on("GET", "/rest/v1/stats", (500, {"message": "boom"}))

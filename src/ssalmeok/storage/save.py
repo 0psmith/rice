@@ -2,13 +2,17 @@
 - 저장은 원자적으로 합니다: data.json.tmp 에 다 쓰고 디스크에 내린 뒤 이름만 바꿉니다. 바꾸기 전의 멀쩡한 파일은 data.json.bak 으로 남습니다.
 - 읽다가 깨진 파일을 만나면 백업에서 되살리고, 백업도 깨졌으면 새로 시작합니다. 깨진 파일은 지우지 않고
   data.json.broken-<시각> 으로 옮겨 둡니다. 무슨 일이 있었는지는 last_load_kind / last_load_note 에 남깁니다 (화면이 안내).
-- carry.json: 업데이트로 다시 켤 때 진행 중인 부스트의 남은 시간을 한 번만 넘기는 파일입니다 (아래 write_carry / take_carry)."""
+- carry.json: 업데이트로 다시 켤 때 진행 중인 부스트의 남은 시간을 한 번만 넘기는 파일입니다 (아래 write_carry / take_carry).
+- 봉인(storage/seal.py): 저장 파일과 내보낸 파일에 "seal" 을 함께 씁니다. 읽을 때(키가 있는 exe 만) 봉인이 맞지 않으면 농장에
+  'dev' 표시("edited" / "debug")를 조용히 남깁니다 (서버가 전체 순위에서 뺌). 게임은 평소처럼 됩니다.
+  봉인한 저장 파일을 한 번 쓴 컴퓨터에는 저장 폴더에 .seal 파일이 생기고, 그 뒤로는 봉인이 없는 저장 파일도 'edited' 입니다."""
 import json
 import os
 import sys
 import time
 
-from ssalmeok.core.farm import clean_farm_report, new_farm
+from ssalmeok.core.farm import clean_farm_report, mark_dev, new_farm
+from ssalmeok.storage import seal
 
 # ---------- 저장 ----------
 SAVE_FOLDER = "쌀먹"
@@ -33,6 +37,8 @@ SAVE_PATH = os.path.join(SAVE_DIR, "data.json")
 # / "blocked" 깨진 파일을 옮기지 못해 이번 실행에서는 저장하지 않음. note 는 사용자에게 보여 줄 글.
 last_load_kind = ""
 last_load_note = ""
+last_load_mark = ""         # 마지막 load() 에서 농장에 새로 남긴 'dev' 표시 ("edited" / "debug" / "" 없음). 화면에는 알리지 않음
+MARKER_NAME = ".seal"       # 이 컴퓨터가 봉인한 저장 파일을 쓴 적이 있다는 표시 (내용 없음)
 _blocked = False            # True 면 save() 가 아무것도 쓰지 않음 (옮기지 못한 깨진 파일을 덮어쓰지 않게)
 _save_failing = False       # 저장 실패를 한 번만 로그에 남기려고
 
@@ -51,6 +57,42 @@ def _tmp_path():
 
 def _bak_path():
     return SAVE_PATH + ".bak"
+
+
+def _marker_path():
+    return os.path.join(SAVE_DIR, MARKER_NAME)
+
+
+def _record_text(total, settings, farm):
+    """저장 파일 글. 봉인은 total 과 farm 만 덮습니다 (settings 는 컴퓨터마다 다른 창 설정)."""
+    return json.dumps({"total": total, "settings": settings, "farm": farm, "seal": seal.make(total, farm)})
+
+
+def _has_seal(path):
+    """파일이 없거나 봉인("seal" 항목)이 있으면 True. 못 읽으면 False"""
+    if not os.path.exists(path):
+        return True
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.loads(f.read())
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and "seal" in d
+
+
+def _write_marker():
+    """키가 있는 실행에서 봉인한 저장을 마친 뒤: .seal 이 없으면 만듭니다. 업데이트 직후 첫 저장에서는 예전(봉인 없는) 본 파일이
+    .bak 으로 옮겨지므로, .bak 도 봉인된 뒤에 만듭니다 (그 .bak 으로 되살려도 'edited' 가 되지 않게)."""
+    if not seal.has_key():
+        return
+    path = _marker_path()
+    if os.path.exists(path) or not _has_seal(_bak_path()):
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("")
+    except OSError as e:
+        _log(f".seal 을 만들지 못함: {e!r}")
 
 
 def read_record(d):
@@ -81,7 +123,8 @@ def read_record(d):
 
 
 def _read_save(path):
-    """저장 파일 하나를 읽어 ((total, settings, farm), 기본값으로 바꾼 항목 목록). 깨졌으면 ValueError, 못 열면 OSError."""
+    """저장 파일 하나를 읽어 ((total, settings, farm), 기본값으로 바꾼 항목 목록, 읽은 dict).
+    깨졌으면 ValueError, 못 열면 OSError. (봉인 확인은 load 가 읽은 dict 로 합니다)"""
     last = None
     for _ in range(3):                          # 백신·동기화 프로그램이 잠깐 잡고 있을 수 있어 조금 기다렸다 다시
         try:
@@ -98,7 +141,7 @@ def _read_save(path):
     except ValueError:
         raise ValueError("JSON 이 아니거나 내용이 깨짐")
     total, settings, farm, problems = read_record(d)
-    return (total, settings, farm), problems
+    return (total, settings, farm), problems, d
 
 
 def _free_name(base):
@@ -141,7 +184,7 @@ def _kept_text(kept):
 
 
 def _try_read(path, kept):
-    """load 의 한 단계: 읽으면 (결과, 문제 목록), 깨졌으면 그 파일을 .broken 으로 옮기고 kept 에 적은 뒤 None.
+    """load 의 한 단계: 읽으면 (결과, 문제 목록, 읽은 dict), 깨졌으면 그 파일을 .broken 으로 옮기고 kept 에 적은 뒤 None.
     본 파일을 옮기지도 못하면 OSError (덮어쓰면 안 되므로 저장을 막아야 함)."""
     try:
         return _read_save(path)
@@ -159,9 +202,10 @@ def _try_read(path, kept):
 
 def load():
     """(total, settings, farm). 본 파일 → 저장 도중 끝나 남은 .tmp(다 쓴 것만 읽힘) → .bak 순서로 읽습니다.
-    깨진 파일은 .broken 으로 남기고, 파일이 있었는데 새 농장으로 시작하거나 값을 고쳤으면 last_load_kind / last_load_note 에 남깁니다."""
-    global last_load_kind, last_load_note, _blocked
-    last_load_kind, last_load_note, _blocked = "", "", False
+    깨진 파일은 .broken 으로 남기고, 파일이 있었는데 새 농장으로 시작하거나 값을 고쳤으면 last_load_kind / last_load_note 에 남깁니다.
+    읽은 파일의 봉인이 맞지 않으면 농장에 'dev' 표시를 남기고 last_load_mark 에 적습니다 (_seal_mark)."""
+    global last_load_kind, last_load_note, last_load_mark, _blocked
+    last_load_kind, last_load_note, last_load_mark, _blocked = "", "", "", False
     main, tmp, bak = SAVE_PATH, _tmp_path(), _bak_path()
     had_main, had_bak = os.path.exists(main), os.path.exists(bak)
     kept = []                                   # .broken 으로 남긴 파일들
@@ -177,7 +221,8 @@ def load():
             return 0, {}, new_farm()
         if got is None:
             continue
-        res, problems = got
+        res, problems, raw = got
+        _seal_mark(raw, res[2])
         if path == bak or (path == tmp and had_main):
             _set_note("backup", "저장 파일을 읽지 못해 바로 전 백업에서 기록을 되살렸어요. "
                                 "마지막 몇 초 동안의 기록은 빠졌을 수 있어요." + _kept_text(kept))
@@ -189,6 +234,16 @@ def load():
     if had_main or had_bak:
         _set_note("broken", "저장 파일이 깨져서 읽지 못했고 백업도 쓸 수 없어 새로 시작해요." + _kept_text(kept))
     return 0, {}, new_farm()
+
+
+def _seal_mark(raw, farm):
+    """읽은 저장 파일 raw 의 봉인을 확인해, 맞지 않으면 farm 에 'dev' 표시를 남깁니다 (키가 없는 실행은 아무것도 안 함).
+    알림 상자는 띄우지 않고 로그에 한 번만 남깁니다. 표시는 다음 저장에서 봉인과 함께 파일에 남습니다."""
+    global last_load_mark
+    mark = seal.load_mark(raw, os.path.exists(_marker_path()))
+    if mark and mark_dev(farm, mark):
+        last_load_mark = mark
+        _log(f"저장 파일 봉인이 맞지 않아 농장에 '{mark}' 표시를 남김 (온라인 순위에서 빠짐)")
 
 
 def _remove(path):
@@ -222,7 +277,7 @@ def save(total, settings, farm):
         return False
     tmp = _tmp_path()
     try:
-        text = json.dumps({"total": total, "settings": settings, "farm": farm})
+        text = _record_text(total, settings, farm)
         os.makedirs(SAVE_DIR, exist_ok=True)
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
@@ -243,6 +298,7 @@ def save(total, settings, farm):
     if _save_failing:
         _log("저장이 다시 됨")
     _save_failing = False
+    _write_marker()
     return True
 
 
@@ -256,8 +312,10 @@ def export_name(now=None):
 
 
 def build_export(total, settings, farm):
+    """내보낼 파일 내용. 저장 파일처럼 봉인을 붙입니다 (불러올 때 확인)."""
     st = {k: v for k, v in settings.items() if k not in NOT_EXPORTED}
-    return {"total": int(total), "settings": st, "farm": farm}
+    total = int(total)
+    return {"total": total, "settings": st, "farm": farm, "seal": seal.make(total, farm)}
 
 
 def write_export(path, total, settings, farm):
@@ -270,9 +328,11 @@ def write_export(path, total, settings, farm):
         return f"파일을 쓰지 못했어요 ({e.__class__.__name__})"
 
 
-def parse_import(text):
+def parse_import(text, report=False):
     """불러온 글을 확인해 (total, settings, farm)을 돌려줍니다. 쌀먹 기록이 아니거나 값이 이상하면 ValueError(안내 글).
-    저장 파일 읽기와 달리 이상한 값을 조용히 고치지 않습니다 (고치면 보석·동물 등이 말없이 사라질 수 있어서)."""
+    저장 파일 읽기와 달리 이상한 값을 조용히 고치지 않습니다 (고치면 보석·동물 등이 말없이 사라질 수 있어서).
+    봉인이 맞지 않거나 없으면(키가 있는 exe 만) 농장에 'dev' 표시를 남깁니다 (seal.import_mark).
+    report=True 면 (total, settings, farm, 새로 남긴 표시 "edited" / "debug" / None) — 화면이 가져오기 전에 알리려고."""
     try:
         d = json.loads(text)
     except Exception:
@@ -283,17 +343,23 @@ def parse_import(text):
     if problems:
         shown = ", ".join(problems[:5]) + (f" 외 {len(problems) - 5}개" if len(problems) > 5 else "")
         raise ValueError(f"기록 안의 값이 올바르지 않아요 ({shown}).")
-    return total, {k: v for k, v in settings.items() if k not in KEEP_ON_IMPORT}, farm
+    mark = seal.import_mark(d)
+    if mark and not mark_dev(farm, mark):
+        mark = None                             # 이미 같거나 더 강한 표시가 있던 기록
+    settings = {k: v for k, v in settings.items() if k not in KEEP_ON_IMPORT}
+    if report:
+        return total, settings, farm, mark
+    return total, settings, farm
 
 
-def read_import(path):
+def read_import(path, report=False):
     """파일을 읽어 parse_import 결과를 돌려줍니다. 문제가 있으면 ValueError(안내 글)."""
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
             text = f.read()
     except Exception:
         raise ValueError("파일을 읽지 못했어요.")
-    return parse_import(text)
+    return parse_import(text, report)
 
 
 def merge_settings(current, imported):

@@ -32,7 +32,7 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
-from ssalmeok.core.farm import new_farm
+from ssalmeok.core.farm import mark_dev, new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
@@ -80,7 +80,10 @@ class Controller(QObject):
         total, settings, farm = load()
         game = Game(farm, clock=clock, mono=mono or time.monotonic)
         game.total = total
-        return cls(game, settings, parent), store.last_load_note
+        ctl = cls(game, settings, parent)
+        if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
+            ctl.unsaved = True
+        return ctl, store.last_load_note
 
     def fix_looks(self):
         """고른 스킨·글꼴이 없는 것이면(다른 버전의 기록 등) 기본으로"""
@@ -464,8 +467,14 @@ class Controller(QObject):
         store.discard_carry()
 
     # ----- 디버그 모드 전용 (ui/debug 의 디버그 창만 부름. 보통 실행에서는 아무도 부르지 않음) -----
+    # 숫자를 바꾸는 기능(debug_add, debug_grow_all, debug_boost, debug_grant_animals)은 농장에 'debug' 표시를 남깁니다
+    # (core/farm.py 의 mark_dev, 서버가 전체 순위에서 뺌). 매크로 경고 보기·동물 목록 다시 읽기는 기록을 바꾸지 않아 남기지 않습니다.
+    def _mark_debug(self):
+        mark_dev(self.game.farm, "debug")
+
     def debug_add(self, coins=0, gems=0, presses=0):
         """코인·보석을 더하고, 키 입력 presses 번을 한 번에 넣습니다 (총 횟수·경험치·작물 성장. 초당 횟수에는 안 넣음)."""
+        self._mark_debug()
         g = self.game
         g.farm["coins"] = max(0, g.farm["coins"] + int(coins))
         g.gems = max(0, g.gems + int(gems))
@@ -477,6 +486,7 @@ class Controller(QObject):
 
     def debug_grow_all(self):
         """가진 작물을 모두 다 자란 상태로 만듭니다."""
+        self._mark_debug()
         for st in self.game.farm["crops"]:
             st["stage"] = 3
             st["progress"] = 0.0
@@ -484,6 +494,7 @@ class Controller(QObject):
 
     def debug_boost(self, kind, arg):
         """부스트를 값을 치르지 않고 켭니다. kind 'crop': arg = 부스트 id / 'level': arg = 배수"""
+        self._mark_debug()
         if kind == "crop":
             self.game.start_boost(arg)
         else:
@@ -497,6 +508,7 @@ class Controller(QObject):
 
     def debug_grant_animals(self):
         """목록의 모든 동물을 한 마리씩 줍니다 (이미 있는 것은 그대로). 준 마릿수."""
+        self._mark_debug()
         owned = self.game.farm["animals"]
         given = 0
         for a in ANIMALS:

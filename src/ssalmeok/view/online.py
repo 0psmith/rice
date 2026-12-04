@@ -1,10 +1,11 @@
 """쌀먹 - 온라인 화면(계정, 친구·순위, 권한, 동기화 표시)에 보일 글자 계산 (Qt 없음).
 상태 값은 ui/online.py 의 OnlineService.view_state() 가 만드는 dict 입니다:
 {enabled, logged_in, nickname, role, need_profile, status, other_name, server_version, login_kind, helping, helpers,
-flagged}.
+flagged, flag_reason}.
 helping: 이 컴퓨터가 같이 치는 기기 (주 기기 이름은 other_name), helpers: 주 기기일 때 같이 치는 다른 기기 이름들.
 flagged: 서버가 '매크로 의심' 표시를 함 (전체 순위에서 빠짐). 화면 글에는 기준 숫자(초당·하루 몇 번)를 쓰지 않습니다
-(숫자를 알려 주면 그 바로 아래로 맞춰 칠 수 있어서)."""
+(숫자를 알려 주면 그 바로 아래로 맞춰 칠 수 있어서).
+flag_reason: 서버가 표시한 까닭 (stats.flag_reason). "debug" / "edited" 면 디버그 기능·저장 파일 변경 안내, 그 밖(없음 포함)은 매크로 안내."""
 import datetime
 
 from ssalmeok.core import animals as animal_list
@@ -27,11 +28,42 @@ FLAG_TITLE = "🚨 전체 순위에서 빠졌어요"
 FLAG_DESC = ("사람이 치기 어려운 속도의 기록이 있어서 '매크로 의심'으로 표시됐어요. 친구 순위에는 그대로 나오고, "
              "게임은 평소처럼 할 수 있어요. 잘못된 것 같으면 쌀먹 주인에게 말해 주세요.")
 FLAG_RANK_NOTE = "🚨 매크로 의심으로 전체 순위에서 빠져 있어요 (친구 순위에는 나와요)"
+# 디버그 기능이나 저장 파일 변경 흔적으로 표시됨 (flag_reason 이 "debug" / "edited", core/farm.py 의 'dev' 표시)
+TAMPER_REASONS = ("debug", "edited")
+TAMPER_NOTE = "디버그 기능이나 저장 파일을 바꾼 흔적이 있어 전체 순위에서 빠졌어요."
+TAMPER_DESC = (TAMPER_NOTE + " 친구 순위에는 그대로 나오고, 게임은 평소처럼 할 수 있어요. "
+               "잘못된 것 같으면 쌀먹 주인에게 말해 주세요.")
+TAMPER_RANK_NOTE = "🚨 " + TAMPER_NOTE + " (친구 순위에는 나와요)"
 
 PRIVACY_NOTE = ("서버에는 농장 기록(키를 누른 횟수 포함)과 닉네임이 올라가요. 어떤 키를 눌렀는지는 어디에도 저장하지 않아요. "
                 "로그인한 이메일은 다른 사람에게 보이지 않아요. 여러 컴퓨터에서 이어 할 때 구분하려고 컴퓨터 이름도 함께 저장해요(나만 볼 수 있음). "
                 "로그인한 컴퓨터의 쌀먹 버전과 운영체제(Windows·Mac)도 문제를 고칠 때 보려고 저장해요(다른 사람에게는 보이지 않음). "
                 "여러 컴퓨터에서 같이 칠 때도 보내는 것은 누른 횟수뿐이에요.")
+
+
+def flag_texts(reason):
+    """의심 표시 안내 글 (제목, 계정 창 설명, 순위 창 한 줄). reason 은 서버의 flag_reason (없으면 None)."""
+    if reason in TAMPER_REASONS:
+        return FLAG_TITLE, TAMPER_DESC, TAMPER_RANK_NOTE
+    return FLAG_TITLE, FLAG_DESC, FLAG_RANK_NOTE
+
+
+# 기록 불러오기(가져오기) 확인 상자의 경고: 가져오면 농장에 'dev' 표시가 붙어 온라인 순위에서 빠질 때
+IMPORT_EDITED = "이 파일은 쌀먹 밖에서 바뀌었거나 예전 버전에서 내보낸 파일이라, 가져오면 온라인 순위에서 빠져요."
+IMPORT_DEBUG = "이 파일은 개발용으로 켠 쌀먹(디버그 모드)에서 내보낸 파일이라, 가져오면 온라인 순위에서 빠져요."
+IMPORT_MARKED = "이 기록에는 디버그 기능이나 저장 파일을 바꾼 흔적이 남아 있어서, 가져오면 온라인 순위에서 빠져요."
+
+
+def import_warning(mark, farm):
+    """불러오기 확인 상자에 덧붙일 경고 글 (없으면 ""). mark: 이번에 새로 남긴 표시 (storage.save.parse_import report=True),
+    farm: 가져올 농장 (원래 'dev' 표시가 있던 기록인지 봄)."""
+    if mark == "edited":
+        return IMPORT_EDITED
+    if mark == "debug":
+        return IMPORT_DEBUG
+    if isinstance(farm, dict) and farm.get("dev") in TAMPER_REASONS:
+        return IMPORT_MARKED
+    return ""
 
 
 def provider_name(provider):

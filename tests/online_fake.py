@@ -65,6 +65,8 @@ class FakeCloud:
         self.slow_push = 0.0        # push_presses 를 이만큼 늦게 답함 (끌 때 시간 제한 확인)
         self.flagged = set()        # 서버가 '매크로 의심' 표시를 한 사용자 (stats.flagged)
         self.stats_fail = False     # stats 읽기를 서버 오류(500)로 답함 (표시를 못 읽는 경우)
+        self.flag_reasons = {}      # uid -> 표시한 까닭 (stats.flag_reason: 'speed' / 'debug' / 'edited' ...)
+        self.old_stats = False      # flag_reason 열이 없는 예전 서버 흉내 (그 열을 고르면 400)
         self.devices = []           # 받은 report_device (사용자, 인자)
         self.devices_fail = False   # report_device 를 서버 오류(500)로 답함
         # 기간 순위 (period_leaderboard / my_periods). 날짜는 today(한국 시각 날짜 흉내) 기준으로 서버와 같은 규칙으로 셈
@@ -206,15 +208,21 @@ class FakeCloud:
             self.users[uid]["save"]["updated_at"] = iso(t)
 
     def _get_stats(self, req):
-        """GET stats?select=flagged&user_id=eq.<나>: 본인 줄만 (RLS 흉내). 기록이 없고 표시도 없으면 빈 목록"""
+        """GET stats?select=flagged,flag_reason&user_id=eq.<나>: 본인 줄만 (RLS 흉내). 기록이 없고 표시도 없으면 빈 목록"""
         if self.stats_fail:
             return 500, {"message": "서버 오류 흉내"}
+        cols = req.query.get("select", "").split(",")
+        if self.old_stats and "flag_reason" in cols:
+            return 400, {"code": "42703", "message": "column stats.flag_reason does not exist"}
         uid = req.query.get("user_id", "")[3:]
         if uid != self.uid_of(req) or uid not in self.users:
             return 200, []
         if uid not in self.flagged and not self.users[uid].get("save"):
             return 200, []
-        return 200, [{"flagged": uid in self.flagged}]
+        row = {"flagged": uid in self.flagged}
+        if "flag_reason" in cols:
+            row["flag_reason"] = self.flag_reasons.get(uid) if uid in self.flagged else None
+        return 200, [row]
 
     def _report_device(self, req):
         uid = self.uid_of(req)

@@ -62,7 +62,7 @@ class SaveLoadTest(TempSave):
 
     def test_save_writes_only_counts(self):
         store.save(5, {"topmost": True}, new_farm())
-        self.assertEqual(set(self.read()), {"total", "settings", "farm"})
+        self.assertEqual(set(self.read()), {"total", "settings", "farm", "seal"})     # seal: storage/seal.py
 
 
 class ExportImportTest(TempSave):

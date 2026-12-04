@@ -15,8 +15,8 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.sync_choice import summary_card
-from ssalmeok.view.online import (CONFLICT, FLAG_DESC, FLAG_TITLE, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED,
-                                  SYNCING, names_text, outdated_text, provider_name, role_name, status_text)
+from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED,
+                                  SYNCING, flag_texts, names_text, outdated_text, provider_name, role_name, status_text)
 
 STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
                SYNCING: "서버와 기록을 맞추고 있어요.",
@@ -109,7 +109,8 @@ class AccountWindow(RowsMixin, PopupWindow):
             self.text_block(ml, "온라인 기능을 쓸 수 없어요", "이 버전에는 서버 설정이 없어요. 게임은 그대로 할 수 있어요.")
             return
         if svc.flagged and svc.logged_in and svc.profile is not None:
-            lay.addWidget(warn_row(self.ctl, FLAG_TITLE, FLAG_DESC))       # 맨 위에 (스크롤하지 않아도 보이게)
+            title, desc, _ = flag_texts(svc.flag_reason)                   # 까닭(매크로 / 디버그·파일 변경)에 맞는 글
+            lay.addWidget(warn_row(self.ctl, title, desc))                  # 맨 위에 (스크롤하지 않아도 보이게)
         self.fill_messages(lay)
         if svc.login_kind is not None:
             self.fill_waiting(lay)

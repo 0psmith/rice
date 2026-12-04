@@ -5,7 +5,7 @@
     내 오늘·이번 주·이번 달 친 수(my_periods), [◀ 지난주]로 바로 전 기간을 봄. 고른 기간은 앱이 켜 있는 동안만 기억합니다.
 - 친구: 닉네임으로 찾아 친구 요청, 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기)
 농장 요약은 레벨·총 입력·스킨과 가진 동물 그림(그림이 없으면 이름)입니다. 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
-서버가 '매크로 의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다.
+서버가 '의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다 (까닭 svc.flag_reason 에 맞는 글, view.online.flag_texts).
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
@@ -15,8 +15,8 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.account import warn_row
-from ssalmeok.view.online import (FLAG_RANK_NOTE, PERIOD_EMPTY, PERIOD_TABS, TOTAL, animal_name, back_button_text,
-                                  farm_lines, kst_today, my_periods_text, period_cells, period_head, period_range,
+from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, TOTAL, animal_name, back_button_text,
+                                  farm_lines, flag_texts, kst_today, my_periods_text, period_cells, period_head, period_range,
                                   rank_cells)
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
@@ -329,7 +329,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         bl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()))
         lay.addWidget(bar)
         if self.svc.flagged:
-            lay.addWidget(warn_row(self.ctl, FLAG_RANK_NOTE))
+            lay.addWidget(warn_row(self.ctl, flag_texts(self.svc.flag_reason)[2]))
         if self.period == TOTAL:
             self.fill_total(lay)
         else:

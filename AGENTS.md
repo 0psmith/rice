@@ -125,7 +125,7 @@ src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패�
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
 installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
-scripts/                         bump_version.py (버전 올리기), check.py (CI 확인)
+scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일)
 tests/                           단위 테스트 (unittest)
 docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내)
 .github/workflows/build.yml      빌드·릴리스 CI
@@ -142,7 +142,7 @@ core/                    게임 규칙과 데이터 (Qt 없음)
   balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴) 표
   animals.py farm.py game.py fmt.py
   petfiles.py            펫 파일 규칙: GIF/PNG 머리 읽기, zip 풀기, 모션 짐작, PetStore 인터페이스 (배포 앱도 씀)
-storage/save.py          저장 파일
+storage/save.py seal.py  저장 파일, 저장 파일 봉인 (seal: 앱 밖에서 고친 파일 알아보기)
 update/                  version.py, updater.py
 net/                     온라인 (Qt 없음, 표준 라이브러리만): config, client(Supabase REST·Storage·Function),
                          auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장)
@@ -178,11 +178,15 @@ ui/                      Qt 화면
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
-- `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`).
+- `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
+- `storage/seal.py`: 저장 파일 봉인. 저장 파일과 내보낸 파일에 `"seal"`(total·farm의 HMAC-SHA256, 창 설정은 빼고)을 같이 씁니다. 키는 빌드할 때 GitHub secret `SAVE_SEAL_KEY`(16진수)로 `scripts/write_seal_key.py`가 만드는 `storage/_seal_key.py`에 있고, 이 파일은 `.gitignore`에 있어 커밋하지 않습니다(`scripts/check.py`가 확인. 저장소가 공개라 키가 올라가면 누구나 다시 봉인할 수 있음). **키는 바꾸지 않습니다.** 바꾸면 모든 사람의 저장 파일이 `edited`로 표시돼 순위에서 빠집니다. 키가 없는 실행(소스 실행, 이 컴퓨터에서 만든 exe)은 `{"by": "source"}`만 쓰고 확인하지 않습니다.
+  - 읽을 때(키가 있는 exe만): 봉인이 틀리면 `edited`, 소스 실행이 쓴 파일이면 `debug` 표시를 농장에 조용히 남깁니다(상자 없음, 로그 한 줄, 게임은 그대로, 다음 저장에서 봉인과 함께 남음). 봉인이 없으면 저장 폴더의 `.seal` 파일(이 컴퓨터가 봉인한 저장을 쓴 적이 있다는 표시)이 있을 때만 `edited`입니다(예전 버전에서 올린 뒤 처음 켤 때는 받아들임).
+  - 불러오기(가져오기): 봉인이 틀리거나 없으면 `edited`, 소스 실행이 내보낸 파일이면 `debug`. 설정 창의 확인 상자가 가져오기 전에 "가져오면 온라인 순위에서 빠져요"라고 알립니다(`read_import(path, report=True)`, `view/online.py`의 `import_warning`).
+  - 진짜 막는 곳은 서버(`supabase/migrations/20261210000000_tamper_guard.sql`)입니다. 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 기록 변조 막기".
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
 - `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
 - `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
@@ -228,7 +232,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 ## 디버그 모드
 
 - 켜기: 소스 실행(`.\2_run.bat`, `uv run python -m ssalmeok`)은 늘 디버그 모드입니다(`app.debug_requested`). 사용자 화면 그대로 보려면 `.\2_run.bat nodebug`(`--no-debug`)로 켭니다. exe(`sys.frozen`)는 늘 디버그 모드가 아니고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
-- 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다.
+- 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다. 숫자를 바꾸는 조작(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기)은 농장에 `dev: "debug"` 표시를 남겨 그 기록은 전체 순위에서 빠집니다(매크로 경고 보기는 남기지 않음).
 - 디버그 창의 펫 탭은 `resources/animals`를 직접 고칩니다(`LocalPetStore`). GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일 규칙은 `core/petfiles.py`, json 규칙은 `devtools/pets.py`에 있습니다.
 - **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 펫 담당·주인 계정은 우클릭 메뉴 "펫 관리"로 같은 편집기를 열고, 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 30분마다 `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고, 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
 - 고친 뒤에는 `core/animals.reload()`가 `ANIMALS`/`ANIMAL_BY_ID`를 그 자리에서 다시 채우고, 그림 캐시(`AnimalAssets.clear`)를 비운 뒤 `changed(all)`을 보냅니다. 앱을 다시 켤 필요가 없습니다.
@@ -256,7 +260,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 2. `releases/<새 버전>.md`를 씁니다.
 3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 

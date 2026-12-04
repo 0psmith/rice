@@ -552,7 +552,8 @@ class FlagNoticeTest(OnlineUICase):
 
     def test_texts_have_no_numbers(self):
         """기준 숫자(초당·하루 몇 번)는 화면 글 어디에도 쓰지 않음"""
-        for text in (V.FLAG_TITLE, V.FLAG_DESC, V.FLAG_RANK_NOTE):
+        for text in (V.FLAG_TITLE, V.FLAG_DESC, V.FLAG_RANK_NOTE, V.TAMPER_DESC, V.TAMPER_RANK_NOTE,
+                     V.IMPORT_EDITED, V.IMPORT_DEBUG, V.IMPORT_MARKED):
             self.assertFalse(any(c.isdigit() for c in text), text)
 
     def test_account_flagged(self):
@@ -568,6 +569,22 @@ class FlagNoticeTest(OnlineUICase):
         self.assertIs(lay.itemAt(0).widget(), row)              # 맨 위
         self.assertIn("빠졌어요", V.FLAG_TITLE)
         self.shot(acc, "account_flagged")
+
+    def test_tamper_reason(self):
+        """까닭이 디버그·파일 변경('debug' / 'edited')이면 매크로 대신 그 안내"""
+        self.cloud.flag_reasons["u1"] = "debug"
+        win = self.flagged_window()
+        self.assertEqual(self.svc.flag_reason, "debug")
+        win.open_account()
+        self.idle()
+        [row] = self.warn_rows(win.account_win)
+        self.assertEqual(texts(row), [V.FLAG_TITLE, V.TAMPER_DESC])
+        self.shot(win.account_win, "account_flagged_tamper")
+        win.open_social()
+        self.idle()
+        [row] = self.warn_rows(win.social_win)
+        self.assertEqual(texts(row), [V.TAMPER_RANK_NOTE])
+        self.assertIn("디버그 기능이나 저장 파일을 바꾼 흔적이 있어 전체 순위에서 빠졌어요.", texts(row)[0])
 
     def check_no_notice(self, win):
         win.open_account()

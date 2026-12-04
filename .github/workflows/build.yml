@@ -8,6 +8,8 @@
 #   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build / build-mac job 은 읽기 전용
 #   Mac 서명 인증서(secret MAC_CERT_P12, MAC_CERT_PASSWORD)는 PR 빌드에는 넘기지 않음 (없으면 ad-hoc 서명)
 #   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
+#   저장 파일 봉인 키(secret SAVE_SEAL_KEY, 16진수)는 확인 단계 뒤, 빌드 바로 전에 src/ssalmeok/storage/_seal_key.py 로 씀
+#   (scripts/write_seal_key.py. 테스트는 키 없이 돎). PR 빌드에는 넘기지 않음. 태그 빌드에서 비어 있으면 실패
 name: build
 
 on:
@@ -52,6 +54,12 @@ jobs:
         run: |
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
           uv run --frozen python scripts/check.py $tag
+
+      - name: 저장 파일 봉인 키 넣기
+        env:
+          # 값은 env 로만 넘김 (명령 줄에 쓰지 않음). PR 빌드에는 넘기지 않음 (PR 코드가 키를 읽지 못하게)
+          SAVE_SEAL_KEY: ${{ github.event_name != 'pull_request' && secrets.SAVE_SEAL_KEY || '' }}
+        run: uv run --frozen python scripts/write_seal_key.py
 
       - name: 포터블 exe 빌드
         shell: cmd
@@ -122,6 +130,11 @@ jobs:
           tag=""
           if [ "${{ github.ref_type }}" = "tag" ]; then tag="${{ github.ref_name }}"; fi
           uv run --frozen python scripts/check.py $tag
+
+      - name: 저장 파일 봉인 키 넣기
+        env:
+          SAVE_SEAL_KEY: ${{ github.event_name != 'pull_request' && secrets.SAVE_SEAL_KEY || '' }}
+        run: uv run --frozen python scripts/write_seal_key.py
 
       - name: .app 빌드, 서명, zip
         env:

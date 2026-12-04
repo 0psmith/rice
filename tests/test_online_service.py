@@ -250,7 +250,8 @@ class FlagTest(OnlineCase):
         self.assertTrue(svc.flagged)
         self.assertTrue(svc.view_state()["flagged"])
         [req] = self.flag_reads()
-        self.assertEqual(req.query, {"select": "flagged", "user_id": "eq.u1"})
+        self.assertEqual(req.query, {"select": "flagged,flag_reason", "user_id": "eq.u1"})
+        self.assertIsNone(svc.flag_reason)
         self.assertEqual(svc.status, SYNCED)                    # 표시가 있어도 동기화·게임은 그대로
         svc.tick()                                              # 60초마다 하는 일에서는 다시 묻지 않음
         self.idle()
@@ -299,6 +300,28 @@ class FlagTest(OnlineCase):
         svc.refresh_flag()
         self.idle()
         self.assertEqual(len(self.flag_reads()), n)            # 로그인하지 않았으면 묻지 않음
+
+    def test_flag_reason(self):
+        """표시한 까닭(flag_reason)도 읽음. 예전 서버(열 없음)면 까닭 없이 표시만. 표시가 풀리면 까닭도 지움"""
+        self.cloud.add_user("u1", "쌀먹왕")
+        self.cloud.flagged.add("u1")
+        self.cloud.flag_reasons["u1"] = "edited"
+        svc = self.make(token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertEqual((svc.flagged, svc.flag_reason), (True, "edited"))
+        self.assertEqual(svc.view_state()["flag_reason"], "edited")
+        self.cloud.old_stats = True
+        self.kinds.clear()
+        svc.refresh_flag()
+        self.idle()
+        self.assertEqual((svc.flagged, svc.flag_reason), (True, None))
+        self.assertIn(frozenset({"online"}), self.kinds)        # 까닭만 바뀌어도 알림
+        self.cloud.old_stats = False
+        self.cloud.flagged.clear()
+        svc.refresh_flag()
+        self.idle()
+        self.assertEqual((svc.flagged, svc.flag_reason), (False, None))
 
     def test_refresh_user_reads_flag(self):
         self.cloud.add_user("u1", "쌀먹왕")
