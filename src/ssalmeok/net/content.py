@@ -134,7 +134,8 @@ def safe_path(kind, iid, path):
     if not isinstance(path, str):
         return None
     parts = path.split("/")
-    if len(parts) != 3 or parts[0] != kind or parts[1] != iid or parts[2].startswith(".") \
+    if not isinstance(iid, str) or not C.ID_RE.match(iid) \
+            or len(parts) != 3 or parts[0] != kind or parts[1] != iid or parts[2].startswith(".") \
             or not C.FILE_RE.match(parts[2]):
         return None
     return path
@@ -339,7 +340,7 @@ class ContentCache:
             part = dest + ".part"
             with open(part, "wb") as fh:
                 fh.write(data)
-            os.replace(part, dest)
+            filecheck.replace(part, dest)
             rec = filecheck.record(dest, data)
             if checked is not None and rec is not None:
                 checked[path] = rec
@@ -434,11 +435,12 @@ class ContentCache:
                     wants[path] = sha if _sha_ok(sha) else wants.get(path)
         return wants
 
-    def _check(self, index, fix=False):
-        """캐시 목록의 파일을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만"""
+    def _check(self, index, fix=False, deep=False):
+        """캐시 목록의 파일을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만.
+        deep: 기록을 믿지 않고 모두 읽어 셈"""
         if not isinstance(index.get("checked"), dict):
             index["checked"] = {}
-        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix)
+        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix, deep=deep)
         self.bad = bad
         return bad, changed
 
@@ -448,12 +450,15 @@ class ContentCache:
 
     def verify(self):
         """파일을 확인해 바꿔치기된 파일을 지우고(다음 sync 가 다시 받음) 확인 기록을 적습니다 (서버 확인 스레드에서).
-        바꿔치기된 서버 경로 집합"""
+        이번 실행의 첫 확인은 적어 둔 기록을 믿지 않고 모든 파일을 읽습니다. 바꿔치기된 서버 경로 집합"""
         with _lock_for(self.root):
+            deep = filecheck.deep_pending(self.root)
             index = self.load_index()
-            bad, changed = self._check(index, fix=True)
+            bad, changed = self._check(index, fix=True, deep=deep)
             if changed:
                 self._save_index(index)
+            if deep:
+                filecheck.deep_done(self.root)
             return bad
 
     def _entries(self, whole=None):
@@ -462,7 +467,8 @@ class ContentCache:
         for key in sorted(index):
             e = index[key]
             if not isinstance(e, dict) or e.get("kind") not in C.KINDS or not isinstance(e.get("id"), str) \
-                    or item_key(e["kind"], e["id"]) != key or not isinstance(e.get("paths"), dict):
+                    or not C.ID_RE.match(e["id"]) or item_key(e["kind"], e["id"]) != key \
+                    or not isinstance(e.get("paths"), dict):
                 continue
             yield key, e
 

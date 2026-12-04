@@ -7,6 +7,7 @@
 import hashlib
 import os
 import shutil
+import stat
 import tempfile
 import time
 import unittest
@@ -122,15 +123,19 @@ class PetCacheVerifyTest(CacheBase):
     def test_unchanged_files_are_not_rehashed(self):
         filecheck.forget()                                             # 다시 켠 것처럼 (메모리 기록 없음)
         h = filecheck.hashes
-        self.assertEqual(self.cache.verify(), set())
         self.cache.animals()
         self.cache.bad_files()
-        self.assertEqual(filecheck.hashes, h)                           # 받을 때 적은 크기·시각 그대로: 읽지 않음
+        self.assertEqual(filecheck.hashes, h)                           # 화면 스레드: 받을 때 적은 크기·시각 그대로, 읽지 않음
+        self.assertEqual(self.cache.verify(), set())
+        self.assertEqual(filecheck.hashes, h + 6)                       # 확인 스레드의 이번 실행 첫 확인만 모두 읽음
+        self.assertEqual(self.cache.verify(), set())
+        self.cache.animals()
+        self.assertEqual(filecheck.hashes, h + 6)                       # 그 뒤로는 읽지 않음
         os.utime(self.walk, ns=(time.time_ns(), time.time_ns() + 5_000_000_000))   # 내용은 그대로, 시각만 바뀜
         self.assertEqual(self.cache.verify(), set())
-        self.assertEqual(filecheck.hashes, h + 1)                       # 그 파일만 다시 읽음
+        self.assertEqual(filecheck.hashes, h + 7)                       # 그 파일만 다시 읽음
         self.assertEqual(self.cache.verify(), set())
-        self.assertEqual(filecheck.hashes, h + 1)
+        self.assertEqual(filecheck.hashes, h + 7)
 
     def test_upgrade_without_records_hashes_once(self):
         index = self.cache.load_index()
@@ -141,12 +146,40 @@ class PetCacheVerifyTest(CacheBase):
         self.assertEqual(self.ids(), ["zz_owl", "zz_rare"])            # 화면 스레드(켤 때): 읽어서 확인, 적지는 않음
         self.assertEqual(filecheck.hashes, h + 6)
         self.assertNotIn("checked", self.cache.load_index())
-        self.assertEqual(self.cache.verify(), set())                   # 확인 스레드: 메모리 기록으로 다시 읽지 않고 적음
-        self.assertEqual(filecheck.hashes, h + 6)
+        self.assertEqual(self.cache.verify(), set())                   # 확인 스레드: 첫 확인은 모두 읽고 적음
         self.assertEqual(len(self.cache.load_index()["checked"]), 6)
-        filecheck.forget()
-        self.cache.verify()
-        self.assertEqual(filecheck.hashes, h + 6)                       # 다음에 켤 때도 다시 읽지 않음
+        h = filecheck.hashes
+        filecheck.forget()                                             # 다음에 켬: 화면 스레드는 기록으로 건너뜀
+        self.assertEqual(self.ids(), ["zz_owl", "zz_rare"])
+        self.assertEqual(filecheck.hashes, h)
+
+    def test_forged_record_found_by_first_background_verify(self):
+        swap(self.walk, self.rare_walk)
+        index = self.cache.load_index()                                # 기록을 바꾼 파일에 맞춰 손으로 고침
+        index["checked"]["zz_owl/zz_owl_walk_32px.gif"] = {"st": filecheck.stat_of(self.walk),
+                                                           "sha": hashlib.sha256(self.owl["walk"]).hexdigest()}
+        self.cache._save_index(index)
+        filecheck.forget()                                             # 다시 켬
+        self.assertEqual(self.cache.bad_files(), set())                # 화면 스레드는 기록으로 건너뛰어 못 알아봄
+        self.assertEqual(self.cache.verify(), {"zz_owl/zz_owl_walk_32px.gif"})   # 확인 스레드의 첫 확인이 찾음
+        self.assertFalse(os.path.exists(self.walk))
+        self.assertEqual(self.cache.sync()["updated"], ["zz_owl"])
+        self.assertEqual(read(self.walk), self.owl["walk"])
+
+    def test_read_only_swapped_file_is_restored(self):
+        swap(self.walk, self.rare_walk)
+        os.chmod(self.walk, stat.S_IREAD)                              # 읽기 전용으로 바꿔 지우기를 막음
+        self.assertEqual(self.cache.verify(), {"zz_owl/zz_owl_walk_32px.gif"})
+        self.assertFalse(os.path.exists(self.walk))
+        self.assertEqual(self.cache.sync()["updated"], ["zz_owl"])
+        self.assertEqual(read(self.walk), self.owl["walk"])
+        dest = os.path.join(self.tmp, "ro.bin")                        # 읽기 전용 파일 위에 바꿔 넣기
+        swap(dest, data=b"old")
+        os.chmod(dest, stat.S_IREAD)
+        part = dest + ".part"
+        swap(part, data=b"new")
+        filecheck.replace(part, dest)
+        self.assertEqual(read(dest), b"new")
 
     def test_offline_swap_not_used(self):
         offline = P.PetCache(self.tmp, anon(closed_url()))
@@ -225,8 +258,22 @@ class ContentCacheVerifyTest(CacheBase):
         content_sync.apply_cached(cache=self.cache, now=self.cloud.server_time())
         self.assertEqual(content.file_of("font", "srvfont", "font"), self.font)
 
+    def test_bad_id_in_index_is_ignored(self):
+        outside = os.path.join(self.tmp, "x", "normal.png")
+        os.makedirs(os.path.dirname(outside), exist_ok=True)
+        swap(outside, data=b"keep")
+        bad_id = "..\\..\\x"
+        index = self.cache.load_index()
+        index["items"][f"skin/{bad_id}"] = {"kind": "skin", "id": bad_id, "data": {}, "status": "active", "sort": 0,
+                                            "rev": 1, "paths": {"normal": f"skin/{bad_id}/normal.png"},
+                                            "shas": {"normal": "0" * 16}}
+        self.cache._save_index(index)
+        self.cache.verify()
+        self.assertEqual(read(outside), b"keep")                       # 캐시 폴더 밖은 건드리지 않음
+        self.assertNotIn(f"skin/{bad_id}", self.keys())
+
     def test_offline_and_unchanged(self):
-        filecheck.forget()
+        self.cache.verify()                                            # 이번 실행 첫 확인 (모두 읽음)
         h = filecheck.hashes
         self.cache.verify()
         self.assertEqual(filecheck.hashes, h)
@@ -291,6 +338,27 @@ class PetSyncVerifyTest(PolicySyncCase):
         s.tick()
         self.wait(s)
         self.assertEqual(self.counts(), (head + 4, game + 1, pets + 1, cont + 1))
+
+    def test_persistent_failure_backs_off(self):
+        s = self.started()
+        swap(self.neon, self.gold)
+        self.cloud.content_fail = (500, {"message": "고장"})
+        cont = self.reads("content")
+        for _ in range(4):
+            s.tick()
+            self.wait(s)
+        self.assertEqual(self.reads("content"), cont + 2)               # 두 번 이어 실패하면 그 뒤 1분 확인은 번호만
+        self.assertTrue(s._repair_content)
+        self.assertFalse(s._repair_pets)                                # 펫은 따로: 붙잡히지 않음
+        self.assertIsNone(content.get("skin", "neon"))                  # 그동안 바꿔치기된 그림은 안 씀
+        self.cloud.content_fail = None
+        s._repair_at -= pet_sync.REPAIR_BACKOFF_S                      # 10분 지남
+        s.tick()
+        self.wait(s)
+        self.assertEqual(self.reads("content"), cont + 3)
+        self.assertFalse(s._repair)
+        self.assertEqual(s._repair_tries, 0)
+        self.assertIsNotNone(content.get("skin", "neon"))
 
     def test_offline_tick_falls_back_until_server_is_back(self):
         s = self.started()

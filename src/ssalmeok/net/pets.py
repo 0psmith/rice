@@ -109,7 +109,7 @@ def safe_path(aid, path, kind="walk"):
     if not isinstance(path, str):
         return None
     parts = path.split("/")
-    if len(parts) != 2 or parts[0] != aid or parts[1].startswith("."):
+    if not isinstance(aid, str) or not ID_RE.match(aid) or len(parts) != 2 or parts[0] != aid or parts[1].startswith("."):
         return None
     if kind == SHEET:
         ok = SHEET_RE.match(parts[1]) and parts[1].startswith(aid + "_")
@@ -306,7 +306,7 @@ class PetCache:
             part = dest + ".part"
             with open(part, "wb") as f:
                 f.write(data)
-            os.replace(part, dest)
+            filecheck.replace(part, dest)
             rec = filecheck.record(dest, data)
             if checked is not None and rec is not None:
                 checked[path] = rec
@@ -384,11 +384,12 @@ class PetCache:
                     wants[path] = _sha(shas.get(m))
         return wants
 
-    def _check(self, index, fix=False):
-        """캐시 목록의 그림을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만"""
+    def _check(self, index, fix=False, deep=False):
+        """캐시 목록의 그림을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만.
+        deep: 기록을 믿지 않고 모두 읽어 셈"""
         if not isinstance(index.get("checked"), dict):
             index["checked"] = {}
-        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix)
+        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix, deep=deep)
         self.bad = bad
         return bad, changed
 
@@ -398,12 +399,15 @@ class PetCache:
 
     def verify(self):
         """그림을 확인해 바꿔치기된 파일을 지우고(다음 sync 가 다시 받음) 확인 기록을 적습니다 (서버 확인 스레드에서).
-        바꿔치기된 서버 경로 집합"""
+        이번 실행의 첫 확인은 적어 둔 기록을 믿지 않고 모든 파일을 읽습니다. 바꿔치기된 서버 경로 집합"""
         with _lock_for(self.root):
+            deep = filecheck.deep_pending(self.root)
             index = self.load_index()
-            bad, changed = self._check(index, fix=True)
+            bad, changed = self._check(index, fix=True, deep=deep)
             if changed:
                 self._save_index(index)
+            if deep:
+                filecheck.deep_done(self.root)
             return bad
 
     def animals(self):
