@@ -133,10 +133,26 @@ else
   echo "인증서가 없어서 ad-hoc 서명을 합니다 (업데이트 뒤 입력 모니터링 권한을 다시 줘야 할 수 있어요)."
 fi
 
-SIGN=(codesign --force --deep --timestamp=none -s "$IDENTITY")
+SIGN=(codesign --force --timestamp=none -s "$IDENTITY")
 if [ -n "$KEYCHAIN" ]; then
   SIGN+=(--keychain "$KEYCHAIN")
 fi
+# 안쪽부터 하나씩 서명 (codesign --deep 은 Apple 이 권하지 않고, macOS 러너에서 Bus error 로 죽은 적이 있음)
+# 1) .framework 밖의 실행 파일·라이브러리(Mach-O)  2) .framework 묶음 (깊은 것부터)  3) 마지막에 .app
+sign_one() { "${SIGN[@]}" "$1" >/dev/null 2>&1 || { echo "서명 실패: $1"; "${SIGN[@]}" "$1"; return 1; }; }
+NSIGNED=0
+while IFS= read -r f; do
+  case "$f" in *.framework/*) continue ;; esac
+  if file -b "$f" | grep -q "Mach-O"; then
+    sign_one "$f" || fail "서명하지 못했어요: $f"
+    NSIGNED=$((NSIGNED + 1))
+  fi
+done < <(find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/$NAME" | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
+while IFS= read -r d; do
+  sign_one "$d" || fail "서명하지 못했어요: $d"
+  NSIGNED=$((NSIGNED + 1))
+done < <(find "$APP/Contents" -type d -name "*.framework" | awk '{ print gsub("/", "/") "\t" $0 }' | sort -rn | cut -f2-)
+echo "안쪽 $NSIGNED 개 서명"
 "${SIGN[@]}" "$APP" || fail "서명하지 못했어요."
 codesign --verify --deep --strict --verbose=2 "$APP" || fail "서명 확인에 실패했어요."
 codesign -dv "$APP" 2>&1 | grep -E "^(Identifier|Signature|Authority|TeamIdentifier)" || true
