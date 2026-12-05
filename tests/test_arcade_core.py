@@ -30,11 +30,23 @@ CFG = clean_config({})
 
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
         g = GAME_BY_ID["word_rain"]
         self.assertEqual(g["name"], "단어 소나기")
         self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
         self.assertTrue(g["desc"])
+        g = GAME_BY_ID["whack"]
+        self.assertEqual(g["name"], "두더지 잡기")
+        self.assertEqual(g["desc"], "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 병아리는 때리면 안 돼요! 60초 동안 점점 빨라져요.")
+        self.assertEqual(g["icon"], "arcade/whack/icon.png")
+
+    def test_game_lists_agree(self):
+        """게임 목록(GAMES)·보내는 횟수 칸(COUNT_KEYS)·관리 창 게임별 칸(GAME_ROWS)·게임별 설정 기본값(GAME_DEFAULTS)이 같은 게임들"""
+        from ssalmeok.net.arcade import COUNT_KEYS
+        from ssalmeok.view.admin import GAME_ROWS
+        self.assertEqual({g["id"] for g in GAMES}, set(COUNT_KEYS))
+        self.assertEqual(set(COUNT_KEYS), set(GAME_ROWS))
+        self.assertEqual(set(GAME_ROWS), set(GAME_DEFAULTS))
 
     def test_defaults(self):
         self.assertEqual(DEFAULT_CONFIG, {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})

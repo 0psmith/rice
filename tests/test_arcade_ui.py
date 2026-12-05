@@ -16,12 +16,17 @@ from test_window import APP, WindowCase
 
 from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
 
 from ssalmeok.core.arcade import GAMES, kst_day  # noqa: E402
+from ssalmeok.core.arcade.whack import GAME_SECONDS, MISS_PENALTY, Target  # noqa: E402
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
+from ssalmeok.paths import resource_path  # noqa: E402
+from ssalmeok.ui.windows.arcade import whack as W  # noqa: E402
 from ssalmeok.ui.windows.arcade.word_rain import MAX_DT, with_preedit  # noqa: E402
+from ssalmeok.view.admin import arcade_name  # noqa: E402
 
 SHOTS = os.environ.get("SSALMEOK_SHOTS")
 if SHOTS:                                   # 그림으로 볼 때만: offscreen 에는 한글 글꼴이 없어 기본 글꼴(맑은 고딕)을 직접 등록
@@ -129,7 +134,7 @@ class ListTest(ArcadeUICase):
         aw = self.open(win)
         self.assertEqual(aw.page_name(), "list")
         self.assertEqual(len(aw.cards), len(GAMES))
-        self.assertEqual(len(aw.cards), 1)
+        self.assertEqual(len(aw.cards), 2)
         t = texts(aw)
         self.assertIn("오늘 보석 0 / 30", t)
         self.assertIn(GAMES[0]["name"], t)
@@ -192,8 +197,10 @@ class ListTest(ArcadeUICase):
             aw.toggle_board(GAME)
             APP.processEvents()
             self.assertIn("불러오는 중…", texts(aw))
-        self.assertEqual(len(gate), 1)                          # 받는 중이면 다시 묻지 않음
-        real(*gate[0])
+        self.assertEqual([g for g, _ in gate].count(GAME), 1)   # 받는 중이면 다시 묻지 않음
+        self.assertEqual(len(gate), len(GAMES))                 # 열 때 게임마다 한 번씩
+        for args in gate:
+            real(*args)
         self.idle()
         t = texts(aw)
         self.assertNotIn("불러오는 중…", t)
@@ -492,6 +499,274 @@ class BonusTest(ArcadeUICase):
         self.assertTrue(box.isVisible())
         self.assertIn("1등", box.text())
         box.close()
+
+
+class WhackTest(ArcadeUICase):
+    """두더지 잡기 화면: 마당 클릭(더블클릭 포함)이 규칙으로 가는지, 멈춤, 끝, 창 닫기"""
+
+    def play_whack(self, aw, seed=1):
+        aw.play("whack", rng=random.Random(seed))
+        APP.processEvents()
+        return aw.view
+
+    @staticmethod
+    def put(view, hole, kind="mole", age=0.5):
+        """구멍에 다 올라온 대상을 직접 넣음 (난수 없이)"""
+        t = Target(hole, kind, 1.2, age=age, hp=2 if kind == "helmet" else 1)
+        view.model.targets.append(t)
+        return t
+
+    def test_sheets_match_files(self):
+        for name, (w, h, n) in W.SHEETS.items():
+            pm = QPixmap(resource_path(f"arcade/whack/{name}.png"))
+            self.assertFalse(pm.isNull(), name)
+            self.assertEqual((pm.width(), pm.height()), (w * n, h), name)
+
+    def test_whack_listed(self):
+        win = self.window()
+        aw = self.open(win)
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
+        card = aw.cards[1]
+        names = [lb.text() for lb in card.findChildren(QLabel)]
+        self.assertIn("두더지 잡기", names)
+        lb = aw.today_lbls["whack"]
+        self.assertEqual(lb.text(), "오늘 보석 0 / 30")
+        self.assertTrue(card.isAncestorOf(lb))
+        self.shot(aw, "whack_list")
+
+    def test_page_size_stable(self):
+        """목록 <-> 두더지 잡기 화면을 바꿔도 창 크기가 그대로"""
+        win = self.window()
+        aw = self.open(win)
+        size = aw.size()
+        view = self.play_whack(aw)
+        self.assertIsInstance(view, W.WhackView)
+        self.assertEqual(aw.page_name(), "game")
+        self.assertEqual(aw.size(), size)
+        aw.show_list()
+        APP.processEvents()
+        self.assertEqual(aw.size(), size)
+
+    def test_hit_by_click(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.put(view, 4)
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=view.field.hole_center(4))
+        self.assertEqual(view.model.hits, 1)
+        self.assertEqual(view.model.taps, 1)
+        self.assertGreater(view.model.score, 0)
+        self.assertIn(f"점수 {view.model.score:,}", texts(aw))
+        self.assertTrue(view.fx)                                # +점수 효과
+
+    def test_double_click_counts_as_tap(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        pos = view.field.hole_center(0)
+        QTest.mouseDClick(view.field, Qt.LeftButton, pos=pos)  # 이 Qt 의 QTest 는 더블클릭 이벤트 하나만 보냄
+        self.assertEqual(view.model.taps, 1)                    # 더블클릭 이벤트 하나 = 한 번 (두 번 세지 않음)
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=pos)    # 진짜 빠른 두 번 클릭: 누름·뗌 다음에 더블클릭·뗌
+        QTest.mouseDClick(view.field, Qt.LeftButton, pos=pos)
+        self.assertEqual(view.model.taps, 3)                    # 누름 + 더블클릭 = 2 (빠른 두 번째 클릭을 잃지 않음)
+
+    def test_empty_click_is_miss(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=view.field.hole_center(8))
+        self.assertEqual(view.model.taps, 1)
+        self.assertEqual(view.model.hits, 0)
+        self.assertAlmostEqual(view.model.time_left, GAME_SECONDS - MISS_PENALTY)
+        self.assertGreater(view.bar.flash_left, 0)              # 시간 막대가 빨갛게
+
+    def test_click_while_paused_resumes_only(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.put(view, 4)
+        view.pause()
+        self.assertTrue(view.paused)
+        self.assertIsNone(view.field.hole_at(view.field.hole_center(4)))     # 멈춘 동안은 가린 대상을 칠 수 없음
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=view.field.hole_center(4))
+        self.assertFalse(view.paused)
+        self.assertEqual(view.model.taps, 0)
+        self.assertEqual(view.model.time_left, GAME_SECONDS)
+
+    def test_focus_loss_pauses(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        view.advance(0.05)
+        with mock.patch.object(aw, "isActiveWindow", return_value=False):
+            aw.changeEvent(QEvent(QEvent.ActivationChange))
+        self.assertTrue(view.paused)
+        before = view.model.elapsed
+        view.advance(MAX_DT)
+        self.assertEqual(view.model.elapsed, before)
+        self.shot(aw, "whack_pause")
+
+    def test_escape_pauses(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        QTest.keyClick(view.field, Qt.Key_Escape)               # 마당에서 Esc: 창을 닫지 않고 멈춤
+        self.assertTrue(view.paused)
+        self.assertTrue(aw.isVisible())
+
+    def test_dt_clamped(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        view.advance(5.0)
+        self.assertAlmostEqual(view.model.elapsed, W.MAX_DT)
+
+    def test_hole_at_follows_height(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        f = view.field
+        top = f.hole_rect(4).top()
+        t = self.put(view, 4, age=0.5)
+        x = f.hole_center(4).x()
+        self.assertEqual(f.hole_at(QPoint(x, int(top) - 20)), 4)            # 다 올라온 머리
+        t.age = 0.03                                                        # 막 올라오는 중: 머리가 아직 낮음
+        self.assertIsNone(f.hole_at(QPoint(x, int(top) - 20)))
+        self.assertIsNone(f.hole_at(f.hole_center(3)))                      # 빈 구멍
+        t.hit_at = t.age                                                    # 맞은 대상은 칠 수 없음
+        self.assertIsNone(f.hole_at(f.hole_center(4)))
+
+    def test_sprite_frames(self):
+        t = Target(0, "mole", 1.2, age=0.1)
+        self.assertEqual(W.sprite_of(t), ("mole", 0))
+        t.age = 0.5
+        self.assertEqual(W.sprite_of(t), ("mole", 1))                       # 0.4초마다 0·1
+        t.hit_at = 0.5
+        self.assertEqual(W.sprite_of(t), ("mole", 2))
+        self.assertEqual(W.sprite_of(Target(0, "gold", 0.7, age=0.1)), ("mole_gold", 0))
+        self.assertEqual(W.sprite_of(Target(0, "chick", 1.2, age=0.1, hit_at=0.1)), ("chick", 2))
+        h = Target(0, "helmet", 1.2, age=0.3, hp=2)
+        self.assertEqual(W.sprite_of(h), ("mole_helmet", 0))
+        h.hp, h.bare = 1, True
+        self.assertEqual(W.sprite_of(h, bare_at=0.3), ("mole_helmet", 2))   # 헬멧이 튕겨 나가는 0.2초
+        h.age = 0.6
+        self.assertEqual(W.sprite_of(h, bare_at=0.3), ("mole", 1))
+        h.hit_at = 0.6
+        self.assertEqual(W.sprite_of(h, bare_at=0.5), ("mole", 2))
+
+    def test_helmet_then_hit(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.put(view, 2, kind="helmet")
+        pos = view.field.hole_center(2)
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=pos)
+        self.assertEqual((view.model.hits, view.model.score), (0, 0))
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=pos)
+        self.assertEqual(view.model.hits, 1)
+
+    def test_chick_flashes(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.put(view, 6, kind="chick")
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=view.field.hole_center(6))
+        self.assertAlmostEqual(view.model.time_left, GAME_SECONDS - 3.0)
+        self.assertGreater(view.red_left, 0)
+        self.assertTrue(any(f[0] == "text" and f[3] == "-3초" for f in view.fx), view.fx)
+
+    def test_labels(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.assertIn("콤보 -", texts(aw))
+        self.assertIn("단계 1", texts(aw))
+        self.assertIn("60초", texts(aw))
+        view.model.combo = 7
+        view.model.time_left = 37.2
+        view.update_labels()
+        self.assertIn("콤보 ×7", texts(aw))
+        self.assertIn("38초", texts(aw))
+
+    def test_run_ends_and_reports(self):
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        self.shot_game(aw, view)
+        got = []
+        view.ended.connect(lambda *a: got.append(a))
+        with mock.patch.object(aw.arcade, "end") as end:
+            self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result", limit=1000))
+            APP.processEvents()
+            self.assertEqual(len(got), 1)
+            end.assert_called_once()
+            game, score, counts, seconds = end.call_args.args
+        self.assertEqual(game, "whack")
+        self.assertEqual(set(counts), {"hits", "taps", "stage"})
+        self.assertAlmostEqual(seconds, GAME_SECONDS)
+        self.assertFalse(view.running)
+
+    def test_result_shows_gems(self):
+        win = self.window()
+        aw = self.open(win)
+        gems = win.ctl.game.gems
+        view = self.play_whack(aw)
+        view.model.score = 1500                                 # 앱 규칙(로그인 안 함): 1500 // 500 = 3개
+        self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result", limit=1000))
+        self.idle()
+        t = texts(aw)
+        self.assertIn("두더지 잡기", t)
+        self.assertIn("1,500점", t)
+        self.assertEqual(win.ctl.game.gems, gems + 3)
+        self.assertIn("오늘 보석 3 / 30", t)
+        self.shot(aw, "whack_result")
+        buttons(aw, "다시")[0].click()
+        self.assertEqual(aw.page_name(), "game")
+        self.assertIs(aw.view, view)
+        self.assertEqual(view.model.score, 0)
+
+    def test_close_mid_run_cancels(self):
+        win = self.window()
+        aw = self.open(win)
+        gems = win.ctl.game.gems
+        view = self.play_whack(aw)
+        view.model.score = 5000
+        view.advance(MAX_DT)
+        arc = win.ctl.arcade
+        self.assertIsNotNone(arc.run)
+        with mock.patch.object(arc, "end") as end:
+            aw.close()
+            APP.processEvents()
+            end.assert_not_called()
+        self.assertIsNone(arc.run)
+        self.assertFalse(view.running)
+        self.assertEqual(win.ctl.game.gems, gems)
+        win.open_arcade()
+        self.assertEqual(aw.page_name(), "list")
+
+    def test_switch_games(self):
+        """단어 소나기 -> 두더지 잡기: 화면을 게임마다 따로 만들고 고른 것만 보임"""
+        win = self.window()
+        aw = self.open(win)
+        rain = self.play(aw)
+        aw.show_list()
+        view = self.play_whack(aw)
+        self.assertIsNot(view, rain)
+        self.assertFalse(rain.running)
+        self.assertFalse(rain.isVisibleTo(aw))
+        self.assertTrue(view.isVisibleTo(aw))
+
+    def test_admin_name(self):
+        self.assertEqual(arcade_name("whack.max_cps"), "두더지 잡기 초당 최대 클릭")
+
+    def shot_game(self, aw, view):
+        """게임 중 그림: 대상 여럿(두더지·황금·헬멧·병아리, 맞은 것 하나)과 +점수 효과"""
+        for hole, kind in ((0, "mole"), (2, "gold"), (4, "helmet"), (6, "chick"), (8, "mole")):
+            self.put(view, hole, kind)
+        view.model.targets[-1].age = 0.06                       # 올라오는 중
+        QTest.mouseClick(view.field, Qt.LeftButton, pos=view.field.hole_center(0))
+        view.advance(0.05)
+        self.shot(aw, "whack_game")
 
 
 class PreeditTest(unittest.TestCase):

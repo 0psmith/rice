@@ -2,7 +2,7 @@
 - 목록: 게임 카드(그림, 이름, 설명, 내 이번 주 최고, 그 게임의 "오늘 보석 12 / 30", [시작]). 하루 상한은 게임마다 따로 셉니다.
   카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음). 로그인하지 않았으면 안내만.
   주간 1등 보너스를 받으면(ctl.arcade.bonus) 맨 위에 안내 카드를 보입니다 (창이 닫혀 있으면 MainWindow 가 안내 상자로).
-- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
+- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
 - 결과: 점수, 받은 보석, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines) -> [다시] / [목록으로].
 판 시작·끝·보석·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
 판 도중에 창을 닫으면 그 판은 버립니다(ctl.arcade.cancel, 보석 없음). 창을 열 때마다 설정과 우편함을 다시 확인합니다(refresh)."""
@@ -22,6 +22,7 @@ from ssalmeok.ui.theme.style import font_spec, qfont
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.arcade.whack import WhackView
 from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
 from ssalmeok.view.arcade import board_rows, card_lines, last_text, result_lines, today_text
 
@@ -118,20 +119,23 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.stack.setCurrentWidget(self.scroll)
 
     def view_for(self, game_id):
+        """게임 화면 (게임마다 한 번 만들어 다시 씀)"""
         view = self.views.get(game_id)
         if view is None:
-            view = WordRainView(self.ctl, game_words(game_id), random.Random())
+            make = {"word_rain": lambda: WordRainView(self.ctl, game_words("word_rain"), random.Random()),
+                    "whack": lambda: WhackView(self.ctl, random.Random())}
+            view = make[game_id]()
             view.ended.connect(self.on_ended)
             self.views[game_id] = view
             self.game_lay.addWidget(view)
         return view
 
     def play(self, game_id, words=None, rng=None):
-        """게임 시작 (words / rng 는 테스트에서 바꿔 끼움)"""
+        """게임 시작 (words / rng 는 테스트에서 바꿔 끼움, words 는 단어 소나기에만)"""
         if game_id not in GAME_BY_ID:
             return
         view = self.view_for(game_id)
-        if words is not None:
+        if words is not None and game_id == "word_rain":
             view.words = list(words)
         view.rng = rng if rng is not None else random.Random()
         for gid, v in self.views.items():
@@ -143,7 +147,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade.begin(game_id)
         view.start()
         self.activateWindow()
-        view.edit.setFocus()
+        view.focus_input()
 
     def on_ended(self, score, counts, seconds):
         """판이 끝남: 결과는 ctl.arcade 가 finished 로 (바로 또는 서버 답이 온 뒤)"""
