@@ -191,11 +191,13 @@ class GachaViewTest(unittest.TestCase):
         g = game(gems=5, animals={aid: 2})
         info = gacha.pull_info(g)
         self.assertEqual((info["can"], info["got"], info["total"], info["cost"]), (True, 1, len(ANIMALS), 5))
-        self.assertEqual(info["odds"], "동물 20% · 코인 80%")
+        self.assertEqual(info["odds"], "동물 20% · 코인 70% · 보석 10%")
+        self.assertEqual((info["multi"], info["multi_cost"], info["multi_can"]), (10, 50, False))
         r = gacha.result_lines({"kind": "animal", "id": aid, "count": 1})
         self.assertEqual((r["title"], r["sub"], r["new"]), (f"{ANIMALS[0]['name']}를 뽑았어요!", "새로운 동물이에요!", True))
         self.assertIn("지금 3마리", gacha.result_lines({"kind": "animal", "id": aid, "count": 3})["sub"])
         self.assertEqual(gacha.result_lines({"kind": "coin", "amount": 1230})["title"], "코인 1,230을 받았어요!")
+        self.assertEqual(gacha.result_lines({"kind": "gem", "amount": 1})["title"], "보석 1개를 받았어요!")
 
     def test_dex_texts(self):
         g = game(animals={"cat": 3, "dog": 1})

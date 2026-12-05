@@ -10,8 +10,8 @@ from ssalmeok.core.balance.arcade import CLAIMED_KEEP
 from ssalmeok.core.balance.boosts import BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
-from ssalmeok.core.balance.gacha import (DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, SLOT_MAX, SLOT_PRICES,
-                                         SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
+from ssalmeok.core.balance.gacha import (COIN_GEM_SPLIT, DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, GACHA_GEMS, SLOT_MAX,
+                                         SLOT_PRICES, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
@@ -728,27 +728,55 @@ class Game:
         """뽑기에서 동물이 나올 확률: 서버 값 gacha_animal 그대로 (기본은 ANIMAL_CHANCE)"""
         return self.rates["gacha_animal"]
 
+    def gacha_gem_chance(self):
+        """뽑기에서 보석(GACHA_GEMS개)이 나올 확률: 동물이 안 나온 나머지(1 - 동물 확률)를 코인 : 보석 = COIN_GEM_SPLIT 로 나눈 보석 몫.
+        기본 0.8 x 1/8 = 10%. 나머지는 코인입니다."""
+        coin, gem = COIN_GEM_SPLIT
+        return max(0.0, 1.0 - self.animal_chance()) * gem / (coin + gem)
+
+    def gacha_odds(self):
+        """뽑기 결과 확률 (동물, 코인, 보석). 셋을 더하면 1"""
+        a, g = self.animal_chance(), self.gacha_gem_chance()
+        return a, max(0.0, 1.0 - a - g), g
+
     def gacha_coins(self, rate=None):
-        """뽑기에서 동물이 안 나왔을 때 받는 코인: 지금 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로 반올림).
+        """뽑기에서 코인이 나왔을 때 받는 코인: 지금 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로 반올림).
         rate 를 주면 서버 배율 대신 그 배율로 셉니다 (관리 창 미리보기)."""
         r = self.rates["gacha_coin"] if rate is None else rate
         return round_price(self.income_per_1000() * GACHA_COIN_RATIO * r)
 
-    def do_pull(self):
-        """뽑기 1회. 결과 {"kind": "animal", "id", "count"} 또는 {"kind": "coin", "amount"}, 보석이 모자라면 None."""
-        cost = self.gacha_cost()
-        if self.gems < cost:
-            return None
-        self.gems -= cost
+    def _roll(self):
+        """보석을 뺀 뒤의 뽑기 한 번. 난수 하나로 [0, 동물) 동물, [1 - 보석, 1) 보석, 그 사이는 코인.
+        뽑을 동물이 없으면(모두 숨김) 동물 몫도 코인입니다."""
+        r = self.rng.random()
         pool = gacha_pool()                     # 숨긴 펫(서버에서 hidden)은 뽑기에서 빠짐
-        if pool and self.rng.random() < self.animal_chance():
+        if pool and r < self.animal_chance():
             aid = self.rng.choices(pool, weights=[a.get("weight", 1.0) for a in pool])[0]["id"]
             n = self.farm["animals"].get(aid, 0) + 1
             self.farm["animals"][aid] = n
             return {"kind": "animal", "id": aid, "count": n}
+        if r >= 1.0 - self.gacha_gem_chance():
+            self.gems += GACHA_GEMS
+            return {"kind": "gem", "amount": GACHA_GEMS}
         amount = self.gacha_coins()
         self.farm["coins"] += amount
         return {"kind": "coin", "amount": amount}
+
+    def do_pull(self):
+        """뽑기 1회. 결과 {"kind": "animal", "id", "count"} / {"kind": "coin", "amount"} / {"kind": "gem", "amount"},
+        보석이 모자라면 None."""
+        res = self.do_pulls(1)
+        return res[0] if res else None
+
+    def do_pulls(self, n):
+        """뽑기 n회를 한 번에. 가격(gacha_cost x n)이 모자라면 아무것도 바꾸지 않고 None,
+        아니면 먼저 다 빼고 1회와 같은 규칙으로 n번 뽑은 결과 목록(뽑은 순서)을 돌려줍니다."""
+        n = int(n)
+        cost = self.gacha_cost() * n
+        if n < 1 or self.gems < cost:
+            return None
+        self.gems -= cost
+        return [self._roll() for _ in range(n)]
 
     def exchange_dups(self):
         """중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다(보상은 dup_reward). 교환한 중복 수를 돌려줍니다."""

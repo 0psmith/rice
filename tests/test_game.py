@@ -272,10 +272,11 @@ class GachaTest(unittest.TestCase):
         b, fb = run(7)
         self.assertEqual(a, b)
         self.assertEqual(fa, fb)
-        self.assertEqual(fa["gems"], 0)
         animals = [r for r in a if r["kind"] == "animal"]
+        gems = [r for r in a if r["kind"] == "gem"]
         self.assertEqual(sum(fa["animals"].values()), len(animals))
-        self.assertEqual(fa["coins"], 78 * (20 - len(animals)))
+        self.assertEqual(fa["gems"], len(gems))                          # 보석 결과는 1개씩
+        self.assertEqual(fa["coins"], 78 * (20 - len(animals) - len(gems)))
 
     def test_exchange_dups(self):
         g = make(animals={"cat": 3, "dog": 1, "fox": 2}, gems=1)
