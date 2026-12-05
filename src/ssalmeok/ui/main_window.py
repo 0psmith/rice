@@ -667,7 +667,7 @@ class MainWindow(QWidget):
     def build_menu(self):
         """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
         (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다.
-        순서: 대메뉴 > / 항상 위에 표시 / 설정 / 레벨 표 / 작물 레벨 표 > | 권한·관리·콘텐츠 관리(권한 있을 때) |
+        순서: 대메뉴 > / 항상 위에 표시 / 설정 | 권한·관리·콘텐츠 관리(권한 있을 때) |
         미니 화면으로 / 최소화 | 디버그(디버그 모드) | 종료"""
         menu = QMenu(self)
         sub = menu.addMenu("대메뉴")
@@ -681,10 +681,7 @@ class MainWindow(QWidget):
         top.setChecked(self.ctl.switch("topmost"))
         top.triggered.connect(lambda on: self.ctl.set_switch("topmost", on))
         menu.addAction("설정", lambda: self.open_settings())
-        menu.addAction("레벨 표", lambda: self.open_levels())
-        crops = menu.addMenu("작물 레벨 표")              # 가진 작물마다 (기본 화면에서는 카드 이름을 눌러도 열림)
-        for st in self.game.crops():
-            crops.addAction(st["id"]).triggered.connect(lambda _=False, n=st["id"]: self.open_crop_info(n))
+        # 레벨 표·작물 레벨 표는 뺌 (주인 결정): 레벨 표는 상단 바·미니의 레벨을, 작물 레벨 표는 기본 화면 카드 이름을 눌러 엶
         svc = self.online
         if svc is not None and svc.enabled and (svc.is_owner() or can_admin(svc.role)):
             menu.addSeparator()

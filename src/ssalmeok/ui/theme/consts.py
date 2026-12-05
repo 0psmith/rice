@@ -19,6 +19,7 @@ MONEY_IMG = 16                                    # 재화 그림 크기
 BTN_IMG = 32                   # 상단 버튼 그림 크기: 16px 도트 그림(btn_<이름>.png / btn_<이름>_pressed.png)을 2배로
 BTN_GAP = 6                    # 상단 버튼 사이 간격
 PIXEL_SRC = 16                 # 도트 그림 버튼 원본 크기 (btn_<이름>.png)
+DIM_OPACITY = 0.35             # 막힌 그림 버튼(준비 중 등)을 그리는 불투명도
 
 # ---------- 대메뉴 펼침 판 (ui/main/menu_panel.py, 목록은 view/menu.py) ----------
 MENU_BTN = 32                  # 판의 그림 버튼 크기 (상단 버튼과 같음)

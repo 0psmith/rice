@@ -132,6 +132,9 @@ class TopBarMenuTest(Case):
         p.end()
         shot(canvas, "main_menu_open")
         shot(panel, "menu_panel")
+        # 준비 중 항목은 흐리게 (view/menu.py 의 ready 로 정함), 나머지는 보통 모양
+        self.assertEqual({k for k, b in panel.buttons.items() if b.dimmed}, NOT_READY)
+        self.assertEqual(panel.buttons["basket"].cursor().shape(), Qt.ArrowCursor)
         # 준비 중 항목: 눌러도 아무 일 없음, 판은 그대로
         before = [w for w in win.popups() if w.isVisible()]
         panel.buttons["basket"].click()
@@ -152,6 +155,32 @@ class TopBarMenuTest(Case):
         self.assertTrue(panel.isVisible())
         win.toggle_menu()
         self.assertFalse(panel.isVisible())
+
+    def test_dimmed_drawing(self):
+        """흐린 버튼은 같은 그림보다 옅게 그려지고, 눌러도 누른 모양으로 바뀌지 않음"""
+        win = self.window()
+        win.toggle_menu()
+        APP.processEvents()
+        b = win.menu_panel.buttons["basket"]
+        dim = b.grab().toImage()
+        b.set_dimmed(False)
+        full = b.grab().toImage()
+        b.set_dimmed(True)
+        x, y = MENU_BTN // 2, MENU_BTN // 2
+        self.assertNotEqual(dim.pixelColor(x, y), full.pixelColor(x, y))
+        b.setDown(True)
+        self.assertIs(b.shown_pixmap(), b.normal)
+        b.setDown(False)
+
+    def test_ready_undims(self):
+        """ready 를 켜고 동작을 이으면 흐린 모양이 저절로 풀림 (바구니 #31 준비)"""
+        win = self.window()
+        actions = {"shop": win.open_shop, "basket": lambda: None}
+        with mock.patch.dict(MENU_ITEMS[2], {"ready": True}), mock.patch.object(win, "menu_actions", lambda: actions):
+            win.toggle_menu()
+            APP.processEvents()
+            self.assertFalse(win.menu_panel.buttons["basket"].dimmed)
+            self.assertTrue(win.menu_panel.buttons["help"].dimmed)
 
     def test_each_item_opens_window(self):
         win = self.window()
@@ -192,6 +221,7 @@ class TopBarMenuTest(Case):
         win.toggle_menu()
         b = win.menu_panel.buttons["account"]
         self.assertEqual(b.toolTip(), "계정 (온라인 꺼짐)")
+        self.assertTrue(b.dimmed)
         b.click()
         APP.processEvents()
         self.assertIsNone(win.account_win)
@@ -219,8 +249,7 @@ class ContextMenuTest(Case):
     def test_structure(self):
         win = self.window()
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "레벨 표", "작물 레벨 표", "-",
-                                            "미니 화면으로", "최소화", "-", "종료"])
+        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
         sub = menu.actions()[0].menu()
         self.assertIs(sub.parentWidget(), menu)
         self.assertEqual(self.texts(sub), ["상점", "뽑기", "바구니 (준비 중)", "오락실", "도전과제 (준비 중)", "계정", "순위",
@@ -240,14 +269,13 @@ class ContextMenuTest(Case):
         svc = win.online
         with mock.patch.object(type(svc), "role", new_callable=mock.PropertyMock, return_value="owner"):
             t = self.texts(win.build_menu())
-        self.assertEqual(t, ["대메뉴", "항상 위에 표시", "설정", "레벨 표", "작물 레벨 표", "-", "권한", "관리", "콘텐츠 관리", "-",
+        self.assertEqual(t, ["대메뉴", "항상 위에 표시", "설정", "-", "권한", "관리", "콘텐츠 관리", "-",
                              "미니 화면으로", "최소화", "-", "종료"])
 
     def test_mini_menu_same(self):
         win = self.window({"mini": True})
         t = self.texts(win.build_menu())
-        self.assertEqual(t[:5], ["대메뉴", "항상 위에 표시", "설정", "레벨 표", "작물 레벨 표"])
-        self.assertIn("기본 화면으로", t)
+        self.assertEqual(t, ["대메뉴", "항상 위에 표시", "설정", "-", "기본 화면으로", "최소화", "-", "종료"])
 
     def test_stay_on_top(self):
         """항상 위에 표시: 창 플래그를 바꾸고 설정(컴퓨터마다 다른 창 설정)에 저장. 창 자리는 그대로, 기본값은 꺼짐"""

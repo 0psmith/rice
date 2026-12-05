@@ -659,7 +659,7 @@ class GifGlobTest(unittest.TestCase):
 
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
-    POPUPS = {"레벨 표": "levels_win", "설정": "settings_win"}
+    POPUPS = {"설정": "settings_win"}
     SUB_POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "계정": "account_win", "순위": "social_win",
                   "공지": "notice_win"}
 
@@ -669,8 +669,8 @@ class MenuTest(Case):
 
     def check_menu(self, win, switch_text):
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "레벨 표", "작물 레벨 표", "-",   # 로그인 전: 권한·관리 없음
-                                            switch_text, "최소화", "-", "종료"])
+        # 레벨 표·작물 레벨 표는 뺌 (주인 결정: 레벨 표는 레벨 글자를, 작물 레벨 표는 카드 이름을 눌러 엶). 로그인 전: 권한·관리 없음
+        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", switch_text, "최소화", "-", "종료"])
         self.assertIs(menu.parentWidget(), win)                      # 창의 스타일시트(스킨 색·글꼴)를 물려받음
         acts = {a.text(): a for a in menu.actions()}
         sub = {a.text(): a for a in acts["대메뉴"].menu().actions()}
@@ -681,13 +681,6 @@ class MenuTest(Case):
             self.assertIsNotNone(w, text)
             self.assertTrue(w.isVisible(), text)
             w.close()
-        sub = acts["작물 레벨 표"].menu()
-        self.assertEqual([a.text() for a in sub.actions()], [st["id"] for st in win.game.farm["crops"]])
-        sub.actions()[1].trigger()
-        APP.processEvents()
-        self.assertTrue(win.crop_win.isVisible())
-        self.assertEqual(win.crop_win.crop, win.game.farm["crops"][1]["id"])
-        win.crop_win.close()
         return menu, acts
 
     def test_menu_normal_and_mini(self):

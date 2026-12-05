@@ -1,5 +1,5 @@
 """쌀먹 Qt - 대메뉴 펼침 판. 기본 화면 상단의 대메뉴 버튼을 누르면 버튼 아래에 뜨는 작은 판입니다 (3 x 3 그림 버튼, 오른쪽 위 ✕).
-목록·순서·막힘(준비 중, 온라인 꺼짐)은 view/menu.py 가 정하고, 여기서는 그리기와 자리만 맡습니다.
+목록·순서·막힘(준비 중, 온라인 꺼짐)은 view/menu.py 가 정하고, 여기서는 그리기와 자리만 맡습니다. 막힌 항목은 흐리게 그립니다.
 Qt 팝업 창이라 판 밖을 누르거나 Esc 를 누르면 닫힙니다. 대메뉴 버튼을 다시 눌러 닫을 때는 그 누름이 버튼으로 다시 가서
 판이 또 열리지 않게 합니다 (WA_NoMouseReplay). 항목을 누르면 판을 닫고 on_pick(id)를 부릅니다. 막힌 항목은 말풍선만 보입니다."""
 from PySide6.QtCore import QPoint, Qt
@@ -59,6 +59,8 @@ class MenuPanel(QFrame):
                 cmd = (lambda i=item["id"]: self.pick(i)) if item["enabled"] else None
                 b = make_pixel_button(item["icon"], MENU_BTN, item["name"], cmd, item["tip"])
                 b.setProperty("menu_id", item["id"])
+                if hasattr(b, "set_dimmed"):
+                    b.set_dimmed(not item["enabled"])          # 준비 중·온라인 꺼짐은 흐리게 (ready 를 켜면 저절로 보통 모양)
                 self.grid.addWidget(b, r, c)
                 self.buttons[item["id"]] = b
         self.adjustSize()

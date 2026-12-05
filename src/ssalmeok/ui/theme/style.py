@@ -216,8 +216,6 @@ QPushButton#hot {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; b
 QPushButton#hot:hover {{ background: {c['HOT_HOVER']}; }}
 QPushButton#plain {{ background: {c['LINE']}; color: {c['TEXT']}; border: none; border-radius: 0; padding: 4px 14px; }}
 QPushButton#plain:hover {{ background: {c['PANEL']}; }}
-QPushButton#imgbtn {{ background: transparent; border: none; border-radius: 0; padding: 2px; }}
-QPushButton#imgbtn:hover {{ border: none; }}
 QPushButton#harvest {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 0; padding: 0;
                        {F(10, 'bold')} }}
 QPushButton#harvest:hover {{ background: {c['HOT_HOVER']}; }}

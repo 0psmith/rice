@@ -167,7 +167,8 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자), record(설정 창 기록 탭의 평생 기록 한 줄),
                          cards(설정 card_clear: 기본 화면 작물 칸 투명도 %, 예전 스위치 card_translucent 이어 받기),
                          content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
-                         arcade(오락실 창 글자: 카드·결과·순위 줄, 보너스 안내)
+                         arcade(오락실 창 글자: 카드·결과·순위 줄, 보너스 안내),
+                         menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
@@ -178,8 +179,9 @@ ui/                      Qt 화면
   arcade.py              ArcadeService (ctl.arcade): 오락실 판 흐름 시작 → 끝 → 보석(서버 값과 앱 남은 수 중 작은 쪽, 못 닿으면 앱 규칙 한 번) → 주간 1등 우편함(저장 뒤 받음 알림)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
-  widgets/               common, tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기)
-  main/                  topbar, cards, mini, animals, walkers, backdrop
+  widgets/               common, tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기),
+                         pixel_button (도트 그림 버튼: btn_<이름>.png / _pressed, 흐리지 않게 키움, 막힌 항목은 흐리게)
+  main/                  topbar, cards, mini, animals, walkers, backdrop, menu_panel (대메뉴 펼침 판 3x3)
   windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내),
                          account, social(친구·순위), roles(권한), admin(관리: 배율·시즌·매크로 의심), sync_choice(동기화 고르기 상자),
                          pets/(펫 화면: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음. 콘텐츠 관리 창의 펫 탭·디버그 창이 씀),
