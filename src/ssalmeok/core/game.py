@@ -7,7 +7,8 @@ from collections import deque
 from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
 from ssalmeok.core.arcade import kst_day
 from ssalmeok.core.balance.arcade import CLAIMED_KEEP
-from ssalmeok.core.balance.boosts import BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import (BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS, RETIRED_BOOSTS,
+                                          RETIRED_LEVEL_BOOSTS)
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import (DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, SLOT_MAX, SLOT_PRICES,
@@ -24,6 +25,9 @@ CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 �
 REMOTE_MAX_PRESSES = 1_000_000       # 같이 치는 기기에서 온 키 입력을 한 번에 반영하는 상한 (넘는 것은 다음 번에)
 REMOTE_MAX_CLICKS = 100_000          # 같이 치는 기기에서 온 클릭을 한 번에 반영하는 상한
 BATCH_SPREAD_MAX = 10.0              # 시각 없이 한 번에 많이 온 키 입력을 나눠 놓는 가장 긴 시간(초). Game.press 참고
+# 업데이트로 넘겨받은 부스트를 확인하는 표: 지금 파는 것 + 없앤 것 (없앤 5배도 남은 시간까지는 이어 켬)
+_CARRY_BOOST_BY_ID = {**{b["id"]: b for b in RETIRED_BOOSTS}, **BOOST_BY_ID}
+_CARRY_LEVEL_BOOSTS = LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS
 
 
 def _left_secs(left, elapsed, cap):
@@ -320,12 +324,12 @@ class Game:
         if not isinstance(state, dict):
             return done
         crop, level = state.get("crop"), state.get("level")
-        b = BOOST_BY_ID.get(crop.get("id")) if isinstance(crop, dict) else None
+        b = _CARRY_BOOST_BY_ID.get(crop.get("id")) if isinstance(crop, dict) else None
         left = _left_secs(crop.get("left"), elapsed, b["secs"]) if b else 0
         if left > 0 and not self.boost_active():
             self.boost = {"id": b["id"], "mult": b["mult"], "until": self.mono() + left}
             done.append("crop")
-        lb = next((x for x in LEVEL_BOOSTS if isinstance(level, dict) and x["mult"] == level.get("mult")), None)
+        lb = next((x for x in _CARRY_LEVEL_BOOSTS if isinstance(level, dict) and x["mult"] == level.get("mult")), None)
         left = _left_secs(level.get("left"), elapsed, CARRY_LEVEL_MAX_SECS) if lb else 0
         if left > 0 and not self.lboost_active():
             self.lboost = {"mult": lb["mult"], "until": self.mono() + left}
@@ -402,7 +406,9 @@ class Game:
                 return None
             return FONT_BY_ID[arg]["price"]
         if act == "boost":
-            return None if self.boost_active() else self.boost_price(arg)   # 사용 중엔 못 삼
+            if self.boost_active() or arg not in BOOST_BY_ID:              # 사용 중엔 못 삼, 없앤 부스트(b5)도 못 삼
+                return None
+            return self.boost_price(arg)
         return None
 
     def buy(self, act, arg=None):

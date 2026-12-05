@@ -1,5 +1,5 @@
 """쌀먹 Qt - 뽑기 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
-탭: 기능(보석으로 사는 것) / 뽑기 / 내 동물(도감). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
+탭: 뽑기 / 내 동물(도감) (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
 누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
@@ -11,7 +11,7 @@ from ssalmeok.ui.theme.consts import BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACH
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
-from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_question, feature_rows, features_shape,
+from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_question,
                                  pull_info, pull_shape, result_lines, toggle_message)
 
 class PullButton(QLabel):
@@ -101,7 +101,7 @@ class GachaWindow(PopupWindow):
     def __init__(self, win):
         """win: MainWindow (부모로 두면 같은 스타일시트(스킨·글꼴)를 물려받아 스킨을 바꾸면 같이 바뀜)"""
         super().__init__(win, "뽑기", "gachawin")
-        self.tab = 0                    # 0 기능 / 1 뽑기 / 2 내 동물
+        self.tab = 0                    # 0 뽑기 / 1 내 동물
         self.dex_mode = 0               # 도감 선택 대상: 0 = 화면 안 동물 칸, 1 = 작업표시줄 동물 칸
         self.result = None              # 가장 최근 뽑기 결과 (저장 안 함)
         self._pulls = 0                 # 뽑은 횟수 (결과가 바뀌면 다시 그리려는 표시)
@@ -135,7 +135,7 @@ class GachaWindow(PopupWindow):
     def select_tab(self, i):
         if i != self.tab:
             self.tab = i
-            if i != 1:
+            if i != 0:
                 self.result = None      # 뽑기 탭을 나가면 결과 그림은 홍보 그림으로 돌아감
             self.dex_msg = ""
             self._to_top = True
@@ -156,20 +156,18 @@ class GachaWindow(PopupWindow):
             self.result = None
             self.dex_msg = ""
             self._stills.clear()                   # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
-        self.refresh("all" in kinds or (self.tab == 2 and "animals" in kinds))
+        self.refresh("all" in kinds or (self.tab == 1 and "animals" in kinds))
 
     def shape(self):
         """지금 탭의 '모양'. 같으면 다시 만들지 않습니다 (보석 숫자만 바뀐 경우)."""
-        if self.tab == 1:
-            return (1, pull_shape(self.game), self._pulls)
-        return (0, features_shape(self.game))
+        return (0, pull_shape(self.game), self._pulls)
 
     def refresh(self, force=False):
         """위쪽 보석 숫자는 항상 고치고, 탭 안은 force이거나 모양이 바뀐 경우만 다시 만듭니다.
         도감은 동물이 바뀔 때만 다시 만듭니다 (보석이 늘 때마다 스크롤 위치가 튀지 않게)."""
         self.take_pending()
         self.gem_box.set_amount(self.game.gems)
-        if self.tab == 2:
+        if self.tab == 1:
             if force:
                 self._sig = None
                 self.rebuild()
@@ -184,64 +182,10 @@ class GachaWindow(PopupWindow):
         keep = 0 if self._to_top else None
         self._to_top = False
         if self.tab == 0:
-            content = self.build_features()
-        elif self.tab == 1:
             content = self.build_pull()
         else:
             content = self.build_dex()
         self.swap(self.scroll, content, keep)
-
-    # ----- 기능 탭 -----
-    def build_features(self):
-        content = QWidget()
-        lay = QVBoxLayout(content)
-        lay.setContentsMargins(12, 4, 12, 12)
-        lay.setSpacing(8)
-        for r in feature_rows(self.game):
-            lay.addWidget(self.feature_row(r))
-        lay.addStretch(1)
-        return content
-
-    def feature_row(self, r):
-        frame = QFrame()
-        frame.setObjectName("shoprow")
-        hl = QHBoxLayout(frame)
-        hl.setContentsMargins(12, 10, 12, 10)
-        hl.setSpacing(10)
-        mid = clear(QWidget())
-        ml = QVBoxLayout(mid)
-        ml.setContentsMargins(0, 0, 0, 0)
-        ml.setSpacing(2)
-        ml.addWidget(label(r["name"], "rname"))
-        desc = label(r["desc"], "rdesc")
-        desc.setWordWrap(True)
-        ml.addWidget(desc)
-        hl.addWidget(mid, 1)
-        right = clear(QWidget())
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(4)
-        if r["note"]:
-            rl.addWidget(label(r["note"], "sub"), 0, Qt.AlignRight)
-        price = r["price"]
-        if price is not None:
-            pbox = MoneyBox("gem", "gemprice")
-            pbox.set_amount(price)
-            rl.addWidget(pbox, 0, Qt.AlignRight)
-            if r["blocked"]:                      # 지금은 못 사는 이유 (다른 부스터가 켜져 있음 등)
-                rl.addWidget(label(r["blocked"], "lack"), 0, Qt.AlignRight)
-            elif r["can"]:
-                rl.addWidget(button("구매", "buy", self.buy_callback(r)), 0, Qt.AlignRight)
-            else:
-                rl.addWidget(label("보석 부족", "lack"), 0, Qt.AlignRight)
-        hl.addWidget(right, 0, Qt.AlignVCenter)
-        return frame
-
-    def buy_callback(self, r):
-        if r["act"] == "lboost":
-            return lambda _=False, m=r["arg"]: self.buy_level_boost(m)
-        walk = r["act"] == "walk_slot"
-        return lambda _=False: self.buy_slot(walk)
 
     # ----- 뽑기 탭 -----
     def still(self, aid, zoom):
@@ -400,15 +344,6 @@ class GachaWindow(PopupWindow):
         return holder
 
     # ----- 동작 (상태 변경과 저장은 controller, 다시 그리기는 changed 를 받아서) -----
-    def buy_level_boost(self, mult):
-        if self.ctl.buy_level_boost(mult) == "blocked":      # 다른 배수가 켜져 있으면 못 삼
-            self.refresh(True)
-
-    def buy_slot(self, walk):
-        with self.ctl.hold():
-            if self.ctl.buy_slot(walk):
-                self.dex_msg = ""
-
     def do_pull(self):
         """한 번 뽑기. 결과를 적어 둔 뒤 한 번만 다시 그려서 결과 그림이 튀어나오는 모습이 남게 합니다."""
         with self.ctl.hold():
