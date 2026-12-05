@@ -9,12 +9,13 @@ from ssalmeok.core.balance.crops import CROP_BY_NAME, STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.net import notice as net_notice
 from ssalmeok.ui import pet_sync
-from ssalmeok.ui.theme.consts import (CROP_LIST_H, INFO_IMG, LEVELUP_BTN_W, LV_LIST_H, NOTICE_H, NOTICE_TOP_H, POPUP_W, ROW_H,
-                                      TABLE_IMG)
+from ssalmeok.ui.theme.consts import (CROP_LIST_H, INFO_IMG, LEVELUP_BTN_W, LEVELUP_SRC_W, LV_LIST_H, NOTICE_H, NOTICE_TOP_H,
+                                      POPUP_W, ROW_H, TABLE_IMG)
 from ssalmeok.ui.theme.images import crop_pixmap, get_pixmap
 from ssalmeok.view.info import (crop_head, crop_levelup, crop_rows, default_note, level_rows, levels_head, note_choices, note_markdown,
                                 notice_markdown, release_notes)
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 
 STATE_OBJ = {"cur": "lhot", "past": "ltext", "future": "lsub"}      # 현재 레벨 강조 / 지나온 레벨 / 앞으로 레벨
@@ -48,39 +49,16 @@ def table_row(state):
     return fr, hl
 
 
-class LevelUpButton(QLabel):
-    """[레벨업] 그림 버튼 (원본 62x24의 정수배, 도트 그대로). 누르면 눌린 그림, 버튼 위에서 뗐을 때만 callback (밖에서 떼면 취소).
-    active=False(최고 레벨)면 눌린 모양으로 두고 못 누름. 그림이 없으면 글자 버튼이 대신 들어갑니다(make)."""
-
-    def __init__(self, normal, pressed, callback):
-        super().__init__()
-        self.normal, self.pressed, self.cb = normal, pressed, callback
-        self.active = True
-        self.setObjectName("clear")
-        self.set_active(True)
-
-    @classmethod
-    def make(cls, callback):
-        normal = get_pixmap("levelup_button_normal_62x24", LEVELUP_BTN_W)
-        if normal is None:
-            return button("레벨업", "buy", callback)
-        return cls(normal, get_pixmap("levelup_button_pressed_62x24", LEVELUP_BTN_W), callback)
-
-    def set_active(self, on):
-        self.active = bool(on)
-        self.setPixmap(self.normal if self.active else (self.pressed or self.normal))
-        self.setCursor(Qt.PointingHandCursor if self.active else Qt.ArrowCursor)
-
-    def mousePressEvent(self, e):
-        if self.active and e.button() == Qt.LeftButton:
-            self.setPixmap(self.pressed or self.normal)
-            e.accept()
-
-    def mouseReleaseEvent(self, e):
-        if self.active and e.button() == Qt.LeftButton:
-            self.setPixmap(self.normal)
-            if self.rect().contains(e.position().toPoint()):
-                self.cb()
+def make_levelup_button(callback):
+    """[레벨업] 그림 버튼: 도트 그림 버튼(PixelButton, 원본 62x24의 2배). 그림이 없으면 글자 버튼"""
+    normal = get_pixmap("levelup_button_normal_62x24", LEVELUP_SRC_W)
+    if normal is None:
+        btn = button("레벨업", "buy", callback)
+    else:
+        btn = PixelButton(normal, get_pixmap("levelup_button_pressed_62x24", LEVELUP_SRC_W),
+                          (LEVELUP_BTN_W, LEVELUP_BTN_W * normal.height() // normal.width()))
+        btn.clicked.connect(lambda _=False: callback())
+    return btn
 
 
 # ============================================================
@@ -171,7 +149,7 @@ class CropInfoWindow(PopupWindow):
         hl = QHBoxLayout(hb)
         hl.setContentsMargins(14, 0, 14, 8)
         hl.addWidget(self.head_lbl, 1)
-        self.up_btn = LevelUpButton.make(self.level_up)      # 머리 줄 오른쪽: 현재 레벨 글자 옆
+        self.up_btn = make_levelup_button(self.level_up)      # 머리 줄 오른쪽: 현재 레벨 글자 옆
         hl.addWidget(self.up_btn, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.outer.addWidget(hb)
         self.box_holder = clear(QWidget())              # 성장 단계 상자 자리 (작물이 바뀌면 새로 채움)
@@ -207,8 +185,8 @@ class CropInfoWindow(PopupWindow):
         """[레벨업] 버튼을 지금 상태에 맞춤 (최고 레벨이면 눌린 모양으로 못 누름, 말풍선은 값 또는 안내)"""
         info = crop_levelup(self.game, self.crop)
         self.up_btn.setVisible(info["show"])
-        if isinstance(self.up_btn, LevelUpButton):
-            self.up_btn.set_active(info["active"])
+        if isinstance(self.up_btn, PixelButton):
+            self.up_btn.set_dimmed(not info["active"])      # 최고 레벨: 흐리게 (level_up 이 아무것도 안 함)
         else:
             self.up_btn.setEnabled(info["active"])
         set_tip(self.up_btn, info["tip"])

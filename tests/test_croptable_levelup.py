@@ -9,14 +9,15 @@ from unittest import mock
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP, WindowCase
 
-from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QMouseEvent  # noqa: E402
+from PySide6.QtCore import QSize, Qt  # noqa: E402
+from PySide6.QtGui import QPixmap  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QLabel  # noqa: E402
 
 from ssalmeok.core.balance.crops import CROP_BY_NAME  # noqa: E402
 from ssalmeok.core.farm import new_crop, new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
-from ssalmeok.ui.windows import info as info_win  # noqa: E402
+from ssalmeok.ui.widgets.pixel_button import PixelButton  # noqa: E402
 from ssalmeok.view.info import LEVELUP_MAX, LEVELUP_SHORT, crop_levelup  # noqa: E402
 from ssalmeok.view.shop import row_price  # noqa: E402
 
@@ -84,13 +85,8 @@ class CropLevelUpWindowTest(WindowCase):
 
     @staticmethod
     def click(btn):
-        """그림 버튼을 실제로 눌렀다 떼기 (글자 버튼이면 clicked)"""
-        if isinstance(btn, info_win.LevelUpButton):
-            pos = QPointF(btn.width() / 2, btn.height() / 2)
-            for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
-                APP.sendEvent(btn, QMouseEvent(kind, pos, btn.mapToGlobal(pos), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
-        else:
-            btn.click()
+        """그림 버튼을 실제로 눌렀다 떼기 (마우스 누름 + 뗌)"""
+        QTest.mouseClick(btn, Qt.LeftButton)
         APP.processEvents()
 
     @staticmethod
@@ -135,7 +131,7 @@ class CropLevelUpWindowTest(WindowCase):
         win, w = self.window(10**9, len(LEVELS))
         shot(w, "levelup_max")
         self.assertTrue(w.up_btn.isVisible())
-        self.assertFalse(w.up_btn.active)
+        self.assertTrue(w.up_btn.dimmed)
         self.assertEqual(w.up_btn.toolTip(), LEVELUP_MAX)
         with mock.patch.object(w, "ask") as ask, mock.patch.object(w, "notify") as notify:
             self.click(w.up_btn)
@@ -146,10 +142,23 @@ class CropLevelUpWindowTest(WindowCase):
     def test_button_follows_level_up_to_max(self):
         """상점 등 다른 길로 최고 레벨까지 올리면 열려 있는 이 창의 버튼도 꺼짐"""
         win, w = self.window(10**9, len(LEVELS) - 1)
-        self.assertTrue(w.up_btn.active)
+        self.assertFalse(w.up_btn.dimmed)
         win.ctl.buy("level", CROP)
         APP.processEvents()
-        self.assertFalse(w.up_btn.active)
+        self.assertTrue(w.up_btn.dimmed)
+
+
+class PixelButtonSizeTest(unittest.TestCase):
+    """PixelButton 은 정사각형(정수) 말고 (가로, 세로)·QSize 크기도 받음"""
+
+    def test_sizes(self):
+        pm = QPixmap(62, 24)
+        self.assertEqual(PixelButton(pm, size=(124, 48)).size(), QSize(124, 48))
+        self.assertEqual(PixelButton(pm, size=QSize(62, 24)).size(), QSize(62, 24))
+        self.assertEqual(PixelButton(pm).size(), QSize(62, 24))                 # 크기를 안 주면 그림 크기
+        sq = PixelButton(QPixmap(16, 16), size=32)
+        self.assertEqual((sq.size(), sq.side), (QSize(32, 32), 32))             # 정사각형 호출은 그대로
+        self.assertEqual(sq.sizeHint(), QSize(32, 32))
 
 
 if __name__ == "__main__":

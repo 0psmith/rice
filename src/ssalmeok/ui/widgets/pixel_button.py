@@ -13,14 +13,23 @@ from ssalmeok.ui.widgets.common import set_tip
 
 class PixelButton(QAbstractButton):
     def __init__(self, normal, pressed=None, size=None, parent=None):
-        """normal / pressed: 원본 QPixmap (pressed 가 없으면 평소 그림을 씀). size: 버튼 한 변 (없으면 그림 크기)"""
+        """normal / pressed: 원본 QPixmap (pressed 가 없으면 평소 그림을 씀).
+        size: 버튼 크기. 정수면 한 변(정사각형), (가로, 세로) 또는 QSize 면 그 크기 (없으면 그림 크기). 원본의 정수배로 주면 도트가 고름"""
         super().__init__(parent)
         self.normal = normal
         self.pressed = pressed or normal
         self.held = False
         self.dimmed = False                 # 막힌 항목(준비 중 등): 흐리게 그림
-        self.side = int(size or normal.width())
-        self.setFixedSize(self.side, self.side)
+        if size is None:
+            w, h = normal.width(), normal.height()
+        elif isinstance(size, QSize):
+            w, h = size.width(), size.height()
+        elif isinstance(size, (tuple, list)):
+            w, h = int(size[0]), int(size[1])
+        else:
+            w = h = int(size) or normal.width()
+        self.side = w                       # 정사각형 버튼의 한 변 (정사각형이 아니면 가로)
+        self.setFixedSize(w, h)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
 
@@ -44,7 +53,7 @@ class PixelButton(QAbstractButton):
         return self.pressed if (self.isDown() or self.held) else self.normal
 
     def sizeHint(self):
-        return QSize(self.side, self.side)
+        return self.size()
 
     def paintEvent(self, e):
         p = QPainter(self)
