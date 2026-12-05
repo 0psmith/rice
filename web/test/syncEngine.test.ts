@@ -1,0 +1,682 @@
+// 기록 맞추기 엔진 시험 (파이썬 tests/test_net_sync.py 의 EngineTest 와 tests/test_season_online.py 의 엔진 쪽 사례).
+// 진짜 서버에는 닿지 않습니다 (가짜 서버 FakeServer, 메모리 저장소 MemoryStorage).
+import { beforeEach, describe, expect, it } from 'vitest'
+import { type Farm, newFarm } from '../src/core/farm'
+import { type Api, ApiError, AuthError, NetError, apiErrorFrom } from '../src/net/api'
+import { ServerClock } from '../src/net/clock'
+import { BACKUP_KEEP, MemoryStorage, SyncStore } from '../src/net/store'
+import {
+  DEFAULT_DEVICE_NAME,
+  LeaseLostError,
+  MinVersionError,
+  SaveVersionOlderError,
+  SeasonChangedError,
+  ServerNewerError,
+  SyncEngine,
+} from '../src/net/syncEngine'
+import {
+  CONFLICT,
+  DOWNLOAD,
+  HELP,
+  HELPER,
+  LOCAL,
+  MAIN,
+  META_COLUMNS,
+  NOTHING,
+  OTHER_DEVICE,
+  OUTDATED,
+  RESUME,
+  SERVER,
+  UPLOAD,
+  inboxDelta,
+  inboxGemDelta,
+  normalize,
+  planStart,
+  recordHash,
+} from '../src/net/syncRules'
+import { VERSION } from '../src/net/version'
+import { FakeServer, type Row } from './fakeServer'
+
+const T0 = Date.UTC(2027, 0, 15, 8, 0, 0)
+const iso = (ms: number) => new Date(ms).toISOString()
+
+function farm(over: Partial<Farm> = {}): Farm {
+  return { ...newFarm(), ...over }
+}
+type Rec = [number, Farm]
+const A: Rec = [100, farm({ coins: 5, exp: 100 })]
+const B: Rec = [200, farm({ coins: 9, exp: 200, animals: { cat: 1 } })]
+
+interface Ctx {
+  t: { now: number }
+  srv: FakeServer
+  clock: ServerClock
+  storage: MemoryStorage
+  store: SyncStore
+  uid: { id: string | null }
+  eng: SyncEngine
+  make(options?: { storage?: MemoryStorage; deviceName?: string; api?: Api; clock?: { now(): number } }): SyncEngine
+  save(): Row | null
+  writes(): number
+}
+
+let uuidN = 0
+function setup(): Ctx {
+  const t = { now: T0 }
+  const srv = new FakeServer({ now: () => t.now })
+  srv.addUser('u1', '쌀먹왕')
+  const clock = new ServerClock(() => t.now)
+  const storage = new MemoryStorage()
+  const uid = { id: 'u1' as string | null }
+  const make: Ctx['make'] = (o = {}) =>
+    new SyncEngine({
+      api: o.api ?? srv.api('u1'),
+      userId: () => uid.id,
+      store: new SyncStore(o.storage ?? storage, { uuid: () => `dev-${++uuidN}`, now: () => t.now }),
+      clock: o.clock ?? clock,
+      deviceName: o.deviceName,
+    })
+  const eng = make()
+  return {
+    t,
+    srv,
+    clock,
+    storage,
+    store: eng.store,
+    uid,
+    eng,
+    make,
+    save: () => srv.users.get('u1')?.save ?? null,
+    writes: () => srv.count('update', 'saves') + srv.count('upsert', 'saves'),
+  }
+}
+
+function stateOf(storage: MemoryStorage): Record<string, unknown> {
+  return JSON.parse(storage.getItem('ssalmeok:sync') ?? '{}')
+}
+
+/** 다른 기기(PC)가 쓴 서버 기록 */
+function pcRow(rec: Rec, updatedAgoMs: number, ctx: Ctx, extra: Row = {}): Row {
+  return {
+    user_id: 'u1',
+    total: rec[0],
+    farm: structuredClone(rec[1]),
+    level: 1,
+    app_version: VERSION,
+    device_id: 'pc',
+    device_name: '거실 PC',
+    updated_at: iso(ctx.t.now - updatedAgoMs),
+    absorbed: {},
+    absorbed_gems: {},
+    season: 1,
+    ...extra,
+  }
+}
+
+let c: Ctx
+beforeEach(() => {
+  c = setup()
+})
+
+describe('가짜 서버 (주인 판단 12)', () => {
+  it('saves 는 줄의 user_id 칸이 아니라 부른 사람으로 거름', async () => {
+    c.srv.users.get('u1')!.save = { total: 5, farm: {}, app_version: VERSION, updated_at: iso(T0) } // user_id 칸 없음
+    const api = c.srv.api('u1')
+    expect(await api.select('saves', 'total', { filters: { user_id: 'eq.u1' } })).toHaveLength(1)
+    expect(await api.select('saves', 'total', { filters: { user_id: 'eq.someone' } })).toEqual([])
+    const rows = await api.update('saves', { total: 6 }, { user_id: 'eq.u1', updated_at: `eq.${iso(T0)}` })
+    expect(rows).toHaveLength(1)
+  })
+
+  it('upsert 는 보내지 않은 열(absorbed, absorbed_gems, device_id ...)을 그대로 둠 (merge-duplicates)', async () => {
+    c.srv.users.get('u1')!.save = pcRow(A, 0, c, { absorbed: { x: { presses: 3, clicks: 0 } }, absorbed_gems: { x: 2 } })
+    await c.srv.api('u1').upsert('saves', { user_id: 'u1', total: 100, farm: A[1], app_version: VERSION }, { onConflict: 'user_id' })
+    const s = c.save()!
+    expect([s.device_id, s.device_name, s.absorbed, s.absorbed_gems]).toEqual(['pc', '거실 PC', { x: { presses: 3, clicks: 0 } }, { x: 2 }])
+  })
+
+  it('저장 막기 차례: 최소 버전 -> 시즌 -> 더 새 버전', async () => {
+    const api = c.srv.api('u1')
+    c.srv.startSeason()
+    const low = { user_id: 'u1', total: 1, farm: {}, app_version: '2.0.0', season: 1 }
+    await expect(api.upsert('saves', low)).rejects.toMatchObject({ message: 'save_version_older' }) // 최소 버전이 먼저
+    c.srv.users.get('u1')!.save = pcRow(A, 0, c, { app_version: '99.0.0', season: 1 })
+    const old = { user_id: 'u1', total: 2, farm: {}, app_version: VERSION, season: 1 }
+    await expect(api.upsert('saves', old)).rejects.toMatchObject({ message: 'season_changed' }) // 시즌이 더 새 버전보다 먼저
+    await expect(api.upsert('saves', { ...old, season: 2 })).rejects.toMatchObject({ message: 'save_version_older' })
+  })
+
+  it('예전 서버(oldGems)는 p_gems 를 모름 (404 PGRST202), p_gems 가 없으면 그대로', async () => {
+    c.srv.oldGems = true
+    const api = c.srv.api('u1')
+    const base = { p_device_id: 'd', p_device_name: 'x', p_presses: 1, p_clicks: 0, p_seq: 1 }
+    await expect(api.rpc('push_presses', { ...base, p_gems: 1 })).rejects.toMatchObject({ status: 404, code: 'PGRST202' })
+    const r = (await api.rpc('push_presses', base)) as Row
+    expect(r).toMatchObject({ presses: 1, applied: true })
+    expect(r).not.toHaveProperty('gems')
+  })
+})
+
+describe('저장소 (store.ts)', () => {
+  it('기기 id 는 처음 한 번 만들고 그대로 (다른 브라우저는 다른 id)', () => {
+    const dev = c.eng.deviceId
+    expect(dev).toMatch(/^dev-/)
+    expect(c.make().deviceId).toBe(dev)
+    expect(c.make({ storage: new MemoryStorage() }).deviceId).not.toBe(dev)
+    expect(new SyncStore(new MemoryStorage()).deviceId()).toMatch(/^[0-9a-f-]{36}$/) // 기본은 crypto.randomUUID
+  })
+
+  it('깨진 상태는 빈 상태로 (기기 id 는 그대로)', () => {
+    const dev = c.eng.deviceId
+    c.storage.setItem('ssalmeok:sync', '{broken')
+    const st = c.store.load()
+    expect(st.device_id).toBe(dev)
+    expect(st.user_id).toBeUndefined()
+  })
+
+  it('백업은 최근 5벌까지 (오래된 것부터 지움), 남아 있는 것과 이름이 겹치지 않음', () => {
+    const ids = Array.from({ length: 7 }, (_, i) => c.store.backup(i % 2 ? 'local' : 'season-1', i, farm()))
+    const kept = c.store.backups()
+    expect(kept).toHaveLength(BACKUP_KEEP)
+    expect(new Set(kept.map((b) => b.id)).size).toBe(BACKUP_KEEP)
+    expect(kept.map((b) => b.id)).toEqual(ids.slice(2))
+    expect(kept.map((b) => b.total)).toEqual([2, 3, 4, 5, 6])
+    expect(ids[0]).toBe('season-1')
+    expect(ids[2]).toBe('season-1-2')
+  })
+
+  it('기록 사본', () => {
+    expect(c.store.loadRecord()).toBeNull()
+    c.store.saveRecord(5, A[1])
+    expect(c.store.loadRecord()).toMatchObject({ total: 5, farm: { coins: 5 }, saved_at: T0 })
+  })
+})
+
+describe('엔진: 주 기기', () => {
+  it('처음 로그인, 서버 비었음 -> 올림. 다음 켤 때는 NOTHING', async () => {
+    const [d, server] = await c.eng.checkStart(...A)
+    expect(d.action).toBe(UPLOAD)
+    expect(server).toBeNull()
+    await c.eng.upload(...A)
+    const up = c.srv.requests.find((r) => r.kind === 'upsert')!
+    const body = (up.args as { rows: Row; onConflict: string }).rows
+    expect(Object.keys(body).sort()).toEqual(
+      ['absorbed', 'absorbed_gems', 'app_version', 'device_id', 'device_name', 'farm', 'level', 'season', 'total', 'user_id'].sort(),
+    )
+    expect([body.user_id, body.total, body.device_name, body.app_version]).toEqual(['u1', 100, DEFAULT_DEVICE_NAME, VERSION])
+    expect((up.args as { onConflict: string }).onConflict).toBe('user_id')
+    const st = stateOf(c.storage)
+    expect([st.user_id, st.last_synced_local_hash, st.last_synced_server_updated_at]).toEqual(['u1', await recordHash(...A), c.save()!.updated_at])
+    expect((await c.eng.checkStart(...A))[0].action).toBe(NOTHING)
+  })
+
+  it('tick: 60초 전에는 보지 않고, force 면 바뀐 것만 올림 (가벼운 읽기)', async () => {
+    await c.eng.upload(...A)
+    expect((await c.eng.tick(...B)).action).toBe(NOTHING)
+    expect(c.writes()).toBe(1)
+    expect((await c.eng.tick(...B, { force: true })).action).toBe(UPLOAD)
+    expect(c.writes()).toBe(2)
+    const sel = c.srv.requests.filter((r) => r.kind === 'select').at(-1)!
+    expect((sel.args as { columns: string }).columns).toBe(META_COLUMNS)
+    expect((await c.eng.tick(...B, { force: true })).action).toBe(NOTHING)
+    expect(c.writes()).toBe(2)
+    c.t.now += 60_000
+    expect((await c.eng.tick(...A)).action).toBe(UPLOAD) // 60초가 지나면 저절로
+  })
+
+  it('tick: 다른 기기가 쓰는 중이면 올리지 않음', async () => {
+    await c.eng.upload(...A)
+    Object.assign(c.save()!, { device_id: 'phone2', device_name: '맥북', updated_at: iso(c.t.now - 20_000) })
+    const d = await c.eng.tick(...B, { force: true })
+    expect([d.action, d.deviceName]).toEqual([OTHER_DEVICE, '맥북'])
+    expect(c.writes()).toBe(1)
+  })
+
+  it('있는 행은 비교 후 쓰기, 그 사이 다른 기기가 쓰면 LeaseLostError (덮어쓰지 않음)', async () => {
+    await c.eng.upload(...A)
+    await c.eng.upload(...B)
+    const patch = c.srv.requests.filter((r) => r.kind === 'update').at(-1)!
+    const pa = patch.args as { values: Row; filters: Record<string, string> }
+    expect(pa.filters.updated_at).toMatch(/^eq\./)
+    expect(pa.values).not.toHaveProperty('user_id')
+    const stale = { ...c.save()!, updated_at: iso(T0 - 1) }
+    await expect(c.eng.upload(...A, { checked: stale })).rejects.toBeInstanceOf(LeaseLostError)
+    expect(c.save()!.total).toBe(200)
+  })
+
+  it('충돌에서 서버 기록을 고르면 이 기기 기록을 백업으로 남김', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c)
+    const [d, server] = await c.eng.checkStart(...A)
+    expect(d.action).toBe(CONFLICT)
+    const [got, name] = await c.eng.resolve(SERVER, ...A, server)
+    expect([got![0], got![1].coins]).toEqual([200, 9])
+    expect(name).toMatch(/-local$/)
+    const b = c.store.backups().at(-1)!
+    expect([b.total, (b.farm as Farm).coins]).toEqual([100, 5])
+    expect(stateOf(c.storage).last_synced_local_hash).toBe(await recordHash(...B))
+    expect(c.writes()).toBe(0)
+  })
+
+  it('충돌에서 이 기기 기록을 고르면 서버 기록을 백업, 이상한 선택은 오류', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c)
+    const [, server] = await c.eng.checkStart(...A)
+    const [got, name] = await c.eng.resolve(LOCAL, ...A, server)
+    expect(got).toBeNull()
+    expect(name).toMatch(/-server$/)
+    expect(c.store.backups().at(-1)!.total).toBe(200)
+    expect(c.save()!.total).toBe(100)
+    await expect(c.eng.resolve('both' as never, ...A, server)).rejects.toThrow('choice')
+  })
+
+  it('이어 하기 (takeOver, claim)', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 10_000, c)
+    expect((await c.eng.checkStart(...A))[0].action).toBe(OTHER_DEVICE)
+    const [got, name] = await c.eng.takeOver(...A, { claim: true })
+    expect(got![0]).toBe(200)
+    expect(name).toBeTruthy()
+    expect([c.save()!.device_id, c.save()!.total]).toEqual([c.eng.deviceId, 200])
+  })
+
+  it('받기는 반영 위치(보석 포함)를 그 기록의 것으로 바꾸고 밀린 몫을 지움', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c, { absorbed: { mac: { presses: 11, clicks: 1 } }, absorbed_gems: { pad: 7, x: 'y' } })
+    c.eng.count(3, 1)
+    await c.eng.download()
+    expect(c.eng.absorbed()).toEqual({ mac: { presses: 11, clicks: 1 } })
+    expect(c.eng.absorbedGems()).toEqual({ pad: 7, x: 0 })
+    expect(stateOf(c.storage).absorbed_gems).toEqual({ pad: 7, x: 0 })
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+  })
+
+  it('보석 반영 위치는 기록과 같이 올라가고, 다른 계정이면 지움', async () => {
+    c.eng.setPositions(undefined, { phone: 4, bad: -1 })
+    expect(c.eng.absorbedGems()).toEqual({ phone: 4, bad: 0 })
+    await c.eng.upload(...A)
+    expect(c.save()!.absorbed_gems).toEqual({ phone: 4, bad: 0 })
+    c.uid.id = 'other'
+    c.eng.setRole(MAIN)
+    expect(c.eng.absorbedGems()).toEqual({})
+  })
+
+  it('setPositions 는 두 위치를 한 번에 씀 (안 준 쪽은 그대로)', () => {
+    let writes = 0
+    const real = c.storage.setItem.bind(c.storage)
+    c.storage.setItem = (k, v) => {
+      if (k === 'ssalmeok:sync') writes++
+      real(k, v)
+    }
+    c.eng.setPositions({ a: { presses: 3, clicks: 1 } }, { a: 2 })
+    expect(writes).toBe(1)
+    expect([c.eng.absorbed(), c.eng.absorbedGems()]).toEqual([{ a: { presses: 3, clicks: 1 } }, { a: 2 }])
+    c.eng.setPositions(undefined, { a: 5 })
+    expect([c.eng.absorbed().a.presses, c.eng.absorbedGems()]).toEqual([3, { a: 5 }])
+  })
+
+  it('(c) PC 가 올린 농장(서버 작물 망고, 스킨 xmas, dev debug)을 받아 그대로 다시 올리면 같은 농장', async () => {
+    const pc = farm({ coins: 777, exp: 5000, skins: ['green', 'xmas'], skin: 'xmas', dev: 'debug', animals: { cat: 2, unknown_pet: 1 } })
+    pc.crops.push({ id: '망고', level: 7, stage: 2, progress: 0.25 })
+    const [, pcFarm] = normalize(5000, pc) // PC 가 정리해 올린 모양
+    c.srv.users.get('u1')!.save = pcRow([5000, pcFarm], 3_600_000, c)
+    const [d, server] = await c.eng.checkStart(0, newFarm())
+    expect(d.action).toBe(DOWNLOAD)
+    const got = (await c.eng.download(server))!
+    await c.eng.takeOver(...got, { claim: true })
+    const s = c.save()!
+    expect(s.device_id).toBe(c.eng.deviceId)
+    expect(s.farm).toEqual(pcFarm)
+    expect(s.total).toBe(5000)
+    expect(await recordHash(s.total, s.farm)).toBe(await recordHash(5000, pcFarm))
+  })
+
+  it('로그인하지 않았으면 서버를 부르지 않음', async () => {
+    c.uid.id = null
+    await expect(c.eng.checkStart(...A)).rejects.toBeInstanceOf(AuthError)
+    expect(c.srv.requests).toEqual([])
+  })
+
+  it('forget: 기기 id 만 남김', async () => {
+    await c.eng.upload(...A)
+    const dev = c.eng.deviceId
+    c.eng.forget()
+    expect(stateOf(c.storage)).toEqual({ version: 1, device_id: dev })
+  })
+
+  it('report_device 는 os·판을 web 으로', async () => {
+    await c.make({ deviceName: '내 폰' }).reportDevice()
+    expect(c.srv.devices.at(-1)![1]).toEqual({
+      p_device_id: c.eng.deviceId,
+      p_device_name: '내 폰',
+      p_app_version: VERSION,
+      p_os: 'web',
+      p_edition: 'web',
+    })
+  })
+})
+
+describe('엔진: 더 새 버전과 저장 막기', () => {
+  it('켤 때 서버 기록이 더 새 버전이면 아무것도 하지 않음', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c, { app_version: '99.0.0' })
+    const [d, server] = await c.eng.checkStart(...A)
+    expect([d.action, d.serverVersion]).toEqual([OUTDATED, '99.0.0'])
+    expect(server!.total).toBe(200)
+    expect(c.writes()).toBe(0)
+    expect(stateOf(c.storage)).not.toHaveProperty('last_synced_local_hash')
+    expect(c.store.backups()).toEqual([])
+  })
+
+  it('올리기·받기·고르기·이어 하기는 먼저 버전을 봄 (ServerNewerError)', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c, { app_version: '99.0.0' })
+    await expect(c.eng.upload(...A)).rejects.toBeInstanceOf(ServerNewerError)
+    await expect(c.eng.download()).rejects.toBeInstanceOf(ServerNewerError)
+    await expect(c.eng.resolve(LOCAL, ...A, c.save())).rejects.toBeInstanceOf(ServerNewerError)
+    await expect(c.eng.resolve(SERVER, ...A, c.save())).rejects.toBeInstanceOf(ServerNewerError)
+    await expect(c.eng.takeOver(...A, { claim: true })).rejects.toBeInstanceOf(ServerNewerError)
+    expect(c.writes()).toBe(0)
+    expect(c.store.backups()).toEqual([])
+    expect(c.eng.halted).toBeNull() // 미리 본 것은 멈춤이 아님 (화면은 'outdated')
+  })
+
+  it('(d) save_version_older 로 거절되면 엔진이 멈추고 다시 올리지 않음', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c, { app_version: '99.0.0' })
+    const e = await c.eng.upload(...A, { checked: null }).catch((x) => x) // 확인과 올리기 사이에 새 버전이 씀
+    expect(e).toBeInstanceOf(SaveVersionOlderError)
+    expect(e).toBeInstanceOf(ServerNewerError)
+    expect(e).not.toBeInstanceOf(MinVersionError)
+    expect(e.version).toBe('99.0.0')
+    expect(c.eng.halted).toBe(e)
+    const before = c.srv.requests.length
+    await expect(c.eng.tick(...A, { force: true })).rejects.toBe(e)
+    await expect(c.eng.upload(...A)).rejects.toBe(e)
+    c.t.now += 120_000
+    await expect(c.eng.tick(...A)).rejects.toBe(e)
+    expect(c.srv.requests.length).toBe(before) // 서버에 가지 않음
+    expect(stateOf(c.storage)).not.toHaveProperty('last_synced_local_hash')
+  })
+
+  it('최소 버전보다 낮으면 MinVersionError (멈춤, 로그아웃해도 그대로)', async () => {
+    c.srv.appConfig.set('min_app_version', '99.0.0')
+    const e = await c.eng.upload(...A).catch((x) => x)
+    expect(e).toBeInstanceOf(MinVersionError)
+    expect(e.version).toBe('99.0.0')
+    c.eng.forget()
+    expect(c.eng.halted).toBe(e)
+  })
+
+  it('같은 버전·예전 버전 기록은 평소처럼 이어 하기', async () => {
+    for (const v of [VERSION, '2.6.0', null]) {
+      c.srv.users.get('u1')!.save = pcRow(B, 10_000, c, { app_version: v })
+      const [got] = await c.eng.takeOver(...A, { claim: true })
+      expect(got![0]).toBe(200)
+      expect([c.save()!.device_id, c.save()!.app_version]).toEqual([c.eng.deviceId, VERSION])
+    }
+  })
+})
+
+describe('엔진: 예전 서버 (보석 칸 없음)', () => {
+  it('쓰기에서 알면 absorbed_gems 를 빼고 한 번 더, 읽기도 예전 칸으로', async () => {
+    c.srv.oldGems = true
+    await c.eng.upload(...A)
+    expect(c.eng.oldGems).toBe(true)
+    const ups = c.srv.requests.filter((r) => r.kind === 'upsert')
+    expect(ups).toHaveLength(2)
+    expect((ups[1].args as { rows: Row }).rows).not.toHaveProperty('absorbed_gems')
+    const fresh = c.make()
+    expect((await fresh.fetchServer())!.total).toBe(100)
+    expect(fresh.oldGems).toBe(true)
+    expect(await fresh.fetchInbox()).toEqual([])
+  })
+
+  it('검사 오류(23514)는 예전 서버로 보지 않음 (빼고 다시 올리지 않음)', async () => {
+    const api = c.srv.api('u1')
+    let posts = 0
+    const refusing: Api = {
+      ...api,
+      upsert: async () => {
+        posts++
+        throw apiErrorFrom(400, { code: '23514', message: 'new row for relation "saves" violates check constraint "saves_absorbed_gems_object"' })
+      },
+    }
+    const eng = c.make({ api: refusing })
+    await expect(eng.upload(...A)).rejects.toBeInstanceOf(ApiError)
+    expect(posts).toBe(1)
+    expect(eng.oldGems).toBe(false)
+  })
+})
+
+describe('엔진: 같이 치기', () => {
+  it('(a) 터치 30 + 보석 2 -> push_presses(p_presses=30, p_gems=2, p_seq=1). 끊겨도 다시 켜서 같은 seq, 서버 누적은 한 번', async () => {
+    c.eng.setRole(HELPER)
+    c.eng.count(30, 2)
+    expect(stateOf(c.storage).outbox).toEqual({ presses: 30, clicks: 0, gems: 2 }) // 바로 저장
+    // 보내는 순간 저장소에 inflight 가 이미 있는지 봄
+    const seen: unknown[] = []
+    const real = c.srv.rpcs.get('push_presses')!
+    c.srv.rpcs.set('push_presses', (a, u) => {
+      seen.push(stateOf(c.storage).inflight)
+      return real(a, u)
+    })
+    c.srv.dropPushReply = 1 // 서버는 더했는데 응답을 잃음
+    await expect(c.eng.push()).rejects.toBeInstanceOf(ApiError)
+    expect(stateOf(c.storage).inflight).toEqual({ seq: 1, presses: 30, clicks: 0, gems: 2 })
+    expect(c.eng.unsent()).toEqual({ presses: 30, clicks: 0, gems: 2 })
+    const again = c.make() // 다시 켬 (같은 브라우저 저장소)
+    expect(await again.push()).toEqual({ presses: 30, clicks: 0, gems: 2 })
+    expect(c.srv.pushes.map((p) => [p.p_presses, p.p_gems, p.p_seq])).toEqual([
+      [30, 2, 1],
+      [30, 2, 1],
+    ])
+    expect(seen).toEqual([
+      { seq: 1, presses: 30, clicks: 0, gems: 2 },
+      { seq: 1, presses: 30, clicks: 0, gems: 2 },
+    ])
+    const box = c.srv.inbox.get('u1')!.get(c.eng.deviceId)!
+    expect([box.presses, box.gems]).toEqual([30, 2]) // 한 번만 더함
+    expect(again.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    expect(stateOf(c.storage)).not.toHaveProperty('inflight')
+    again.count(1)
+    await again.push()
+    expect(c.srv.pushes.at(-1)!.p_seq).toBe(2)
+  })
+
+  it('보석이 없으면 p_gems 를 보내지 않음, 밀린 것이 없으면 presence 일 때만 0 을 보냄', async () => {
+    c.eng.count(5)
+    await c.eng.push()
+    expect(Object.keys(c.srv.pushes[0]).sort()).toEqual(['p_clicks', 'p_device_id', 'p_device_name', 'p_presses', 'p_seq'])
+    await c.eng.push()
+    expect(c.srv.pushes).toHaveLength(1)
+    await c.eng.push({ presence: true })
+    expect(c.srv.pushes.at(-1)).toMatchObject({ p_presses: 0, p_seq: 2 })
+  })
+
+  it('p_gems 를 모르는 예전 서버: 횟수는 같은 seq 로 보내고 보석은 버리지 않고 모아 둠', async () => {
+    c.srv.oldGems = true
+    c.eng.count(5, 2)
+    expect(await c.eng.push()).toEqual({ presses: 5, clicks: 0, gems: 0 })
+    expect(c.eng.gemsHeld).toBe(true)
+    expect(c.srv.pushes).toEqual([expect.not.objectContaining({ p_gems: expect.anything() })])
+    expect(c.srv.pushes[0]).toMatchObject({ p_presses: 5, p_seq: 1 })
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 2 })
+    expect(stateOf(c.storage).outbox).toEqual({ presses: 0, clicks: 0, gems: 2 })
+    c.eng.count(3, 1) // 그 뒤로는 보석을 넣지 않고 보냄
+    await c.eng.push()
+    expect(c.srv.pushes.at(-1)).toEqual(expect.not.objectContaining({ p_gems: expect.anything() }))
+    expect(c.eng.unsent().gems).toBe(3)
+    // 서버가 고쳐지면 다음에 켠 엔진이 보냄
+    c.srv.oldGems = false
+    const again = c.make()
+    await again.push()
+    expect(c.srv.pushes.at(-1)).toMatchObject({ p_presses: 0, p_gems: 3 })
+    expect(again.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+  })
+
+  it('보석만 있는데 예전 서버면 보낼 것이 없음 (보석은 남음)', async () => {
+    c.srv.oldGems = true
+    c.eng.count(0, 4)
+    await c.eng.push()
+    expect(c.srv.pushes).toEqual([])
+    expect(c.eng.unsent().gems).toBe(4)
+    expect(stateOf(c.storage)).not.toHaveProperty('inflight')
+  })
+
+  it('상태를 잃어 번호가 뒤처지면 서버 번호에 맞춰 다시 보냄', async () => {
+    c.srv.rpcs.set('push_presses', (a) => {
+      const seq = a.p_seq as number
+      c.srv.pushes.push(a)
+      if (seq <= 7) return { presses: 70, clicks: 0, seq: 7, applied: false }
+      return { presses: 70 + (a.p_presses as number), clicks: 0, seq, applied: true }
+    })
+    c.eng.count(4)
+    expect(await c.eng.push()).toEqual({ presses: 74, clicks: 0, gems: 0 })
+    expect(c.srv.pushes.map((p) => p.p_seq)).toEqual([1, 8])
+    expect(c.eng.pending({ absorbed: { [c.eng.deviceId]: { presses: 70, clicks: 0 } } })).toBe(4)
+  })
+
+  it('pending / pendingGems: 보냈지만 아직 기록에 없는 몫 + 밀린 몫', async () => {
+    c.eng.count(10, 3)
+    await c.eng.push()
+    c.eng.count(2, 1)
+    const row = { absorbed: { [c.eng.deviceId]: { presses: 4, clicks: 0 } }, absorbed_gems: { [c.eng.deviceId]: 1 } }
+    expect(c.eng.pending(row)).toBe(6 + 2)
+    expect(c.eng.pendingGems(row)).toBe(2 + 1)
+  })
+
+  it('(b) 주 기기: 우편함의 다른 기기 presses 10·gems 1 흡수 -> 기록 +10·+1, absorbed_gems 같이 올림', async () => {
+    const helperStore = new MemoryStorage()
+    const helper = c.make({ storage: helperStore, deviceName: '폰 2' })
+    await c.eng.upload(...A)
+    helper.count(10, 1)
+    await helper.push()
+    const rows = await c.eng.fetchInbox()
+    const [dp, dc, pos] = inboxDelta(rows, c.eng.absorbed())
+    const [dg, gpos] = inboxGemDelta(rows, c.eng.absorbedGems())
+    expect([dp, dc, dg]).toEqual([10, 0, 1])
+    const f = structuredClone(A[1])
+    f.gems += dg
+    f.exp += dp
+    c.eng.setPositions(pos, gpos)
+    await c.eng.tick(A[0] + dp, f, { force: true })
+    const s = c.save()!
+    expect([s.total, (s.farm as Farm).gems]).toEqual([110, 1])
+    expect(s.absorbed).toEqual({ [helper.deviceId]: { presses: 10, clicks: 0 } })
+    expect(s.absorbed_gems).toEqual({ [helper.deviceId]: 1 })
+    // 다시 읽어도 더하지 않음
+    const rows2 = await c.eng.fetchInbox()
+    expect(inboxDelta(rows2, c.eng.absorbed())[0]).toBe(0)
+    expect(inboxGemDelta(rows2, c.eng.absorbedGems())[0]).toBe(0)
+    // 같이 치는 기기 쪽 화면: 반영됐으므로 pending 0
+    expect(helper.pending(s)).toBe(0)
+    expect(helper.pendingGems(s)).toBe(0)
+  })
+
+  it('touch 와 claim', async () => {
+    await c.eng.upload(...A)
+    c.t.now += 5_000
+    const t = await c.eng.touch()
+    expect(t).toBe(c.save()!.updated_at)
+    expect(stateOf(c.storage).last_synced_server_updated_at).toBe(t)
+    c.srv.users.get('u1')!.save = pcRow(B, 600_000, c, { absorbed: { [c.eng.deviceId]: { presses: 3, clicks: 0 } }, absorbed_gems: { [c.eng.deviceId]: 2 } })
+    expect(await c.eng.touch()).toBeNull() // 다른 기기가 이어 받음
+    c.eng.count(9)
+    const [total] = await c.eng.claim(c.save()!)
+    expect(total).toBe(200)
+    expect([c.save()!.device_id, c.save()!.total]).toEqual([c.eng.deviceId, 200])
+    expect(c.eng.absorbed()).toEqual({ [c.eng.deviceId]: { presses: 3, clicks: 0 } })
+    expect(c.save()!.absorbed_gems).toEqual({ [c.eng.deviceId]: 2 })
+    expect(c.eng.unsent().presses).toBe(9) // 밀린 것은 그대로 (먼저 보내 두고 반영)
+    expect(c.eng.role).toBe(MAIN)
+  })
+
+  it('같이 치기로 바뀔 때 올리지 못한 것만 백업, 다른 계정이면 같이 치기 정보를 지움', async () => {
+    await c.eng.upload(...A)
+    expect(await c.eng.becomeHelper(...A)).toBeNull()
+    expect(c.eng.role).toBe(HELPER)
+    c.eng.setRole(MAIN)
+    expect(await c.eng.becomeHelper(...B)).toMatch(/-local$/)
+    c.eng.count(5, 1)
+    c.uid.id = 'other'
+    c.srv.addUser('other', '남')
+    const eng = c.make({ api: c.srv.api('other') })
+    await eng.checkStart(...A)
+    expect([eng.unsent(), eng.role]).toEqual([{ presses: 0, clicks: 0, gems: 0 }, MAIN])
+  })
+
+  it('다른 기기가 60초 전에 씀 -> HELP, 130초 전 -> 같이 치던 기기는 이어 받기 (폰 시계가 5분 빨라도 같음)', async () => {
+    const fast = new ServerClock(() => c.t.now + 300_000) // 폰 시계가 5분 빠름
+    fast.observe(iso(c.t.now)) // 서버 답으로 맞춤 -> offset -5분
+    expect(fast.offset).toBe(-300_000)
+    for (const clock of [c.clock, fast]) {
+      const st = new MemoryStorage()
+      const eng = c.make({ storage: st, clock })
+      eng.setRole(HELPER)
+      c.srv.users.get('u1')!.save = pcRow(B, 60_000, c)
+      const [d1, s1] = await eng.checkStart(...A)
+      expect(planStart(d1, s1, eng.role, eng.deviceId, clock.now())).toBe(HELP)
+      c.srv.users.get('u1')!.save = pcRow(B, 130_000, c)
+      const [d2, s2] = await eng.checkStart(...A)
+      expect(planStart(d2, s2, eng.role, eng.deviceId, clock.now())).toBe(RESUME)
+    }
+  })
+})
+
+describe('엔진: 시즌', () => {
+  it('(e) season_changed -> SeasonChangedError, 한 번 다시 판단하면 초기화한 기록으로 올라감', async () => {
+    await c.eng.checkStart(...A)
+    await c.eng.upload(...A)
+    c.srv.startSeason()
+    const played: Rec = [150, farm({ coins: 6, exp: 150, gems: 3, animals: { cat: 1 } })]
+    const e = await c.eng.tick(...played, { force: true }).catch((x) => x)
+    expect(e).toBeInstanceOf(SeasonChangedError)
+    expect(e.season).toBe(2)
+    expect(c.eng.season).toBe(2)
+    expect(c.srv.seasonRefusals).toHaveLength(1)
+    // 한 번 다시 판단
+    const [d] = await c.eng.checkStart(...played)
+    expect(d.action).toBe(UPLOAD)
+    expect(d.localReset).toBe(true)
+    expect(d.oldSeason).toBe(1)
+    const name = c.eng.seasonBackup(d.oldSeason, ...played)
+    expect(name).toBe('season-1')
+    c.eng.dropUnsent()
+    await c.eng.upload(...d.record!)
+    const s = c.save()!
+    expect([s.season, s.total, (s.farm as Farm).season, (s.farm as Farm).gems, (s.farm as Farm).coins]).toEqual([2, 0, 2, 3, 0])
+    expect(c.srv.seasonRefusals).toHaveLength(1)
+    expect(c.eng.noteSeason(2)).toBe(true)
+    expect(c.eng.noteSeason(2)).toBe(false)
+  })
+
+  it('지난 시즌 서버 기록을 빈 기록으로 받으면 초기화해 받고 서버도 새 시즌으로 다시 올림', async () => {
+    c.srv.users.get('u1')!.save = pcRow([5000, farm({ coins: 777, exp: 5000, gems: 42, animals: { cat: 2 } })], 86_400_000 * 30, c)
+    c.srv.startSeason()
+    const [d, server] = await c.eng.checkStart(0, newFarm())
+    expect([d.action, d.stale, d.localReset]).toEqual([DOWNLOAD, true, false])
+    const got = (await c.eng.download(server))!
+    expect([got[0], got[1].season, got[1].gems]).toEqual([0, 2, 42])
+    const s = c.save()!
+    expect([s.season, s.total, s.device_id]).toEqual([2, 0, c.eng.deviceId])
+    expect(c.srv.seasonRefusals).toEqual([])
+  })
+
+  it('새 계정 첫 올리기는 번호만 바꿈', async () => {
+    c.srv.startSeason()
+    const [d] = await c.eng.checkStart(5000, farm({ coins: 777, exp: 5000 }))
+    expect([d.action, d.localReset, d.moved]).toEqual([UPLOAD, false, true])
+    await c.eng.upload(...d.record!)
+    expect([c.save()!.season, c.save()!.total]).toEqual([2, 5000])
+  })
+
+  it('시즌 함수가 없는 서버면 예전처럼 (season 칸을 보내지 않음)', async () => {
+    c.srv.rpcs.delete('current_season')
+    const [d] = await c.eng.checkStart(...A)
+    expect(d.action).toBe(UPLOAD)
+    expect(c.eng.season).toBeNull()
+    await c.eng.upload(...A)
+    expect((c.srv.requests.find((r) => r.kind === 'upsert')!.args as { rows: Row }).rows).not.toHaveProperty('season')
+  })
+
+  it('시즌을 읽다가 서버에 닿지 않으면 NetError 그대로', async () => {
+    c.srv.rpcs.set('current_season', () => {
+      throw new NetError()
+    })
+    await expect(c.eng.checkStart(...A)).rejects.toBeInstanceOf(NetError)
+  })
+})

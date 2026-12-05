@@ -13,9 +13,12 @@
 //   saves·press_inbox 는 본인 줄만 보이고(RLS), content·pets 는 누구나 읽고, app_config 는 로그인한 사람만 읽습니다.
 //   없는 열을 고르면 400(42703), 쓰면 400(PGRST204) — 보석 열이 없는 예전 서버는 oldGems, 예약 열(effective_at·prev)이 없는
 //   예전 서버는 oldContent 를 켭니다. 열을 줄이려면 `select` 의 columns 에 적은 것만 돌려줍니다.
-// RPC: policy_head, game_policy, game_rates, current_season, policy_seen, push_presses(p_gems 포함), touch_save, report_device,
+// RPC: policy_head, game_policy, game_rates, current_season, policy_seen, push_presses(p_gems 포함, oldGems 면 p_gems 를 모름), touch_save, report_device,
 //   my_profile, create_profile. srv.rpcs 에 더하거나 덮어쓸 수 있고, dropPolicy() 는 정책 함수를 없앱니다(예전 서버: 404 PGRST202).
-// 저장 막기 (서버 트리거): 더 새 버전을 낮은 버전이 덮음·최소 버전보다 낮음 = save_version_older, 시즌이 지금과 다름 = season_changed / season_invalid.
+// 저장 막기 (서버 트리거, 진짜와 같은 차례: 최소 버전 -> 시즌 -> 더 새 버전): 최소 버전보다 낮음·더 새 버전을 낮은 버전이 덮음
+//   = save_version_older (hint 로 둘을 가름), 시즌이 지금과 다름 = season_changed / season_invalid.
+// saves·press_inbox 는 부른 사람의 줄만 보이고, user_id 필터는 줄의 칸이 아니라 부른 사람과 비교합니다. upsert 는 merge-duplicates
+//   (있던 줄이면 보내지 않은 열은 그대로).
 // 서버 시각: serverTime() = now() + timeShift. latency(ms) 와 tick(ms) 을 주면 요청 앞뒤로 절반씩 tick 을 불러
 //   (시험이 가짜 시계를 앞으로 돌림) 왕복 시간이 있는 통신을 흉내 냅니다 (서버 시각은 그 한가운데에서 정함).
 import { type Api, type Filters, type SelectOptions, NetError, apiErrorFrom } from '../src/net/api'
@@ -23,10 +26,23 @@ import { type Api, type Filters, type SelectOptions, NetError, apiErrorFrom } fr
 export type Row = Record<string, unknown>
 
 /** 서버가 raise exception 'code' 로 내는 오류 (PostgREST: 400, P0001) */
-export function fail(code: string, status = 400, details?: string): never {
+export function fail(code: string, status = 400, details?: string, hint?: string): never {
   const body: Row = { code: 'P0001', message: code }
   if (details !== undefined) body.details = details
+  if (hint !== undefined) body.hint = hint
   throw apiErrorFrom(status, body)
+}
+
+/** 서버 트리거가 save_version_older 에 붙이는 안내 (마이그레이션 글 그대로: 최소 버전 / 더 새 버전이 쓴 기록) */
+export const MIN_VERSION_HINT = '이 버전으로는 기록을 올릴 수 없어요. 앱을 업데이트해 주세요.'
+export const VERSION_GUARD_HINT = '더 새 버전 앱이 쓴 기록이에요. 앱을 업데이트해 주세요.'
+
+/** saves·press_inbox 의 user_id 필터: 부른 사람(uid)과 같은지 보고, 나머지 필터만 돌려줍니다 (RLS 로 본인 줄만 보이므로
+ * 줄에 user_id 칸이 없어도 부른 사람 것으로 봄. 파이썬 online_fake.py 의 _get_save / _patch_save). 다른 사람이면 null */
+function ownFilters(filters: Filters, uid: string | null): Filters | null {
+  const { user_id: who, ...rest } = filters
+  if (who !== undefined && (uid === null || who !== `eq.${uid}`)) return null
+  return rest
 }
 
 const COLUMNS: Record<string, string[]> = {
@@ -344,7 +360,13 @@ export class FakeServer {
   private doSelect(table: string, columns: string, options: SelectOptions, uid: string | null): Row[] {
     const cols = this.pick(table, columns)
     let rows = this.readable(table, uid)
-    rows = rows.filter((r) => matchesFilters(r, options.filters ?? {}))
+    let filters = options.filters ?? {}
+    if (table === 'saves' || table === 'press_inbox') {
+      const own = ownFilters(filters, uid)
+      if (own === null) return []
+      filters = own
+    }
+    rows = rows.filter((r) => matchesFilters(r, filters))
     rows = sortRows(rows, options.order)
     if (options.limit !== undefined) rows = rows.slice(0, options.limit)
     return rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? defaultOf(table, c)])))
@@ -383,7 +405,8 @@ export class FakeServer {
     const user = this.users.get(uid)
     const row = user?.save
     // PATCH saves?user_id=eq.<나>&updated_at=eq.<시각>: 시각이 그대로일 때만 고침 (아니면 빈 목록)
-    if (!user || !row || !matchesFilters({ ...row }, filters) || (filters.user_id !== undefined && filters.user_id !== `eq.${uid}`)) return []
+    const own = ownFilters(filters, uid)
+    if (!user || !row || own === null || !matchesFilters({ ...row }, own)) return []
     const next: Row = { season: 1, ...row, ...values, updated_at: this.stamp() }
     this.savesGuards(uid, next, { season: 1, ...row })
     user.save = next
@@ -401,9 +424,8 @@ export class FakeServer {
       }
       const user = this.users.get(uid) ?? this.addUser(uid)
       const old = user.save
-      const next: Row = { absorbed: {}, absorbed_gems: {}, season: 1, ...body, user_id: uid, updated_at: this.stamp() }
-      // 열이 없는 쪽(예전 앱)이 올려도 그대로 (merge-duplicates 는 보낸 열만 고침)
-      if (old && !('absorbed_gems' in body)) next.absorbed_gems = old.absorbed_gems ?? {}
+      // merge-duplicates: 있던 줄이면 보낸 열만 고치고 나머지 열(absorbed, absorbed_gems, device_id 등)은 그대로 (진짜 PostgREST 와 같음)
+      const next: Row = { absorbed: {}, absorbed_gems: {}, season: 1, ...(old ?? {}), ...body, user_id: uid, updated_at: this.stamp() }
       this.savesGuards(uid, next, old ? { season: 1, ...old } : null)
       user.save = next
       out.push({ ...next })
@@ -411,27 +433,33 @@ export class FakeServer {
     return returning ? out : []
   }
 
-  /** 서버 트리거: 최소 버전(saves_min_version), 더 새 버전이 쓴 기록 지키기(saves_version_guard), 시즌(saves_season_guard) */
+  /** 서버 트리거 (BEFORE 트리거는 이름 차례로 돔): 최소 버전(saves_min_version) -> 시즌(saves_season_guard)
+   * -> 더 새 버전이 쓴 기록 지키기(saves_version_guard, 고치기만) */
   private savesGuards(uid: string, next: Row, old: Row | null): void {
-    const changed = old === null || ['farm', 'total', 'app_version'].some((k) => JSON.stringify(next[k]) !== JSON.stringify(old[k]))
-    if (!this.skipVersionGuards) {
+    const same = (keys: string[]) => old !== null && keys.every((k) => JSON.stringify(next[k]) === JSON.stringify(old[k]))
+    const newV = versionParts(next.app_version)
+    if (!this.skipVersionGuards && !same(['farm', 'total', 'app_version'])) {
       const min = this.appConfig.get('min_app_version')
       const minV = versionParts(min)
-      const newV = versionParts(next.app_version)
-      if (changed && minV !== null && (newV === null || cmpParts(newV, minV) < 0)) fail('save_version_older', 400, min)
-      const oldV = old === null ? null : versionParts(old.app_version)
-      if (old !== null && oldV !== null && newV !== null && cmpParts(oldV, newV) > 0) fail('save_version_older', 400, String(old.app_version))
+      if (minV !== null && (newV === null || cmpParts(newV, minV) < 0)) fail('save_version_older', 400, min, MIN_VERSION_HINT)
     }
-    if (old !== null && ['farm', 'total', 'season'].every((k) => JSON.stringify(next[k]) === JSON.stringify(old[k]))) return
-    const sent = next.season ?? 1
-    const cur = this.season
-    if (typeof sent !== 'number' || !Number.isInteger(sent) || sent < cur) {
-      this.seasonRefusals.push([uid, sent, cur])
-      fail('season_changed', 400, String(cur))
+    if (!same(['farm', 'total', 'season'])) {
+      const sent = next.season ?? 1
+      const cur = this.season
+      if (typeof sent !== 'number' || !Number.isInteger(sent) || sent < cur) {
+        this.seasonRefusals.push([uid, sent, cur])
+        fail('season_changed', 400, String(cur))
+      }
+      if (sent > cur) {
+        this.seasonRefusals.push([uid, sent, cur])
+        fail('season_invalid', 400, String(cur))
+      }
     }
-    if (sent > cur) {
-      this.seasonRefusals.push([uid, sent, cur])
-      fail('season_invalid', 400, String(cur))
+    if (!this.skipVersionGuards && old !== null) {
+      const oldV = versionParts(old.app_version)
+      if (oldV !== null && newV !== null && cmpParts(oldV, newV) > 0) {
+        fail('save_version_older', 400, String(old.app_version), VERSION_GUARD_HINT)
+      }
     }
   }
 
@@ -474,8 +502,17 @@ export class FakeServer {
   }
 
   /** 서버 push_presses 와 같은 규칙: 기기마다 누적, 같은 번호(seq)는 한 번만 더함.
-   * p_gems(없으면 0, 0~100)는 흔들기 보석: 기기마다 누적하고 같은 번호면 더하지 않음 */
+   * p_gems(없으면 0, 0~100)는 흔들기 보석: 기기마다 누적하고 같은 번호면 더하지 않음.
+   * oldGems(예전 서버)면 p_gems 를 넣은 호출은 함수를 찾지 못하고(404 PGRST202), 답에 gems 가 없음 */
   private pushPresses(b: Row, uid: string | null): Row {
+    if (this.oldGems && 'p_gems' in b) {
+      // 예전 서버: p_gems 인자를 모르는 함수라 이름으로 찾지 못함 (PostgREST 404 PGRST202, 아무것도 하지 않음)
+      throw apiErrorFrom(404, {
+        code: 'PGRST202',
+        message: 'Could not find the function public.push_presses(p_clicks, p_device_id, p_device_name, p_gems, p_presses, p_seq) in the schema cache',
+        hint: 'Perhaps you meant to call the function public.push_presses(p_clicks, p_device_id, p_device_name, p_presses, p_seq)',
+      })
+    }
     if (uid === null) fail('not_logged_in')
     const dev = b.p_device_id
     if (typeof dev !== 'string' || dev.length < 1 || dev.length > 100) fail('device_invalid')
@@ -493,9 +530,12 @@ export class FakeServer {
     if (!cur) {
       box.set(dev, (cur = { device_id: dev, device_name: b.p_device_name ?? null, presses: 0, clicks: 0, gems: 0, seq: 0, updated_at: this.stamp() }))
     }
-    if (seq !== null && (seq as number) <= (cur.seq as number)) {
-      return { presses: cur.presses, clicks: cur.clicks, gems: cur.gems ?? 0, seq: cur.seq, applied: false }
+    const reply = (applied: boolean): Row => {
+      const out: Row = { presses: cur.presses, clicks: cur.clicks, gems: cur.gems ?? 0, seq: cur.seq, applied }
+      if (this.oldGems) delete out.gems // 예전 서버는 gems 를 돌려주지 않음
+      return out
     }
+    if (seq !== null && (seq as number) <= (cur.seq as number)) return reply(false)
     cur.presses = (cur.presses as number) + p
     cur.clicks = (cur.clicks as number) + c
     cur.gems = ((cur.gems as number) ?? 0) + g
@@ -506,7 +546,7 @@ export class FakeServer {
       this.dropPushReply -= 1
       throw apiErrorFrom(503, { message: '응답을 잃음' })
     }
-    return { presses: cur.presses, clicks: cur.clicks, gems: cur.gems, seq: cur.seq, applied: true }
+    return reply(true)
   }
 
   private touchSave(a: Row, uid: string | null): string | null {
