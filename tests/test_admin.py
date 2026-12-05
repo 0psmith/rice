@@ -834,6 +834,19 @@ class ViewArcadeTest(unittest.TestCase):
             self.assertIn(A.arcade_name("word_rain." + f), p[0])
         self.assertEqual(len(A.arcade_problems({"gem_score": 1, "daily_cap": 999})), 2)
 
+    def test_bonus_rows_and_order(self):
+        self.assertEqual(A.ARCADE_CONFIG_KEYS, ("gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3",
+                                                "min_seconds"))
+        self.assertEqual([A.arcade_name(k) for k in ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3")],
+                         ["1등 보상", "2등 보상", "3등 보상"])
+        self.assertEqual(A.arcade_range("weekly_bonus_3"), (0, 1000))
+        good = {"weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 30}
+        self.assertIsNone(A.arcade_order_problem(good))
+        for bad in (dict(good, weekly_bonus_2=51), dict(good, weekly_bonus_3=31), dict(good, weekly_bonus=29)):
+            self.assertEqual(A.arcade_order_problem(bad), "보상은 1등 ≥ 2등 ≥ 3등이어야 해요.")
+        self.assertIsNone(A.arcade_order_problem({"weekly_bonus": 50}))     # 칸이 다 없으면 따지지 않음
+        self.assertIsNone(A.arcade_order_problem(dict(good, weekly_bonus_2="x")))   # 숫자가 아닌 칸은 범위 검사가 맡음
+
     def test_problems_types(self):
         for bad in (True, "100", None, 150.5, float("nan")):
             self.assertEqual(len(A.arcade_problems({"gem_score": bad})), 1, bad)
