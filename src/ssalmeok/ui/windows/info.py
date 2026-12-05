@@ -1,7 +1,7 @@
 """쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창(공지 + 버전별 패치노트). 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
 레벨 표는 경험치가 바뀔 때(money), 작물 정보는 작물이 바뀔 때(crops) controller.changed 를 받아 다시 그립니다."""
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget
 
 import ssalmeok.storage.save as store
 
@@ -9,12 +9,13 @@ from ssalmeok.core.balance.crops import CROP_BY_NAME, STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.net import notice as net_notice
 from ssalmeok.ui import pet_sync
-from ssalmeok.ui.theme.consts import CROP_LIST_H, INFO_IMG, LV_LIST_H, NOTICE_H, NOTICE_TOP_H, POPUP_W, ROW_H, TABLE_IMG
-from ssalmeok.ui.theme.images import crop_pixmap
-from ssalmeok.view.info import (crop_head, crop_rows, default_note, level_rows, levels_head, note_choices, note_markdown,
+from ssalmeok.ui.theme.consts import (CROP_LIST_H, INFO_IMG, LEVELUP_BTN_W, LV_LIST_H, NOTICE_H, NOTICE_TOP_H, POPUP_W, ROW_H,
+                                      TABLE_IMG)
+from ssalmeok.ui.theme.images import crop_pixmap, get_pixmap
+from ssalmeok.view.info import (crop_head, crop_levelup, crop_rows, default_note, level_rows, levels_head, note_choices, note_markdown,
                                 notice_markdown, release_notes)
-from ssalmeok.ui.widgets.common import button, clear, label
-from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.popup import PopupWindow, modal
 
 STATE_OBJ = {"cur": "lhot", "past": "ltext", "future": "lsub"}      # 현재 레벨 강조 / 지나온 레벨 / 앞으로 레벨
 
@@ -45,6 +46,41 @@ def table_row(state):
     hl.setContentsMargins(8, 0, 8, 0)
     hl.setSpacing(0)
     return fr, hl
+
+
+class LevelUpButton(QLabel):
+    """[레벨업] 그림 버튼 (원본 62x24의 정수배, 도트 그대로). 누르면 눌린 그림, 버튼 위에서 뗐을 때만 callback (밖에서 떼면 취소).
+    active=False(최고 레벨)면 눌린 모양으로 두고 못 누름. 그림이 없으면 글자 버튼이 대신 들어갑니다(make)."""
+
+    def __init__(self, normal, pressed, callback):
+        super().__init__()
+        self.normal, self.pressed, self.cb = normal, pressed, callback
+        self.active = True
+        self.setObjectName("clear")
+        self.set_active(True)
+
+    @classmethod
+    def make(cls, callback):
+        normal = get_pixmap("levelup_button_normal_62x24", LEVELUP_BTN_W)
+        if normal is None:
+            return button("레벨업", "buy", callback)
+        return cls(normal, get_pixmap("levelup_button_pressed_62x24", LEVELUP_BTN_W), callback)
+
+    def set_active(self, on):
+        self.active = bool(on)
+        self.setPixmap(self.normal if self.active else (self.pressed or self.normal))
+        self.setCursor(Qt.PointingHandCursor if self.active else Qt.ArrowCursor)
+
+    def mousePressEvent(self, e):
+        if self.active and e.button() == Qt.LeftButton:
+            self.setPixmap(self.pressed or self.normal)
+            e.accept()
+
+    def mouseReleaseEvent(self, e):
+        if self.active and e.button() == Qt.LeftButton:
+            self.setPixmap(self.normal)
+            if self.rect().contains(e.position().toPoint()):
+                self.cb()
 
 
 # ============================================================
@@ -134,7 +170,9 @@ class CropInfoWindow(PopupWindow):
         hb = clear(QWidget())
         hl = QHBoxLayout(hb)
         hl.setContentsMargins(14, 0, 14, 8)
-        hl.addWidget(self.head_lbl)
+        hl.addWidget(self.head_lbl, 1)
+        self.up_btn = LevelUpButton.make(self.level_up)      # 머리 줄 오른쪽: 현재 레벨 글자 옆
+        hl.addWidget(self.up_btn, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.outer.addWidget(hb)
         self.box_holder = clear(QWidget())              # 성장 단계 상자 자리 (작물이 바뀌면 새로 채움)
         self.bh_lay = QVBoxLayout(self.box_holder)
@@ -164,6 +202,41 @@ class CropInfoWindow(PopupWindow):
         self.bh_lay.addWidget(self.grow_box(name))
         self._level = None
         self.refresh(True)
+
+    def update_up(self):
+        """[레벨업] 버튼을 지금 상태에 맞춤 (최고 레벨이면 눌린 모양으로 못 누름, 말풍선은 값 또는 안내)"""
+        info = crop_levelup(self.game, self.crop)
+        self.up_btn.setVisible(info["show"])
+        if isinstance(self.up_btn, LevelUpButton):
+            self.up_btn.set_active(info["active"])
+        else:
+            self.up_btn.setEnabled(info["active"])
+        set_tip(self.up_btn, info["tip"])
+
+    def level_up(self):
+        """[레벨업]: 코인이 모자라면 안내만, 넉넉하면 값을 묻고 상점과 같은 길(ctl.buy)로 올립니다."""
+        if self.crop is None:
+            return
+        info = crop_levelup(self.game, self.crop)
+        if info["state"] == "short":
+            self.notify(info["message"])
+        elif info["state"] == "ok" and self.ask(info["ask"]):
+            self.ctl.buy("level", self.crop)            # 올리면 changed(money, crops) -> 표가 다시 그려지고 현재 레벨 표시가 옮겨 감
+            self.update_up()
+
+    def notify(self, text):
+        box = QMessageBox(QMessageBox.Information, "레벨업", text, QMessageBox.Ok, self)
+        with modal():                                   # 떠 있는 동안 이 창을 다시 그리지 않음
+            box.exec()
+
+    def ask(self, text):
+        box = QMessageBox(QMessageBox.Question, "레벨업", text, QMessageBox.NoButton, self)
+        yes = box.addButton("예", QMessageBox.YesRole)
+        no = box.addButton("아니요", QMessageBox.NoRole)
+        box.setDefaultButton(no)                        # 기본은 '아니요'
+        with modal():
+            box.exec()
+        return box.clickedButton() is yes
 
     def grow_box(self, name):
         """성장 단계: 단계 그림 4장, 단계마다 새로 필요한 타자 수, 합계"""
@@ -222,6 +295,7 @@ class CropInfoWindow(PopupWindow):
             return
         cur = st["level"]
         self.head_lbl.setText(crop_head(self.crop, cur))
+        self.update_up()
         if cur == self._level and not first:
             return
         self._level = cur
