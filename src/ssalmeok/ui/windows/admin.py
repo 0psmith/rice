@@ -443,9 +443,15 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.arc_vals[key] = value
         self.update_arc_state()
 
+    def arc_problems(self):
+        """오락실 칸의 문제 글: 바꾼 칸의 범위 + 보상 순서(1등 >= 2등 >= 3등, 칸 전체로 봄)"""
+        problems = A.arcade_problems(A.arcade_changed(self.arc_vals, self.arc_base))
+        order = A.arcade_order_problem(self.arc_vals)
+        return problems + [order] if order else problems
+
     def update_arc_state(self):
         """입력이 바뀔 때마다: 문제 글을 보이고, 문제가 있으면 [적용]을 끔 (다시 그리지 않아 입력 중인 칸이 그대로)"""
-        problems = A.arcade_problems(A.arcade_changed(self.arc_vals, self.arc_base))
+        problems = self.arc_problems()
         try:
             if self.arc_problem is not None:
                 self.arc_problem.setText("\n".join(problems))
@@ -479,7 +485,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.msg = A.ARCADE_SAME
             self.refresh()
             return
-        if A.arcade_problems(send):
+        if self.arc_problems():
             self.refresh()
             return
         self.msg = ""

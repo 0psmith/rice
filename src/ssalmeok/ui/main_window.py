@@ -36,6 +36,7 @@ from ssalmeok.ui.windows.settings import SettingsWindow
 from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
+from ssalmeok.view.arcade import mail_badge
 from ssalmeok.view.online import can_admin, status_tip
 
 
@@ -74,7 +75,8 @@ class MainWindow(QWidget):
         self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.content_win = None             # 콘텐츠 관리 창 (관리자·주인, ui/windows/content)
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
-        self.arcade_box = None              # 오락실 창이 닫혀 있을 때 띄운 주간 1등 보너스 안내 상자
+        self.arcade_box = None              # 오락실·우편함 창이 닫혀 있을 때 띄운 새 우편 안내 상자
+        self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -120,8 +122,8 @@ class MainWindow(QWidget):
         self.sync_online()
         self.online.start()                        # 기억해 둔 로그인 되살리기 (스레드, 오프라인이면 조용히)
         self.start_pet_sync()
-        self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤 설정과 주간 1등 우편함 확인 (ui/arcade.py)
-        self.ctl.arcade.bonus.connect(self.arcade_bonus)
+        self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤와 30분마다 설정과 주간 보상 우편함 확인 (ui/arcade.py)
+        self.ctl.arcade.mail_arrived.connect(self.arcade_mail)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -463,7 +465,8 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.admin_win, self.content_win, self.arcade_win) if w is not None]
+                            self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win)
+                if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -570,11 +573,20 @@ class MainWindow(QWidget):
         self.arcade_win.reload()
         self.show_popup(self.arcade_win, 60)
 
-    def arcade_bonus(self, text):
-        """주간 1등 보너스 안내. 오락실 창이 보이면 그 창이 목록 맨 위에 보여 주고, 아니면 기다리지 않는 안내 상자
-        (이미 떠 있으면 그 상자에 한 줄 더함)."""
-        if self.arcade_win is not None and self.arcade_win.isVisible():
-            return
+    def open_mailbox(self):
+        """우편함 창 (열 때마다 우편함을 다시 읽음)"""
+        if self.mailbox_win is None:
+            from ssalmeok.ui.windows.mailbox import MailboxWindow
+            self.mailbox_win = MailboxWindow(self)
+        self.mailbox_win.reload()
+        self.show_popup(self.mailbox_win, 60)
+
+    def arcade_mail(self, text):
+        """새 우편(주간 보상) 안내. 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이 목록 맨 위에,
+        둘 다 아니면 기다리지 않는 안내 상자 (이미 떠 있으면 그 상자에 한 줄 더함)."""
+        for w in (self.mailbox_win, self.arcade_win):
+            if w is not None and w.isVisible():
+                return
         box = self.arcade_box
         try:
             if box is not None and box.isVisible():
@@ -646,6 +658,8 @@ class MainWindow(QWidget):
         svc = self.online
         if svc is not None and svc.enabled:
             menu.addSeparator()
+            if svc.logged_in and self.ctl.arcade is not None:
+                menu.addAction(mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
             menu.addAction("계정", lambda: self.open_account())
             menu.addAction("친구·순위", lambda: self.open_social())
             if svc.is_owner():
