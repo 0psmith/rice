@@ -114,6 +114,15 @@ def exchange_question(game):
     return f"중복 {dup}마리를 보석 {game.dup_reward()}개로 바꿀까요?\n(동물은 종류마다 한 마리씩 남아요)"
 
 
+def exchange_button(game):
+    """도감 위 '중복 교환' 버튼: {text, enabled, tip}. 버튼은 늘 보이고, 중복이 없으면 꺼지며 까닭을 말풍선(tip)으로 알립니다.
+    켜져 있으면 말풍선은 없음('' ), 누르면 exchange_question 의 확인 상자가 뜹니다."""
+    if game.dup_count():
+        return {"text": f"중복 일괄 교환 (+{game.dup_reward()})", "enabled": True, "tip": ""}
+    return {"text": "중복 일괄 교환", "enabled": False,
+            "tip": "중복 동물이 없어요 (같은 동물이 2마리 이상일 때 보석으로 바꿀 수 있어요)"}
+
+
 def dex_cells(farm, walk):
     """도감 칸 목록: {id, name, n(가진 마릿수), on(이 모드에서 켜져 있는지)}. 숨긴 펫은 가진 사람에게만 보임"""
     on = farm["walk_on" if walk else "animal_on"]

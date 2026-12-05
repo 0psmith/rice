@@ -174,19 +174,8 @@ class SmokeTest(WindowCase):
         self.assertEqual(self.read_save()["total"], 3)
 
 
-class GachaPullTest(WindowCase):
-    """뽑기 탭의 1회 / 10회 버튼과 10회 결과 (이슈 #18). SSALMEOK_SHOTS 에 폴더를 주면 그림을 저장합니다 (예: .ai/gacha)."""
-
-    class Rng:
-        """random() 은 정해 둔 값을 차례로, choices() 는 첫 동물 (새 동물·중복·코인·보석이 모두 나오게)"""
-        def __init__(self, values):
-            self.values = list(values)
-
-        def random(self):
-            return self.values.pop(0) if self.values else 0.5
-
-        def choices(self, seq, weights=None):
-            return [seq[0]]
+class ShotCase(WindowCase):
+    """SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 저장하는 창 테스트"""
 
     @classmethod
     def setUpClass(cls):
@@ -204,6 +193,21 @@ class GachaPullTest(WindowCase):
             QTest.qWait(500)                                          # 결과 그림이 튀어나오는 움직임(POP_MS)이 끝난 뒤
             os.makedirs(shots, exist_ok=True)
             widget.grab().save(os.path.join(shots, f"{name}.png"))
+
+
+class GachaPullTest(ShotCase):
+    """뽑기 탭의 1회 / 10회 버튼과 10회 결과 (이슈 #18). SSALMEOK_SHOTS 에 폴더를 주면 그림을 저장합니다 (예: .ai/gacha)."""
+
+    class Rng:
+        """random() 은 정해 둔 값을 차례로, choices() 는 첫 동물 (새 동물·중복·코인·보석이 모두 나오게)"""
+        def __init__(self, values):
+            self.values = list(values)
+
+        def random(self):
+            return self.values.pop(0) if self.values else 0.5
+
+        def choices(self, seq, weights=None):
+            return [seq[0]]
 
     def test_ten_pull(self):
         from ssalmeok.ui.theme.consts import GACHA_TABS
@@ -236,6 +240,60 @@ class GachaPullTest(WindowCase):
         APP.processEvents()
         self.assertEqual(g.result, {"kind": "gem", "amount": 1})
         self.shot(g, "gem_result")
+
+
+class GachaDexExchangeTest(ShotCase):
+    """내 동물 탭의 중복 교환 버튼은 중복이 있든 없든 늘 보이고, 없으면 꺼짐 (이슈 #20). SSALMEOK_SHOTS 로 그림 저장."""
+
+    def open_dex(self, animals):
+        from ssalmeok.ui.theme.consts import GACHA_TABS
+        farm = new_farm()
+        farm["animals"] = animals
+        self.write_save(0, {"auto_update": False}, farm)
+        win = self.make_window()
+        win.show()
+        win.open_gacha()
+        g = win.gacha_win
+        g.select_tab(GACHA_TABS.index("내 동물"))
+        APP.processEvents()
+        return win, g
+
+    def test_disabled_without_dups(self):
+        from ssalmeok.ui.widgets import tips
+        win, g = self.open_dex({"cat": 1})
+        btn = g.exchange_btn
+        self.assertTrue(btn.isVisible())
+        self.assertFalse(btn.isEnabled())
+        self.assertEqual(btn.text(), "중복 일괄 교환")
+        self.assertIn("중복 동물이 없어요", btn.toolTip())
+        APP.sendEvent(btn, QEvent(QEvent.Enter))                      # 꺼져 있어도 말풍선은 뜸
+        self.assertIs(tips._current, btn)
+        APP.sendEvent(btn, QEvent(QEvent.Leave))
+        with mock.patch.object(g, "confirm") as ask:
+            btn.click()                                                # 꺼진 버튼은 눌려도 아무 일 없음
+            ask.assert_not_called()
+        self.assertEqual(win.game.gems, 0)
+        self.shot(g, "dex_exchange_off")
+
+    def test_enabled_with_dups_same_place(self):
+        win, g = self.open_dex({"cat": 1})
+        off = g.exchange_btn.mapTo(g, g.exchange_btn.rect().topRight())
+        win.game.farm["animals"]["cat"] = 3
+        win.ctl.changed.emit(frozenset({"animals"}))
+        APP.processEvents()
+        btn = g.exchange_btn
+        self.assertTrue(btn.isEnabled())
+        self.assertTrue(btn.text().startswith("중복 일괄 교환 (+"))
+        self.assertEqual(btn.toolTip(), "")
+        self.assertEqual(btn.mapTo(g, btn.rect().topRight()).y(), off.y())    # 세로 자리는 같음
+        self.shot(g, "dex_exchange_on")
+        with mock.patch.object(g, "confirm", return_value=True) as ask:
+            btn.click()
+            ask.assert_called_once()
+        APP.processEvents()
+        self.assertEqual(win.game.gems, 4)                             # 중복 2마리 x 2
+        self.assertFalse(g.exchange_btn.isEnabled())                   # 바꾸고 나면 다시 꺼짐
+        self.assertTrue(g.exchange_btn.isVisible())
 
 
 class SaveSafetyTest(WindowCase):
