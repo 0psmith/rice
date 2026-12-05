@@ -257,6 +257,7 @@ QFrame#banner QLabel {{ background: transparent; color: {c['ON_HOT']}; {F(10, 'b
 QPushButton#buy {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 6px;
                    padding: 5px 14px; {F(10, 'bold')} }}
 QPushButton#buy:hover {{ background: {c['HOT_HOVER']}; }}
+QPushButton#buy:disabled {{ background: {c['LINE']}; color: {c['SUB']}; }}
 QPushButton#ghost {{ background: {c['LINE']}; color: {c['TEXT']}; border: 1px solid transparent; border-radius: 6px;
                      padding: 4px 10px; {F(9)} }}
 QPushButton#ghost:hover {{ border-color: {c['HOT']}; }}

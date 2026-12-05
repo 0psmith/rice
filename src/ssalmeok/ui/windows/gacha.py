@@ -12,7 +12,7 @@ from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GAC
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
-from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_question,
+from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
                                  multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
 
 class PullButton(QLabel):
@@ -360,10 +360,11 @@ class GachaWindow(PopupWindow):
             b.setChecked(i == self.dex_mode)
             tl.addWidget(b)
         tl.addStretch(1)
-        if self.game.dup_count():
-            tl.addWidget(button(f"중복 일괄 교환 (+{self.game.dup_reward()})", "buy", self.exchange_dups))
-        else:
-            tl.addWidget(label("중복 없음", "sub"))
+        ex = exchange_button(self.game)             # 버튼은 늘 같은 자리에, 중복이 없으면 꺼 두고 까닭을 말풍선으로
+        self.exchange_btn = button(ex["text"], "buy", self.exchange_dups)
+        self.exchange_btn.setEnabled(ex["enabled"])
+        set_tip(self.exchange_btn, ex["tip"])
+        tl.addWidget(self.exchange_btn)
         lay.addWidget(top)
         lay.addWidget(label(self.dex_msg or dex_hint(walk), "gold9" if self.dex_msg else "sub"))
         grid_box = clear(QWidget())
