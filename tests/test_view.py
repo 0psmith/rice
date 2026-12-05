@@ -208,6 +208,18 @@ class GachaViewTest(unittest.TestCase):
         self.assertEqual(gacha.dex_modes(g.farm), [("화면 안", 0, 3), ("작업표시줄", 0, 1)])
         self.assertEqual(gacha.exchange_question(g), "중복 2마리를 보석 4개로 바꿀까요?\n(동물은 종류마다 한 마리씩 남아요)")
         self.assertIsNone(gacha.exchange_question(game()))
+        self.assertEqual(gacha.exchange_button(g), {"text": "중복 일괄 교환 (+4)", "enabled": True, "tip": ""})
+
+    def test_exchange_button_always_shown(self):
+        """중복이 없어도 버튼 글자는 있고(자리 그대로), 꺼진 채 까닭 말풍선만 있음. 확인 글자가 없는 때와 같은 때에 꺼짐"""
+        for g in (game(), game(animals={"cat": 1, "dog": 1})):
+            b = gacha.exchange_button(g)
+            self.assertEqual((b["text"], b["enabled"]), ("중복 일괄 교환", False))
+            self.assertIn("중복 동물이 없어요", b["tip"])
+            self.assertIsNone(gacha.exchange_question(g))
+        on = gacha.exchange_button(game(animals={"cat": 2}))
+        self.assertTrue(on["enabled"])
+        self.assertEqual(on["tip"], "")
         self.assertEqual(gacha.toggle_message("full", False), "칸이 가득 찼어요 (상점 > 기능에서 칸을 늘릴 수 있어요)")
         self.assertEqual(gacha.toggle_message("on", False), "")
 
