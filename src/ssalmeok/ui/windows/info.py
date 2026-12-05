@@ -1,14 +1,19 @@
-"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창. 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
+"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창(공지 + 버전별 패치노트). 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
 레벨 표는 경험치가 바뀔 때(money), 작물 정보는 작물이 바뀔 때(crops) controller.changed 를 받아 다시 그립니다."""
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QTextEdit, QVBoxLayout, QWidget
+
+import ssalmeok.storage.save as store
 
 from ssalmeok.core.balance.crops import CROP_BY_NAME, STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.ui.theme.consts import CROP_LIST_H, INFO_IMG, LV_LIST_H, NOTICE_H, POPUP_W, ROW_H, TABLE_IMG
+from ssalmeok.net import notice as net_notice
+from ssalmeok.ui import pet_sync
+from ssalmeok.ui.theme.consts import CROP_LIST_H, INFO_IMG, LV_LIST_H, NOTICE_H, NOTICE_TOP_H, POPUP_W, ROW_H, TABLE_IMG
 from ssalmeok.ui.theme.images import crop_pixmap
-from ssalmeok.view.info import crop_head, crop_rows, level_rows, levels_head, read_notice
-from ssalmeok.ui.widgets.common import clear, label
+from ssalmeok.view.info import (crop_head, crop_rows, default_note, level_rows, levels_head, note_choices, note_markdown,
+                                notice_markdown, release_notes)
+from ssalmeok.ui.widgets.common import button, clear, label
 from ssalmeok.ui.widgets.popup import PopupWindow
 
 STATE_OBJ = {"cur": "lhot", "past": "ltext", "future": "lsub"}      # 현재 레벨 강조 / 지나온 레벨 / 앞으로 레벨
@@ -238,19 +243,78 @@ class CropInfoWindow(PopupWindow):
 #  공지
 # ============================================================
 class NoticeWindow(PopupWindow):
+    """위: 공지 (서버 공지, 받은 적이 없으면 앱에 든 releases/공지.md). 아래: 패치노트 버전 고르기 [v2.8.0 (지금 버전) ▼] 와 그 버전의
+    노트 하나. 서버 공지가 바뀌면 PetSync.notice_changed 로 공지만 다시 그립니다."""
+
     def __init__(self, win):
         super().__init__(win, "공지", "noticewin")
-        self.text = QTextEdit()
-        self.text.setReadOnly(True)                      # 읽기 전용 (글자 선택·복사는 됨)
-        self.text.setFrameShape(QFrame.NoFrame)
-        self.text.setFixedSize(POPUP_W - 24, NOTICE_H)
+        self.notes = []                 # [(버전 글자, 내용)] 새 버전부터 (view.info.release_notes)
+        self.picked = -1                # 고른 노트 번호
         holder = clear(QWidget())
         hl = QVBoxLayout(holder)
         hl.setContentsMargins(12, 4, 12, 12)
-        hl.addWidget(self.text)
+        hl.setSpacing(6)
+        hl.addWidget(label("공지", "hdr"))
+        self.notice = self._text_box(NOTICE_TOP_H)
+        hl.addWidget(self.notice)
+        bar = clear(QWidget())
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(0, 6, 0, 0)
+        bl.setSpacing(8)
+        bl.addWidget(label("패치노트", "hdr"))
+        self.pick_btn = button("", "ghost", lambda _=False: self.show_versions())
+        bl.addWidget(self.pick_btn)
+        bl.addStretch(1)
+        hl.addWidget(bar)
+        self.note = self._text_box(NOTICE_H - NOTICE_TOP_H)
+        hl.addWidget(self.note)
         self.outer.addWidget(holder)
+        sync = pet_sync.find(self.ctl)
+        if sync is not None:                             # 서버 공지가 바뀌면 열려 있어도 바로 바뀜
+            sync.notice_changed.connect(self.show_notice)
+
+    @staticmethod
+    def _text_box(h):
+        t = QTextEdit()
+        t.setReadOnly(True)                              # 읽기 전용 (글자 선택·복사는 됨)
+        t.setFrameShape(QFrame.NoFrame)
+        t.setFixedSize(POPUP_W - 24, h)
+        return t
+
+    def save_dir(self):
+        sync = pet_sync.find(self.ctl)
+        return getattr(sync, "game_dir", None) or store.SAVE_DIR
 
     def refresh(self):
-        """releases/ 의 공지·패치노트를 다시 읽어 최신 내용을 보여 줌 (마크다운)"""
-        self.text.setMarkdown(read_notice())
-        self.text.verticalScrollBar().setValue(0)
+        """공지와 패치노트를 다시 읽고 지금 버전의 노트를 고릅니다 (창을 열 때마다)"""
+        self.show_notice()
+        self.notes = release_notes()
+        self.pick(default_note(self.notes))
+
+    def show_notice(self):
+        """받아 둔 서버 공지(없으면 앱에 든 공지)를 다시 읽어 보여 줌"""
+        self.notice.setMarkdown(notice_markdown(net_notice.load_cache(self.save_dir())))
+        self.notice.verticalScrollBar().setValue(0)
+
+    def versions(self):
+        """버전 고르기 목록의 보일 글자 (새 버전부터)"""
+        return [text for _, text in note_choices(self.notes)]
+
+    def pick(self, index):
+        """index 번째 버전의 노트를 보여 줌"""
+        self.picked = index
+        names = self.versions()
+        self.pick_btn.setText((names[index] if 0 <= index < len(names) else "없음") + "  ▼")
+        self.pick_btn.setEnabled(bool(names))
+        self.note.setMarkdown(note_markdown(self.notes, index))
+        self.note.verticalScrollBar().setValue(0)
+
+    def show_versions(self):
+        """버전 버튼 아래에 버전 목록을 펼침"""
+        menu = QMenu(self)
+        for i, text in enumerate(self.versions()):
+            act = menu.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(i == self.picked)
+            act.triggered.connect(lambda _=False, n=i: self.pick(n))
+        menu.exec(self.pick_btn.mapToGlobal(self.pick_btn.rect().bottomLeft()))

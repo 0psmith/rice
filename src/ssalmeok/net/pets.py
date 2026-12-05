@@ -8,7 +8,10 @@
   hidden 펫은 "hidden": True 로 남깁니다 (이미 가진 사람에게는 보이고, 뽑기와 도감 전체 수에서만 빠짐 - core.animals).
   서버 펫 항목에는 그림 파일의 절대 경로 "files": {모션/"sheet": 경로}, 폴더 "dir", "server": True, "rev" 가 붙습니다.
 - GIF 헤더 읽기는 core/petfiles.py 의 것을 같이 씁니다 (devtools 는 exe 에서 빠지므로 core 에 둠).
-- 캐시 폴더 하나를 여러 스레드(자동 확인, 콘텐츠 관리 창의 펫 탭)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다."""
+- 캐시 폴더 하나를 여러 스레드(자동 확인, 콘텐츠 관리 창의 펫 탭)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다.
+- 바꿔치기 막기 (net/filecheck.py): 받아 둔 그림이 서버 지문(없으면 받을 때 적어 둔 sha256)과 다르면 그 펫은 그림이 없는
+  것처럼 쓰지 않고(animals), verify / sync 가 그 파일을 지워 다시 받습니다. 확인한 파일의 크기·시각은 index.json 의
+  "checked" 에 적어 두어, 그대로인 파일은 다시 읽지 않습니다."""
 import json
 import os
 import re
@@ -17,6 +20,7 @@ import time
 
 from ssalmeok.core import animals as core_animals
 from ssalmeok.core.petfiles import PetError, gif_info_bytes as _gif_info_bytes, png_info_bytes, sha_of
+from ssalmeok.net import filecheck
 from ssalmeok.net.client import NetError, OnlineError
 
 BUCKET = "pets"
@@ -105,7 +109,7 @@ def safe_path(aid, path, kind="walk"):
     if not isinstance(path, str):
         return None
     parts = path.split("/")
-    if len(parts) != 2 or parts[0] != aid or parts[1].startswith("."):
+    if not isinstance(aid, str) or not ID_RE.match(aid) or len(parts) != 2 or parts[0] != aid or parts[1].startswith("."):
         return None
     if kind == SHEET:
         ok = SHEET_RE.match(parts[1]) and parts[1].startswith(aid + "_")
@@ -164,7 +168,8 @@ def parse_row(row):
 
 
 def plan_sync(pets, index, exists=os.path.exists, root=""):
-    """받아야 할 펫 id 목록 (순수 판단). 캐시에 없거나, rev 가 다르거나, 그림 경로가 바뀌었거나, 파일이 없어진 펫.
+    """받아야 할 펫 id 목록 (순수 판단). 캐시에 없거나, rev 가 다르거나, 그림 경로가 바뀌었거나, 파일이 없어졌거나,
+    캐시 목록에 적힌 지문이 서버와 다른 펫 (목록을 손으로 고친 경우도 다시 받음).
     pets: parse_row 결과 목록, index: 캐시 목록의 "pets" dict"""
     need = []
     for p in pets:
@@ -172,6 +177,7 @@ def plan_sync(pets, index, exists=os.path.exists, root=""):
         if (not isinstance(old, dict)
                 or old.get("files") != {m: it["path"] for m, it in p["motions"].items()}
                 or not all(exists(os.path.join(root, *path.split("/"))) for path in old["files"].values())
+                or (any(_shas(p).values()) and old.get("shas") != _shas(p))
                 or (old.get("rev") != p["rev"] and not _same_content(old, p))):
             need.append(p["id"])
     return need
@@ -185,6 +191,14 @@ def _same_content(old, p):
     """rev 만 오르고(이름·숨김 등을 고침) 그림 지문은 모두 같으면 True (다시 받지 않음). 지문이 없으면 False"""
     shas = _shas(p)
     return all(shas.values()) and old.get("shas") == shas
+
+
+def _entry_files(aid, e):
+    """캐시 목록 항목의 {칸: 서버 경로} 중 모양이 맞는 것 (캐시 폴더 밖이나 다른 펫 폴더를 가리키지 않게)"""
+    files = e.get("files") if isinstance(e, dict) else None
+    if not isinstance(aid, str) or not ID_RE.match(aid) or not isinstance(files, dict):
+        return {}
+    return {m: path for m, path in files.items() if m in KINDS and safe_path(aid, path, m)}
 
 
 def to_animal(entry, root):
@@ -231,6 +245,7 @@ class PetCache:
         self.client = client
         self.bundled = bundled
         self.reused = 0                     # 내려받지 않고 내장 파일을 쓴 수 (확인용)
+        self.bad = set()                    # 마지막 확인에서 받은 것과 다른(바꿔치기된) 파일의 서버 경로
 
     def _bundled_bytes(self, path, sha):
         """지문이 같은 내장 파일의 내용, 없으면 None"""
@@ -271,8 +286,9 @@ class PetCache:
         """서버의 pets 행 (정리 전)"""
         return self.client.select(TABLE, COLUMNS, order="id.asc")
 
-    def _download_pet(self, p):
+    def _download_pet(self, p, checked=None):
         """펫 하나의 그림을 모두 받아 확인한 뒤 제자리에 둡니다. {모션: 프레임 수} (시트 제외).
+        checked: 캐시 목록의 "checked" (준 경우 쓴 파일의 크기·시각·지문을 적음).
         하나라도 실패하면 예외 (아무것도 안 바꿈)"""
         got = {}
         for m, it in p["motions"].items():
@@ -290,7 +306,10 @@ class PetCache:
             part = dest + ".part"
             with open(part, "wb") as f:
                 f.write(data)
-            os.replace(part, dest)
+            filecheck.replace(part, dest)
+            rec = filecheck.record(dest, data)
+            if checked is not None and rec is not None:
+                checked[path] = rec
         return {m: frames for m, (_, _, frames) in got.items() if m in MOTIONS}
 
     def sync(self, rows=None, now=None):
@@ -312,7 +331,9 @@ class PetCache:
         result = {"offline": False, "updated": [], "failed": {}, "gone": []}
         pets = [p for p in (parse_row(r) for r in rows or []) if p]
         entries = index["pets"]
+        bad, _ = self._check(index, fix=True)   # 바꿔치기된 파일은 지움 -> 아래에서 다시 받음
         need = set(plan_sync(pets, entries, root=self.root))
+        need |= {aid for aid, e in entries.items() if isinstance(e, dict) and bad & set(_entry_files(aid, e).values())}
         server_ids = set()
         for p in pets:
             server_ids.add(p["id"])
@@ -320,7 +341,7 @@ class PetCache:
                 result["failed"][p["id"]] = "offline"
             elif p["id"] in need:
                 try:
-                    frames = self._download_pet(p)
+                    frames = self._download_pet(p, index["checked"])
                 except NetError:
                     result["offline"] = True
                     result["failed"][p["id"]] = "offline"
@@ -346,18 +367,62 @@ class PetCache:
             if aid not in server_ids and not e.get("gone"):
                 e["gone"] = True
                 result["gone"].append(aid)
+        self._check(index, fix=True)            # 새로 받은 것을 적고 안 쓰는 기록을 뺌 (bad 도 받은 뒤 모습으로)
         index["synced_at"] = time.time() if now is None else now
         self._save_index(index)
         return result
 
+    # ----- 바꿔치기 확인 (net/filecheck.py) -----
+    @staticmethod
+    def _wants(index):
+        """{서버 경로: 서버 지문 또는 None} (캐시 목록의 모든 펫 그림)"""
+        wants = {}
+        for aid, e in index.get("pets", {}).items():
+            if isinstance(e, dict):
+                shas = e.get("shas") if isinstance(e.get("shas"), dict) else {}
+                for m, path in _entry_files(aid, e).items():
+                    wants[path] = _sha(shas.get(m))
+        return wants
+
+    def _check(self, index, fix=False, deep=False):
+        """캐시 목록의 그림을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만.
+        deep: 기록을 믿지 않고 모두 읽어 셈"""
+        if not isinstance(index.get("checked"), dict):
+            index["checked"] = {}
+        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix, deep=deep)
+        self.bad = bad
+        return bad, changed
+
+    def bad_files(self):
+        """받은 것과 다른 그림 파일의 서버 경로 집합 (읽기만: 화면 스레드에서 불러도 됨, 바뀌지 않은 파일은 다시 읽지 않음)"""
+        return self._check(self.load_index())[0]
+
+    def verify(self):
+        """그림을 확인해 바꿔치기된 파일을 지우고(다음 sync 가 다시 받음) 확인 기록을 적습니다 (서버 확인 스레드에서).
+        이번 실행의 첫 확인은 적어 둔 기록을 믿지 않고 모든 파일을 읽습니다. 바꿔치기된 서버 경로 집합"""
+        with _lock_for(self.root):
+            deep = filecheck.deep_pending(self.root)
+            index = self.load_index()
+            bad, changed = self._check(index, fix=True, deep=deep)
+            if changed:
+                self._save_index(index)
+            if deep:
+                filecheck.deep_done(self.root)
+            return bad
+
     def animals(self):
-        """캐시에 있는 서버 펫을 core.animals 모양 목록으로 (그림이 다 있는 것만)"""
+        """캐시에 있는 서버 펫을 core.animals 모양 목록으로 (그림이 다 있고 받은 그대로인 것만)"""
         out = []
-        index = self.load_index()["pets"]
+        whole = self.load_index()
+        bad, _ = self._check(whole)
+        index = whole["pets"]
         for aid in sorted(index):
             e = index[aid]
             if not isinstance(e, dict) or not isinstance(e.get("files"), dict) or not e["files"]:
                 continue
+            files = _entry_files(aid, e)
+            if len(files) != len(e["files"]) or bad & set(files.values()):
+                continue                        # 이상한 경로·바꿔치기된 그림: 그림이 없는 펫처럼
             a = to_animal(dict(e, id=aid), self.root)
             if all(os.path.isfile(p) for p in a["files"].values()):
                 out.append(a)

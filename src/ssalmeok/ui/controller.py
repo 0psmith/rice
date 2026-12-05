@@ -37,6 +37,7 @@ from ssalmeok.core.game import Game
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
+from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
 
@@ -46,9 +47,9 @@ ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
              "boost": {"money"}}
-# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. card_translucent: 배경 그림 스킨에서 기본 화면 작물 카드를 반투명하게
+# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "bg_anim": True, "mini_crops": True, "auto_update": True, "card_translucent": False}
+            "bg_anim": True, "mini_crops": True, "auto_update": True}
 
 
 class Controller(QObject):
@@ -73,6 +74,13 @@ class Controller(QObject):
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
         self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
         self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
+        # 이번에 켤 때 앱 밖에서 바뀐 저장 파일을 만남 (storage/save.py 의 last_load_edited, remember_load 가 정함).
+        # 로그인해 있으면 켤 때 동기화가 서버 기록을 묻지 않고 받습니다 (ui/online.py). 다만 그 뒤 기록이 바뀌었으면
+        # (계속 쳤음, load_hash 와 다름) 평소처럼 판단합니다 (prefers_server). 서버 기록을 쓰거나 맞추거나, 서버가 비어
+        # 이 기록을 올리거나, 계정이 바뀌거나, 불러오기·초기화로 기록을 바꾸면 꺼집니다 (drop_prefer_server).
+        self.prefer_server = False
+        self.edited_in_use = False              # 정상 기록이 없어 바뀐 파일의 기록을 'edited' 표시와 함께 쓰는 중
+        self.load_hash = None                   # 켤 때 읽은 기록의 해시 (net.sync.record_hash)
         self.fix_looks()
 
     @classmethod
@@ -86,9 +94,38 @@ class Controller(QObject):
         total, settings, farm = load()
         game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total)
         ctl = cls(game, settings, parent)
+        ctl.remember_load(store.last_load_edited, store.last_load_used_edited)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
             ctl.unsaved = True
+        if store.last_load_kind == "reverted":  # 앱 밖에서 바뀐 본 파일을 옮겨 두고 되돌림: 바로 정상 기록으로 다시 저장
+            ctl.save_now()                      # (자동 저장 전에 꺼져도 되돌린 기록이 data.json 에 남게)
         return ctl, store.last_load_note
+
+    def remember_load(self, edited, used_edited=False):
+        """켤 때 읽은 저장 파일이 앱 밖에서 바뀌었는지(edited), 그 기록을 그대로 쓰는지(used_edited) 적고 지금 기록의 해시를 기억합니다."""
+        from ssalmeok.net.sync import record_hash
+        self.prefer_server = bool(edited)
+        self.edited_in_use = bool(edited and used_edited)
+        self.load_hash = record_hash(self.game.total, self.game.farm) if edited else None
+
+    def prefers_server(self, total, farm):
+        """켤 때 동기화가 서버 기록을 묻지 않고 받을지. 바뀐 파일의 기록을 그대로 쓰는 중(edited_in_use)이면 늘
+        (그 위에 쌓은 것도 고친 숫자에서 나온 것이므로). 정상 기록으로 되돌렸으면 그 뒤 기록(total, farm)이 그대로일 때만
+        (계속 쳤으면 평소대로 판단해 정상 플레이를 말없이 잃지 않게)."""
+        if not self.prefer_server:
+            return False
+        if self.edited_in_use:
+            return True
+        if self.load_hash is None:
+            return False
+        from ssalmeok.net.sync import record_hash
+        return record_hash(total, farm) == self.load_hash
+
+    def drop_prefer_server(self):
+        """서버 기록을 쓰거나 맞췄거나, 기록·계정이 바뀜: 바뀐 저장 파일 때문에 서버 기록을 먼저 받는 일을 그만둡니다."""
+        self.prefer_server = False
+        self.edited_in_use = False
+        self.load_hash = None
 
     def fix_looks(self):
         """고른 스킨·글꼴이 가진 것도 아니고 표에도 없으면 기본으로. 가진 것이면 표에 없어도(서버 콘텐츠를 아직 못 받음) 그대로 두고
@@ -208,6 +245,7 @@ class Controller(QObject):
         """같이 치는 기기: 서버 기록(공유 농장)으로 화면을 맞춥니다. 저장하고, 바뀐 종류만 알립니다.
         pending: 이 컴퓨터에서 쳤지만 아직 서버 기록에 들어가지 않은 키 입력 수 (화면에만 더해 보여 줌, 올리지 않음).
         이 컴퓨터의 초당 횟수·최고 기록은 그대로 둡니다 (20초마다 0 으로 돌아가지 않게)."""
+        self.drop_prefer_server()
         g = self.game
         old = g.farm
         best, cps, recent, last = g.best, g.cur_cps, list(g.recent), g.last_press
@@ -368,6 +406,16 @@ class Controller(QObject):
             self.emit({"money", "animals"}, save_now=True)
         return res
 
+    def pull_many(self, n):
+        """뽑기 n회를 한 번에 (Game.do_pulls): 결과 목록, 보석이 모자라면(같이 치기 중이면) None.
+        한 동작이므로 저장과 알림도 한 번입니다."""
+        if self._blocked():
+            return None
+        res = self.game.do_pulls(n)
+        if res is not None:
+            self.emit({"money", "animals"}, save_now=True)
+        return res
+
     def exchange_dups(self):
         """중복 동물을 보석으로 바꿉니다. 받은 보석 수(없으면 0)"""
         if self._blocked():
@@ -393,6 +441,19 @@ class Controller(QObject):
         if key == "mini_crops" and not self.mini_crops_can_hide():
             return
         self.settings[key] = bool(on)
+        self.emit({"settings"}, save_now=True)
+
+    def card_clear(self):
+        """기본 화면 작물 칸 투명도 % (0 = 불투명)"""
+        return card_clear(self.settings)
+
+    def set_card_clear(self, value):
+        """작물 칸 투명도를 바꾸고 저장합니다. 예전 스위치(card_translucent)는 지움. 같은 값이면 아무것도 안 함."""
+        value = clean_card_clear(value)
+        if value == self.card_clear() and CARD_CLEAR_KEY in self.settings:
+            return
+        self.settings[CARD_CLEAR_KEY] = value
+        self.settings.pop(LEGACY_KEY, None)
         self.emit({"settings"}, save_now=True)
 
     def set_walk_monitor(self, dev, mons):
@@ -427,6 +488,7 @@ class Controller(QObject):
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
+        self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(0, farm)
         return True
 
@@ -438,6 +500,7 @@ class Controller(QObject):
         new_settings = merge_settings(self.settings, imported)
         self.settings.clear()                        # 같은 dict를 그대로 써야 걷는 동물·업데이트 쪽도 새 값을 봅니다
         self.settings.update(new_settings)
+        self.drop_prefer_server()                    # 봉인을 확인한 파일로 바꿈: 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(total, farm)
         return True
 
@@ -468,6 +531,7 @@ class Controller(QObject):
 
     def apply_synced(self, total, farm):
         """서버에서 받은 기록으로 바꿉니다. 불러오기와 같은 길(Game.replace, 저장, changed 'all')이고, 창 설정은 그대로 둡니다."""
+        self.drop_prefer_server()
         self._replace(int(total), farm)
 
     def apply_season(self, total, farm):
@@ -504,13 +568,12 @@ class Controller(QObject):
 
     # ----- 오락실 (ui/arcade.py 의 ArcadeService 가 부름) -----
     def start_arcade(self):
-        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤 설정·주간 1등 우편함을 확인합니다. 두 번 불러도 하나."""
+        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤와 그 뒤 MAIL_CHECK_MS(30분)마다 설정·주간 보상
+        우편함을 확인합니다. 두 번 불러도 하나."""
         if self.arcade is None:
-            from PySide6.QtCore import QTimer
-
             from ssalmeok.ui import arcade
             self.arcade = arcade.ArcadeService(self)
-            QTimer.singleShot(arcade.ARCADE_FIRST_MS, self.arcade, self.arcade.refresh)
+            self.arcade.start_checks()
         return self.arcade
 
     def _arcade_cfg(self):
@@ -528,7 +591,7 @@ class Controller(QObject):
         return added
 
     def arcade_bonus(self, reward_id, gems):
-        """주간 1등 보너스를 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
+        """주간 보상(1~3등)을 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
         ok = self.game.arcade_bonus(reward_id, gems)
         if ok:
             self.emit({"money"}, save_now=True)

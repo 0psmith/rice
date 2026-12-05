@@ -1308,13 +1308,6 @@
    "mult": 2,
    "secs": 1800,
    "ratio": 3.0
-  },
-  {
-   "id": "b5",
-   "name": "3분 5배",
-   "mult": 5,
-   "secs": 180,
-   "ratio": 1.2
   }
  ],
  "level_boosts": [
@@ -1323,12 +1316,6 @@
    "mult": 2,
    "secs": 300,
    "gems": 1
-  },
-  {
-   "name": "레벨 5배 (3분)",
-   "mult": 5,
-   "secs": 180,
-   "gems": 3
   }
  ],
  "gem_chance": 0.01,
@@ -1336,7 +1323,13 @@
  "gacha": {
   "GACHA_COST": 5,
   "ANIMAL_CHANCE": 0.2,
-  "GACHA_COIN_RATIO": 3.0,
+  "COIN_GEM_SPLIT": [
+   7,
+   1
+  ],
+  "GACHA_GEMS": 1,
+  "MULTI_PULL": 10,
+  "GACHA_COIN_RATIO": 1.0,
   "DUP_GEMS": 2,
   "SLOT_START": 3,
   "SLOT_MAX": 10,

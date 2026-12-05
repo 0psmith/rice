@@ -2,6 +2,7 @@
 디버그 기능의 표시(controller), 불러오기 경고와 의심 안내 글(view/online.py), 봉인 키 파일 만들기(scripts/write_seal_key.py).
 진짜 저장 폴더는 건드리지 않고 임시 폴더에 씁니다. 키는 테스트용 값을 seal.KEY 에 바꿔 넣습니다.
 실행:  uv run python -m unittest discover tests"""
+import copy
 import importlib.util
 import json
 import os
@@ -255,6 +256,138 @@ class SealSaveTest(TempSave):
         self.assertEqual((total, farm["coins"], problems), (10, 1, []))
 
 
+class RevertEditedTest(TempSave):
+    """앱 밖에서 바뀐 저장 파일은 쓰지 않고 마지막 정상 기록으로 되돌림 (주인 결정 2026-12-05)"""
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(store, "_edited_copied", False)
+        p.start()
+        self.addCleanup(p.stop)
+    def kept(self):
+        return [n for n in self.files() if n.startswith("data.json.edited-")]
+
+    def two_saves_then_edit(self, change):
+        store.save(10, {"mini": True}, good_farm(1))
+        store.save(20, {"mini": True}, good_farm(2))                    # .bak = 첫 기록 (봉인 맞음)
+        d = self.read()
+        change(d)
+        self.write(d)
+
+    def test_edited_main_reverts_to_good_bak(self):
+        with with_key():
+            self.two_saves_then_edit(lambda d: d["farm"].update(coins=10**9))
+            total, settings, farm = store.load()
+            self.assertEqual((total, settings, farm["coins"]), (10, {"mini": True}, 1))
+            self.assertNotIn("dev", farm)                               # 정상 기록을 쓰므로 표시 없음
+            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited,
+                              store.last_load_used_edited), ("reverted", "", True, False))
+            self.assertIn("앱 밖에서 바뀌어서 마지막 정상 기록으로 되돌렸어요", store.last_load_note)
+            [kept] = self.kept()                                        # 바뀐 파일은 지우지 않고 옮겨 둠
+            self.assertIn(kept, store.last_load_note)
+            self.assertEqual(self.read(os.path.join(self.dir, kept))["farm"]["coins"], 10**9)
+            self.assertFalse(os.path.exists(self.path))
+            self.assertEqual(self.log.getvalue().count("되돌림"), 1)    # 로그 한 줄
+            self.assertNotIn("표시를 남김", self.log.getvalue())
+            store.save(total, settings, farm)                           # 다시 저장: .bak 은 그대로 정상 기록
+            self.assertEqual(self.read(self.path + ".bak")["farm"]["coins"], 1)
+            self.assertEqual(seal.check(self.read()), seal.OK)
+            self.assertEqual(store.load()[2]["coins"], 1)
+            self.assertEqual((store.last_load_kind, store.last_load_edited), ("", False))   # 안내는 한 번만
+
+    def test_edited_total_and_removed_seal_revert(self):
+        for change in (lambda d: d.update(total=10**7), lambda d: d.pop("seal")):
+            with self.subTest(change=change), with_key():
+                for n in self.files():
+                    os.remove(os.path.join(self.dir, n))
+                self.two_saves_then_edit(change)
+                total, _, farm = store.load()
+                self.assertEqual((total, farm["coins"], store.last_load_kind), (10, 1, "reverted"))
+                self.assertNotIn("dev", farm)
+
+    def test_good_tmp_is_used_before_bak(self):
+        """저장 도중 끝나 남은 다 쓴 .tmp 가 봉인이 맞으면 그것으로 (.bak 보다 새 기록)"""
+        with with_key():
+            self.two_saves_then_edit(lambda d: d["farm"].update(gems=10**6))
+            with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(store._record_text(30, {}, good_farm(3)))
+            total, _, farm = store.load()
+            self.assertEqual((total, farm["coins"], store.last_load_kind), (30, 3, "reverted"))
+
+    def test_no_good_copy_falls_back_to_mark(self):
+        """정상 기록이 없으면 예전처럼 바뀐 기록을 'edited' 표시와 함께 씀. 다음 저장에서 바뀐 파일은 .bak 이 아니라 따로 남김"""
+        with with_key():
+            store.save(10, {}, good_farm(1))                            # 처음 저장이라 .bak 없음
+            d = self.read()
+            d["farm"]["coins"] = 10**9
+            self.write(d)
+            total, settings, farm = store.load()
+            self.assertEqual((farm["coins"], farm["dev"]), (10**9, "edited"))
+            self.assertEqual((store.last_load_kind, store.last_load_mark, store.last_load_edited,
+                              store.last_load_used_edited), ("", "edited", True, True))
+            store.save(total, settings, farm)
+            self.assertFalse(os.path.exists(self.path + ".bak"))        # 바뀐 파일을 백업으로 돌리지 않음
+            [kept] = self.kept()
+            self.assertNotIn("dev", self.read(os.path.join(self.dir, kept))["farm"])
+            self.assertEqual(self.read()["farm"]["dev"], "edited")
+
+    def test_locked_edited_file_is_copied_once(self):
+        """바뀐 본 파일을 옮기지 못하면(잠김) 이번 실행에서 한 번만 복사해 둠 (저장할 때마다 쌓이지 않음)"""
+        with with_key():
+            store.save(10, {}, good_farm(1))
+            d = self.read()
+            d["farm"]["coins"] = 10**9
+            self.write(d)
+            total, settings, farm = store.load()                        # 정상 기록 없음: 표시하고 씀
+            with mock.patch("os.rename", side_effect=OSError("잠김")):
+                store._rotate_backup()
+                store._rotate_backup()
+                store._rotate_backup()
+            self.assertEqual(len(self.kept()), 1)
+            self.assertFalse(os.path.exists(self.path + ".bak"))        # 바뀐 파일을 백업으로 돌리지 않음
+
+    def test_edited_bak_is_not_a_good_copy(self):
+        with with_key():
+            self.two_saves_then_edit(lambda d: d["farm"].update(coins=10**9))
+            b = self.read(self.path + ".bak")
+            b["farm"]["coins"] = 5 * 10**8
+            self.write(b, self.path + ".bak")
+            farm = store.load()[2]
+            self.assertEqual((farm["coins"], farm["dev"], store.last_load_kind), (10**9, "edited", ""))
+            self.assertEqual(self.kept(), [])
+
+    def test_debug_main_is_kept_with_mark(self):
+        """개발용 실행이 쓴 파일은 예전처럼 표시만 남기고 씀 (되돌리지 않음)"""
+        with with_key():
+            store.save(10, {}, good_farm(1))
+        with with_key(None):
+            store.save(20, {}, good_farm(2))
+        with with_key():
+            farm = store.load()[2]
+            self.assertEqual((farm["coins"], farm["dev"], store.last_load_kind, store.last_load_edited),
+                             (2, "debug", "", False))
+
+    def test_untouched_files(self):
+        with with_key():
+            self.two_saves_then_edit(lambda d: None)
+            total, _, farm = store.load()
+            self.assertEqual((total, farm["coins"], store.last_load_kind, store.last_load_edited), (20, 2, "", False))
+            self.assertNotIn("dev", farm)
+            self.assertEqual(self.kept(), [])
+
+    def test_source_run_uses_edited_file(self):
+        """키가 없는 실행(소스)은 확인하지 않음: 고친 파일도 그대로"""
+        with with_key():
+            self.two_saves_then_edit(lambda d: d["farm"].update(coins=10**9))
+        with with_key(None):
+            total, _, farm = store.load()
+            self.assertEqual((total, farm["coins"], store.last_load_kind, store.last_load_edited),
+                             (20, 10**9, "", False))
+            self.assertNotIn("dev", farm)
+            store.save(total, {}, farm)
+            self.assertEqual(self.read(self.path + ".bak")["farm"]["coins"], 10**9)    # 백업도 예전처럼 돌림
+            self.assertEqual(self.kept(), [])
+
+
 def good_farm(coins):
     f = rich_farm()
     f["coins"] = coins
@@ -275,21 +408,41 @@ class SealExportImportTest(TempSave):
             self.assertEqual((total, farm["coins"], mark, "dev" in farm), (500, 3, None, False))
             self.assertEqual(len(store.read_import(out)), 3)            # report 없이는 예전 모양 그대로
 
-    def test_edited_export_is_marked(self):
+    def test_edited_export_is_refused(self):
         with with_key():
             out = self.export()
             d = self.read(out)
             d["farm"]["coins"] = 10**9
             self.write(d, out)
-            _, _, farm, mark = store.read_import(out, report=True)
-            self.assertEqual((mark, farm["dev"]), ("edited", "edited"))
-            self.assertEqual(store.read_import(out)[2]["dev"], "edited")    # report 없이도 표시는 남김
+            for report in (True, False):
+                with self.assertRaises(ValueError) as e:
+                    store.read_import(out, report=report)
+                self.assertEqual(str(e.exception), store.IMPORT_EDITED)
+            d["seal"] = {"v": 1, "mac": "0" * 64}
+            self.write(d, out)
+            with self.assertRaises(ValueError):
+                store.read_import(out)
 
-    def test_old_export_without_seal_is_marked(self):
+    def test_export_without_seal_is_refused(self):
+        """내보낸 파일에는 버전이 없어 예전 파일인지 봉인을 지운 파일인지 알 수 없음: 받지 않음"""
         with with_key():
             text = json.dumps({"total": 5, "settings": {}, "farm": good_farm(1)})
-            _, _, farm, mark = store.parse_import(text, report=True)
-            self.assertEqual((mark, farm["dev"]), ("edited", "edited"))
+            with self.assertRaises(ValueError) as e:
+                store.parse_import(text, report=True)
+            self.assertEqual(str(e.exception), store.IMPORT_NO_SEAL)
+
+    def test_source_run_imports_anything(self):
+        """키가 없는 실행(소스)은 확인하지 않음: 고친 파일·봉인 없는 파일도 예전처럼 받음"""
+        with with_key():
+            out = self.export()
+        d = self.read(out)
+        d["farm"]["coins"] = 10**9
+        self.write(d, out)
+        with with_key(None):
+            _, _, farm, mark = store.read_import(out, report=True)
+            self.assertEqual((farm["coins"], mark, "dev" in farm), (10**9, None, False))
+            del d["seal"]
+            self.assertEqual(store.parse_import(json.dumps(d), report=True)[3], None)
 
     def test_source_export_is_debug(self):
         with with_key(None):
@@ -373,6 +526,48 @@ class FromDiskTest(TempSave):
             store.save(10, {}, good_farm(1))
             ctl, _ = Controller.from_disk(clock=Clock(1000.0))
             self.assertFalse(ctl.unsaved)
+            self.assertFalse(ctl.prefer_server)
+
+    def test_reverted_load(self):
+        """되돌렸으면: 표시 없이 정상 기록, 켠 뒤 안내 글, 바로 다시 저장, 로그인하면 서버 기록을 씀(prefer_server)"""
+        with with_key():
+            store.save(10, {}, good_farm(1))
+            store.save(20, {}, good_farm(2))
+            d = self.read()
+            d["farm"]["coins"] = 10**9
+            self.write(d)
+            ctl, note = Controller.from_disk(clock=Clock(1000.0))
+            self.assertEqual((ctl.game.total, ctl.game.farm["coins"]), (10, 1))
+            self.assertNotIn("dev", ctl.game.farm)
+            self.assertIn("마지막 정상 기록으로 되돌렸어요", note)
+            self.assertEqual((self.read()["farm"]["coins"], seal.check(self.read())), (1, seal.OK))   # 바로 저장
+            self.assertFalse(ctl.unsaved)
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (True, False))
+            self.assertTrue(ctl.prefers_server(*ctl.snapshot()))
+            ctl.game.total += 1                                         # 그 뒤 계속 침: 평소대로 판단
+            self.assertFalse(ctl.prefers_server(*ctl.snapshot()))
+
+    def test_marked_load_prefers_server_until_import_or_reset(self):
+        with with_key():
+            store.save(10, {}, good_farm(1))
+            d = self.read()
+            d["total"] = 10**7
+            self.write(d)
+            ctl, _ = Controller.from_disk(clock=Clock(1000.0))
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (True, True))
+            ctl.game.total += 1                                         # 계속 쳐도 바뀐 기록 위라 서버 기록을 씀
+            self.assertTrue(ctl.prefers_server(*ctl.snapshot()))
+            ctl.reset()
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use, ctl.load_hash), (False, False, None))
+
+    def test_legit_old_mark_is_not_in_use(self):
+        """예전 규칙으로 'edited' 표시가 붙은 정상 봉인 기록: 바뀐 파일이 아니므로 아무것도 하지 않음"""
+        with with_key():
+            f = good_farm(1)
+            f["dev"] = "edited"
+            store.save(10, {}, f)
+            ctl, _ = Controller.from_disk(clock=Clock(1000.0))
+            self.assertEqual((ctl.prefer_server, ctl.edited_in_use), (False, False))
 
 
 class TextsTest(unittest.TestCase):
@@ -383,15 +578,15 @@ class TextsTest(unittest.TestCase):
             self.assertIn("디버그 기능이나 저장 파일을 바꾼 흔적이 있어 전체 순위에서 빠졌어요.", note)
         for reason in (None, "speed", "day", "first", "level", "모름"):
             self.assertEqual(V.flag_texts(reason), (V.FLAG_TITLE, V.FLAG_DESC, V.FLAG_RANK_NOTE))
-        for text in V.flag_texts("edited") + (V.IMPORT_EDITED, V.IMPORT_DEBUG, V.IMPORT_MARKED):
+        for text in V.flag_texts("edited") + (V.IMPORT_DEBUG, V.IMPORT_MARKED, store.IMPORT_EDITED,
+                                              store.IMPORT_NO_SEAL):
             self.assertFalse(any(c.isdigit() for c in text), text)      # 기준 숫자는 쓰지 않음
 
     def test_import_warning(self):
-        self.assertEqual(V.import_warning("edited", {"dev": "edited"}), V.IMPORT_EDITED)
         self.assertEqual(V.import_warning("debug", {"dev": "debug"}), V.IMPORT_DEBUG)
         self.assertEqual(V.import_warning(None, {"dev": "edited"}), V.IMPORT_MARKED)
         self.assertEqual(V.import_warning(None, new_farm()), "")
-        self.assertIn("온라인 순위에서 빠져요", V.IMPORT_EDITED)
+        self.assertIn("온라인 순위에서 빠져요", V.IMPORT_DEBUG)
 
 
 class SettingsImportWarningTest(test_window.WindowCase):
@@ -411,13 +606,31 @@ class SettingsImportWarningTest(test_window.WindowCase):
         self.assertNotIn("dev", win.game.farm)                          # 취소했으니 기록은 그대로
         return text, icon
 
-    def test_edited_file_warns(self):
-        from PySide6.QtWidgets import QMessageBox
+    def test_edited_file_is_refused(self):
+        """쌀먹 밖에서 바뀐 파일: 묻지 않고 받지 않음, 기록은 그대로"""
         with with_key():
             rec = store.build_export(10, {}, good_farm(1))
             rec["farm"]["coins"] = 10**9
+            out = os.path.join(self._tmp.name, "가져올.json")
+            with open(out, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+            win = self.make_window()
+            before = copy.deepcopy(win.game.farm)
+            win.open_settings()
+            sw = win.settings_win
+            with mock.patch.object(sw, "pick_open_path", return_value=out), \
+                    mock.patch.object(sw, "confirm", side_effect=AssertionError("묻지 않아야 함")):
+                sw.request_import()
+        self.assertEqual(sw.msg, f"불러오지 못했어요: {store.IMPORT_EDITED} (기록은 그대로예요)")
+        self.assertEqual(win.game.farm, before)
+
+    def test_debug_file_warns(self):
+        from PySide6.QtWidgets import QMessageBox
+        with with_key(None):
+            rec = store.build_export(10, {}, good_farm(1))
+        with with_key():
             text, icon = self.ask(rec)
-        self.assertTrue(text.startswith(V.IMPORT_EDITED), text)
+        self.assertTrue(text.startswith(V.IMPORT_DEBUG), text)
         self.assertIn("그래도 이 파일로 기록을 바꿀까요?", text)
         self.assertEqual(icon, QMessageBox.Warning)
 

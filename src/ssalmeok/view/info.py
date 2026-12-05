@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지의 내용 계산 (화면 없이 계산만). 레벨 표·작물 정보는 Tk 버전 TA.py 의 refresh_levels / refresh_cropwin 과 같은 글자이고, 공지는 releases/ 의 마크다운 파일을 읽습니다."""
+"""쌀먹 Qt - 레벨 표 / 작물 정보 / 공지의 내용 계산 (화면 없이 계산만). 레벨 표·작물 정보는 Tk 버전 TA.py 의 refresh_levels / refresh_cropwin 과 같은 글자이고, 공지는 서버 공지(받아 둔 notice.json, 없으면 releases/공지.md), 패치노트는 releases/<버전>.md 를 버전마다 하나씩 보여 줍니다."""
 import os
 
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
@@ -81,14 +81,40 @@ def notes_markdown(notes):
     return "\n\n".join(f"## v{ver.lstrip('vV')}\n\n{text.strip()}" for ver, text in notes)
 
 
-def read_notice(folder=None):
-    """공지 창 내용 (마크다운): releases/공지.md, 그 아래 패치노트를 새 버전부터. 아무것도 없으면 안내 글자."""
-    folder = folder or release_path()
-    parts = []
-    general = read_text(os.path.join(folder, NOTICE_NAME))
-    if general:
-        parts.append("# 공지\n\n" + general)
-    notes = release_notes(folder)
-    if notes:
-        parts.append(f"# 패치노트\n\n지금 버전: v{VERSION}\n\n" + notes_markdown(notes))
-    return "\n\n".join(parts) or "등록된 공지가 없어요."
+NO_NOTICE = "등록된 공지가 없어요."
+NO_NOTES = "패치노트가 없어요."
+
+
+def notice_markdown(server=None, folder=None):
+    """공지 창 위쪽 공지 (마크다운). server: 받아 둔 서버 공지 {"text", ...} 또는 None(받은 적 없음).
+    받은 적이 없으면 앱에 들어 있는 releases/공지.md. 서버 공지가 빈 글이면 (또는 둘 다 없으면) 안내 글자."""
+    if server is not None:
+        text = str(server.get("text") or "").strip()
+    else:
+        text = read_text(os.path.join(folder or release_path(), NOTICE_NAME))
+    return text or NO_NOTICE
+
+
+def note_choices(notes, current=VERSION):
+    """버전 고르기 목록 [(버전 글자, 보일 글자)] (notes 순서 그대로, 새 버전부터). 지금 버전에는 '(지금 버전)'"""
+    cur = parse_version(current)
+    return [(ver, f"v{ver.lstrip('vV')}" + (" (지금 버전)" if cur is not None and parse_version(ver) == cur else ""))
+            for ver, _ in notes]
+
+
+def default_note(notes, current=VERSION):
+    """처음 고를 칸 번호: 지금 버전의 노트, 없으면 가장 새 버전 (0). 노트가 없으면 -1"""
+    if not notes:
+        return -1
+    cur = parse_version(current)
+    for i, (ver, _) in enumerate(notes):
+        if cur is not None and parse_version(ver) == cur:
+            return i
+    return 0
+
+
+def note_markdown(notes, index):
+    """고른 버전 하나의 노트 (마크다운). 범위 밖이면 안내 글자"""
+    if not 0 <= index < len(notes):
+        return NO_NOTES
+    return notes[index][1].strip() or NO_NOTES

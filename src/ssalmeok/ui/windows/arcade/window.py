@@ -1,19 +1,23 @@
 """쌀먹 Qt - 오락실 창 (ArcadeWindow). 한 창 안에서 화면 셋을 바꿔 보여 줍니다.
-- 목록: 게임 카드(그림, 이름, 설명, 내 이번 주 최고, [시작])와 그 아래 "오늘 받은 보석 12 / 30".
+- 목록: 맨 위 명예의 전당(게임마다 이번 주 1~3등 = 지금대로면 보상을 받을 사람, 지난 주 1~3등과 받은 보석, 정산까지 남은
+  시간, 등수별 보상), 게임 카드(그림, 이름, 설명, 내 이번 주 최고, [시작])와 그 아래 "오늘 받은 보석 12 / 30".
+  남은 시간은 목록이 보이는 동안 1분마다 고치고, 0을 지나면 순위를 한 번 다시 받습니다 (그때 서버가 정산).
   카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음). 로그인하지 않았으면 안내만.
-  주간 1등 보너스를 받으면(ctl.arcade.bonus) 맨 위에 안내 카드를 보입니다 (창이 닫혀 있으면 MainWindow 가 안내 상자로).
+  주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 맨 위에 안내 카드와 [우편함 열기]를 보입니다
+  (창이 닫혀 있으면 MainWindow 가 안내 상자로).
 - 게임: 게임마다의 화면 (word_rain.py 의 WordRainView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
 - 결과: 점수, 받은 보석, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines) -> [다시] / [목록으로].
 판 시작·끝·보석·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
 판 도중에 창을 닫으면 그 판은 버립니다(ctl.arcade.cancel, 보석 없음). 창을 열 때마다 설정과 우편함을 다시 확인합니다(refresh)."""
 import random
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
-from ssalmeok.core.arcade import GAME_BY_ID, GAMES
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES, week_end
 from ssalmeok.core.arcade.word_rain import load_words
+from ssalmeok.net.policy import server_now
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.online import message
 from ssalmeok.ui.theme.consts import ARCADE_W, MONEY_IMG
@@ -23,14 +27,18 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
-from ssalmeok.view.arcade import board_rows, card_lines, last_text, result_lines, today_text
+from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, prize_text,
+                                  result_lines, today_text)
 
 LIST_H = FIELD_H + 90           # 목록 화면 높이 (게임 화면과 비슷하게: 화면을 바꿔도 창 크기가 그대로)
 ICON = 32                       # 게임 카드 그림 크기
 BOARD_ROWS = 10                 # 펼친 순위에 보이는 줄 수 (내가 그 밖이면 아래에 내 줄 한 줄)
 NICK_W = 250                    # 순위 줄 닉네임 칸 너비 (넘으면 … 으로 줄임)
 LOGIN_HINT = "로그인하면 주간 순위를 볼 수 있어요"
+FAME_LOGIN_HINT = "로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요"
 PRIVACY_HINT = "친 단어는 맞는지 비교하는 데만 쓰고, 어디에도 남기지 않아요."
+FAME_EVERY_MS = 60 * 1000       # 명예의 전당 남은 시간을 고치는 간격
+FAME_NICK_W = 120               # 명예의 전당 줄 닉네임 칸 너비 (두 칸으로 나란히)
 _WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
 
 
@@ -67,12 +75,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade = self.ctl.start_arcade()
         self.arcade.changed.connect(self.on_config)
         self.arcade.finished.connect(self.on_finished)
-        self.arcade.bonus.connect(self.on_bonus)
+        self.arcade.mail_arrived.connect(self.on_mail)
         self.state = "list"             # list / game / waiting(서버 답을 기다림) / result
         self.gid = None                 # 지금(마지막) 게임 id
         self.views = {}                 # 게임 id -> 게임 화면 (한 번 만들어 다시 씀)
         self.view = None
-        self.notice = ""                # 주간 1등 보너스 안내 (목록 맨 위, [닫기]로 지움)
+        self.notice = ""                # 새 우편 안내 (목록 맨 위, [닫기]로 지움)
         self.expanded = None            # 순위를 펼친 게임 id
         self.boards = {}                # 게임 id -> 받은 순위 (로그인하지 않았으면 None)
         self.board_err = {}             # 게임 id -> 순위를 받지 못한 까닭 (한국어)
@@ -85,6 +93,14 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.last_score = 0
         self.last_seconds = 0.0
         self._shape = None              # 마지막으로 그린 목록의 모양 (같으면 키 입력마다 다시 만들지 않음)
+        self.fame_box = None            # 명예의 전당 카드
+        self.fame_time = None           # 정산까지 남은 시간 글자
+        self.now = server_now           # 서버 시각 (테스트에서 바꿈)
+        self._fame_reloaded = None      # 주가 끝나 순위를 다시 받은 그 끝 시각 (한 번만)
+        self.fame_timer = QTimer(self)
+        self.fame_timer.setInterval(FAME_EVERY_MS)
+        self.fame_timer.timeout.connect(self.tick_fame)
+        self.fame_timer.start()
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("clear")
@@ -299,8 +315,10 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         lay.setSpacing(8)
         if self.notice:
             ml, rl = self.card(lay)
-            self.text_block(ml, "보너스", self.notice)
+            self.text_block(ml, "우편", self.notice)
+            rl.addWidget(button("우편함 열기", "buy", lambda _=False: self.open_mail()), 0, Qt.AlignRight)
             rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_notice()), 0, Qt.AlignRight)
+        self.fame_panel(lay)
         self.cards = []
         for g in GAMES:
             self.cards.append(self.game_card(lay, g))
@@ -334,6 +352,109 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                 bool(on is not None and on.enabled), on.nickname if on is not None else "",
                 tuple(sorted(self.best.items())), tuple(sorted(self.loading)), tuple(sorted(self.board_err.items())),
                 tuple((k, id(v)) for k, v in sorted(self.boards.items())))
+
+    # ----- 명예의 전당 -----
+    def fame_ends(self):
+        """이번 주가 끝나는 때 (epoch 초): 받은 순위의 ends_at, 없으면 서버 시각으로 계산한 다음 월요일 0시"""
+        for g in GAMES:
+            b = self.boards.get(g["id"])
+            if b and b.get("ends_at"):
+                return b["ends_at"]
+        return week_end(self.now())
+
+    def tick_fame(self):
+        """남은 시간 글자만 고침. 주가 끝났으면(0 이하) 순위를 한 번 다시 받음 (그때 서버가 지난 주를 정산)"""
+        if self.fame_time is None:
+            return
+        ends = self.fame_ends()
+        left = ends - self.now()
+        try:
+            self.fame_time.setText(countdown_text(left))
+        except RuntimeError:                        # 이미 지운 글자 (목록을 다시 만듦)
+            return
+        if left <= 0 and self._fame_reloaded != ends and self.isVisible() and self.page_name() == "list":
+            self._fame_reloaded = ends
+            self.reload()
+
+    def fame_panel(self, lay):
+        box = QFrame()
+        box.setObjectName("lvcur")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(14, 10, 14, 10)
+        bl.setSpacing(4)
+        head = clear(QWidget())
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(label("명예의 전당", "hdr"))
+        hl.addStretch(1)
+        self.fame_time = label(countdown_text(self.fame_ends() - self.now()), "lgold")
+        hl.addWidget(self.fame_time)
+        bl.addWidget(head)
+        self.fame_box = box
+        lay.addWidget(box)
+
+        def note(text, into=bl, obj="lsub"):
+            lb = label(text, obj)
+            lb.setWordWrap(True)
+            into.addWidget(lb)
+
+        if self.user is None:
+            note(FAME_LOGIN_HINT)
+        else:
+            on = getattr(self.ctl, "online", None)
+            nick = on.nickname if on is not None else None
+            for g in GAMES:
+                bl.addWidget(label(g["name"], "rname"))
+                self.fame_game(bl, g["id"], nick, note)
+        note(prize_text(self.arcade.cfg))
+
+    def fame_game(self, bl, game_id, nick, note):
+        """게임 하나: 이번 주 1~3등 | 지난 주 1~3등 (두 칸)"""
+        if game_id in self.board_err:
+            note(f"순위를 불러오지 못했어요. {self.board_err[game_id]}")
+            return
+        board = self.boards.get(game_id)
+        if board is None:
+            note("불러오는 중…")
+            return
+        row = clear(QWidget())
+        cols = QHBoxLayout(row)
+        cols.setContentsMargins(0, 2, 0, 0)
+        cols.setSpacing(16)
+        for head, rows, empty in (("이번 주", [(r, n, sc, m, "") for r, n, sc, m in podium_rows(board, nick)],
+                                   "이번 주 기록이 아직 없어요"),
+                                  ("지난 주", [(r, n, sc, False, g) for r, n, sc, g in last_podium_rows(board)],
+                                   "지난 주 기록이 없어요")):
+            col = clear(QWidget())
+            cl = QVBoxLayout(col)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(2)
+            cl.addWidget(label(head, "lsub"))
+            for r in rows:
+                cl.addWidget(self.fame_row(*r))
+            if not rows:
+                note(empty, cl)
+            cl.addStretch(1)
+            cols.addWidget(col, 1)
+        bl.addWidget(row)
+
+    def fame_row(self, rank, nick, score, mine, gems):
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(6)
+        obj = "lhot" if mine else "ltext"
+        hl.addWidget(label(f"{rank}", obj, Qt.AlignRight | Qt.AlignVCenter, 14))
+        fm = QFontMetrics(qfont(font_spec(self.ctl.look_ids()[1], 10, "bold" if mine else None)))
+        shown = fm.elidedText(nick, Qt.ElideRight, FAME_NICK_W)
+        nl = label(shown, obj)
+        if shown != nick:
+            set_tip(nl, nick)
+        hl.addWidget(nl, 1)
+        hl.addWidget(label(score, "lgold", Qt.AlignRight | Qt.AlignVCenter))
+        if gems:
+            hl.addWidget(label(gems, "lsub", Qt.AlignRight | Qt.AlignVCenter))
+        return row
 
     def clear_notice(self):
         self.notice = ""
@@ -454,8 +575,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         elif page == "result" and self.result_today is not None:
             self.result_today.setText(today_text(*self.arcade.today()))
 
-    def on_bonus(self, text):
-        """주간 1등 보너스 안내: 창이 보일 때만 목록 맨 위에 (닫혀 있으면 MainWindow 가 안내 상자로)"""
+    def open_mail(self):
+        self.clear_notice()
+        self.win.open_mailbox()
+
+    def on_mail(self, text):
+        """새 우편 안내: 창이 보일 때만 목록 맨 위에 (닫혀 있으면 MainWindow 가 안내 상자로)"""
         if not self.isVisible():
             return
         self.notice = f"{self.notice}\n{text}" if self.notice else text

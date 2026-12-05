@@ -75,6 +75,62 @@ class ArcadeTextTest(unittest.TestCase):
     def test_bonus(self):
         self.assertEqual(arcade.bonus_text("단어 소나기", 50),
                          "지난 주 '단어 소나기' 1등! 보석 50개를 받았어요")
+        self.assertEqual(arcade.bonus_text("단어 소나기", 30, 2),
+                         "지난 주 '단어 소나기' 2등! 보석 30개를 받았어요")
+
+
+class MailTextTest(unittest.TestCase):
+    def test_mail_text(self):
+        self.assertEqual(arcade.mail_text("단어 소나기", 1),
+                         "'단어 소나기' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요")
+        self.assertEqual(arcade.mail_text(None, 3), "주간 보상 우편이 3개 왔어요. 우클릭 → 우편함에서 받아요")
+
+    def test_badge(self):
+        self.assertEqual(arcade.mail_badge(0), "우편함")
+        self.assertEqual(arcade.mail_badge(2), "우편함 (2)")
+
+    def test_mail_row(self):
+        row = {"id": 1, "game": "word_rain", "week": "2026-11-30", "rank": 2, "gems": 30, "claimed_at": None}
+        self.assertEqual(arcade.mail_row(row, "단어 소나기", False),
+                         ("'단어 소나기' 2등", "11월 30일 ~ 12월 6일 · 보석 30개", ""))
+        got = dict(row, claimed_at=1765033200.0)                  # 2025-12-07 0:00 KST
+        self.assertEqual(arcade.mail_row(got, "단어 소나기", True)[2], "받음 · 12월 7일")
+        self.assertEqual(arcade.mail_row(row, "단어 소나기", True)[2], "받음")       # 받은 때를 모름 (이 컴퓨터가 먼저 받음)
+        self.assertEqual(arcade.mail_row(dict(row, week=None), "단어 소나기", False)[1], "보석 30개")
+        self.assertEqual(arcade.mail_row(dict(row, week="2026-12-28"), "단어 소나기", False)[1],
+                         "12월 28일 ~ 1월 3일 · 보석 30개")
+
+
+class FameTextTest(unittest.TestCase):
+    def test_countdown(self):
+        day, hour = 86400, 3600
+        self.assertEqual(arcade.countdown_text(2 * day + 5 * hour + 12 * 60 + 59), "정산까지 2일 5시간 12분")
+        self.assertEqual(arcade.countdown_text(2 * day + 3 * 60), "정산까지 2일 0시간 3분")
+        self.assertEqual(arcade.countdown_text(5 * hour + 12 * 60), "정산까지 5시간 12분")
+        self.assertEqual(arcade.countdown_text(12 * 60 + 30), "정산까지 12분")
+        self.assertEqual(arcade.countdown_text(60), "정산까지 1분")
+        for s in (59, 0, -100):
+            self.assertEqual(arcade.countdown_text(s), "곧 정산돼요")
+
+    def test_prize(self):
+        cfg = {"weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}
+        self.assertEqual(arcade.prize_text(cfg), "보상 1등 50 · 2등 30 · 3등 15")
+        self.assertEqual(arcade.prize_text({"weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
+                         "보상 1등 1,000 · 2등 0 · 3등 0")
+
+    def test_podium_rows(self):
+        board = {"top": [{"rank": 1, "nickname": "가", "score": 500}, {"rank": 2, "nickname": "나", "score": 400},
+                         {"rank": 2, "nickname": "다", "score": 400}, {"rank": 4, "nickname": "라", "score": 10}],
+                 "me": {"best": 400, "rank": 2}}
+        self.assertEqual(arcade.podium_rows(board, "다"),
+                         [(1, "가", "500점", False), (2, "나", "400점", False), (2, "다", "400점", True)])
+        self.assertEqual(arcade.podium_rows({"top": []}), [])
+
+    def test_last_podium_rows(self):
+        board = {"last_podium": [{"rank": 1, "nickname": "가", "score": 1234, "gems": 50},
+                                 {"rank": 3, "nickname": "다", "score": 70, "gems": 0}]}
+        self.assertEqual(arcade.last_podium_rows(board), [(1, "가", "1,234점", "보석 50"), (3, "다", "70점", "")])
+        self.assertEqual(arcade.last_podium_rows({}), [])
 
 
 if __name__ == "__main__":

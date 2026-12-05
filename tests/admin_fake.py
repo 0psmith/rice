@@ -35,6 +35,7 @@ class AdminCloud(FakeCloud):
         s.on("POST", "/rest/v1/rpc/admin_arcade_config", self._arcade_config)
         s.on("POST", "/rest/v1/rpc/admin_arcade_top", self._arcade_top)
         s.on("POST", "/rest/v1/rpc/admin_arcade_void", self._arcade_void)
+        s.on("POST", "/rest/v1/rpc/admin_set_notice", self._set_notice)
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -51,6 +52,22 @@ class AdminCloud(FakeCloud):
         if self.admin_fail:
             return 500, {"message": "서버 오류 흉내"}
         return None
+
+    def _set_notice(self, req):
+        """admin_set_notice: 관리자만, 4000자까지, 끝의 빈 줄·공백을 지움, 글이 바뀌면 정책 번호를 올림"""
+        bad = self._guard(req)
+        if bad:
+            return bad
+        text = (req.json() or {}).get("p_text")
+        if not isinstance(text, str):
+            return err("notice_invalid")
+        text = text.replace("\r\n", "\n").rstrip(" \t\n")
+        if len(text) > 4000:
+            return err("notice_invalid")
+        if text != self.notice["text"]:
+            self.notice = {"text": text, "updated_at": iso(self.server_time())}
+            self.bump()
+        return 200, dict(self.notice)
 
     def _set_rates(self, req):
         bad = self._guard(req)
@@ -175,6 +192,8 @@ class AdminCloud(FakeCloud):
                     return err("arcade_config_invalid")
                 cur[ck] = n
         cur = self.arcade_clean(cur)
+        if not cur["weekly_bonus"] >= cur["weekly_bonus_2"] >= cur["weekly_bonus_3"]:     # 1등 >= 2등 >= 3등
+            return err("arcade_config_invalid")
         if len(json.dumps(cur, ensure_ascii=False)) > 4096:
             return err("arcade_config_invalid")
         self.arcade = cur

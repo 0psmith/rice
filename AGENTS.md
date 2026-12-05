@@ -4,19 +4,9 @@
 
 ## 함께 일하는 사람
 
-- 이 프로젝트를 쓰고 고치는 사람은 **개발자가 아닙니다**. 게임을 직접 만든 사람이지만 git, 터미널, 코드 용어에는 익숙하지 않습니다.
-- 모든 설명과 질문은 **쉬운 한국어**로 합니다. 전문 용어가 꼭 필요하면 바로 뒤에 풀어서 씁니다.
-- 명령어 이름이나 긴 로그를 그대로 보여 주지 않습니다. 무엇을 했고 결과가 어떤지, 게임에서 무엇이 달라지는지로 말합니다.
-
-| 쓰지 않을 말 | 대신 쓸 말 |
-|---|---|
-| 커밋 | (말하지 않아도 됨. 굳이 말하면 "작업 기록을 남겼어요") |
-| push | "GitHub에 저장" |
-| pull, fetch | "GitHub에서 최신 내용을 받아 오기" |
-| 태그, 릴리스, 배포 | "새 버전 게시" |
-| 빌드 | "실행 파일(exe) 만들기" |
-| 테스트 통과 | "자동 점검을 모두 통과했어요" |
-| CI, GitHub Actions | "GitHub의 자동 빌드" |
+- 이 프로젝트의 개발은 주인(10년차 개발자)이 직접 합니다(2026-12-05부터). 처음 만든 사람은 개발자가 아니어서 예전 지침은 쉬운 말로 풀어 쓰게 했지만, 이제 그럴 필요가 없습니다.
+- 설명과 질문은 한국어로, 개발자에게 말하듯 합니다. 커밋·브랜치·PR·머지·빌드·CI 같은 용어는 그대로 쓰고, 명령어·파일 경로·로그도 필요하면 그대로 보여 줍니다.
+- 패치노트와 공지(`releases/`)는 게임을 쓰는 사람이 읽는 글이므로 지금처럼 화면에서 달라지는 것만 쉬운 말로 씁니다.
 
 ## 작업 방식 (꼭 지킵니다)
 
@@ -28,25 +18,35 @@
 2. `git fetch`로 GitHub의 최신 상태를 받아 오고, `git status -sb`로 뒤처졌는지 봅니다.
 3. 결과에 따라 이렇게 합니다.
    - **뒤처졌고 이 컴퓨터에 변경이 없음:** `git pull --ff-only`로 받아 오고 "GitHub에 있는 최신 내용을 받아 왔어요"라고 알립니다.
-   - **이 컴퓨터에 기록하지 않은 변경이 있음:** 무엇이 바뀌어 있는지 쉽게 설명하고, 어떻게 할지(기록해 두기 / 그대로 두고 진행) 물어본 뒤 진행합니다.
+   - **이 컴퓨터에 기록하지 않은 변경이 있음:** 무엇이 바뀌어 있는지 알리고, 어떻게 할지(기록해 두기 / 그대로 두고 진행) 물어본 뒤 진행합니다.
    - **양쪽이 다르게 바뀜:** 함부로 합치지 않습니다. 상황을 설명하고 물어봅니다.
    - **인터넷 연결이나 GitHub 로그인 문제로 확인 못 함:** 그렇다고 알리고, 그대로 진행할지 묻습니다.
 
-### 2. 작업이 끝나면: 기록하고 GitHub에 저장까지 바로
+### 2. 작업은 PR 단위로: 합치기(머지)는 승인을 받고
 
-1. 바꾼 내용을 확인합니다(아래 "명령어"의 `scripts/check.py`). 실패하면 고친 뒤에 넘어갑니다.
-2. **기록(커밋)은 묻지 않고 바로 합니다.** 커밋 메시지는 한국어로, 무엇을 왜 바꿨는지 짧게 씁니다.
-3. **GitHub 저장(`git push`)도 묻지 않고 바로 합니다**(주인 결정, 2026-12-04). "GitHub에 저장해 둘까요?"라고 묻지 않습니다.
-4. 저장한 뒤 GitHub의 자동 점검이 성공했는지 확인합니다(`gh run watch`). 실패하면 원인을 쉽게 설명하고 고칩니다.
+작업은 하나씩 **PR(변경 묶음 제안)** 으로 올리고, master에 합치는 것은 주인이 승인한 뒤에만 합니다(주인 결정, 2026-12-05). master에 직접 기록하거나 올리지 않습니다.
+
+0. **이슈부터 씁니다**(주인 결정, 2026-12-05). 작업마다 GitHub 이슈가 있어야 합니다. 없으면 코드를 고치기 전에 `gh issue create`로 먼저 씁니다(묻지 않음).
+   - 이슈 본문은 한국어로 배경(왜), 할 일, 완료 기준을 씁니다. 주인이 연 이슈가 있으면 그것을 씁니다.
+   - 진행하며 범위가 바뀌면 이슈 본문이나 댓글에 남깁니다.
+1. 작업을 시작할 때 master 최신 내용에서 새 갈래(브랜치)를 만듭니다. 이름은 `fix/…`(고침), `feat/…`(새 기능), `docs/…`(문서)처럼 짧은 영어로 씁니다.
+2. 바꾼 내용을 확인합니다(아래 "명령어"의 `scripts/check.py`). 실패하면 고친 뒤에 넘어갑니다.
+3. **기록(커밋)은 묻지 않고 바로 합니다.** 커밋 메시지는 한국어로, 무엇을 왜 바꿨는지 짧게 씁니다.
+4. 한 작업이 끝나면 그 갈래를 GitHub에 저장하고(`git push -u origin <브랜치>`) PR을 엽니다(`gh pr create`). 여기까지는 묻지 않습니다.
+   - PR 제목과 본문은 한국어로, 무엇이 왜 바뀌었는지와 어떻게 확인했는지를 씁니다.
+   - PR 본문에 `Closes #<이슈 번호>`를 넣어 이슈와 연결합니다(머지하면 이슈가 닫힘). 이슈 일부만 하는 PR이면 `Refs #<번호>`로 씁니다.
    - 저장할 때마다 GitHub 비용이 들므로, 작은 기록을 여러 번 따로 올리지 말고 한 작업이 끝났을 때 모아서 올립니다(주인 결정, 2026-12-05: 빌드 비용 초과).
-   - 새 버전 게시(태그)는 지금처럼 3절을 따릅니다.
+5. PR의 자동 점검이 성공했는지 확인합니다(`gh pr checks --watch`). 실패하면 원인을 설명하고 고칩니다.
+6. **합치기(머지)는 묻고 합니다.** 바뀐 점을 몇 줄 요약하고 PR 주소와 함께 "master에 합쳐도 될까요?"라고 묻습니다. 주인이 승인하면(예: "머지해", "합쳐") `gh pr merge --merge --delete-branch`로 합치고, master를 최신으로 받아 옵니다(`git switch master`, `git pull --ff-only`).
+   - 승인 없이 합치지 않습니다. 자동 점검이 실패한 PR은 승인을 받았어도 고친 뒤에 합칩니다.
+   - 새 버전 게시(태그)는 3절을 따릅니다.
 
 ### 3. 큰 작업이 끝나면: 새 버전 게시를 제안
 
 1. 새 기능을 넣었거나, 여러 문제를 고쳤거나, 게임을 쓰는 사람이 알아챌 만한 변화가 쌓였으면 **"새 버전을 게시할까요?"** 라고 묻습니다.
-   - 물을 때는 이번 버전에 들어갈 내용을 쉬운 말로 몇 줄 요약해서 같이 보여 줍니다.
+   - 물을 때는 이번 버전에 들어갈 내용을 몇 줄 요약해서 같이 보여 줍니다.
 2. 사용자가 "올려줘", "배포해줘", "새 버전 내줘", "게시해줘"처럼 말하면 따로 묻지 않고 아래 순서를 끝까지 진행합니다.
-   1. 1절처럼 최신 상태인지 확인하고, 기록하지 않은 변경이 있으면 먼저 기록합니다.
+   1. 1절처럼 최신 상태인지 확인하고, 기록하지 않은 변경이 있으면 먼저 기록합니다. 아직 합치지 않은 PR이 있으면 이번 게시에 넣을지 묻습니다(넣으려면 2절처럼 승인 받고 합침).
    2. **버전 번호를 정합니다.** 마지막으로 게시한 버전 태그는 `git tag --sort=-v:refname`로 봅니다.
       - 지금 `version.py`의 버전으로 아직 게시한 적이 없으면(그 버전의 태그가 없으면) 그 버전 그대로 게시합니다.
       - 버전은 늘 세 자리 `주.부.수`로 씁니다(2.4.1부터. 예전 태그 `v2.3` 등은 그대로 둠).
@@ -59,18 +59,24 @@
       - 게임을 쓰는 사람이 읽을 글이므로, 내부 구조나 코드 이야기는 빼고 화면에서 달라지는 것만 씁니다.
       - 형식은 아래 "공지와 패치노트"를 따릅니다.
    5. `uv run python scripts/check.py v<새 버전>`이 통과해야 합니다.
-   6. 기록하고, `git tag v<새 버전>`을 만든 뒤 `git push origin master v<새 버전>`를 합니다.
-   7. GitHub의 자동 빌드가 끝날 때까지 지켜봅니다(`gh run watch`). 보통 몇 분 걸립니다.
-   8. 끝나면 이렇게 알립니다.
+   6. 버전 올리기와 패치노트는 `release/v<새 버전>` 갈래에 기록하고 2절처럼 PR을 엽니다. 패치노트를 보여 주며 합쳐도 되는지 묻고, 승인을 받으면 합칩니다.
+   7. **서버 마이그레이션을 확인합니다.** 태그를 올리기 전에 `npx supabase migration list`로 실제 서버에 아직 올리지 않은 마이그레이션(Local에만 있고 Remote가 빈 줄)이 있는지 봅니다. 자세한 기준은 `docs/release.md`의 "서버 마이그레이션 확인"입니다.
+      - 없으면 넘어갑니다.
+      - 있으면 파일 목록과 각 파일이 하는 일을 보여 주고 올릴지 묻습니다. 승인을 받으면 태그 전에 `npx supabase db push`로 올립니다(새 앱이 쓰는 서버 기능이 먼저 있어야 함). 올린 뒤 `migration list`로 다시 확인하고 `docs/online-setup.md`의 적용 기록을 고칩니다.
+      - 예전 앱을 깨는 변경(함수·칸을 지우거나 이름을 바꿈, 예전 앱이 보내지 않는 필수 칸 등)이 섞여 있으면 바로 올리지 않고 순서를 먼저 정합니다.
+      - Supabase 로그인이나 프로젝트 연결이 안 돼 확인하지 못하면 그렇다고 알리고, 그대로 게시할지 묻습니다.
+   8. 합친 master를 받아 온 뒤 `git tag v<새 버전>`을 만들고 `git push origin v<새 버전>`를 합니다(태그만 올림).
+   9. GitHub의 자동 빌드가 끝날 때까지 지켜봅니다(`gh run watch`). 보통 몇 분 걸립니다.
+   10. 끝나면 이렇게 알립니다.
       - 게시된 버전 번호와 릴리스 페이지 주소(`gh release view v<새 버전> --json url`)
       - 이미 쌀먹을 쓰고 있는 사람은 켤 때나 30분 안에 업데이트 안내가 뜬다는 것 (2.8.0 전 버전은 1시간, 2.4.1 이하는 6시간)
-3. **게시가 실패하면:** 원인을 쉽게 설명하고 고칩니다.
+3. **게시가 실패하면:** 원인을 설명하고 고칩니다.
    - 이미 올린 태그는 지우거나 옮기지 않습니다. 고친 내용은 다음 번호(`2.5.1` 등)로 다시 게시합니다.
    - 자세한 절차와 주의는 `docs/release.md`에 있습니다.
 
 ### 4. 애매하면 꼭 한 번 더 묻기
 
-- 요청이 여러 가지로 읽히거나, 무엇을 원하는지 확실하지 않으면 **추측해서 진행하지 않습니다.** 이해한 내용을 한두 줄로 다시 말하고, 고를 수 있는 선택지를 쉬운 말로 보여 주면서 묻습니다.
+- 요청이 여러 가지로 읽히거나, 무엇을 원하는지 확실하지 않으면 **추측해서 진행하지 않습니다.** 이해한 내용을 한두 줄로 다시 말하고, 고를 수 있는 선택지를 보여 주면서 묻습니다.
   - 예: "동물을 더 빨리 걷게"
     - "작업표시줄 위의 동물인가요, 아래 줄의 동물인가요?"
     - "얼마나 빠르게요? (지금보다 1.5배 / 2배)"
@@ -97,7 +103,7 @@
 | Inno Setup 6 | 설치판 만들기 | 선택. 로컬에서 설치판을 만들 때만 필요: `winget install --id JRSoftware.InnoSetup -e --scope user` |
 
 - GitHub 저장소: `git@github.com:0psmith/rice.git`, 기본 브랜치 `master`.
-- GitHub에 저장할 권한이 없다는 오류가 나면, 저장소 주인에게 권한을 받아야 한다고 쉽게 설명합니다.
+- GitHub에 저장할 권한이 없다는 오류가 나면, 저장소 주인에게 권한을 받아야 한다고 알립니다.
 
 ## 프로그램 소개
 
@@ -151,25 +157,31 @@ net/                     온라인 (Qt 없음, 표준 라이브러리만): confi
                          auth(PKCE 로그인·연결), account, social, sync(동기화 판단), pets(서버 펫 캐시), pet_store(서버에 펫 저장),
                          admin(관리자: 배율·시즌·매크로 의심 풀기), game(서버 배율·지금 시즌 받기, rates.json),
                          content(서버 콘텐츠 캐시 ContentCache, 서버에 저장 ServerContentStore),
-                         arcade(오락실: 설정·판 시작·끝·순위·우편함, 관리 설정·상위 판 무효),
-                         policy(정책 번호·예약: policy_head·game_policy·policy_seen, 서버 시각 맞추기 ServerClock/CLOCK)
+                         arcade(오락실: 설정·판 시작·끝·순위(지난 주 1~3등·주 끝 시각)·우편함(받은 것 포함), 관리 설정·상위 판 무효),
+                         notice(서버 공지 받기·notice.json 캐시, 관리자 쓰기는 admin),
+                         policy(정책 번호·예약: policy_head·game_policy·policy_seen, 서버 시각 맞추기 ServerClock/CLOCK),
+                         filecheck(받아 둔 서버 펫·콘텐츠 파일이 받은 그대로인지: 지문 확인, 크기·시각 기록으로 싸게),
+                         tls(윈도우 저장소에 없을 수 있는 루트 인증서 resources/certs/roots.pem 을 시스템 저장소에 더함: 업데이트 확인·받기와 서버 통신)
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자), record(설정 창 기록 탭의 평생 기록 한 줄),
+                         cards(설정 card_clear: 기본 화면 작물 칸 투명도 %, 예전 스위치 card_translucent 이어 받기),
                          content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
-                         arcade(오락실 창 글자: 카드·결과·순위 줄, 보너스 안내)
+                         arcade(오락실·우편함 창 글자: 카드·결과·순위 줄, 명예의 전당·남은 시간, 우편 줄·안내),
+                         menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
   online.py              OnlineService (ctl.online): 로그인, 기록 동기화, 계정 일. 네트워크는 스레드에서
-  pet_sync.py            PetSync: 켤 때 전체, 그 뒤 1분마다 정책 번호만 묻고 바뀌면 펫·콘텐츠·배율·시즌을 다시 받음. 예약 시각 타이머, 받았다고 알리기
+  pet_sync.py            PetSync: 켤 때 전체, 그 뒤 1분마다 정책 번호만 묻고 바뀌면 펫·콘텐츠·배율·시즌·공지를 다시 받음. 예약 시각 타이머, 받았다고 알리기
   content_sync.py        서버 콘텐츠 반영: 표 바꿔 끼우기 → 그림 캐시 비우기 → 새 글꼴 등록 → changed(all)
-  arcade.py              ArcadeService (ctl.arcade): 오락실 판 흐름 시작 → 끝 → 보석(서버 값과 앱 남은 수 중 작은 쪽, 못 닿으면 앱 규칙 한 번) → 주간 1등 우편함(저장 뒤 받음 알림)
+  arcade.py              ArcadeService (ctl.arcade): 오락실 판 흐름 시작 → 끝 → 보석(서버 값과 앱 남은 수 중 작은 쪽, 못 닿으면 앱 규칙 한 번) → 주간 1~3등 보상 우편함(자동으로 받지 않음, `claim`으로 받고 저장 뒤 받음 알림, 30분마다 확인)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
   theme/                 style, skinart, fx, images, consts
-  widgets/               common, tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기)
-  main/                  topbar, cards, mini, animals, walkers, backdrop
+  widgets/               common, tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기),
+                         pixel_button (도트 그림 버튼: btn_<이름>.png / _pressed, 흐리지 않게 키움, 막힌 항목은 흐리게)
+  main/                  topbar, cards, mini, animals, walkers, backdrop, flash (자동 수확 그림), menu_panel (대메뉴 펼침 판 3x3)
   windows/               shop, gacha, settings, info, update, permission (Mac 입력 모니터링 안내),
                          account, social(친구·순위), roles(권한), admin(관리: 배율·시즌·매크로 의심), sync_choice(동기화 고르기 상자),
                          pets/(펫 화면: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음. 콘텐츠 관리 창의 펫 탭·디버그 창이 씀),
@@ -188,7 +200,7 @@ ui/                      Qt 화면
   작물(`crops.py`)과 스킨·효과·글꼴(`cosmetics.py`) 표는 **앱에 들어 있는 기본값**이고, 실제로 쓰는 표는 이것과 서버 콘텐츠를 합친 것입니다(`core/content.py`, 아래). 서버에서 관리자가 고친 값이 이깁니다.
   - `levels.py`: 레벨표(`LEVELS`)와 `level_of`, `next_level_info`
   - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`), `STAGE_NAMES`, `AUTO_PRICE`
-  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
+  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 없앤 5배(`RETIRED_BOOSTS`·`RETIRED_LEVEL_BOOSTS`: 업데이트로 넘어온 것만 남은 시간까지 이어 켬), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
@@ -202,22 +214,28 @@ ui/                      Qt 화면
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.
   지금 표에 없는 작물·스킨·글꼴·효과(서버 콘텐츠를 아직 못 받음, 다른 버전)도 **기록에서 지우지 않습니다**(id 모양인 것만). 작물은 `known_crops`(= `Game.crops()`)로 표에 있는 것만 보이고 자라며, 표가 바뀌면 `fit_crops`가 레벨을 표 안으로 맞춥니다. 고른 스킨·글꼴이 표에 없으면 기록은 그대로이고 화면만 기본 모양입니다.
-  항목 `arcade`(`{"day", "gems", "claimed"}`)는 오락실 보석 셈입니다: `day`(한국 시간 날짜)에 번 보석 수와 이미 받은 주간 보너스 번호(최근 20개만). 시즌 초기화에도 남고(`SEASON_KEEP`), 예전 파일에는 없어 기본값으로 읽으며, 비어 있으면 `net/sync.py`의 `record_hash`에서 뺍니다. 규칙은 `core/arcade/`(`clean_config`, `kst_day`, `gems_for`)와 `Game.arcade_left`/`arcade_reward`/`arcade_bonus`(저장·알림은 부른 쪽이 함), 숫자표는 `core/balance/arcade.py`입니다. `day`가 오늘이거나 미래면 번 수를 그대로 쓰므로(시계를 되돌려도 상한을 피하지 못함) 날짜가 지난 기록만 새로 셉니다. 이 항목을 모르는 예전 앱은 올릴 때 빼 버리지만(`counts`와 같은 알고 있는 빈틈), 진짜 하루 상한과 보너스는 서버가 지킵니다.
+  항목 `arcade`(`{"day", "gems", "claimed"}`)는 오락실 보석 셈입니다: `day`(한국 시간 날짜)에 번 보석 수와 이미 받은 주간 보상 번호(최근 20개만). 시즌 초기화에도 남고(`SEASON_KEEP`), 예전 파일에는 없어 기본값으로 읽으며, 비어 있으면 `net/sync.py`의 `record_hash`에서 뺍니다. 규칙은 `core/arcade/`(`clean_config`, `kst_day`, `week_end`, `gems_for`, `bonus_for`)와 `Game.arcade_left`/`arcade_reward`/`arcade_bonus`(저장·알림은 부른 쪽이 함), 숫자표는 `core/balance/arcade.py`입니다. `day`가 오늘이거나 미래면 번 수를 그대로 쓰므로(시계를 되돌려도 상한을 피하지 못함) 날짜가 지난 기록만 새로 셉니다. 이 항목을 모르는 예전 앱은 올릴 때 빼 버리지만(`counts`와 같은 알고 있는 빈틈), 진짜 하루 상한과 보너스는 서버가 지킵니다.
   `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`·`counts`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
   `counts` `{"keys": 정수, "clicks": 정수}`는 평생 센 키 입력·클릭입니다(통계·명예의 전당 준비, 주인 결정 2026-12-04). 시즌 초기화에도 남고 기록 초기화(`new_farm`)에서만 0이 됩니다. 정리 규칙: 없으면(예전 파일) 0, dict 가 아니면 0(`counts` 문제), 칸마다 0 이상 `COUNT_MAX`(10^12) 이하의 정수만(아니면 그 칸만 0, `counts.keys`/`counts.clicks` 문제), 모르는 칸은 조용히 뺌. 늘 `keys >= total`이도록 `fit_counts(farm, total)`가 맞춥니다(`Game` 만들 때·`replace`, 동기화 `normalize`). 그래서 이 항목이 생기기 전 기록은 지금 total부터, 클릭은 0부터 셉니다. 이 항목을 모르는 예전 앱은 읽을 때 빼 버립니다(알고 있는 빈틈). 동기화 해시(`net/sync.py`의 `record_hash`)는 counts가 `{keys: total, clicks: 0}`이면 빼고 계산해 예전 앱이 만든 해시와 같게 봅니다.
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
+  자동 수확은 다 자란 순간 바로 수확해 화면이 수확 그림을 못 그리므로, 작물마다 자동 수확한 횟수(`auto_count`, 저장 안 함)를 세고 카드·미니 칸(`ui/main/flash.py`)이 늘어난 것을 보면 수확 그림을 잠깐(0.7초) 보여 줍니다.
   평생 횟수(`keys`, `clicks`, 농장 `counts`): 센 키 입력은 `count_presses`(`press`가 센 것도 여기로)와 `remote_input`이 `total`과 같이 더하고, 클릭은 `click()`이 초당 `CLICK_CAP` 안에서 센 것(보석이 나왔는지와 상관없음)과 `remote_input`의 클릭을 더합니다. 같이 치는 기기의 클릭은 그 기기에서 세지 않고 주 기기가 `remote_input`으로 셉니다. 설정 창 기록 탭 맨 위에 "평생 타이핑 1,234,567 · 클릭 89,012"(`view/record.py`)로 보이고, 키 입력·클릭(`money`)에는 그 글자만 고칩니다. 서버는 `stats.keys_all`·`clicks_all`, `stats_daily.clicks`에 모읍니다(`supabase/migrations/20261215000000_counts.sql`, 아직 화면·순위 RPC 없음).
-  서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_earn_coins`, 손·자동 수확), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 뽑기는 `gacha_cost()`(가격 `GACHA_COST`×`gacha_cost`를 반올림(0.5는 올림), 1보다 작게 하지 않음. 화면 가격 `view/gacha.py`와 실제로 빼는 값이 모두 이것), `animal_chance()`(`gacha_animal` 그대로), `gacha_coins()`(코인 보상×`gacha_coin`)를 씁니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
+  서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_earn_coins`, 손·자동 수확), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 뽑기는 `gacha_cost()`(가격 `GACHA_COST`×`gacha_cost`를 반올림(0.5는 올림), 1보다 작게 하지 않음. 화면 가격 `view/gacha.py`와 실제로 빼는 값이 모두 이것), `animal_chance()`(`gacha_animal` 그대로), `gacha_coins()`(코인 보상×`gacha_coin`)를 씁니다. 뽑기 결과는 동물·코인·보석 1개(`GACHA_GEMS`, 배율과 상관없음)이고, 동물이 아닌 나머지 확률을 코인 : 보석 = 7 : 1(`COIN_GEM_SPLIT`)로 나눕니다(기본 20/70/10, `gacha_odds()`). 10연속 뽑기는 `do_pulls(n)`(가격×n을 먼저 다 빼고 1회와 같은 규칙으로 n번, 모자라면 아무것도 안 바뀜)이고 `do_pull()`도 이것을 씁니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.
 - `storage/seal.py`: 저장 파일 봉인. 저장 파일과 내보낸 파일에 `"seal"`(total·farm의 HMAC-SHA256, 창 설정은 빼고)을 같이 씁니다. 키는 빌드할 때 GitHub secret `SAVE_SEAL_KEY`(16진수)로 `scripts/write_seal_key.py`가 만드는 `storage/_seal_key.py`에 있고, 이 파일은 `.gitignore`에 있어 커밋하지 않습니다(`scripts/check.py`가 확인. 저장소가 공개라 키가 올라가면 누구나 다시 봉인할 수 있음). **키는 바꾸지 않습니다.** 바꾸면 모든 사람의 저장 파일이 `edited`로 표시돼 순위에서 빠집니다. 키가 없는 실행(소스 실행, 이 컴퓨터에서 만든 exe)은 `{"by": "source"}`만 쓰고 확인하지 않습니다.
-  - 읽을 때(키가 있는 exe만): 봉인이 틀리면 `edited`, 소스 실행이 쓴 파일이면 `debug` 표시를 농장에 조용히 남깁니다(상자 없음, 로그 한 줄, 게임은 그대로, 다음 저장에서 봉인과 함께 남음). 봉인이 없으면 저장 폴더의 `.seal` 파일(이 컴퓨터가 봉인한 저장을 쓴 적이 있다는 표시)이 있을 때만 `edited`입니다(예전 버전에서 올린 뒤 처음 켤 때는 받아들임).
-  - 불러오기(가져오기): 봉인이 틀리거나 없으면 `edited`, 소스 실행이 내보낸 파일이면 `debug`. 설정 창의 확인 상자가 가져오기 전에 "가져오면 온라인 순위에서 빠져요"라고 알립니다(`read_import(path, report=True)`, `view/online.py`의 `import_warning`).
+  - 읽을 때(키가 있는 exe만): 봉인이 틀린 파일(`edited`)은 **쓰지 않습니다**(주인 결정 2026-12-05). 봉인이 없을 때는 저장 폴더의 `.seal` 파일(이 컴퓨터가 봉인한 저장을 쓴 적이 있다는 표시)이 있을 때만 `edited`입니다(예전 버전에서 올린 뒤 처음 켤 때는 받아들임).
+    - 봉인이 맞는 `.tmp`/`.bak`이 있으면 그 기록으로 되돌리고 바로 `data.json`에 다시 저장합니다. 바뀐 본 파일은 `data.json.edited-<시각>`으로 옮겨 두고(잠겨 옮기지 못하면 실행마다 한 번만 복사), `dev` 표시는 남기지 않으며(쓰는 기록은 정상), 로그 한 줄과 켠 뒤 한 번 안내 상자("저장 파일이 앱 밖에서 바뀌어서 마지막 정상 기록으로 되돌렸어요.", `last_load_kind` `"reverted"`)를 띄웁니다.
+    - 정상 기록이 없을 때만 예전처럼 그 파일을 `edited` 표시와 함께 씁니다(상자 없음, `last_load_used_edited`).
+    - 어느 쪽이든 `store.last_load_edited` → `Controller.remember_load`가 `prefer_server`와 켤 때 기록의 해시(`load_hash`)를 적습니다. 로그인해 있으면 켤 때 동기화가 서버 기록을 **묻지 않고 받습니다**(`decide_start(prefer_server=True)`, 서버 기록이 없으면 이 기록을 올림). 언제인지는 `prefers_server`: 바뀐 파일의 기록을 그대로 쓰는 중이면 늘, 정상 기록으로 되돌렸으면 기록이 켤 때 그대로일 때만(그 뒤 계속 쳤으면 평소대로 판단, 다르면 고르기 상자). 바뀐 파일의 기록을 그대로 쓰는 중(`edited_in_use`, 농장의 `dev`가 아니라 이번에 읽은 결과)이면 그때 가져올 수 있는 백업으로도 남기지 않습니다. 켤 때 판단을 한 번 마치거나(받기·맞추기·올리기·같이 치기·더 새 버전), 로그아웃·불러오기·초기화를 하면 꺼집니다(`drop_prefer_server`). 앱을 다시 켜면 이 규칙은 사라집니다(되돌린 기록이 이미 정상 파일로 저장됐으므로).
+    - 앱 밖에서 바뀐 본 파일은 `.bak`으로 돌리지 않습니다(`_rotate_backup`이 `.edited`로 옮김). 그래서 `.bak`은 늘 마지막 정상 기록입니다.
+    - 소스 실행이 쓴 파일(`debug`)은 지금처럼 표시만 남기고 씁니다.
+  - 불러오기(가져오기): 봉인이 틀린 파일(`IMPORT_EDITED`)과 봉인이 없는 파일(`IMPORT_NO_SEAL`, 내보낸 파일에 버전이 없어 2.7.0 전 파일인지 봉인을 지운 파일인지 알 수 없음)은 받지 않습니다. 그래서 2.7.0 전에 내보낸 파일과 그때 남은 `.sync-*.bak`·`.season-*.bak`은 더 가져올 수 없습니다. 소스 실행이 내보낸 파일이면 `debug` 표시를 남기고, 설정 창의 확인 상자가 가져오기 전에 "가져오면 온라인 순위에서 빠져요"라고 알립니다(`read_import(path, report=True)`, `view/online.py`의 `import_warning`).
   - 진짜 막는 곳은 서버(`supabase/migrations/20261210000000_tamper_guard.sql`)입니다. 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 기록 변조 막기".
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
-- `update/updater.py`: 자동 업데이트입니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
-- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지·패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
+- `update/updater.py`: 자동 업데이트입니다. GitHub 접속은 `net/tls.py`의 `context()`(앱에 넣은 루트 인증서를 더함)로 하고, 확인·받기가 실패하면 화면 글은 그대로 두고 진짜 까닭(`UpdateError.detail`)을 `ui/windows/update.py`가 `qt_log.txt`에 한 줄 남깁니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
+- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄. 기능 탭은 코인 줄과 보석 줄(레벨 부스터·동물 칸)이 섞이고 줄마다 `cur`가 재화), `gacha.py`(뽑기 탭·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지 고르기·버전별 패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
@@ -248,17 +266,19 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - **여러 기기에서 같이 치기(2.5):** 같은 계정의 다른 기기가 주 기기로 켜 있으면 묻지 않고 '같이 치는 기기'(`helping`)가 됩니다. 같이 치는 기기는 키 입력·클릭 **횟수만** 우편함(`press_inbox`)에 보내고(10초마다, 끌 때도), 20초마다 서버 기록으로 화면을 맞추며(`Controller.apply_mirror`), 서버 기록을 올리지 않습니다. 농장을 바꾸는 동작은 `Controller.guard`가 막고 `blocked` 시그널 → 안내 상자([여기를 주 기기로]). 주 기기는 우편함을 읽어 `Controller.remote_input`(→ `Game.remote_input`)으로 반영하고 바로 올리며, 30초마다 '켜 있음'(`touch_save`)을 알립니다. 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 이어 받습니다. 같이 치는 기기(웹 앱의 폰 흔들기)는 보석도 우편함으로 보낼 수 있고, 주 기기는 그 수를 확률 없이 그대로 더합니다(어디까지 더했는지는 `saves.absorbed_gems`, 이 칸이 없는 예전 서버면 빼고 씀. PC는 보석을 보내지 않음). 밀린 횟수는 `sync.json`에 남아 다시 켜도 보냅니다. 정확히 한 번 세기(누적 우편함 + `saves.absorbed` 반영 위치 + 묶음 번호 + 비교해서 고치기)와 알고 있는 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 여러 기기에서 같이 치기".
   - **시즌:** 켤 때 판단(`SyncEngine.check_start`)이 지금 시즌(`current_season`)도 읽어 `net/sync.py`의 `season_plan`으로 맞춥니다. 이 컴퓨터 기록이 지난 시즌이면 `data.json.season-<번호>.bak`(있으면 `-2`, `-3`…, 덮어쓰지 않음)을 남기고 `season_reset`한 기록을 `Controller.apply_season`으로 쓰고 올립니다. 서버 기록이 지난 시즌이면 받을 때도 초기화하고 다시 올립니다. 올리기가 `season_changed`로 거절되면(`SeasonChangedError`) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인이 새 시즌을 알려 주면(`Controller.set_server_season` → `OnlineService.season_seen`) 바로 다시 판단합니다. 성장이 초기화되면 안내를 시즌마다 한 번(`notice`와 묻지 않는 상자 `DialogAsker.season_started`). 새 계정 첫 올리기(서버 기록 없음, 이 기기에서 맞춘 적 없음)는 초기화하지 않고 번호만 바꿉니다. 같이 치는 기기·더 새 버전 기록은 건드리지 않습니다. 시즌 함수가 없는 서버면 예전처럼 동작하고 `season` 칸도 보내지 않습니다.
   - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다(시즌 초기화도 없음). 토큰·로그인 코드는 어디에도 적지 않습니다.
-- `ui/pet_sync.py`의 `PetSync`(로그인 없이, 설계 `docs/plans/2026-12-04-정책-예약-적용.md`): 켤 때 받아 둔 펫·콘텐츠·`rates.json`(배율·다음 예약·정책 번호·서버 시각 차이, 없으면 기본값)을 바로 쓰고, 잠시 뒤(`PET_SYNC_FIRST_MS`) 한 번 전체(`game_policy`·펫·콘텐츠·시즌)를 받습니다. 그 뒤 1분마다(`POLICY_CHECK_MS`) `policy_head`로 **정책 번호만** 묻고, 마지막으로 다 받은 번호와 다를 때만 전체를 다시 받습니다(`check_now()`는 늘 전체). 펫·콘텐츠·배율을 모두 잘 받았을 때만 그 번호를 적습니다.
+- `ui/pet_sync.py`의 `PetSync`(로그인 없이, 설계 `docs/plans/2026-12-04-정책-예약-적용.md`): 켤 때 받아 둔 펫·콘텐츠·`rates.json`(배율·다음 예약·정책 번호·서버 시각 차이, 없으면 기본값)을 바로 쓰고, 잠시 뒤(`PET_SYNC_FIRST_MS`) 한 번 전체(`game_policy`·펫·콘텐츠·시즌·공지)를 받습니다. 그 뒤 1분마다(`POLICY_CHECK_MS`) `policy_head`로 **정책 번호만** 묻고, 마지막으로 다 받은 번호와 다를 때만 전체를 다시 받습니다(`check_now()`는 늘 전체). 펫·콘텐츠·배율·공지를 모두 잘 받았을 때만 그 번호를 적습니다(공지 함수가 없는 서버면 공지는 건너뜀). 공지 글이 바뀌면 `notice_changed`를 보내 열린 공지 창이 다시 그립니다.
   - **서버 시각**: `net/policy.py`의 `CLOCK`(`ServerClock`)이 서버 답의 `now`와 이 컴퓨터 시계의 차이를 기억하고, 예약 비교는 늘 그 추정값(`server_now()`)으로 합니다(컴퓨터 시계가 틀려도 모든 앱이 같은 때 바뀜).
   - **예약**: 배율 예약(`next.at`)과 콘텐츠의 가장 이른 미래 `effective_at` 중 이른 때에 한 번짜리 타이머 `due`(최대 `DUE_MAX_MS` 1시간마다 다시 계산)를 걸고, 울리면 `apply_schedule()`이 받아 둔 값만 다시 합칩니다(그때 서버를 부르지 않음).
   - **받았다고 알리기**: 로그인했으면 새 번호를 적용한 뒤와 5분마다(`POLICY_SEEN_MS`) `OnlineService.report_policy` → `policy_seen(번호, VERSION)`. 서버가 더 큰 번호를 돌려주면 바로 다시 받습니다. 로그인하지 않았으면 아무것도 보내지 않습니다.
+  - **바꿔치기 막기**(`net/filecheck.py`): 플레이어가 `<저장 폴더>/pets/`·`content/`의 받아 둔 파일을 다른 그림·글꼴로 바꿔도 쓰지 않습니다. 기대 지문은 서버 지문(펫 `motions[].sha`, 콘텐츠 `files[].sha`), 없으면(예전 행) 받을 때 적은 sha256. 확인한 파일의 (크기, 고친 시각 ns, 파일 번호)를 각 `index.json`의 `"checked"`에 적어 두어 그대로인 파일은 `os.stat`만 합니다. 켤 때 `PetCache.animals`·`ContentCache.items`(화면 스레드, 읽기만)가 다른 파일을 빼고(펫은 그림 없는 펫처럼, 콘텐츠는 내장·기본 모양, 글꼴도 등록 안 함) `_repair`를 적습니다. 확인 스레드에서는 매번(1분 확인 포함) 먼저 `verify()`가 다른 파일을 지우고, 하나라도 있거나 `_repair`가 남았으면 번호만 묻지 않고 전체를 받아 다시 받습니다(모두 멀쩡하면 서버에 더 묻지 않음, 오프라인이면 지운 채로 1분마다 다시). 다시 받으면 목록이 같아도 그림 캐시를 비웁니다(`core.animals.touch`, `content_sync.refresh`). 켤 때마다 확인 스레드의 첫 `verify()`는 기록을 믿지 않고 모든 파일을 한 번 읽습니다(기록을 손으로 고친 경우). 펫·콘텐츠의 고칠 일은 따로 지우고, 고칠 일로 전체를 받았는데 두 번 이어 안 고쳐지면 그 뒤로는 10분(`REPAIR_BACKOFF_S`)에 한 번만 전체를 받습니다. 읽기 전용 파일은 쓰기 권한을 켜고 지우거나 바꿔 넣습니다. 캐시 목록의 id·경로는 `ID_RE`·`safe_path` 모양만 씁니다. 내장 `resources/`는 확인하지 않습니다. 테스트 `tests/test_cache_verify.py`.
   - **예전 서버**: `policy_head`/`game_policy`가 없으면(404·PGRST202) 예전처럼 5분마다(`PET_SYNC_EVERY_MS`) 전체(`game_rates` 포함)를 받습니다. 오프라인이면 조용히 지난 값 그대로입니다. 배율이 1이 아니면 상단 바에 작은 표시(`topbar.update_rates`, 글자는 `view/rates.py`, 말풍선에 전부)가 보입니다.
-  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자 주기·빼기. 권한 이름은 주인 / 관리자 / 일반. 서버가 앱이 모르는 권한(예전 펫 담당 `pet_admin` 등)을 주면 일반으로 보임: `view/online.py`의 `known_role`), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래), `content/`(관리자·주인만, 콘텐츠 관리(펫 포함). 아래). 우클릭 메뉴에 "계정", "친구·순위", 주인만 "권한", 관리자·주인만 "관리"·"콘텐츠 관리"가 보이고(따로 있던 "펫 관리"는 콘텐츠 관리 창의 펫 탭으로 합침), 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
-  - 관리 창 `ui/windows/admin.py`(글자·규칙은 `view/admin.py`, 통신은 `net/admin.py`의 `Admin`, 창이 `svc.client`·`svc.auth`로 그때그때 만듦): 탭은 배율·시즌·매크로 의심·적용 현황·오락실(`ADMIN_TABS`). **배율** 탭은 경험치·작물 자라는 속도·수확 코인·클릭 보석 확률·뽑기 코인·뽑기 가격을 0.1~10(0.1씩), 뽑기 동물 확률을 1~100%(서버에는 0.01~1)로 정하고, 맨 아래 '적용 시각'(`ui/widgets/when.py`의 `WhenPicker`: 끄면 서버가 2분 뒤로, 켜면 고른 시각, 90초~30일 밖이면 보내지 않고 `policy_too_soon`/`policy_too_late` 한국어)을 고릅니다. [적용]은 예약된 값(없으면 지금 값)에서 바꾼 칸만 `admin_set_rates(p_rates, p_at)`로 보내고(3보다 큰 배수가 있으면 한 번 더 물음), 돌려받은 `at`을 "언제 바뀜"으로, 예약된 배율 카드와 칸마다 "지금 서버 ×1 → 예약 ×2"를 보여 줍니다. **적용 현황** 탭은 `admin_policy_status`로 "켜 있는 N명 중 M명이 최신 정책을 받았어요", 다음 배율 예약, 예약 중인 콘텐츠, 켜 있는 사람(닉네임·앱 버전·정책 번호·마지막으로 알린 때)을 보여 주고 이 탭이 보이는 동안 30초마다 다시 받습니다. **시즌** 탭은 지금 시즌과 [새 시즌 시작](`SeasonDialog`: 이름을 두 번 같게 써야 버튼이 켜짐, 지금 앱 `VERSION`을 최소 버전으로 보냄 → `admin_start_season`). **매크로 의심** 탭은 `admin_flagged` 목록(닉네임·레벨·총 입력·까닭·마지막으로 올린 때)과 [풀기](`admin_clear_flag`, 확인 상자). **오락실** 탭은 점수당 보석(100~100000)·하루 상한(0~500)·1등 보상(0~1000)·최소 판 시간(0~600초)을 정하고, '고급'(접혀 있음)에서 게임별 초당 최대 글자(1~30)·단계당 단어(5~100)를 정합니다(`net/arcade.py`의 `Arcade`, 설정은 로그인 없이 읽는 `arcade_config`로 받음). 범위 밖 값은 `view/admin.py`의 `arcade_problems`가 문제 글로 보이고 [적용]을 끕니다. [적용]은 바꾼 칸만 `admin_arcade_config`로 보내며(서버가 준 칸만 바꾸므로 나머지는 그대로), 돌려받은 설정 전체를 새 기준으로 삼습니다. 서버는 새 숫자를 다음에 끝나는 판부터 적용하고 앱은 1분 안에 받는다는 안내 한 줄이 있습니다. 아래에는 게임을 골라 이번 주 상위 10판(`admin_arcade_top`: 닉네임·점수·걸린 시간·언제)과 [무효](확인 상자 뒤 `admin_arcade_void`, 순위에서만 빠지고 이미 준 보석은 그대로, 뒤에 목록을 다시 받음)가 있습니다. 오류는 상자 없이 창 안 안내 카드로, 서버의 관리 오류 이름(`not_admin` 등)은 `net/admin.py`의 `ADMIN_MESSAGES` 한국어로 보입니다. 서버 약속은 `supabase/migrations/20261211000000_admin.sql`·`20261214000000_policy.sql`, 계획은 `docs/plans/2026-12-04-관리자-기능.md`·`2026-12-04-정책-예약-적용.md`. 테스트 가짜 서버는 `tests/admin_fake.py`(`FakeCloud`에 관리 RPC를 더함).
+  - 창: `ui/windows/account.py`(로그인, 첫 닉네임, 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제), `social.py`(순위·친구·농장 요약. 순위 탭은 누적과 이번 시즌·오늘·이번 주·이번 달 기간 순위를 고르고(위 두 줄: 기간 / 전체·친구), 기간 순위는 서버 `period_leaderboard`·`my_periods`(`net/social.py`)로 그 기간에 친 수·내 기록·바로 전 기간을 보여 줌. 이번 시즌은 `current_season`의 이름과 시작일만, 지난 시즌 보기는 없음. 고른 기간은 앱이 켜 있는 동안만 기억), `roles.py`(주인만, 관리자 주기·빼기. 권한 이름은 주인 / 관리자 / 일반. 서버가 앱이 모르는 권한(예전 펫 담당 `pet_admin` 등)을 주면 일반으로 보임: `view/online.py`의 `known_role`), `admin.py`(관리자·주인만, 탭 배율·시즌·매크로 의심. 아래), `content/`(관리자·주인만, 콘텐츠 관리(펫 포함). 아래). "계정"·"순위"(친구·순위 창)는 대메뉴(상단 대메뉴 판과 우클릭 "대메뉴 >")에, 우클릭 메뉴에는 주인만 "권한", 관리자·주인만 "관리"·"콘텐츠 관리"가 보이고(따로 있던 "펫 관리"는 콘텐츠 관리 창의 펫 탭으로 합침), 상단 바의 작은 동그라미(`topbar.SyncDot`)가 동기화 상태를 보여 줍니다(로그인했을 때만).
+  - 관리 창 `ui/windows/admin.py`(글자·규칙은 `view/admin.py`, 통신은 `net/admin.py`의 `Admin`, 창이 `svc.client`·`svc.auth`로 그때그때 만듦): 탭은 배율·시즌·매크로 의심·적용 현황·오락실·공지(`ADMIN_TABS`). **공지** 탭은 서버 공지(`game_notice`)를 입력 칸에 넣고 글자 수·미리보기(마크다운)를 보여 주며, 4000자를 넘으면 [적용]을 끕니다. [적용]은 한 번 묻고 `admin_set_notice`로 바로 바꾸고(예약 없음), 이 컴퓨터도 `pet_sync.ensure(ctl).check_now()`로 바로 받습니다. [되돌리기]는 쓰던 글을 버리고 서버 글로 돌아갑니다. **배율** 탭은 경험치·작물 자라는 속도·수확 코인·클릭 보석 확률·뽑기 코인·뽑기 가격을 0.1~10(0.1씩), 뽑기 동물 확률을 1~100%(서버에는 0.01~1)로 정하고, 맨 아래 '적용 시각'(`ui/widgets/when.py`의 `WhenPicker`: 끄면 서버가 2분 뒤로, 켜면 고른 시각, 90초~30일 밖이면 보내지 않고 `policy_too_soon`/`policy_too_late` 한국어)을 고릅니다. [적용]은 예약된 값(없으면 지금 값)에서 바꾼 칸만 `admin_set_rates(p_rates, p_at)`로 보내고(3보다 큰 배수가 있으면 한 번 더 물음), 돌려받은 `at`을 "언제 바뀜"으로, 예약된 배율 카드와 칸마다 "지금 서버 ×1 → 예약 ×2"를 보여 줍니다. **적용 현황** 탭은 `admin_policy_status`로 "켜 있는 N명 중 M명이 최신 정책을 받았어요", 다음 배율 예약, 예약 중인 콘텐츠, 켜 있는 사람(닉네임·앱 버전·정책 번호·마지막으로 알린 때)을 보여 주고 이 탭이 보이는 동안 30초마다 다시 받습니다. **시즌** 탭은 지금 시즌과 [새 시즌 시작](`SeasonDialog`: 이름을 두 번 같게 써야 버튼이 켜짐, 지금 앱 `VERSION`을 최소 버전으로 보냄 → `admin_start_season`). **매크로 의심** 탭은 `admin_flagged` 목록(닉네임·레벨·총 입력·까닭·마지막으로 올린 때)과 [풀기](`admin_clear_flag`, 확인 상자). **오락실** 탭은 점수당 보석(100~100000)·하루 상한(0~500)·1등/2등/3등 보상(0~1000, 1등 ≥ 2등 ≥ 3등이 아니면 `arcade_order_problem` 문제 글)·최소 판 시간(0~600초)을 정하고, '고급'(접혀 있음)에서 게임별 초당 최대 글자(1~30)·단계당 단어(5~100)를 정합니다(`net/arcade.py`의 `Arcade`, 설정은 로그인 없이 읽는 `arcade_config`로 받음). 범위 밖 값은 `view/admin.py`의 `arcade_problems`가 문제 글로 보이고 [적용]을 끕니다. [적용]은 바꾼 칸만 `admin_arcade_config`로 보내며(서버가 준 칸만 바꾸므로 나머지는 그대로), 돌려받은 설정 전체를 새 기준으로 삼습니다. 서버는 새 숫자를 다음에 끝나는 판부터 적용하고 앱은 1분 안에 받는다는 안내 한 줄이 있습니다. 아래에는 게임을 골라 이번 주 상위 10판(`admin_arcade_top`: 닉네임·점수·걸린 시간·언제)과 [무효](확인 상자 뒤 `admin_arcade_void`, 순위에서만 빠지고 이미 준 보석은 그대로, 뒤에 목록을 다시 받음)가 있습니다. 오류는 상자 없이 창 안 안내 카드로, 서버의 관리 오류 이름(`not_admin` 등)은 `net/admin.py`의 `ADMIN_MESSAGES` 한국어로 보입니다. 서버 약속은 `supabase/migrations/20261211000000_admin.sql`·`20261214000000_policy.sql`, 계획은 `docs/plans/2026-12-04-관리자-기능.md`·`2026-12-04-정책-예약-적용.md`. 테스트 가짜 서버는 `tests/admin_fake.py`(`FakeCloud`에 관리 RPC를 더함).
   - 콘텐츠 관리 창 `ui/windows/content/`(`MainWindow.open_content_admin`, `content_win`. 글자·규칙은 `view/content_admin.py`, 서버 일은 `net/content.py`의 `ServerContentStore`, 콘텐츠 규칙은 `core/content.py`): 탭 스킨·효과·글꼴·작물·펫. 앞의 네 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기·이름·가격, 표시 내장 / 서버 / 숨김)과 [새로 만들기]·[고치기] → 편집기. 편집기는 칸을 고칠 때마다 `validate`·`check_file`·`missing_slots`로 검사해 문제 글을 아래에 보이고 [저장]을 끔. 그림·글꼴 칸은 끌어다 놓기·[파일 고르기], 넣자마자 크기 검사와 미리보기(시트는 첫 프레임). 글꼴 이름(family)은 파일을 `register_font_file`로 등록해 읽음. 있던 작물의 이름과 코드값(id)은 잠금. 있던 항목의 가격을 바꾸면 한 번 묻고, [숨기기]도 묻고(`can_hide`가 아니면 버튼을 끄고 까닭), [다시 보이기]는 묻지 않음. 서버 목록은 창을 열 때·[새로 고침]·저장 뒤에 `list(None)`으로 모든 종류를 한 번에 받음(못 받으면 지금 표를 보여 줌). 서버 일은 `svc.run`으로 스레드에서, 오류는 창 안에(목록은 안내 카드, 편집기는 아래 문제 글). 편집기 맨 아래 '적용 시각'(`WhenPicker`, 끄면 서버가 2분 뒤로, 이미 예약 중인 항목은 그 시각 그대로)으로 저장·숨기기가 모든 앱에 적용될 때를 고르고, 예약 중인 항목은 목록에 '예약' 표시와 바뀌는 때를 보여 줌. 저장·숨기기 뒤에는 `pet_sync.ensure(ctl).check_now()`로 이 컴퓨터에도 받아 두고, 그 시각에 타이머로 반영. **펫 탭**(`view/content_admin.py`의 `PET_TAB`, 탭 순서 `WINDOW_TABS`)은 `ui/windows/pets/`의 `PetTab`(목록·끌어다 놓는 편집기·숨기기/다시 보이기)을 `ServerPetStore`로 그대로 넣은 것(처음 펫 탭을 열 때 만들고, 창 크기에 맞춰 `PetTab(width=CONTENT_W, ...)`. 목록은 창을 열 때마다 새로 받음. 저장·숨기기 뒤 `animals_changed`가 같은 서버 확인을 부름. 권한이 빠지면 안내만, 로그인이 바뀌면 고치던 것을 버림). 테스트는 `tests/test_content_admin.py`(가짜 서버 `FakeCloud`의 content·pets 표와 버킷, 펫 탭은 `PetTabTest`).
   - 테스트는 `tests/online_fake.py`의 가짜 서버(`FakeCloud`, 서버 콘텐츠 표·버킷도 흉내: `put_content`)를 씁니다. `tests/test_window.py`의 창 테스트는 서버 주소를 닫힌 주소로, 로그인 기억 저장소를 빈 것으로 바꿔 진짜 서버·키체인에 닿지 않습니다. `SSALMEOK_SHOTS=<폴더>`로 `test_online_ui`·`test_content_ui`를 돌리면 창 그림을 저장합니다.
-- `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지), `update.py`, 온라인 창(위).
-  - `arcade/`: 오락실 창(`window.py`의 `ArcadeWindow`, `MainWindow.open_arcade`, `arcade_win`). 우클릭 메뉴 "오락실"(뽑기 다음, 로그인과 상관없이)로 엽니다. 한 창에서 목록(게임 카드·내 이번 주 최고, 카드를 누르면 아래에 이번 주 순위를 펼침, 아래에 "오늘 받은 보석 12 / 30") → 게임 → 결과([다시]/[목록으로])를 바꿔 보이고, 글자는 `view/arcade.py`, 판 흐름·보석·서버는 `ctl.arcade`(`ui/arcade.py`)가 맡습니다. 창을 열 때마다 `ctl.arcade.refresh()`(설정·우편함)를 부르고, 판 도중에 닫으면 `cancel`(보석 없음). 주간 1등 보너스 안내는 창이 보이면 목록 맨 위 카드로, 닫혀 있으면 `MainWindow.arcade_bonus`가 기다리지 않는 안내 상자로. 게임 화면은 게임마다 한 파일(`word_rain.py`의 `WordRainView`: 점수·단계·체력 줄, 그리는 마당, 입력 칸)이고, 한 프레임 시간은 0.1초까지, 창이 포커스를 잃거나 최소화되면(또는 Esc) 멈춤 화면(단어를 가림). Enter·Space는 한글 조합 중인 글자를 먼저 확정하고(`QInputMethod.commit`, 안 되면 `with_preedit`) 비교하며, 입력 칸 글은 비교한 뒤 바로 지우고 어디에도 적지 않습니다. 단어가 논에 닿는 높이는 논 윗줄에서 실제 글꼴의 단어 높이를 뺀 값이고 x도 실제 글꼴 너비로 마당 안에 맞춥니다. 테스트 `tests/test_arcade_ui.py`(offscreen, `QTest.keyClicks`는 한글을 못 쳐서 영어 단어로), 글꼴 맞춤은 `tests/test_ui_fixes.py`.
+- `ui/windows/`: 별도 창입니다. `shop.py`, `gacha.py`, `settings.py`, `info.py`(레벨 표·작물 정보·공지: 위는 서버 공지, 아래는 버전을 골라 보는 패치노트), `update.py`, 온라인 창(위).
+  - `arcade/`: 오락실 창(`window.py`의 `ArcadeWindow`, `MainWindow.open_arcade`, `arcade_win`). 대메뉴의 "오락실"(로그인과 상관없이)로 엽니다. 한 창에서 목록(게임 카드·내 이번 주 최고, 카드를 누르면 아래에 이번 주 순위를 펼침, 아래에 "오늘 받은 보석 12 / 30") → 게임 → 결과([다시]/[목록으로])를 바꿔 보이고, 글자는 `view/arcade.py`, 판 흐름·보석·서버는 `ctl.arcade`(`ui/arcade.py`)가 맡습니다. 목록 맨 위 **명예의 전당**은 게임마다 이번 주 1~3등(지금대로면 보상을 받을 사람)과 지난 주 정산 때의 1~3등·받은 보석(서버 `last_podium` 스냅샷), 등수별 보상, 정산까지 남은 시간(서버 `ends_at`, 없으면 `week_end(server_now())`)을 보이고, 남은 시간은 1분마다 고치며 0을 지나면 순위를 한 번 다시 받습니다. 창을 열 때마다 `ctl.arcade.refresh()`(설정·우편함)를 부르고, 판 도중에 닫으면 `cancel`(보석 없음). 새 우편(`ctl.arcade.mail_arrived`) 안내는 창이 보이면 목록 맨 위 카드와 [우편함 열기]로, 우편함·오락실 창이 닫혀 있으면 `MainWindow.arcade_mail`이 기다리지 않는 안내 상자로. 게임 화면은 게임마다 한 파일(`word_rain.py`의 `WordRainView`: 점수·단계·체력 줄, 그리는 마당, 입력 칸)이고, 한 프레임 시간은 0.1초까지, 창이 포커스를 잃거나 최소화되면(또는 Esc) 멈춤 화면(단어를 가림). Enter·Space는 한글 조합 중인 글자를 먼저 확정하고(`QInputMethod.commit`, 안 되면 `with_preedit`) 비교하며, 입력 칸 글은 비교한 뒤 바로 지우고 어디에도 적지 않습니다. 단어가 논에 닿는 높이는 논 윗줄에서 실제 글꼴의 단어 높이를 뺀 값이고 x도 실제 글꼴 너비로 마당 안에 맞춥니다. 테스트 `tests/test_arcade_ui.py`(offscreen, `QTest.keyClicks`는 한글을 못 쳐서 영어 단어로), 글꼴 맞춤은 `tests/test_ui_fixes.py`.
+  - `mailbox.py`: 우편함 창(`MailboxWindow`, `MainWindow.open_mailbox`, `mailbox_win`). 우클릭 메뉴 "우편함"(로그인했을 때, 받을 것이 있으면 "우편함 (N)", `view/arcade.py`의 `mail_badge`)으로 엽니다. 오락실 주간 1~3등 보상 우편(`ctl.arcade.mail`, 서버 `arcade_mailbox`, 받은 것도 남음)을 최근 것부터 보이고, 줄마다 [받기] 또는 "받음 · 날짜", 맨 위 [모두 받기]. 받기는 `ctl.arcade.claim(ids)`: 보석(우편에 적힌 수, 보상 칸의 가장 큰 값 1000까지) → 농장 `arcade.claimed` → 저장 → 서버 `arcade_claim` → 다시 읽기. 같이 치는 기기는 보기만 합니다. 설계 `docs/plans/2026-12-05-오락실-주간-보상-3등-명예의-전당-우편함.md`, 서버 `supabase/migrations/20261218000000_arcade_podium.sql`(2.9 전 앱은 `arcade_inbox`로 계속 자동으로 받음).
   - `update.py`: 업데이트 확인 시점(켠 지 5초 뒤, 그 뒤 30분마다, 설정 `auto_update`)과 업데이트 창(노트, 받기 진행, [업데이트]/[나중에])을 맡습니다. 확인·받기는 스레드에서 `updater`를 부르고, 결과는 시그널로 받습니다. 설정 창 일반 탭의 "업데이트" 구역이 이 모듈의 `status`/`check(True)`를 씁니다.
 - `ui/widgets/popup.py`의 `PopupWindow`: 별도 창의 공통 틀입니다(제목줄을 끌어 옮기고 ✕/Esc로 닫음). 부모가 `MainWindow`라서 스킨 스타일시트를 그대로 물려받습니다. 창마다 `KINDS`(관심 있는 바뀜 종류)를 정하고 `on_changed(kinds)`에서 다시 그립니다. 숨겨진 창은 바뀐 종류만 적어 두었다가 보일 때 그리고, 확인 상자·파일 상자가 떠 있으면(`with modal():` 또는 Qt 모달 창) 닫힐 때까지 미룹니다. 확인 상자를 띄울 때는 `modal()`로 감쌉니다.
 - `ui/widgets/tips.py`: QToolTip 대신 직접 만든 말풍선입니다. 말풍선 글은 꼭 `set_tip`으로 정합니다(그 위젯에만 이벤트 필터를 붙이므로, `setToolTip`만 쓰면 이 말풍선이 안 뜸). 상단 바·미니 화면 글자는 `ui/widgets/outline.py`의 `OutlineLabel`로, 배경 그림 스킨에서 테두리를 그립니다. `ui/widgets/common.py`에는 여러 화면이 같이 쓰는 도우미가 있습니다.
@@ -298,8 +318,9 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 ## 공지와 패치노트 (`releases/`)
 
-- `releases/공지.md`: [공지] 창 맨 위에 나오는 안내입니다.
-- `releases/<버전>.md`(예: `2.3.md`): 그 버전의 패치노트입니다. 제목 없이 목록으로 씁니다. 공지 창은 이 파일들을 새 버전부터 마크다운으로 보여 줍니다. GitHub 릴리스 본문과 앱의 업데이트 창 노트도 같은 파일에서 나옵니다.
+- 공지 창 맨 위의 공지는 **서버 공지**입니다(주인 결정 2026-12-05, `docs/plans/2026-12-05-서버-공지.md`). 관리자·주인이 관리 창 **공지** 탭에서 고치면 바로 바뀌고, 켜 있는 앱은 1분 안에 받아 저장 폴더의 `notice.json`(`net/notice.py`)에 둡니다. 서버는 `supabase/migrations/20261217000000_notice.sql`(`game_notice`, `admin_set_notice`, 0~4000자, 바뀌면 정책 번호가 오름).
+- `releases/공지.md`: 서버 공지를 아직 받은 적이 없을 때(처음 켬, 오프라인, 공지 함수가 없는 서버) 보여 주는 기본 공지입니다. 서버 공지가 빈 글이면 이 파일로 돌아가지 않고 "공지 없음"입니다.
+- `releases/<버전>.md`(예: `2.3.md`): 그 버전의 패치노트입니다. 제목 없이 목록으로 씁니다. 공지 창 아래쪽은 버전 버튼(`v2.8.0 (지금 버전) ▼`)으로 고른 **버전 하나**만 보여 주고, 처음에는 지금 버전(없으면 가장 새 버전)을 고릅니다(`view/info.py`의 `note_choices`, `default_note`, `note_markdown`). GitHub 릴리스 본문과 앱의 업데이트 창 노트(여러 버전을 이어 보여 줌)도 같은 파일에서 나옵니다.
 - 이름이 버전 모양이 아닌 `.md`는 패치노트로 치지 않습니다.
 
 ## 버전과 릴리스
@@ -308,7 +329,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 1. `uv run python scripts/bump_version.py <새 버전>`
 2. `releases/<새 버전>.md`를 씁니다.
-3. 커밋한 뒤 `git tag v<새 버전>`, `git push origin master v<새 버전>`
+3. `release/v<새 버전>` 갈래에 커밋하고 PR을 열어 승인을 받아 합친 뒤, master에서 `git tag v<새 버전>`, `git push origin v<새 버전>`
 
 GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. master 푸시·PR에서는 `check` job(Windows에서 `check.py`)만 돌고, 빌드는 새 버전 게시(태그)와 직접 실행(workflow_dispatch)에서만 합니다(비용, 주인 결정 2026-12-05). Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 

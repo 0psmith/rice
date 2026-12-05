@@ -96,7 +96,7 @@ class DebugFlagTest(WindowCase):
         self.assertEqual((g.farm["coins"], g.gems, g.total, g.exp), (1000, 7, 500, 500))
         ctl.debug_grow_all()
         self.assertTrue(all(st["stage"] == 3 for st in g.farm["crops"]))
-        ctl.debug_boost("crop", "b5")
+        ctl.debug_boost("crop", "b2")
         ctl.debug_boost("level", 2)
         self.assertIsNotNone(g.boost_info("crop"))
         self.assertEqual(g.boost_info("level")[0], 2)

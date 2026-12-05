@@ -4,7 +4,7 @@ from ssalmeok.core.content import CROP_IMG, EFFECT_DIR, SKIN_DIR  # noqa: F401  
 
 # ---------- 창·칸 크기 ----------
 NORMAL_W = 1008                # 기본 화면 너비 (고정, 작물 카드가 정확히 6장 보임). 높이는 내용에 맞춰 자동
-LV_BAR_W = 180                 # 레벨 진행 바 길이 (상단 바 폭 1006px 에 어느 글꼴·부스트·배율 표시로도 들어가게)
+LV_BAR_W = 180                 # 레벨 진행 바 길이 (상단 바 폭 1006px 에 어느 글꼴·부스트·배율 표시로도 들어가게. 버튼을 대메뉴로 묶기 전 기준)
 CARD_W, CARD_H = 156, 196      # 작물 카드 크기 (그림 포함)
 CARD_IMG = 64                  # 작물 카드 그림 크기
 WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 픽셀
@@ -14,8 +14,17 @@ WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 �
 IMG_DIR = "images"
 # 작물 그림(단계 0~3)은 core.content.crop_file 이 찾습니다 (내장 작물: images/<CROP_IMG 이름>_1_seed.png 등, 새싹은 sprout.png)
 MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.png, gem_16px.png)이 없을 때 쓰는 글자
+MONEY_TIP = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}  # 상단 바 재화 그림 말풍선 (숫자 말풍선은 전체 숫자)
 MONEY_IMG = 16                                    # 재화 그림 크기
-BTN_IMG = 32                   # 상단 버튼 그림 크기 (btn_shop / btn_gacha / btn_notice / btn_settings / btn_minimize / btn_close .png)
+BTN_IMG = 32                   # 상단 버튼 그림 크기: 16px 도트 그림(btn_<이름>.png / btn_<이름>_pressed.png)을 2배로
+BTN_GAP = 6                    # 상단 버튼 사이 간격
+PIXEL_SRC = 16                 # 도트 그림 버튼 원본 크기 (btn_<이름>.png)
+DIM_OPACITY = 0.35             # 막힌 그림 버튼(준비 중 등)을 그리는 불투명도
+
+# ---------- 대메뉴 펼침 판 (ui/main/menu_panel.py, 목록은 view/menu.py) ----------
+MENU_BTN = 32                  # 판의 그림 버튼 크기 (상단 버튼과 같음)
+MENU_GAP = 4                   # 판의 버튼 사이 간격
+MENU_PAD = 6                   # 판 둘레 여백 (위쪽은 ✕ 줄)
 
 # ---------- 부스트 표시 ----------
 FIRE_GIF = "fire_clock_anim_24px.gif"     # 작물 부스트 중 표시 (images 폴더, 없으면 글자만)
@@ -61,12 +70,15 @@ SHOP_IMG = 32                       # 상점 줄의 작물 그림 크기
 SHOP_FLASH_MS = 350                 # 산 줄이 반짝이는 시간
 
 # ---------- 뽑기 창 ----------
-GACHA_TABS = ["기능", "뽑기", "내 동물"]
+GACHA_TABS = ["뽑기", "내 동물"]
 GACHA_W, GACHA_H = 480, 420         # 뽑기 창 목록 너비 / 높이 (상점과 같은 크기)
 DEX_BOX = 80                        # 도감 칸(그림 상자) 크기
 DEX_COLS = 4                        # 도감 한 줄 칸 수
 BANNER_W, BANNER_H = 384, 204       # 뽑기 배너 크기
 PULL_BTN_W = 120                    # 뽑기 버튼 그림 너비 (원본 60x24의 2배)
+PULL10_BTN_W = 124                  # 10회 뽑기 버튼 그림 너비 (원본 62x24의 2배)
+MULTI_COLS = 5                      # 연속 뽑기 결과 한 줄 칸 수
+MULTI_PIC = 48                      # 연속 뽑기 결과 칸의 그림 자리 높이 (더 큰 그림은 줄임)
 POP_MS = 350                        # 뽑기 결과 그림이 커지며 나타나는 시간
 
 # ---------- 오락실 창 (ui/windows/arcade) ----------
@@ -75,7 +87,8 @@ ARCADE_FPS = 30                     # 게임 화면을 다시 그리는 횟수(�
 
 # ---------- 공지 / 레벨 표 / 작물 정보 창 ----------
 POPUP_W = 480                       # 세 창 목록 너비 (상점·뽑기와 같음)
-NOTICE_H = 360                      # 공지 글 상자 높이
+NOTICE_H = 360                      # 공지 창 글 상자 높이 (공지 + 패치노트)
+NOTICE_TOP_H = 130                  # 그중 위쪽 공지 상자 높이 (나머지는 고른 버전의 패치노트)
 
 # ---------- 업데이트 ----------
 UPDATE_FIRST_MS = 5 * 1000          # 켠 뒤 첫 확인까지
@@ -96,6 +109,7 @@ ROW_H = 28                          # 표 한 줄 높이
 # ---------- 설정 창 ----------
 SETTINGS_LIST_H = 520               # 설정 창 목록 높이 (고정, 넘치면 마우스 휠로 스크롤)
 SWITCH_W, SWITCH_H = 40, 22         # 켜고 끄는 스위치 크기
+SLIDER_W = 140                      # 설정 창 슬라이더 너비 (작물 칸 투명도)
 
 # ---------- 온라인 창 (계정 / 친구·순위 / 권한) ----------
 ACCOUNT_LIST_H = 520                # 계정 창 목록 높이 (고정, 넘치면 마우스 휠로 스크롤)
@@ -103,7 +117,7 @@ SOCIAL_LIST_H = 460                 # 친구·순위 창 목록 높이
 SOCIAL_TABS = ["순위", "친구"]       # 친구·순위 창 탭
 ROLES_LIST_H = 380                  # 권한 창 목록 높이
 ADMIN_LIST_H = 520                  # 관리 창 목록 높이
-ADMIN_TABS = ["배율", "시즌", "매크로 의심", "적용 현황", "오락실"]      # 관리 창 탭
+ADMIN_TABS = ["배율", "시즌", "매크로 의심", "적용 현황", "오락실", "공지"]      # 관리 창 탭
 CONTENT_W = 600                     # 콘텐츠 관리 창 너비 (목록·편집기)
 CONTENT_LIST_H = 520                # 콘텐츠 관리 창 목록 높이 (편집기는 아래 버튼 줄을 뺀 만큼)
 FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크기
