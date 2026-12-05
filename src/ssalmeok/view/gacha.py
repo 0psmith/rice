@@ -1,5 +1,6 @@
-"""쌀먹 - 뽑기 창의 줄과 글자 계산 (화면 없이 계산만). Tk 버전 TA.py 의 fill_gacha_features / toggle_animal 과 같은 글자입니다.
-game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 칸 사기, 동물 켜기, 중복 교환)은 Game 에 있습니다."""
+"""쌀먹 - 뽑기 창의 줄과 글자 계산 (화면 없이 계산만). Tk 버전 TA.py 의 toggle_animal 과 같은 글자입니다.
+game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 동물 켜기, 중복 교환)은 Game 에 있습니다.
+보석으로 사는 레벨 부스터·동물 칸 줄은 상점 > 기능 탭(view.shop)에 있습니다."""
 from ssalmeok.core.animals import ANIMAL_BY_ID, visible_animals
 from ssalmeok.core.balance.gacha import MULTI_PULL
 

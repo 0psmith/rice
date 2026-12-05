@@ -198,7 +198,7 @@ ui/                      Qt 화면
   작물(`crops.py`)과 스킨·효과·글꼴(`cosmetics.py`) 표는 **앱에 들어 있는 기본값**이고, 실제로 쓰는 표는 이것과 서버 콘텐츠를 합친 것입니다(`core/content.py`, 아래). 서버에서 관리자가 고친 값이 이깁니다.
   - `levels.py`: 레벨표(`LEVELS`)와 `level_of`, `next_level_info`
   - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`), `STAGE_NAMES`, `AUTO_PRICE`
-  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
+  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 없앤 5배(`RETIRED_BOOSTS`·`RETIRED_LEVEL_BOOSTS`: 업데이트로 넘어온 것만 남은 시간까지 이어 켬), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
@@ -233,7 +233,7 @@ ui/                      Qt 화면
   - 진짜 막는 곳은 서버(`supabase/migrations/20261210000000_tamper_guard.sql`)입니다. 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 기록 변조 막기".
 - `update/version.py`: 지금 버전(`VERSION`)과 버전 비교. **버전은 여기 한 곳에서 정합니다.**
 - `update/updater.py`: 자동 업데이트입니다. GitHub 접속은 `net/tls.py`의 `context()`(앱에 넣은 루트 인증서를 더함)로 하고, 확인·받기가 실패하면 화면 글은 그대로 두고 진짜 까닭(`UpdateError.detail`)을 `ui/windows/update.py`가 `qt_log.txt`에 한 줄 남깁니다. GitHub 릴리스 조회, 새 버전 고르기, 받기(sha256 확인), exe 교체(이름 바꾸기), 재시작(`--after-update <pid>`), 지난 파일 정리를 맡습니다. 판(설치판/포터블/소스/Mac)은 `edition()`이 정합니다. Windows는 exe 옆의 `installed.txt`로 설치판과 포터블을 나누고, macOS에서 빌드한 앱이면 `MAC`입니다. 포터블은 exe를 바꾸고, 설치판은 설치 파일을 받아 `/VERYSILENT /oldpid=<pid>`로 띄운 뒤 끝나며 설치 파일이 앱을 다시 켭니다. Mac 앱은 zip을 받아 `.app` 옆에 `ditto`로 풀고 `.app`을 이름 바꾸기로 교체(`install_mac`, 실패하면 되돌림)한 뒤 `open -n`으로 다시 켭니다. 업데이트로 다시 켤 때 켜 둔 부스트는 `carry.json`으로 넘깁니다(`storage/save.py`). 설계는 `docs/adr/0001-자동-업데이트.md`, `docs/adr/0002-인스톨러.md`, `docs/adr/0003-macOS.md`에 있습니다.
-- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄), `gacha.py`(뽑기 기능·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지 고르기·버전별 패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
+- `view/`: 위젯 없이 줄 목록과 글만 계산합니다(`game`은 읽기만 함). `shop.py`(상점 줄. 기능 탭은 코인 줄과 보석 줄(레벨 부스터·동물 칸)이 섞이고 줄마다 `cur`가 재화), `gacha.py`(뽑기 탭·결과 글자·도감), `info.py`(레벨 표, 작물 정보, 공지 고르기·버전별 패치노트)는 `ui/windows/`의 같은 이름 창과 짝입니다. `cosmetics.py`(스킨·글꼴·효과를 가졌는지/쓰는지, 미리보기), `progress.py`(작물 %·레벨 진행 글자), `effects.py`(켤 효과·프레임), `sprites.py`(동물 그림 자르기와 움직임), `monitors.py`(작업표시줄 모니터 고르기), `macro.py`(매크로 경고 글자와 띠·카드 움직임 시간표)는 여러 화면이 같이 씁니다. 새 규칙은 `view/`나 `core/`에 넣어야 Qt 없이 확인할 수 있습니다. 상태를 바꾸는 규칙(동물 켜기, 중복 교환 보상, 초기화·불러오기의 `Game.replace`)은 `core/game.py`에만 있습니다.
 
 처음 만든 tkinter 버전(`TA.py`)은 저장소에서 지웠고 첫 커밋에만 남아 있습니다(`git show b4467b5:TA.py`). 화면 모듈 docstring의 "Tk 버전의 … 자리"는 그 파일의 어느 부분을 대신하는지 적은 것입니다. 기능이 원래 어떻게 동작해야 하는지 확인할 때 위 명령으로 꺼내 봅니다.
 
