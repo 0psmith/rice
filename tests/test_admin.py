@@ -843,6 +843,19 @@ class ViewArcadeTest(unittest.TestCase):
             self.assertIn(A.arcade_name("word_rain." + f), p[0])
         self.assertEqual(len(A.arcade_problems({"gem_score": 1, "daily_cap": 999})), 2)
 
+    def test_bonus_rows_and_order(self):
+        self.assertEqual(A.ARCADE_CONFIG_KEYS, ("gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3",
+                                                "min_seconds"))
+        self.assertEqual([A.arcade_name(k) for k in ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3")],
+                         ["1등 보상", "2등 보상", "3등 보상"])
+        self.assertEqual(A.arcade_range("weekly_bonus_3"), (0, 1000))
+        good = {"weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 30}
+        self.assertIsNone(A.arcade_order_problem(good))
+        for bad in (dict(good, weekly_bonus_2=51), dict(good, weekly_bonus_3=31), dict(good, weekly_bonus=29)):
+            self.assertEqual(A.arcade_order_problem(bad), "보상은 1등 ≥ 2등 ≥ 3등이어야 해요.")
+        self.assertIsNone(A.arcade_order_problem({"weekly_bonus": 50}))     # 칸이 다 없으면 따지지 않음
+        self.assertIsNone(A.arcade_order_problem(dict(good, weekly_bonus_2="x")))   # 숫자가 아닌 칸은 범위 검사가 맡음
+
     def test_problems_types(self):
         for bad in (True, "100", None, 150.5, float("nan")):
             self.assertEqual(len(A.arcade_problems({"gem_score": bad})), 1, bad)
@@ -913,10 +926,12 @@ class AdminArcadeTest(AdminUICase):
         win, aw = self.open_arcade()
         self.assertEqual(aw.tab, W.ARCADE)
         t = texts(aw)
-        for name in ("오락실", "점수당 보석", "하루 상한", "1등 보상", "최소 판 시간", "적용", "고급", "펼치기", A.ARCADE_NOTE):
+        for name in ("오락실", "점수당 보석", "하루 상한", "1등 보상", "2등 보상", "3등 보상", "최소 판 시간", "적용", "고급", "펼치기",
+                     A.ARCADE_NOTE):
             self.assertIn(name, t)
         self.assertEqual({k: s.value() for k, s in aw.arc_spins.items()},
-                         {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})   # 고급은 접혀 있음
+                         {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15,
+                          "min_seconds": 10})   # 고급은 접혀 있음
         self.assertNotIn("초당 최대 글자", t)
         self.assertEqual(len(self.calls("arcade_config")), 1)               # 설정은 로그인 없이 받는 공개 RPC
         self.shot(aw, "arcade_admin_default")
@@ -991,6 +1006,22 @@ class AdminArcadeTest(AdminUICase):
         aw.arc_spins["daily_cap"].setValue(500)
         self.assertTrue(buttons(aw, "적용")[0].isEnabled())
         self.assertFalse([x for x in texts(aw) if "정해 주세요" in x])
+
+    def test_bonus_order_disables_apply(self):
+        win, aw = self.open_arcade()
+        aw.arc_spins["weekly_bonus_2"].setValue(60)                          # 2등 > 1등(50)
+        [ap] = buttons(aw, "적용")
+        self.assertFalse(ap.isEnabled())
+        self.assertIn(A.ARCADE_ORDER, texts(aw))
+        ap.click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"), [])
+        aw.arc_spins["weekly_bonus"].setValue(60)                            # 1등도 올리면 됨
+        self.assertTrue(buttons(aw, "적용")[0].isEnabled())
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.calls("admin_arcade_config"), [{"p_config": {"weekly_bonus": 60, "weekly_bonus_2": 60}}])
+        self.assertEqual(self.cloud.arcade_cfg()["weekly_bonus_2"], 60)
 
     def test_server_rejection_shown(self):
         win, aw = self.open_arcade()

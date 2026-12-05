@@ -2,7 +2,7 @@
 game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 칸 사기, 동물 켜기, 중복 교환)은 Game 에 있습니다."""
 from ssalmeok.core.animals import ANIMAL_BY_ID, visible_animals
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
-from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
+from ssalmeok.core.balance.gacha import MULTI_PULL, SLOT_MAX, WALK_SLOT_MAX
 
 
 def feature_rows(game):
@@ -46,16 +46,24 @@ def features_shape(game):
     return tuple(tuple(sorted(r.items())) for r in feature_rows(game))
 
 
+def odds_text(game):
+    """뽑기 확률 글자: '동물 20% · 코인 70% · 보석 10%' (Game.gacha_odds 그대로, 셋을 더하면 100%)"""
+    a, _, g = game.gacha_odds()
+    pa, pg = round(a * 100, 2), round(g * 100, 2)
+    return f"동물 {pa:g}% · 코인 {round(100 - pa - pg, 2):g}% · 보석 {pg:g}%"
+
+
 def pull_info(game):
-    """뽑기 탭 아래 줄: {can(보석이 충분한지), cost, got(모은 동물 종류 수), total, odds(확률 글자)}.
-    가격·확률은 서버 뽑기 값(core/balance/rates.py)을 반영한 Game.gacha_cost / animal_chance 그대로입니다 (뽑을 때 빼는 값과 같음)."""
+    """뽑기 탭 아래 줄: {can(보석이 충분한지), cost, multi(연속 횟수), multi_can, multi_cost, got(모은 동물 종류 수), total,
+    odds(확률 글자)}. 가격·확률은 서버 뽑기 값(core/balance/rates.py)을 반영한 Game.gacha_cost / gacha_odds 그대로입니다
+    (뽑을 때 빼는 값과 같음). 연속 뽑기 가격은 1회 x 횟수 (Game.do_pulls 와 같음)."""
     owned = game.farm["animals"]
     shown = visible_animals(owned)              # 숨긴 펫은 가진 사람에게만 셈
     got = sum(1 for a in shown if owned.get(a["id"], 0) > 0)
     cost = game.gacha_cost()
-    pa = round(game.animal_chance() * 100, 2)
-    return {"can": game.gems >= cost, "cost": cost, "got": got, "total": len(shown),
-            "odds": f"동물 {pa:g}% · 코인 {round(100 - pa, 2):g}%"}
+    multi_cost = cost * MULTI_PULL
+    return {"can": game.gems >= cost, "cost": cost, "multi": MULTI_PULL, "multi_cost": multi_cost,
+            "multi_can": game.gems >= multi_cost, "got": got, "total": len(shown), "odds": odds_text(game)}
 
 
 def pull_shape(game):
@@ -63,15 +71,59 @@ def pull_shape(game):
     return tuple(sorted(pull_info(game).items()))
 
 
+def multi_tip(info):
+    """연속 뽑기 버튼 말풍선 (pull_info 결과로)"""
+    if info["multi_can"]:
+        return f"보석 {info['multi_cost']:,}개로 {info['multi']}번 뽑아요"
+    return f"보석이 모자라요 ({info['multi']}회에 보석 {info['multi_cost']:,}개가 있어야 해요)"
+
+
+def animal_name(aid):
+    info = ANIMAL_BY_ID.get(aid)
+    return info["name"] if info else aid
+
+
 def result_lines(res):
     """뽑기 결과 글자: {"title": 큰 글자, "sub": 작은 글자 또는 "", "new": 새 동물인지}. res 는 Game.do_pull 결과."""
     if res["kind"] == "animal":
-        info = ANIMAL_BY_ID.get(res["id"])
-        name = info["name"] if info else res["id"]
+        name = animal_name(res["id"])
         new = res["count"] == 1
         return {"title": f"{name}를 뽑았어요!",
                 "sub": "새로운 동물이에요!" if new else f"이미 있는 동물이에요 (지금 {res['count']}마리)", "new": new}
+    if res["kind"] == "gem":
+        return {"title": f"보석 {res['amount']:,}개를 받았어요!", "sub": "", "new": False}
     return {"title": f"코인 {res['amount']:,}을 받았어요!", "sub": "", "new": False}
+
+
+def multi_cells(results):
+    """연속 뽑기 결과 칸 목록 (뽑은 순서): {kind, id(동물만), name, sub, new}.
+    같은 판에서 처음 나온 새 동물만 '새 동물', 그 뒤에 또 나오면 '중복'입니다 (Game 이 센 마릿수 그대로)."""
+    out = []
+    for r in results:
+        if r["kind"] == "animal":
+            new = r["count"] == 1
+            out.append({"kind": "animal", "id": r["id"], "name": animal_name(r["id"]),
+                        "sub": "새 동물!" if new else "중복", "new": new})
+        elif r["kind"] == "gem":
+            out.append({"kind": "gem", "id": None, "name": "보석", "sub": f"+{r['amount']:,}", "new": False})
+        else:
+            out.append({"kind": "coin", "id": None, "name": "코인", "sub": f"+{r['amount']:,}", "new": False})
+    return out
+
+
+def multi_summary(results):
+    """연속 뽑기 결과 요약: {"title": '10번 뽑았어요!', "line": '새 동물 1 · 중복 1 · 코인 7 · 보석 1',
+    "total": '코인 +12,345 · 보석 +1' (받은 것이 없으면 '')}. 0인 묶음은 뺍니다."""
+    cells = multi_cells(results)
+    new = sum(1 for c in cells if c["new"])
+    dup = sum(1 for c in cells if c["kind"] == "animal" and not c["new"])
+    coin_n = sum(1 for r in results if r["kind"] == "coin")
+    gem_n = sum(1 for r in results if r["kind"] == "gem")
+    parts = [(n, t) for n, t in ((new, "새 동물"), (dup, "중복"), (coin_n, "코인"), (gem_n, "보석")) if n]
+    coins = sum(r["amount"] for r in results if r["kind"] == "coin")
+    gems = sum(r["amount"] for r in results if r["kind"] == "gem")
+    total = " · ".join(t for t in ((f"코인 +{coins:,}" if coin_n else ""), (f"보석 +{gems:,}" if gem_n else "")) if t)
+    return {"title": f"{len(results)}번 뽑았어요!", "line": " · ".join(f"{t} {n}" for n, t in parts), "total": total}
 
 
 def dex_modes(farm):

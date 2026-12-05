@@ -409,9 +409,11 @@ class GachaRatesTest(unittest.TestCase):
             self.assertEqual(g.gems, shown - 1)
 
     def test_animal_chance_is_absolute(self):
-        self.assertEqual(VG.pull_info(self.game())["odds"], "동물 20% · 코인 80%")
-        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.35))["odds"], "동물 35% · 코인 65%")
-        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.01))["odds"], "동물 1% · 코인 99%")
+        # 나머지(1 - 동물)는 코인 : 보석 = 7 : 1 (이슈 #19)
+        self.assertEqual(VG.pull_info(self.game())["odds"], "동물 20% · 코인 70% · 보석 10%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.35))["odds"], "동물 35% · 코인 56.88% · 보석 8.12%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.01))["odds"], "동물 1% · 코인 86.62% · 보석 12.38%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=1.0))["odds"], "동물 100% · 코인 0% · 보석 0%")
         for p in (0.01, 0.5, 1.0):
             g = self.game(gacha_animal=p)
             g.gems = 10**6

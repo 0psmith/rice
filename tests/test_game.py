@@ -71,6 +71,26 @@ class GrowTest(unittest.TestCase):
         self.assertEqual(g.farm["coins"], 10)
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
+    def test_auto_count(self):
+        """자동 수확한 횟수를 작물별로 셉니다 (화면이 수확 그림을 잠깐 보이려고 늘어난 것을 봄). 직접 수확은 세지 않음."""
+        g = make(auto=True)
+        self.assertEqual(g.auto_count, {})
+        g.count_presses(299)
+        self.assertEqual(g.auto_count, {})
+        g.count_presses(1)
+        self.assertEqual(g.auto_count, {"데이지": 1})
+        g2 = make()
+        g2.count_presses(300)
+        g2.harvest("데이지")
+        self.assertEqual(g2.auto_count, {})
+
+    def test_auto_count_remote_input(self):
+        """같이 치는 기기에서 온 입력으로 자동 수확해도 셉니다 (한 번에 여러 바퀴 돌면 그만큼)"""
+        g = make(auto=True)
+        out = g.remote_input(1000, 0)
+        self.assertEqual(sum(g.auto_count.values()), out["harvested"])
+        self.assertGreater(g.auto_count["데이지"], 1)
+
     def test_income(self):
         g = make()
         self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000 + 20 / 450 * 1000)
@@ -272,10 +292,11 @@ class GachaTest(unittest.TestCase):
         b, fb = run(7)
         self.assertEqual(a, b)
         self.assertEqual(fa, fb)
-        self.assertEqual(fa["gems"], 0)
         animals = [r for r in a if r["kind"] == "animal"]
+        gems = [r for r in a if r["kind"] == "gem"]
         self.assertEqual(sum(fa["animals"].values()), len(animals))
-        self.assertEqual(fa["coins"], 78 * (20 - len(animals)))
+        self.assertEqual(fa["gems"], len(gems))                          # 보석 결과는 1개씩
+        self.assertEqual(fa["coins"], 78 * (20 - len(animals) - len(gems)))
 
     def test_exchange_dups(self):
         g = make(animals={"cat": 3, "dog": 1, "fox": 2}, gems=1)

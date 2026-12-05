@@ -38,6 +38,7 @@ from ssalmeok.ui.windows.settings import SettingsWindow
 from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
+from ssalmeok.view.arcade import mail_badge
 from ssalmeok.view.menu import menu_entries
 from ssalmeok.view.online import can_admin, status_tip
 
@@ -77,7 +78,8 @@ class MainWindow(QWidget):
         self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.content_win = None             # 콘텐츠 관리 창 (관리자·주인, ui/windows/content)
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
-        self.arcade_box = None              # 오락실 창이 닫혀 있을 때 띄운 주간 1등 보너스 안내 상자
+        self.arcade_box = None              # 오락실·우편함 창이 닫혀 있을 때 띄운 새 우편 안내 상자
+        self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -123,8 +125,8 @@ class MainWindow(QWidget):
         self.sync_online()
         self.online.start()                        # 기억해 둔 로그인 되살리기 (스레드, 오프라인이면 조용히)
         self.start_pet_sync()
-        self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤 설정과 주간 1등 우편함 확인 (ui/arcade.py)
-        self.ctl.arcade.bonus.connect(self.arcade_bonus)
+        self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤와 30분마다 설정과 주간 보상 우편함 확인 (ui/arcade.py)
+        self.ctl.arcade.mail_arrived.connect(self.arcade_mail)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -470,7 +472,8 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.admin_win, self.content_win, self.arcade_win) if w is not None]
+                            self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win)
+                if w is not None]
 
     def show_popup(self, w, dx):
         """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
@@ -577,11 +580,20 @@ class MainWindow(QWidget):
         self.arcade_win.reload()
         self.show_popup(self.arcade_win, 60)
 
-    def arcade_bonus(self, text):
-        """주간 1등 보너스 안내. 오락실 창이 보이면 그 창이 목록 맨 위에 보여 주고, 아니면 기다리지 않는 안내 상자
-        (이미 떠 있으면 그 상자에 한 줄 더함)."""
-        if self.arcade_win is not None and self.arcade_win.isVisible():
-            return
+    def open_mailbox(self):
+        """우편함 창 (열 때마다 우편함을 다시 읽음)"""
+        if self.mailbox_win is None:
+            from ssalmeok.ui.windows.mailbox import MailboxWindow
+            self.mailbox_win = MailboxWindow(self)
+        self.mailbox_win.reload()
+        self.show_popup(self.mailbox_win, 60)
+
+    def arcade_mail(self, text):
+        """새 우편(주간 보상) 안내. 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이 목록 맨 위에,
+        둘 다 아니면 기다리지 않는 안내 상자 (이미 떠 있으면 그 상자에 한 줄 더함)."""
+        for w in (self.mailbox_win, self.arcade_win):
+            if w is not None and w.isVisible():
+                return
         box = self.arcade_box
         try:
             if box is not None and box.isVisible():
@@ -667,7 +679,7 @@ class MainWindow(QWidget):
     def build_menu(self):
         """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
         (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다.
-        순서: 대메뉴 > / 항상 위에 표시 / 설정 | 권한·관리·콘텐츠 관리(권한 있을 때) |
+        순서: 대메뉴 > / 항상 위에 표시 / 설정 | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
         미니 화면으로 / 최소화 | 디버그(디버그 모드) | 종료"""
         menu = QMenu(self)
         sub = menu.addMenu("대메뉴")
@@ -683,8 +695,11 @@ class MainWindow(QWidget):
         menu.addAction("설정", lambda: self.open_settings())
         # 레벨 표·작물 레벨 표는 뺌 (주인 결정): 레벨 표는 상단 바·미니의 레벨을, 작물 레벨 표는 기본 화면 카드 이름을 눌러 엶
         svc = self.online
-        if svc is not None and svc.enabled and (svc.is_owner() or can_admin(svc.role)):
+        mail = bool(svc is not None and svc.enabled and svc.logged_in and self.ctl.arcade is not None)
+        if svc is not None and svc.enabled and (mail or svc.is_owner() or can_admin(svc.role)):
             menu.addSeparator()
+            if mail:                                 # 오락실 주간 보상 우편함 (로그인했을 때만)
+                menu.addAction(mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
             if svc.is_owner():
                 menu.addAction("권한", lambda: self.open_roles())
             if can_admin(svc.role):

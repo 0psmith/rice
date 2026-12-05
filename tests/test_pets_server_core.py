@@ -115,10 +115,12 @@ class HiddenTest(RestoreAnimals):
         self.assertEqual(got, {"cat", "dog"})
 
     def test_pull_with_everything_hidden_gives_coins(self):
+        """뽑을 동물이 없으면 동물 몫도 코인 (보석 몫은 그대로)"""
         animals.set_animals([{"id": "owl", "name": "부엉이", "hidden": True}])
         g = Game(new_farm(), rng=random.Random(2))
         g.gems = 10 ** 6
-        self.assertTrue(all(g.do_pull()["kind"] == "coin" for _ in range(30)))
+        kinds = {g.do_pull()["kind"] for _ in range(60)}
+        self.assertEqual(kinds, {"coin", "gem"})
 
     def test_dex_and_total(self):
         g = Game(new_farm(), rng=random.Random(3))

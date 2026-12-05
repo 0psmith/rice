@@ -5,7 +5,7 @@ docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고,
 import math
 
 from ssalmeok.core.arcade import GAME_BY_ID, GAMES
-from ssalmeok.core.balance.arcade import CONFIG_RANGES, GAME_RANGES
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, GAME_RANGES
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
 from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
@@ -20,8 +20,8 @@ RATE_ROWS = (("exp", "경험치", "레벨이 오르는 속도"),
              ("grow", "작물 자라는 속도", "다 자라는 데 드는 키 입력"),
              ("coin", "수확 코인", "수확할 때 받는 코인"),
              ("gem", "클릭 보석 확률", "클릭할 때 보석이 나올 확률"),
-             ("gacha_animal", "뽑기 동물 확률", "뽑기에서 동물이 나올 확률 (배수가 아니라 확률 그대로)"),
-             ("gacha_coin", "뽑기 코인", "동물이 안 나왔을 때 받는 코인 = 1,000타 동안 버는 코인 × 이 배수"),
+             ("gacha_animal", "뽑기 동물 확률", "뽑기에서 동물이 나올 확률 (배수가 아니라 확률 그대로). 나머지는 코인 7 : 보석 1"),
+             ("gacha_coin", "뽑기 코인", "뽑기에서 코인이 나왔을 때 받는 코인 = 1,000타 동안 버는 코인 × 이 배수"),
              ("gacha_cost", "뽑기 가격", "뽑기 1번에 드는 보석 (반올림, 1개보다 적어지지 않음)"))
 PERCENT_KEYS = ("gacha_animal",)        # 입력 칸을 %로 보여 주는 칸 (서버에는 0.01 ~ 1 로 보냄)
 RATE_STEP = 0.1
@@ -340,12 +340,15 @@ ARCADE_TOP_DESC = "수상한 판은 [무효]로 순위에서 뺄 수 있어요. 
 ARCADE_TOP_EMPTY = "이번 주에 순위에 오른 판이 아직 없어요."
 ARCADE_TOP_FAILED = "상위 판을 불러오지 못했어요."
 VOID_TEXT = "무효"
-ARCADE_CONFIG_KEYS = ("gem_score", "daily_cap", "weekly_bonus", "min_seconds")
+ARCADE_CONFIG_KEYS = ("gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3", "min_seconds")
+ARCADE_ORDER = "보상은 1등 ≥ 2등 ≥ 3등이어야 해요."
 ARCADE_RANGES = dict(CONFIG_RANGES, gem_score=(100, 100000))      # 점수당 보석은 관리 창에서 100 부터
 # (키, 이름, 설명, 단위)
 ARCADE_ROWS = (("gem_score", "점수당 보석", "점수가 이만큼 쌓일 때마다 보석 1개를 줘요.", "점"),
                ("daily_cap", "하루 상한", "한 사람이 하루(한국 시간 자정부터)에 오락실로 벌 수 있는 보석이에요. 0이면 못 벌어요.", "개"),
                ("weekly_bonus", "1등 보상", "매주 1등에게 주는 보석이에요. 하루 상한과 따로 줘요.", "개"),
+               ("weekly_bonus_2", "2등 보상", "매주 2등에게 주는 보석이에요. 1등보다 많을 수 없어요.", "개"),
+               ("weekly_bonus_3", "3등 보상", "매주 3등에게 주는 보석이에요. 2등보다 많을 수 없어요.", "개"),
                ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 보석을 주지 않아요.", "초"))
 GAME_ROWS = (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
              ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개"))
@@ -424,6 +427,15 @@ def _range_problem(key, v):
     if not _whole_number(v) or not lo <= v <= hi:
         return f"{arcade_name(key)}: {lo:,}부터 {hi:,}까지 정수로 정해 주세요."
     return None
+
+
+def arcade_order_problem(values):
+    """입력 칸 값 전체(arcade_values 모양)에서 보상 순서(1등 >= 2등 >= 3등) 문제 글. 문제가 없거나 칸이 다 없으면 None
+    (서버도 이 순서가 아니면 받지 않음: 예전 앱은 받은 보상을 1등 보상으로 자름)"""
+    nums = [values.get(k) for k in BONUS_KEYS]
+    if not all(_whole_number(v) for v in nums):
+        return None
+    return None if nums[0] >= nums[1] >= nums[2] else ARCADE_ORDER
 
 
 def arcade_problems(cfg):

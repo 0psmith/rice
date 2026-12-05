@@ -192,6 +192,8 @@ class AdminCloud(FakeCloud):
                     return err("arcade_config_invalid")
                 cur[ck] = n
         cur = self.arcade_clean(cur)
+        if not cur["weekly_bonus"] >= cur["weekly_bonus_2"] >= cur["weekly_bonus_3"]:     # 1등 >= 2등 >= 3등
+            return err("arcade_config_invalid")
         if len(json.dumps(cur, ensure_ascii=False)) > 4096:
             return err("arcade_config_invalid")
         self.arcade = cur
