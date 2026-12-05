@@ -74,6 +74,7 @@ class RunTest(ArcadeCase):
         self.assertEqual(res["min_seconds"], DEFAULT_CONFIG["min_seconds"])
         self.assertEqual(self.ctl.game.gems, gems + 10)
         self.assertEqual(self.ctl.game.farm["arcade"]["gems"], 10)
+        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"], {GAME: 10})     # 서버 값은 그 판의 게임 칸에
         self.assertEqual(len(self.arcade_calls("start")), 1)
         self.assertEqual(len(self.arcade_calls("finish")), 1)
         saved = self.read_save()                            # 보석은 바로 저장
@@ -156,7 +157,8 @@ class RunTest(ArcadeCase):
     def test_local_left_smaller_than_server(self):
         """다른 기기에서 받은 뒤 동기화돼 앱 쪽 남은 수(2)가 서버(30)보다 적음 -> 작은 쪽만큼만"""
         farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 2, "claimed": []}
+        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 2, "claimed": [],
+                          "by_game": {GAME: DEFAULT_CONFIG["daily_cap"] - 2}}
         self.service("u1", farm=farm)
         gems = self.ctl.game.gems
         res = self.play()
@@ -164,7 +166,28 @@ class RunTest(ArcadeCase):
         self.assertEqual(res["gems"], 2)
         self.assertTrue(res["capped"])
         self.assertEqual(self.ctl.game.gems, gems + 2)
-        self.assertEqual(self.ctl.game.arcade_left(self.arc.cfg), 0)
+        self.assertEqual(self.ctl.game.arcade_left(self.arc.cfg, GAME), 0)
+
+    def test_server_grant_capped_per_game(self):
+        """서버가 준 보석은 그 판의 게임 칸에만 쌓이고, 다른 게임의 남은 수는 그대로"""
+        arc = self.service("u1")
+        res = self.play()
+        self.assertEqual(res["mode"], "server")
+        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"][GAME], res["gems"])
+        self.assertEqual(arc.left(GAME), DEFAULT_CONFIG["daily_cap"] - res["gems"])
+        self.assertEqual(arc.left("whack"), DEFAULT_CONFIG["daily_cap"])
+
+    def test_local_grant_uses_run_game(self):
+        """로그인하지 않은 판은 앱 규칙으로, 그 판의 게임 하루 상한만 씀"""
+        arc = self.service(None)
+        cap = DEFAULT_CONFIG["daily_cap"]
+        arc.begin("whack")
+        arc.end("whack", cap * DEFAULT_CONFIG["gem_score"], {}, 60.0)
+        [res] = self.results
+        self.assertEqual((res["mode"], res["gems"]), ("local", cap))
+        self.assertEqual(arc.left("whack"), 0)
+        self.assertEqual(arc.left(GAME), cap)
+        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"], {"whack": cap})
 
     def test_short_run(self):
         self.service(None)
@@ -176,7 +199,8 @@ class RunTest(ArcadeCase):
 
     def test_local_cap(self):
         farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 3, "claimed": []}
+        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 3, "claimed": [],
+                          "by_game": {GAME: DEFAULT_CONFIG["daily_cap"] - 3}}
         self.service(None, farm=farm)
         res = self.play()
         self.assertEqual((res["mode"], res["gems"], res["capped"]), ("local", 3, True))
@@ -211,10 +235,11 @@ class RunTest(ArcadeCase):
 
     def test_today(self):
         farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": []}
+        farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": [], "by_game": {GAME: 12}}
         arc = self.service(None, farm=farm)
-        self.assertEqual(arc.today(), (12, DEFAULT_CONFIG["daily_cap"]))
-        self.assertEqual(arc.left(), DEFAULT_CONFIG["daily_cap"] - 12)
+        self.assertEqual(arc.today(GAME), (12, DEFAULT_CONFIG["daily_cap"]))
+        self.assertEqual(arc.left(GAME), DEFAULT_CONFIG["daily_cap"] - 12)
+        self.assertEqual(arc.today("whack"), (0, DEFAULT_CONFIG["daily_cap"]))
 
 
 class BonusTest(ArcadeCase):
@@ -344,12 +369,13 @@ class StartTest(ArcadeCase):
         gems = self.ctl.game.gems
         cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg["daily_cap"] = 4
-        self.assertEqual(self.ctl.arcade_reward(10, cfg), 4)
-        self.assertEqual(self.ctl.arcade_reward(10, cfg), 0)
+        self.assertEqual(self.ctl.arcade_reward(10, GAME, cfg), 4)
+        self.assertEqual(self.ctl.arcade_reward(10, GAME, cfg), 0)
+        self.assertEqual(self.ctl.arcade_reward(10, "whack", cfg), 4)         # 다른 게임은 따로 셈
         self.assertTrue(self.ctl.arcade_bonus(3, 50))
         self.assertFalse(self.ctl.arcade_bonus(3, 50))
-        self.assertEqual(self.ctl.game.gems, gems + 54)
-        self.assertEqual(self.read_save()["farm"]["gems"], gems + 54)
+        self.assertEqual(self.ctl.game.gems, gems + 58)
+        self.assertEqual(self.read_save()["farm"]["gems"], gems + 58)
         self.assertIn(frozenset({"money"}), self.kinds)
 
 

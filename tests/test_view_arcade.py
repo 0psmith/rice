@@ -6,7 +6,7 @@ from ssalmeok.view import arcade
 
 class ArcadeTextTest(unittest.TestCase):
     def test_today(self):
-        self.assertEqual(arcade.today_text(12, 30), "오늘 받은 보석 12 / 30")
+        self.assertEqual(arcade.today_text(12, 30), "오늘 보석 12 / 30")
 
     def test_card(self):
         g = {"id": "words", "name": "단어 소나기", "desc": "떨어지는 단어를 쳐요"}
@@ -70,7 +70,7 @@ class ArcadeTextTest(unittest.TestCase):
         res = {"score": 12345, "gems": 1234, "rank": 1, "best": 20000, "mode": "server"}
         self.assertEqual(arcade.result_lines(res), [
             "12,345점", "보석 1,234개를 받았어요", "이번 주 1등 · 내 최고 20,000점"])
-        self.assertEqual(arcade.today_text(12345, 30000), "오늘 받은 보석 12,345 / 30,000")
+        self.assertEqual(arcade.today_text(12345, 30000), "오늘 보석 12,345 / 30,000")
 
     def test_bonus(self):
         self.assertEqual(arcade.bonus_text("단어 소나기", 50),

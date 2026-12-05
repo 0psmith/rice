@@ -64,14 +64,14 @@ class ArcadeService(QObject):
         on = self._online()
         return Arcade(on.client, on.auth)
 
-    def left(self):
-        """오늘 오락실로 더 받을 수 있는 보석 수 (이 컴퓨터의 농장 기준)"""
-        return self.ctl.game.arcade_left(self.cfg)
+    def left(self, game):
+        """오늘 그 게임(게임 id)으로 오락실에서 더 받을 수 있는 보석 수 (이 컴퓨터의 농장 기준, 하루 상한은 게임마다)"""
+        return self.ctl.game.arcade_left(self.cfg, game)
 
-    def today(self):
-        """(오늘 받은 보석, 하루 상한) (view.arcade.today_text 에 그대로)"""
+    def today(self, game):
+        """(오늘 그 게임으로 받은 보석, 하루 상한) (view.arcade.today_text 에 그대로)"""
         cap = self.cfg["daily_cap"]
-        return cap - self.left(), cap
+        return cap - self.left(game), cap
 
     # ---------- 설정과 우편함 ----------
     def refresh(self):
@@ -171,18 +171,18 @@ class ArcadeService(QObject):
         if self._helping():
             return self._send(self._result(score, seconds, 0, HELPER))
         if not run["id"]:
-            return self._grant_local(score, seconds, OFFLINE if self._logged_in() else LOCAL)
+            return self._grant_local(score, seconds, OFFLINE if self._logged_in() else LOCAL, run["game"])
         if not self._logged_in():              # 판 사이에 로그아웃
-            return self._grant_local(score, seconds, LOCAL)
+            return self._grant_local(score, seconds, LOCAL, run["game"])
         api = self._api()
 
         def done(fin, err):
             if self._helping():                 # 기다리는 사이 같이 치는 기기가 됨: 농장은 주 기기의 것이라 주지 않음
                 self._send(self._result(score, seconds, 0, HELPER))
             elif err is not None or fin is None:  # 끊김·시간 초과·arcade_run_invalid: 앱 규칙으로 한 번만, 다시 보내지 않음
-                self._grant_local(score, seconds, OFFLINE)
+                self._grant_local(score, seconds, OFFLINE, run["game"])
             else:
-                self._grant_server(score, seconds, fin)
+                self._grant_server(score, seconds, fin, run["game"])
 
         self._online().run(lambda: api.finish(run["id"], score, counts), done, "arcade")
         return None
@@ -190,22 +190,22 @@ class ArcadeService(QObject):
     def _short(self, seconds):
         return seconds < self.cfg["min_seconds"]
 
-    def _grant_local(self, score, seconds, mode):
+    def _grant_local(self, score, seconds, mode, game):
         want = gems_for(score, seconds, self.cfg)
-        added = self.ctl.arcade_reward(want, self.cfg) if want > 0 else 0
+        added = self.ctl.arcade_reward(want, game, self.cfg) if want > 0 else 0
         if self._short(seconds):
             mode = SHORT
         return self._send(self._result(score, seconds, added, mode, capped=added < want))
 
-    def _grant_server(self, score, seconds, fin):
+    def _grant_server(self, score, seconds, fin, game):
         if fin["status"] != "done":
             return self._send(self._result(score, seconds, 0, REJECTED, rank=fin["rank"], best=fin["best"]))
         if self._short(seconds):
             return self._send(self._result(score, seconds, 0, SHORT, rank=fin["rank"], best=fin["best"]))
         want = max(gems_for(score, seconds, self.cfg), fin["gems"])
-        left = self.left()
+        left = self.left(game)
         give = min(fin["gems"], left)
-        added = self.ctl.arcade_reward(give, self.cfg) if give > 0 else 0
+        added = self.ctl.arcade_reward(give, game, self.cfg) if give > 0 else 0
         capped = added < want and (left < want or fin["cap_left"] == 0)
         return self._send(self._result(score, seconds, added, SERVER, rank=fin["rank"], best=fin["best"], capped=capped))
 

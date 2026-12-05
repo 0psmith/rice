@@ -18,7 +18,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
 
-from ssalmeok.core.arcade import GAMES  # noqa: E402
+from ssalmeok.core.arcade import GAMES, kst_day  # noqa: E402
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
 from ssalmeok.ui.windows.arcade.word_rain import MAX_DT, with_preedit  # noqa: E402
@@ -131,11 +131,21 @@ class ListTest(ArcadeUICase):
         self.assertEqual(len(aw.cards), len(GAMES))
         self.assertEqual(len(aw.cards), 1)
         t = texts(aw)
-        self.assertIn("오늘 받은 보석 0 / 30", t)
+        self.assertIn("오늘 보석 0 / 30", t)
         self.assertIn(GAMES[0]["name"], t)
         self.assertIn("이번 주 기록 없음", t)
         self.assertTrue(buttons(aw, "시작"))
         self.shot(aw, "list")
+
+    def test_today_per_card(self):
+        win = self.window()
+        win.ctl.game.farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": [], "by_game": {"word_rain": 12}}
+        aw = self.open(win)
+        self.assertEqual(list(aw.today_lbls), [g["id"] for g in GAMES])
+        lb = aw.today_lbls["word_rain"]
+        self.assertEqual(lb.text(), "오늘 보석 12 / 30")
+        self.assertTrue(aw.cards[0].isAncestorOf(lb))           # 목록 아래 한 줄이 아니라 카드 안
+        self.assertEqual(texts(aw).count("오늘 보석 12 / 30"), 1)
 
     def test_open_refreshes_config(self):
         win = self.window()
@@ -146,9 +156,9 @@ class ListTest(ArcadeUICase):
     def test_today_follows_money(self):
         win = self.window()
         aw = self.open(win)
-        win.ctl.arcade_reward(7)
+        win.ctl.arcade_reward(7, "word_rain")
         APP.processEvents()
-        self.assertIn("오늘 받은 보석 7 / 30", texts(aw))
+        self.assertIn("오늘 보석 7 / 30", texts(aw))
 
     def test_board_logged_out(self):
         win = self.window()
@@ -243,9 +253,9 @@ class ReviewFixTest(ArcadeUICase):
         win.ctl.flush()
         APP.processEvents()
         self.assertIs(aw.scroll.widget(), before)
-        win.ctl.arcade_reward(3)
+        win.ctl.arcade_reward(3, "word_rain")
         APP.processEvents()
-        self.assertIn("오늘 받은 보석 3 / 30", texts(aw))
+        self.assertIn("오늘 보석 3 / 30", texts(aw))
 
     def test_expanded_board_after_reopen_logged_out(self):
         win = self.window()
@@ -391,13 +401,13 @@ class GameTest(ArcadeUICase):
         self.assertIn("5,000점", t)
         self.assertIn("보석 10개를 받았어요", t)
         self.assertIn("로그인하면 주간 순위에 올라가요", t)
-        self.assertIn("오늘 받은 보석 10 / 30", t)
+        self.assertIn("오늘 보석 10 / 30", t)
         self.assertEqual(win.ctl.game.gems, gems + 10)
         self.assertTrue(buttons(aw, "다시"))
         self.shot(aw, "result")
         buttons(aw, "목록으로")[0].click()
         self.assertEqual(aw.page_name(), "list")
-        self.assertIn("오늘 받은 보석 10 / 30", texts(aw))
+        self.assertIn("오늘 보석 10 / 30", texts(aw))
 
     def shot_game(self, aw, view):
         self.run_until(view, lambda: len(view.model.drops) >= 4)
