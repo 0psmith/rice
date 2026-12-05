@@ -728,9 +728,11 @@ class Game:
         """뽑기에서 동물이 나올 확률: 서버 값 gacha_animal 그대로 (기본은 ANIMAL_CHANCE)"""
         return self.rates["gacha_animal"]
 
-    def gacha_coins(self):
-        """뽑기에서 동물이 안 나왔을 때 받는 코인: 지금 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로 반올림)"""
-        return round_price(self.income_per_1000() * GACHA_COIN_RATIO * self.rates["gacha_coin"])
+    def gacha_coins(self, rate=None):
+        """뽑기에서 동물이 안 나왔을 때 받는 코인: 지금 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로 반올림).
+        rate 를 주면 서버 배율 대신 그 배율로 셉니다 (관리 창 미리보기)."""
+        r = self.rates["gacha_coin"] if rate is None else rate
+        return round_price(self.income_per_1000() * GACHA_COIN_RATIO * r)
 
     def do_pull(self):
         """뽑기 1회. 결과 {"kind": "animal", "id", "count"} 또는 {"kind": "coin", "amount"}, 보석이 모자라면 None."""

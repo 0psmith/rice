@@ -1,5 +1,5 @@
 """쌀먹 - 미니게임 오락실 통신 (화면과 무관, Qt 없음). 오락실 창과 결과 처리(ui/arcade 쪽)가 씁니다.
-서버 약속 (supabase/migrations/20261216000000_arcade.sql, 20261217000000_arcade_podium.sql, docs/online-setup.md 의 "오락실"):
+서버 약속 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, docs/online-setup.md 의 "오락실"):
 - arcade_config() -> 지금 설정 (누구나, 로그인 안 해도). core.arcade.clean_config 로 정리.
 - arcade_start(p_game) -> {"run_id", "started_at"}. 시작 시각은 서버 시각.
 - arcade_finish(p_run_id, p_score, p_counts) -> {"gems", "score", "best", "rank", "cap_left", "status"}.

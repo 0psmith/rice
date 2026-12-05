@@ -4,7 +4,7 @@
 확인 (로그인과 상관없이, 익명으로 읽음):
 - start(): 받아 둔 배율(rates.json, 예약과 서버 시각 차이 포함)·콘텐츠·펫을 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 확인(전체) →
   POLICY_CHECK_MS(1분)마다 정책 번호만 묻기(policy_head). 번호가 마지막으로 적용한 번호와 다를 때만 전체를 다시 받습니다.
-- 전체 받기: game_policy(지금 배율 + 다음 예약, 정책 번호, 서버 시각) → 펫 목록·그림 → 지금 시즌 → 콘텐츠 표·파일.
+- 전체 받기: game_policy(지금 배율 + 다음 예약, 정책 번호, 서버 시각) → 펫 목록·그림 → 지금 시즌 → 콘텐츠 표·파일 → 공지.
   모두 잘 받았을 때만 그 번호를 '적용한 번호'로 적습니다 (반쯤 받았으면 다음 1분 확인에서 다시 받음).
 - check_now(): 지금 전체를 받음 (켤 때, 로그인이 바뀌었을 때, 콘텐츠 관리 창에서 저장한 뒤). 확인 중이면 끝난 뒤 한 번 더.
 - 예전 서버(policy_head·game_policy 가 없음, 404): 예전처럼 PET_SYNC_EVERY_MS(5분)마다 전체를 받고 배율은 game_rates 로 받습니다.
@@ -40,6 +40,8 @@
   한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 확인에서 다시 합니다.
 - 펫이 바뀌면 controller.changed({"animals"}), 배율이 바뀌면 Controller.set_rates 가 changed({"money"}), 콘텐츠가 바뀌면
   ui/content_sync 가 changed({"all"}) 를 보냅니다. 받은 배율·시즌·예약은 저장 폴더의 rates.json 에 둡니다 (net/game.py).
+- 공지(game_notice)는 저장 폴더의 notice.json 에 두고(net/notice.py), 글이 바뀌면 notice_changed 를 보냅니다 (공지 창이 다시 그림).
+  공지 함수가 없는 예전 서버면 받아 둔 공지(없으면 앱에 들어 있는 공지)를 그대로 씁니다.
 pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py."""
 import os
 import sys
@@ -51,6 +53,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 import ssalmeok.storage.save as store
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net import game as net_game
+from ssalmeok.net import notice as net_notice
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.client import Client, NetError, OnlineError
 from ssalmeok.net.content import ContentCache
@@ -97,6 +100,7 @@ def ensure(ctl):
 class PetSync(QObject):
     updated = Signal(int)           # 반영한 펫 수 (새로 생김·바뀜·숨김·빠짐)
     status = Signal(str)            # 지금 상태 글자 (CHECKING / UP_TO_DATE / OFFLINE / FAILED / "펫 N마리를 새로 받았어요")
+    notice_changed = Signal()       # 서버 공지가 바뀌어 notice.json 에 새로 적음
     _finished = Signal(object)      # 스레드 -> 화면 스레드 (결과 dict)
 
     def __init__(self, ctl, cache=None, game_dir=None, content_cache=None, clock=None):
@@ -294,7 +298,7 @@ class PetSync(QObject):
         return True
 
     def _work(self, full, repair=False, force_ok=True):
-        out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None,
+        out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None, "notice": None,
                "legacy": None, "same": False, "full": full, "bad_pets": [], "bad_content": [], "repairing": False}
         client = getattr(self.cache, "client", None)
         try:
@@ -348,6 +352,23 @@ class PetSync(QObject):
         if not (out["error"] and out["error"][0] == "offline") and not (out["result"] or {}).get("offline"):
             out["game"] = self._fetch_game(client, pol, out["legacy"])   # 서버에 닿을 때만
             out["content"] = self._fetch_content()
+            out["notice"] = self._fetch_notice(client)
+
+    def _fetch_notice(self, client):
+        """서버 공지 받기 (스레드). 받은 공지는 notice.json 에 씁니다.
+        "changed"(글이 바뀜) / "same" / "missing"(공지 함수가 없는 예전 서버) / None(못 받음, 다음 확인에서 다시)"""
+        if client is None:
+            return None
+        try:
+            got = net_notice.fetch(client)
+        except Exception as e:
+            return "missing" if net_policy.missing_function(e) else None
+        old = net_notice.load_cache(self.game_dir)
+        if old is not None and old["text"] == got["text"]:
+            return "same"
+        if not net_notice.save_cache(self.game_dir, got):
+            return None
+        return "changed"
 
     def _fetch_game(self, client, pol, legacy):
         """시즌(정책을 아는 서버) 또는 배율·시즌(예전 서버) 받기 (스레드). (정책, 시즌), 실패하면 None (조용히).
@@ -502,6 +523,8 @@ class PetSync(QObject):
             self._repair_tries = 0
         if bad_content:                             # 표가 그대로여도 그림 캐시를 비우고 글꼴을 다시 등록
             content_sync.refresh(self.ctl)
+        if out.get("notice") == "changed":          # 공지 글이 바뀜 (notice.json 에 이미 적음)
+            self.notice_changed.emit()
         if err is None:
             self.checked_at = time.time()
             self._logged = None
@@ -510,7 +533,7 @@ class PetSync(QObject):
                 _log("받지 못한 펫: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
             self._set_status(f"펫 {n}마리를 새로 받았어요" if n else UP_TO_DATE)
             pol = out.get("policy")
-            if pol is not None and content_ok and not failed:
+            if pol is not None and content_ok and not failed and out.get("notice") is not None:
                 self.version = pol["version"]       # 다 받았음: 이 번호까지 적용
                 self.report_seen()
         elif err[0] == "offline":

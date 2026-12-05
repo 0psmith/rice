@@ -1,6 +1,6 @@
 """쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다.
-설정 '작물 칸 반투명'(card_translucent)을 켜면 카드에 glass 표시를 붙이고, 배경 그림이 있는 스킨이면 스타일시트
-(ui.theme.style.look_rules)가 카드 바탕을 반투명하게 칠합니다.
+설정 '작물 칸 투명도'(card_clear, view/cards.py)는 카드 줄 안쪽 판에 따로 입힌 스타일시트(ui.theme.style.card_rule)로
+배경 그림이 있는 스킨에서 카드 바탕을 그만큼 비치게 합니다. 설정 창 슬라이더를 끄는 동안은 저장하지 않고 미리 보여 줍니다(preview_clear).
 매크로 의심 중에는 카드마다 경고 모양(ui/main/macro.py 의 CardOverlay)을 겹치고, 카드 줄의 CardFx 가 흔들림·땀방울을 움직입니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
@@ -10,6 +10,7 @@ from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
+from ssalmeok.ui.theme.style import card_rule
 from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_bar_value, set_tip
@@ -28,11 +29,10 @@ class CropCard(QFrame):
     """작물 카드 한 장: 그림, 이름, 작물 레벨·수확 코인, 단계, 진행 바 또는 수확 버튼"""
     harvest_clicked = Signal(str)
 
-    def __init__(self, crop_id, on_name_click=None, parent=None, glass=False):
+    def __init__(self, crop_id, on_name_click=None, parent=None):
         super().__init__(parent)
         self.crop_id = crop_id
         self.setObjectName("card")
-        self.setProperty("glass", bool(glass))     # 반투명 표시 (스타일시트의 QFrame#card[glass="true"])
         self.setFixedSize(CARD_W, CARD_H)
         self._img_key = None
         self._mode = None
@@ -133,15 +133,6 @@ class CropCard(QFrame):
                 self._last["bar"] = pct
                 set_bar_value(self.bar, pct)          # 바로 다시 그리지 않고 모아서 (카드 줄 전체가 한 번에 그려짐)
 
-    def set_glass(self, on):
-        """반투명 표시를 붙이거나 뗍니다. 바뀌면 스타일을 다시 입힘."""
-        on = bool(on)
-        if bool(self.property("glass")) != on:
-            self.setProperty("glass", on)
-            self.style().unpolish(self)
-            self.style().polish(self)
-            self.update()
-
 
 class CardStrip(QScrollArea):
     """작물 카드를 가로로 늘어놓은 영역. 마우스 휠 / 아래 가는 막대로 좌우로 넘깁니다.
@@ -164,7 +155,8 @@ class CardStrip(QScrollArea):
         self.row.setSpacing(CARD_GAP)
         self.setWidget(self.inner)
         self.cards = []
-        self.glass = False                        # 설정 '작물 칸 반투명' (bind 한 controller 에서 읽음)
+        self.clear_rule = ""                      # 안쪽 판에 입힌 작물 칸 투명도 규칙 (bind 한 controller 에서 읽음)
+        self._preview = None                      # 설정 창 슬라이더를 끄는 동안 미리 보는 투명도 % (None: 저장한 값)
         self._ctl = None
         self.fx = CardFx(self)                    # 매크로 의심 경고의 흔들림·땀방울 (의심 중이고 보일 때만 돎)
         self.look = ("#1d2618", "default")        # 경고 '멈춤' 글자 받침색(PANEL)과 글꼴 (set_look)
@@ -187,14 +179,14 @@ class CardStrip(QScrollArea):
             self._shake = dx
             self.row.setContentsMargins(STRIP_SIDE + dx, 4, STRIP_SIDE - dx, 4)
 
-    # ----- 설정 '작물 칸 반투명' -----
+    # ----- 설정 '작물 칸 투명도' -----
     def bind(self, ctl):
-        """controller 를 연결해 설정이 바뀌면 카드의 반투명 표시를 바로 맞춥니다 (한 번만 연결)."""
+        """controller 를 연결해 설정·스킨이 바뀌면 카드 바탕 투명도를 바로 맞춥니다 (한 번만 연결)."""
         if ctl is None or ctl is self._ctl:
             return
         self._ctl = ctl
         ctl.changed.connect(self.on_changed)
-        self.sync_glass()
+        self.sync_clear()
 
     def _auto_bind(self):
         """아직 연결하지 않았으면 이 영역이 들어 있는 창(MainWindow)의 controller(ctl)에 연결합니다."""
@@ -204,15 +196,28 @@ class CardStrip(QScrollArea):
                 self.bind(ctl)
 
     def on_changed(self, kinds):
-        if kinds & {"settings", "all"}:
-            self.sync_glass()
+        if kinds & {"settings", "cosmetics", "all"}:
+            self._preview = None                  # 저장했으면(또는 다른 설정이 바뀌면) 저장한 값으로
+            self.sync_clear()
 
-    def sync_glass(self):
-        on = bool(self._ctl is not None and self._ctl.switch("card_translucent"))
-        if on != self.glass:
-            self.glass = on
-            for c in self.cards:
-                c.set_glass(on)
+    def preview_clear(self, clear):
+        """저장하지 않고 투명도를 미리 보여 줍니다 (설정 창 슬라이더를 끄는 동안). None 이면 저장한 값으로."""
+        self._auto_bind()
+        self._preview = clear
+        self.sync_clear()
+
+    def current_clear(self):
+        if self._preview is not None:
+            return self._preview
+        return self._ctl.card_clear() if self._ctl is not None else 0
+
+    def sync_clear(self):
+        """지금 스킨과 투명도로 안쪽 판의 규칙을 맞춥니다 (같으면 다시 입히지 않음). 새로 만든 카드도 판의 규칙을 따름."""
+        skin = self._ctl.look_ids()[0] if self._ctl is not None else None
+        rule = card_rule(skin, self.current_clear()) if skin is not None else ""
+        if rule != self.clear_rule:
+            self.clear_rule = rule
+            self.inner.setStyleSheet(rule)
 
     def showEvent(self, e):
         self._auto_bind()
@@ -231,7 +236,7 @@ class CardStrip(QScrollArea):
             c.deleteLater()
         self.cards = []
         for st in crops:
-            card = CropCard(st["id"], on_name_click, glass=self.glass)
+            card = CropCard(st["id"], on_name_click)
             card.harvest_clicked.connect(on_harvest)
             card.overlay.set_look(*self.look)
             self.row.addWidget(card)

@@ -10,11 +10,11 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase
 from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.skinart import ART
+from ssalmeok.view.cards import card_alpha
 
 FAMILY = {}        # 글꼴 id -> Qt에 등록된 실제 글꼴 이름 (register_fonts가 채움)
 _REGISTERED = {}   # (파일 경로, 크기, 고친 시각) -> 등록한 글꼴 이름 (등록에 실패했으면 None). 같은 파일은 한 번만 등록
 OUTLINE_PX = 3     # 배경 그림 위 글자(ui.widgets.outline.OutlineLabel)의 테두리 두께 (받침색 PANEL)
-GLASS_ALPHA = 190  # '작물 칸 반투명'을 켰을 때 작물 카드 바탕(PANEL)의 불투명도 (0~255, 약 75%)
 # 도트 글꼴의 큰 글자용 짝 글꼴 (내장 파일만): 글꼴 id -> (resources 안의 파일, 원래 크기 px). register_fonts 가 등록하고
 # 등록한 이름은 FAMILY[("alt", id)]. 서버에서 받은 글꼴에는 없음(본문 글꼴의 배수만 씀)
 PIXEL_ALT = {"galmuri": ("fonts/Galmuri14.ttf", 14)}
@@ -146,17 +146,22 @@ def rgba(color, alpha):
 
 
 def look_rules(skin_id):
-    """배경 그림에 따라 달라지는 규칙: 테두리 글자 두께·색, 반투명 작물 카드.
+    """배경 그림에 따라 달라지는 규칙: 테두리 글자 두께·색.
     테두리 두께는 단색 스킨에도 0으로 꼭 적습니다 (qproperty 는 스타일을 다시 입힐 때 적힌 것만 바꾸므로, 안 적으면 이전 값이 남음).
-    반투명 카드(QFrame#card[glass="true"])는 기본 화면 배경 그림이 있는 스킨에만 있고, glass 표시는 설정 '작물 칸 반투명'을 보고
-    ui.main.cards.CardStrip 이 붙입니다. 단색 스킨이면 표시가 있어도 규칙이 없어 그대로 불투명합니다."""
+    작물 칸 투명도는 창 전체가 아니라 카드 줄에만 입힙니다 (card_rule, ui.main.cards.CardStrip)."""
     c = skin_colors(skin_id)
     rules = [f"OutlineLabel {{ qproperty-outlineWidth: {outline_px(skin_id, 'normal')}; "
              f"qproperty-outlineColor: {c['PANEL']}; }}",
              f"QWidget#minipage OutlineLabel {{ qproperty-outlineWidth: {outline_px(skin_id, 'mini')}; }}"]
-    if has_art(skin_id, "normal"):
-        rules.append(f'QFrame#card[glass="true"] {{ background: {rgba(c["PANEL"], GLASS_ALPHA)}; }}')
     return "\n".join(rules) + "\n"
+
+
+def card_rule(skin_id, clear):
+    """기본 화면 작물 카드 바탕을 투명도 clear %만큼 비치게 하는 규칙 (카드 줄 안쪽 판에 따로 입힘: 슬라이더를 끄는 동안
+    창 전체 스타일시트를 다시 만들지 않으려고). 배경 그림이 없는 스킨이거나 0%면 빈 글자 (창 스타일시트의 불투명한 바탕 그대로)."""
+    if clear <= 0 or not has_art(skin_id, "normal"):
+        return ""
+    return f"QFrame#card {{ background: {rgba(skin_colors(skin_id)['PANEL'], card_alpha(clear))}; }}"
 
 
 def tip_stylesheet(skin_id, font_id):
@@ -247,7 +252,7 @@ QLabel#tiny {{ color: {c['SUB']}; {F(8)} }}
 QFrame#lvcur {{ background: {c['PANEL']}; border: none; border-radius: 6px; }}
 QFrame#lvrow {{ background: transparent; border: none; }}
 QFrame#infobox {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
-QTextEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 8px;
+QTextEdit, QPlainTextEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 8px;
              selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; {F(10)} }}
 QFrame#banner {{ background: {c['HOT']}; border: none; }}
 QFrame#banner QLabel {{ background: transparent; color: {c['ON_HOT']}; {F(10, 'bold')} }}
@@ -273,6 +278,11 @@ QLineEdit:focus {{ border-color: {c['HOT']}; }}
 QAbstractSpinBox {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; border-radius: 6px;
                     padding: 4px 6px; selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; }}
 QAbstractSpinBox:focus {{ border-color: {c['HOT']}; }}
+QSlider {{ background: transparent; }}
+QSlider::groove:horizontal {{ background: {c['LINE']}; height: 6px; border-radius: 3px; }}
+QSlider::sub-page:horizontal {{ background: {c['HOT']}; border-radius: 3px; }}
+QSlider::handle:horizontal {{ background: {c['HOT']}; border: 2px solid {c['PANEL']}; width: 12px; margin: -6px 0;
+                              border-radius: 8px; }}
 QFrame#shoprow[me="true"] {{ border-color: {c['HOT']}; }}
 QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 22px; background: transparent; }}

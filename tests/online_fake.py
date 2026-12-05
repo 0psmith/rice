@@ -17,7 +17,7 @@ put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본
 ([{"rates", "at"}], 배율 예약), 서버 시각은 server_time() = time.time() + self.time_shift (테스트가 시계를 앞으로 돌림).
 policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
 검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버).
-오락실 (supabase/migrations/20261216000000_arcade.sql, 20261217000000_arcade_podium.sql 흉내): arcade_config / arcade_start /
+오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql 흉내): arcade_config / arcade_start /
 arcade_finish / arcade_board / arcade_inbox / arcade_mailbox / arcade_claim 을 서버와 같은 숫자·규칙으로 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
 arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
 arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
@@ -170,6 +170,9 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/policy_head", self._policy_head)
         s.on("POST", "/rest/v1/rpc/game_policy", self._game_policy)
         s.on("POST", "/rest/v1/rpc/policy_seen", self._policy_seen)
+        # 서버 공지 (supabase/migrations/20261217000000_notice.sql): 누구나 읽음. 관리자 쓰기는 admin_fake
+        self.notice = {"text": "- 서버 공지", "updated_at": "2026-12-05T05:06:00+00:00"}
+        s.on("POST", "/rest/v1/rpc/game_notice", lambda r: (200, dict(self.notice)))
         for name in ("start", "finish", "board", "inbox", "mailbox", "claim"):
             s.on("POST", f"/rest/v1/rpc/arcade_{name}", getattr(self, f"_arcade_{name}"))
         s.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (200, dict(self.arcade_cfg())))
@@ -298,6 +301,11 @@ class FakeCloud:
     def bump(self):
         with self.lock:
             self.policy_version += 1
+
+    def drop_notice(self):
+        """공지 함수가 없는 예전 서버 흉내 (404)"""
+        for name in ("game_notice", "admin_set_notice"):
+            self.srv.routes.pop(("POST", f"/rest/v1/rpc/{name}"), None)
 
     def drop_policy(self):
         """예전 서버 흉내: 정책 함수가 없음 (404)"""

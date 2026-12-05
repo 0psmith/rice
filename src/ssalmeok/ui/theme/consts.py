@@ -14,6 +14,7 @@ WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 �
 IMG_DIR = "images"
 # 작물 그림(단계 0~3)은 core.content.crop_file 이 찾습니다 (내장 작물: images/<CROP_IMG 이름>_1_seed.png 등, 새싹은 sprout.png)
 MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.png, gem_16px.png)이 없을 때 쓰는 글자
+MONEY_TIP = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}  # 상단 바 재화 그림 말풍선 (숫자 말풍선은 전체 숫자)
 MONEY_IMG = 16                                    # 재화 그림 크기
 BTN_IMG = 32                   # 상단 버튼 그림 크기 (btn_shop / btn_gacha / btn_notice / btn_settings / btn_minimize / btn_close .png)
 
@@ -75,7 +76,8 @@ ARCADE_FPS = 30                     # 게임 화면을 다시 그리는 횟수(�
 
 # ---------- 공지 / 레벨 표 / 작물 정보 창 ----------
 POPUP_W = 480                       # 세 창 목록 너비 (상점·뽑기와 같음)
-NOTICE_H = 360                      # 공지 글 상자 높이
+NOTICE_H = 360                      # 공지 창 글 상자 높이 (공지 + 패치노트)
+NOTICE_TOP_H = 130                  # 그중 위쪽 공지 상자 높이 (나머지는 고른 버전의 패치노트)
 
 # ---------- 업데이트 ----------
 UPDATE_FIRST_MS = 5 * 1000          # 켠 뒤 첫 확인까지
@@ -96,6 +98,7 @@ ROW_H = 28                          # 표 한 줄 높이
 # ---------- 설정 창 ----------
 SETTINGS_LIST_H = 520               # 설정 창 목록 높이 (고정, 넘치면 마우스 휠로 스크롤)
 SWITCH_W, SWITCH_H = 40, 22         # 켜고 끄는 스위치 크기
+SLIDER_W = 140                      # 설정 창 슬라이더 너비 (작물 칸 투명도)
 
 # ---------- 온라인 창 (계정 / 친구·순위 / 권한) ----------
 ACCOUNT_LIST_H = 520                # 계정 창 목록 높이 (고정, 넘치면 마우스 휠로 스크롤)
@@ -103,7 +106,7 @@ SOCIAL_LIST_H = 460                 # 친구·순위 창 목록 높이
 SOCIAL_TABS = ["순위", "친구"]       # 친구·순위 창 탭
 ROLES_LIST_H = 380                  # 권한 창 목록 높이
 ADMIN_LIST_H = 520                  # 관리 창 목록 높이
-ADMIN_TABS = ["배율", "시즌", "매크로 의심", "적용 현황", "오락실"]      # 관리 창 탭
+ADMIN_TABS = ["배율", "시즌", "매크로 의심", "적용 현황", "오락실", "공지"]      # 관리 창 탭
 CONTENT_W = 600                     # 콘텐츠 관리 창 너비 (목록·편집기)
 CONTENT_LIST_H = 520                # 콘텐츠 관리 창 목록 높이 (편집기는 아래 버튼 줄을 뺀 만큼)
 FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크기

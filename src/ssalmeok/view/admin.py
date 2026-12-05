@@ -21,7 +21,7 @@ RATE_ROWS = (("exp", "경험치", "레벨이 오르는 속도"),
              ("coin", "수확 코인", "수확할 때 받는 코인"),
              ("gem", "클릭 보석 확률", "클릭할 때 보석이 나올 확률"),
              ("gacha_animal", "뽑기 동물 확률", "뽑기에서 동물이 나올 확률 (배수가 아니라 확률 그대로)"),
-             ("gacha_coin", "뽑기 코인", "동물이 안 나왔을 때 받는 코인"),
+             ("gacha_coin", "뽑기 코인", "동물이 안 나왔을 때 받는 코인 = 1,000타 동안 버는 코인 × 이 배수"),
              ("gacha_cost", "뽑기 가격", "뽑기 1번에 드는 보석 (반올림, 1개보다 적어지지 않음)"))
 PERCENT_KEYS = ("gacha_animal",)        # 입력 칸을 %로 보여 주는 칸 (서버에는 0.01 ~ 1 로 보냄)
 RATE_STEP = 0.1
@@ -108,6 +108,17 @@ def rate_text(v, key=None):
 def rate_desc(key):
     """배율 줄의 설명: '레벨이 오르는 속도'"""
     return next((d for k, _, d in RATE_ROWS if k == key), "")
+
+
+def gacha_coin_example(rate, coins):
+    """뽑기 코인 칸 아래 미리보기: '내 농장이면 ×1 → 1,200코인 (1,000타 수입 그대로)'. coins 는 Game.gacha_coins(rate)"""
+    return f"내 농장이면 {rate_text(rate)} → {coins:,}코인 ({rate_keys_text(rate)})"
+
+
+def rate_keys_text(rate):
+    """배수를 '몇 타 동안 버는 코인'으로: ×1 -> '1,000타 수입 그대로', ×2.5 -> '2,500타 수입만큼'"""
+    keys = int(round(float(rate) * 1000))
+    return "1,000타 수입 그대로" if keys == 1000 else f"{keys:,}타 수입만큼"
 
 
 def rate_name(key):
@@ -482,3 +493,41 @@ def arcade_void_confirm(r):
 
 def arcade_voided_text(nickname):
     return f"{nickname or NO_NICK}님의 판을 무효로 했어요."
+
+
+# ---------- 공지 탭 ----------
+NOTICE_HEAD = "공지"
+NOTICE_DESC = ("공지 창 맨 위에 보이는 글이에요. 마크다운을 쓸 수 있어요(- 목록, **굵게**, ## 제목). "
+               "[적용]하면 바로 바뀌고, 켜 있는 앱에는 1분 안에 보여요. 비워 두고 적용하면 공지가 없어져요.")
+NOTICE_PREVIEW = "미리보기"
+NOTICE_UNKNOWN = "공지를 불러오지 못했어요."
+NOTICE_SAME = "바뀐 내용이 없어요."
+NOTICE_DONE = "공지를 바꿨어요. 켜 있는 앱에는 1분 안에 보여요."
+NOTICE_CONFIRM = "모든 사람의 공지 창이 바로 바뀌어요. 적용할까요?"
+NOTICE_REVERT = "되돌리기"
+
+
+def notice_count(text, limit):
+    """글자 수 표시: '123 / 4,000자'"""
+    return f"{len(text or ''):,} / {limit:,}자"
+
+
+def notice_problem(text, limit):
+    """[적용] 전 검사: 문제 글 또는 None"""
+    if len(text or "") > limit:
+        return f"공지는 {limit:,}자까지 쓸 수 있어요. {len(text) - limit:,}자를 줄여 주세요."
+    return None
+
+
+def notice_changed(draft, server):
+    """서버 공지와 다른지 (끝의 빈 줄·공백, 줄바꿈 모양은 서버가 정리하므로 무시)"""
+    def norm(t):
+        return (t or "").replace("\r\n", "\n").rstrip(" \t\n")
+    return norm(draft) != norm(server)
+
+
+def notice_updated(n):
+    """마지막으로 바꾼 때: '마지막으로 바꾼 때: 12월 5일 14:06' (모르면 빈 글자)"""
+    at = (n or {}).get("updated_at")
+    return f"마지막으로 바꾼 때: {when_text(at)}" if at else ""
+

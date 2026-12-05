@@ -1,6 +1,6 @@
 """배경 그림 스킨에서 글자가 잘 보이게 하는 부분의 테스트 (화면 없이 offscreen, 저장은 임시 폴더).
 - 테두리 글자(OutlineLabel): 배경 그림 스킨에서만 켜짐, 크기 힌트에 테두리 포함
-- 설정 '작물 칸 반투명'(card_translucent): 기본은 꺼짐, 켜면 배경 그림 스킨에서만 카드 바탕이 비침, 설정 창 스위치
+- 설정 '작물 칸 투명도'(card_clear): 기본은 불투명, 배경 그림 스킨에서만 카드 바탕이 비침, 예전 스위치 이어 받기, 설정 창 일반 탭 슬라이더
 - 진행 바: 같은 값이면 setValue 를 부르지 않고, 바꿀 때도 그 자리에서 다시 그리지 않음 (모아서 한 번에)
 실행:  uv run python -m unittest discover tests"""
 import unittest
@@ -10,17 +10,18 @@ import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QAppli
 from test_window import APP, WindowCase
 from test_farm import rich_farm
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QFont  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QFont, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QLabel, QProgressBar  # noqa: E402
 
 from ssalmeok.ui.controller import SWITCHES  # noqa: E402
-from ssalmeok.ui.theme.style import GLASS_ALPHA, OUTLINE_PX, build_stylesheet, has_art, outline_px, skin_colors  # noqa: E402
+from ssalmeok.ui.theme.style import OUTLINE_PX, build_stylesheet, card_rule, has_art, outline_px, skin_colors  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.ui.widgets.common import set_bar_value  # noqa: E402
 from ssalmeok.ui.widgets.outline import OutlineLabel  # noqa: E402
-from ssalmeok.ui.widgets.rows import Switch  # noqa: E402
+from ssalmeok.ui.widgets.rows import Slider  # noqa: E402
+from ssalmeok.view.cards import CLEAR_MAX, LEGACY_CLEAR, card_alpha, card_clear, clean_card_clear  # noqa: E402
 
 ART_SKIN, SOLID_SKIN = "study", "green"
 GROW = [{"id": "데이지", "level": 1, "stage": 1, "progress": 1.0},
@@ -179,79 +180,187 @@ def card_pixel(win, card):
     return QColor(img.pixel(p.x(), p.y()))
 
 
-class GlassTest(Case):
-    def test_default_off(self):
-        self.assertIs(SWITCHES["card_translucent"], False)
-        win = self.window(skin=ART_SKIN)
-        self.assertFalse(win.ctl.switch("card_translucent"))
-        self.assertTrue(win.strip.cards)
-        for c in win.strip.cards:
-            self.assertFalse(c.property("glass"))
-        panel = QColor(skin_colors(ART_SKIN)["PANEL"])
-        self.assertEqual(card_pixel(win, win.strip.cards[1]).rgb(), panel.rgb())
+class CardClearRuleTest(unittest.TestCase):
+    """설정 값 읽기·정리 (view/cards.py)와 카드 줄 규칙 (style.card_rule)"""
+
+    def test_clean(self):
+        for v, want in [(0, 0), (40, 40), (37.6, 38), (-5, 0), (150, 100), ("50", 0), (None, 0), (True, 0),
+                        (float("nan"), 0)]:
+            self.assertEqual(clean_card_clear(v), want, v)
+
+    def test_read_setting(self):
+        self.assertEqual(card_clear({}), 0)                                  # 기본은 불투명
+        self.assertEqual(card_clear({"card_clear": 60}), 60)
+        self.assertEqual(card_clear({"card_clear": 999}), CLEAR_MAX)
+        self.assertEqual(card_clear({"card_translucent": True}), LEGACY_CLEAR)   # 예전 스위치를 켜 둔 설정
+        self.assertEqual(card_clear({"card_translucent": False}), 0)
+        self.assertEqual(card_clear({"card_translucent": True, "card_clear": 0}), 0)   # 새 값이 이김
+
+    def test_alpha(self):
+        self.assertEqual(card_alpha(0), 255)
+        self.assertEqual(card_alpha(100), 0)
+        self.assertEqual(card_alpha(LEGACY_CLEAR), 191)                      # 예전 반투명(190)과 거의 같음
 
     def test_rule_only_for_art_skins(self):
         q = QColor(skin_colors(ART_SKIN)["PANEL"])
-        self.assertIn(f'QFrame#card[glass="true"] {{ background: rgba({q.red()}, {q.green()}, {q.blue()}, {GLASS_ALPHA}); }}',
-                      build_stylesheet(ART_SKIN, "default"))
-        self.assertNotIn('QFrame#card[glass="true"]', build_stylesheet(SOLID_SKIN, "default"))
+        self.assertEqual(card_rule(ART_SKIN, 40),
+                         f"QFrame#card {{ background: rgba({q.red()}, {q.green()}, {q.blue()}, {card_alpha(40)}); }}")
+        self.assertEqual(card_rule(ART_SKIN, 0), "")
+        self.assertEqual(card_rule(SOLID_SKIN, 40), "")
+        self.assertNotIn("glass", build_stylesheet(ART_SKIN, "default"))
 
-    def test_switch_on_art_skin_shows_background(self):
+
+def slider_row(sw, name="작물 칸 투명도 (기본 화면)"):
+    """설정 창에서 그 이름 줄의 슬라이더 (보이는 것)"""
+    names = [lb for lb in sw.findChildren(QLabel) if lb.text() == name and lb.isVisible()]
+    if not names:
+        return None
+    row = names[0].parentWidget().parentWidget()      # 글(mid) -> 카드 줄
+    sliders = row.findChildren(Slider)
+    return sliders[0] if sliders else None
+
+
+class CardClearTest(Case):
+    def test_default_opaque(self):
+        self.assertNotIn("card_translucent", SWITCHES)
+        win = self.window(skin=ART_SKIN)
+        self.assertEqual(win.ctl.card_clear(), 0)
+        self.assertTrue(win.strip.cards)
+        self.assertEqual(win.strip.inner.styleSheet(), "")
+        panel = QColor(skin_colors(ART_SKIN)["PANEL"])
+        self.assertEqual(card_pixel(win, win.strip.cards[1]).rgb(), panel.rgb())
+
+    def test_set_on_art_skin_shows_background(self):
         win = self.window(skin=ART_SKIN)
         card = win.strip.cards[1]
         panel = QColor(skin_colors(ART_SKIN)["PANEL"])
-        win.ctl.set_switch("card_translucent", True)
+        win.ctl.set_card_clear(30)
         APP.processEvents()
-        self.assertTrue(all(c.property("glass") for c in win.strip.cards))
-        self.assertNotEqual(card_pixel(win, card).rgb(), panel.rgb())      # 배경 그림이 비침
-        self.assertTrue(self.read_save()["settings"]["card_translucent"])  # 저장됨
-        win.ctl.set_switch("card_translucent", False)
+        light = card_pixel(win, card)
+        self.assertNotEqual(light.rgb(), panel.rgb())                  # 배경 그림이 비침
+        self.assertEqual(self.read_save()["settings"]["card_clear"], 30)   # 저장됨
+        win.ctl.set_card_clear(90)
         APP.processEvents()
-        self.assertFalse(card.property("glass"))
+        strong = card_pixel(win, card)
+        # 더 투명하면 PANEL 과 더 멀어짐
+        dist = lambda c: abs(c.red() - panel.red()) + abs(c.green() - panel.green()) + abs(c.blue() - panel.blue())
+        self.assertGreater(dist(strong), dist(light))
+        win.ctl.set_card_clear(0)
+        APP.processEvents()
         self.assertEqual(card_pixel(win, card).rgb(), panel.rgb())
 
-    def test_solid_skin_unchanged(self):
-        win = self.window({"card_translucent": True}, skin=SOLID_SKIN)
+    def test_border_kept(self):
+        """카드 줄에 따로 입힌 규칙은 바탕만 바꾸고 창 스타일시트의 테두리는 그대로"""
+        win = self.window({"card_clear": 100}, skin=ART_SKIN)
         card = win.strip.cards[1]
-        self.assertTrue(card.property("glass"))                         # 표시는 붙지만
+        img = win.grab().toImage()
+        p = card.mapTo(win, QPoint(card.width() // 2, 0))
+        self.assertEqual(QColor(img.pixel(p.x(), p.y())).rgb(), QColor(skin_colors(ART_SKIN)["LINE"]).rgb())
+
+    def test_legacy_switch_carried_over(self):
+        """예전 '작물 칸 반투명'을 켜 둔 설정은 25%로 이어 받고, 새 값을 저장하면 예전 키는 지움"""
+        win = self.window({"card_translucent": True}, skin=ART_SKIN)
+        self.assertEqual(win.ctl.card_clear(), LEGACY_CLEAR)
+        self.assertNotEqual(card_pixel(win, win.strip.cards[1]).rgb(), QColor(skin_colors(ART_SKIN)["PANEL"]).rgb())
+        win.ctl.set_card_clear(LEGACY_CLEAR)                 # 같은 값이어도 새 키로 옮겨 적음
+        saved = self.read_save()["settings"]
+        self.assertEqual(saved["card_clear"], LEGACY_CLEAR)
+        self.assertNotIn("card_translucent", saved)
+
+    def test_solid_skin_unchanged(self):
+        win = self.window({"card_clear": 60}, skin=SOLID_SKIN)
+        card = win.strip.cards[1]
         panel = QColor(skin_colors(SOLID_SKIN)["PANEL"])
         self.assertEqual(card_pixel(win, card).rgb(), panel.rgb())      # 단색 스킨이라 그대로 불투명
         self.set_skin(win, ART_SKIN)                                    # 배경 그림 스킨으로 바꾸면 바로 비침
         self.assertNotEqual(card_pixel(win, card).rgb(), QColor(skin_colors(ART_SKIN)["PANEL"]).rgb())
+        self.set_skin(win, SOLID_SKIN)
+        self.assertEqual(card_pixel(win, card).rgb(), panel.rgb())
 
     def test_new_cards_follow_setting(self):
-        """작물이 늘어 카드를 다시 만들어도 반투명 표시가 그대로"""
-        win = self.window({"card_translucent": True}, skin=ART_SKIN)
+        """작물이 늘어 카드를 다시 만들어도 투명도가 그대로"""
+        win = self.window({"card_clear": 60}, skin=ART_SKIN)
         crops = win.game.farm["crops"]
         crops.append({"id": "밤", "level": 1, "stage": 0, "progress": 0.0})
         win.strip.rebuild(crops, win.ctl.harvest, win.open_crop_info)
+        APP.processEvents()
         self.assertEqual(len(win.strip.cards), 4)
-        self.assertTrue(all(c.property("glass") for c in win.strip.cards))
+        panel = QColor(skin_colors(ART_SKIN)["PANEL"]).rgb()
+        win.strip.horizontalScrollBar().setValue(0)
+        APP.processEvents()
+        for c in win.strip.cards[:4]:
+            self.assertNotEqual(card_pixel(win, c).rgb(), panel)
 
-    def test_settings_window_switch(self):
-        """설정 창 배경 탭에 스위치가 있고, 누르면 기본 화면 카드가 바로 바뀜"""
+    def test_settings_slider_in_general_tab(self):
+        """설정 창 일반 탭에 슬라이더가 있고(배경 탭의 예전 스위치는 없음), 끄는 동안은 미리 보기만, 놓으면 저장"""
         win = self.window(skin=ART_SKIN)
         win.open_settings()
         sw = win.settings_win
-        sw.select_tab(2)                                   # 배경
+        sw.select_tab(2)                                   # 배경: 예전 스위치 없음
         APP.processEvents()
-        names = [lb for lb in sw.findChildren(QLabel) if lb.text() == "작물 칸 반투명 (기본 화면)" and lb.isVisible()]
-        self.assertEqual(len(names), 1)
-        card = names[0].parentWidget().parentWidget()      # 글(mid) -> 카드 줄
-        switches = card.findChildren(Switch)
-        self.assertEqual(len(switches), 1)
-        self.assertFalse(switches[0].on)
-        QTest.mouseClick(switches[0], Qt.LeftButton)
+        self.assertFalse([lb for lb in sw.findChildren(QLabel) if lb.text() == "작물 칸 반투명 (기본 화면)"
+                          and lb.isVisible()])
+        sw.select_tab(0)                                   # 일반
         APP.processEvents()
-        self.assertTrue(win.ctl.switch("card_translucent"))
-        self.assertTrue(all(c.property("glass") for c in win.strip.cards))
-        # 다시 만든 설정 창의 스위치도 켜짐으로 보임
-        names = [lb for lb in sw.findChildren(QLabel) if lb.text() == "작물 칸 반투명 (기본 화면)" and lb.isVisible()]
-        self.assertTrue(names[0].parentWidget().parentWidget().findChildren(Switch)[0].on)
+        sl = slider_row(sw)
+        self.assertIsNotNone(sl)
+        self.assertEqual((sl.value(), sl.maximum()), (0, CLEAR_MAX))
+        card = win.strip.cards[1]
+        panel = QColor(skin_colors(ART_SKIN)["PANEL"]).rgb()
+        sl.setSliderDown(True)                             # 끄는 중
+        sl.setValue(70)
+        APP.processEvents()
+        self.assertNotEqual(card_pixel(win, card).rgb(), panel)          # 바로 미리 보임
+        self.assertEqual(win.ctl.card_clear(), 0)                       # 아직 저장 안 함
+        self.assertNotIn("card_clear", self.read_save()["settings"])
+        sl.setSliderDown(False)                            # 놓음 -> sliderReleased
+        APP.processEvents()
+        self.assertEqual(win.ctl.card_clear(), 70)
+        self.assertEqual(self.read_save()["settings"]["card_clear"], 70)
+        self.assertNotEqual(card_pixel(win, card).rgb(), panel)
+        sl = slider_row(sw)                                # 다시 만든 설정 창의 슬라이더도 그 값
+        self.assertEqual(sl.value(), 70)
+        sl.setValue(0)                                     # 끌지 않고 바꿈(방향키·누르기): 바로 저장
+        APP.processEvents()
+        self.assertEqual(win.ctl.card_clear(), 0)
+        self.assertEqual(card_pixel(win, card).rgb(), panel)
+
+    def test_drag_cancelled_when_hidden(self):
+        """끄는 도중에 설정 창이 닫히면 미리 보던 것을 되돌림 (저장한 값으로)"""
+        win = self.window(skin=ART_SKIN)
+        win.open_settings()
+        sw = win.settings_win
+        sw.select_tab(0)
+        APP.processEvents()
+        sl = slider_row(sw)
+        sl.setSliderDown(True)
+        sl.setValue(80)
+        APP.processEvents()
+        self.assertNotEqual(win.strip.inner.styleSheet(), "")
+        sw.hide()
+        APP.processEvents()
+        self.assertEqual(win.strip.inner.styleSheet(), "")
+        self.assertEqual(win.ctl.card_clear(), 0)
+
+    def test_wheel_ignored(self):
+        """목록을 휠로 굴리다가 슬라이더 위를 지나도 값이 바뀌지 않음"""
+        win = self.window(skin=ART_SKIN)
+        win.open_settings()
+        sw = win.settings_win
+        sw.select_tab(0)
+        APP.processEvents()
+        sl = slider_row(sw)
+        pos = QPoint(sl.width() // 2, sl.height() // 2)
+        ev = QWheelEvent(QPointF(pos), QPointF(sl.mapToGlobal(pos)), QPoint(0, 0), QPoint(0, -120),
+                         Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        APP.sendEvent(sl, ev)
+        APP.processEvents()
+        self.assertEqual(sl.value(), 0)
+        self.assertEqual(win.ctl.card_clear(), 0)
 
     def test_mini_cells_unaffected(self):
         """미니 화면 작물 칸은 이 설정과 상관없이 그대로"""
-        win = self.window({"mini": True, "card_translucent": True}, skin=ART_SKIN)
+        win = self.window({"mini": True, "card_clear": 80}, skin=ART_SKIN)
         panel = skin_colors(ART_SKIN)["PANEL"]
         for cell in win.mini_page._cells:
             self.assertEqual(cell.colors[0], panel)
