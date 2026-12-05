@@ -1,7 +1,8 @@
 """쌀먹 Qt - 오락실 창 (ArcadeWindow). 한 창 안에서 화면 셋을 바꿔 보여 줍니다.
 - 목록: 게임 카드(그림, 이름, 설명, 내 이번 주 최고, [시작])와 그 아래 "오늘 받은 보석 12 / 30".
   카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음). 로그인하지 않았으면 안내만.
-  주간 1등 보너스를 받으면(ctl.arcade.bonus) 맨 위에 안내 카드를 보입니다 (창이 닫혀 있으면 MainWindow 가 안내 상자로).
+  주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 맨 위에 안내 카드와 [우편함 열기]를 보입니다
+  (창이 닫혀 있으면 MainWindow 가 안내 상자로).
 - 게임: 게임마다의 화면 (word_rain.py 의 WordRainView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
 - 결과: 점수, 받은 보석, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines) -> [다시] / [목록으로].
 판 시작·끝·보석·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
@@ -67,12 +68,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade = self.ctl.start_arcade()
         self.arcade.changed.connect(self.on_config)
         self.arcade.finished.connect(self.on_finished)
-        self.arcade.bonus.connect(self.on_bonus)
+        self.arcade.mail_arrived.connect(self.on_mail)
         self.state = "list"             # list / game / waiting(서버 답을 기다림) / result
         self.gid = None                 # 지금(마지막) 게임 id
         self.views = {}                 # 게임 id -> 게임 화면 (한 번 만들어 다시 씀)
         self.view = None
-        self.notice = ""                # 주간 1등 보너스 안내 (목록 맨 위, [닫기]로 지움)
+        self.notice = ""                # 새 우편 안내 (목록 맨 위, [닫기]로 지움)
         self.expanded = None            # 순위를 펼친 게임 id
         self.boards = {}                # 게임 id -> 받은 순위 (로그인하지 않았으면 None)
         self.board_err = {}             # 게임 id -> 순위를 받지 못한 까닭 (한국어)
@@ -299,7 +300,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         lay.setSpacing(8)
         if self.notice:
             ml, rl = self.card(lay)
-            self.text_block(ml, "보너스", self.notice)
+            self.text_block(ml, "우편", self.notice)
+            rl.addWidget(button("우편함 열기", "buy", lambda _=False: self.open_mail()), 0, Qt.AlignRight)
             rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_notice()), 0, Qt.AlignRight)
         self.cards = []
         for g in GAMES:
@@ -454,8 +456,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         elif page == "result" and self.result_today is not None:
             self.result_today.setText(today_text(*self.arcade.today()))
 
-    def on_bonus(self, text):
-        """주간 1등 보너스 안내: 창이 보일 때만 목록 맨 위에 (닫혀 있으면 MainWindow 가 안내 상자로)"""
+    def open_mail(self):
+        self.clear_notice()
+        self.win.open_mailbox()
+
+    def on_mail(self, text):
+        """새 우편 안내: 창이 보일 때만 목록 맨 위에 (닫혀 있으면 MainWindow 가 안내 상자로)"""
         if not self.isVisible():
             return
         self.notice = f"{self.notice}\n{text}" if self.notice else text

@@ -1,8 +1,8 @@
 """오락실 창(ui/windows/arcade)과 단어 소나기 화면 테스트 (offscreen): 우클릭 메뉴, 목록(카드·오늘 받은 보석·순위 펼치기),
-게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(받은 보석), 창을 닫으면 판 버리기, 주간 1등 보너스 안내.
+게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(받은 보석), 창을 닫으면 판 버리기, 우편함 창과 새 우편 안내, 명예의 전당.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 한글 조합(IME)은 offscreen 에서 흉내 낼 수 없어서
 영어 글자로 치고, 조합 중인 글자를 넣는 도우미(with_preedit)는 따로 확인합니다.
-환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 목록·게임·멈춤·결과·순위 화면 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/arcade)."""
+환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 목록·게임·멈춤·결과·순위·우편함 화면 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/arcade)."""
 import os
 import random
 import time
@@ -461,27 +461,126 @@ class GameTest(ArcadeUICase):
         self.shot(aw, "board")
 
 
-class BonusTest(ArcadeUICase):
-    def test_bonus_in_window(self):
+class MailboxTest(ArcadeUICase):
+    """우편함 창 (ui/windows/mailbox.py) 과 우클릭 메뉴 '우편함 (N)'"""
+
+    def mail(self, rid=1, gems=50, rank=1, uid="u1"):
+        self.cloud.arcade_mail.append({"id": rid, "user_id": uid, "game": GAME, "week": self.cloud.arcade_week(1),
+                                       "gems": gems, "rank": rank, "claimed_at": None})
+
+    def logged_in(self):
+        win = self.window()
+        self.login_as("u1")
+        return win
+
+    def open_mail(self, win):
+        win.open_mailbox()
+        self.idle()
+        self.idle()
+        return win.mailbox_win
+
+    def test_menu_badge(self):
+        win = self.window()
+        self.assertFalse([a for a in win.build_menu().actions() if a.text().startswith("우편함")])   # 로그인 전에는 없음
+        self.login_as("u1")
+        self.mail()
+        win.ctl.arcade.refresh()
+        self.idle()
+        texts_ = [a.text() for a in win.build_menu().actions()]
+        self.assertIn("우편함 (1)", texts_)
+        win.ctl.arcade.claim()
+        self.idle()
+        self.idle()
+        self.assertIn("우편함", [a.text() for a in win.build_menu().actions()])
+
+    def test_open_and_claim_all(self):
+        self.mail(rid=1, rank=2, gems=30)
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        self.assertTrue(mw.isVisible())
+        self.assertIn(mw, win.popups())
+        t = texts(mw)
+        self.assertIn("'단어 소나기' 2등", t)
+        self.assertEqual(len(buttons(mw, "받기")), 1)
+        self.shot(mw, "mailbox")
+        gems = win.ctl.game.gems
+        buttons(mw, "모두 받기")[0].click()
+        self.idle()
+        self.idle()
+        self.assertEqual(win.ctl.game.gems, gems + 30)
+        t = texts(mw)
+        self.assertIn("지난 주 '단어 소나기' 2등! 보석 30개를 받았어요", t)
+        self.assertTrue(any(x.startswith("받음") for x in t))
+        self.assertEqual(buttons(mw, "받기") + buttons(mw, "모두 받기"), [])
+        self.shot(mw, "mailbox_claimed")
+
+    def test_claim_one_button(self):
+        self.mail(rid=1)
+        self.mail(rid=2, rank=3, gems=15)
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        self.assertEqual(len(buttons(mw, "받기")), 2)
+        gems = win.ctl.game.gems
+        buttons(mw, "받기")[0].click()                     # 최근 것(3등)이 위
+        self.idle()
+        self.idle()
+        self.assertEqual(win.ctl.game.gems, gems + 15)
+        self.assertEqual(len(buttons(mw, "받기")), 1)
+
+    def test_logged_out(self):
+        win = self.window()
+        mw = self.open_mail(win)
+        self.assertIn("로그인하면 우편함을 볼 수 있어요", texts(mw))
+
+    def test_empty(self):
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        self.assertIn("아직 받은 우편이 없어요. 오락실 주간 순위 1~3등이면 월요일에 보상이 와요.", texts(mw))
+
+    def test_helper_cannot_claim(self):
+        self.mail()
+        win = self.logged_in()
+        self.svc.helping = True
+        mw = self.open_mail(win)
+        self.assertIn("같이 치는 기기에서는 받을 수 없어요. 주 기기에서 받아 주세요.", texts(mw))
+        self.assertTrue(buttons(mw, "받기"))
+        self.assertFalse(any(b.isEnabled() for b in buttons(mw, "받기")))
+
+
+class MailNoticeTest(ArcadeUICase):
+    TEXT = "'단어 소나기' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요"
+
+    def test_notice_in_arcade_window(self):
         win = self.window()
         aw = self.open(win)
         with mock.patch.object(QMessageBox, "exec") as box_exec, mock.patch.object(QMessageBox, "open") as box_open:
-            win.ctl.arcade.bonus.emit("지난 주 '단어 소나기' 1등! 보석 50개를 받았어요")
+            win.ctl.arcade.mail_arrived.emit(self.TEXT)
             APP.processEvents()
             box_exec.assert_not_called()
             box_open.assert_not_called()
-        self.assertIn("지난 주 '단어 소나기' 1등! 보석 50개를 받았어요", texts(aw))
+        self.assertIn(self.TEXT, texts(aw))
         self.assertIsNone(win.arcade_box)
+        buttons(aw, "우편함 열기")[0].click()
+        self.idle()
+        self.assertTrue(win.mailbox_win.isVisible())
 
-    def test_bonus_window_closed_shows_box(self):
+    def test_window_closed_shows_box(self):
         win = self.window()
-        win.ctl.start_arcade().bonus.emit("지난 주 '단어 소나기' 1등! 보석 50개를 받았어요")
+        win.ctl.start_arcade().mail_arrived.emit(self.TEXT)
         APP.processEvents()
         box = win.arcade_box
         self.assertIsNotNone(box)
         self.assertTrue(box.isVisible())
-        self.assertIn("1등", box.text())
+        self.assertIn("우편함", box.text())
         box.close()
+
+    def test_mailbox_open_no_box(self):
+        win = self.window()
+        win.open_mailbox()
+        self.idle()
+        win.ctl.arcade.mail_arrived.emit(self.TEXT)
+        APP.processEvents()
+        self.assertIsNone(win.arcade_box)
 
 
 class PreeditTest(unittest.TestCase):
