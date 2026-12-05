@@ -74,11 +74,17 @@ describe('읽기', () => {
     farm.coins = 10 ** 9
     farm.gems = 10
     const { game, clock } = makeGame(farm)
-    expect(game.buy('boost', 'b5')).toBe(true)
+    expect(game.buy('boost', 'b5')).toBe(false) // 없앤 부스트(3분 5배)는 못 삼
+    expect(game.buyLevelBoost(5)).toBeNull()
+    expect(game.buy('boost', 'b2')).toBe(true)
     expect(game.buyLevelBoost(2)).toBe('ok')
-    expect(game.boostInfo('crop')).toEqual([5, 100 + 180])
+    expect(game.boostInfo('crop')).toEqual([2, 100 + 1800])
     expect(game.boostInfo('level')).toEqual([2, 100 + 300])
-    clock.t += 200
+    clock.t += 400
+    expect(game.boostInfo('level')).toBeNull()
+    expect(game.popExpired()).toEqual(new Set(['lboost']))
+    expect(game.popExpired()).toEqual(new Set())
+    clock.t += 1500
     expect(game.boostInfo('crop')).toBeNull()
     expect(game.popExpired()).toEqual(new Set(['boost']))
     expect(game.popExpired()).toEqual(new Set())

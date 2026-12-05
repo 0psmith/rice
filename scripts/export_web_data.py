@@ -86,7 +86,9 @@ def build():
         "level_boosts": plain(boosts.LEVEL_BOOSTS),
         "gem_chance": boosts.GEM_CHANCE,
         "click_cap": boosts.CLICK_CAP,
-        "gacha": _consts(gacha, ("GACHA_COST", "ANIMAL_CHANCE", "GACHA_COIN_RATIO", "DUP_GEMS", "SLOT_START", "SLOT_MAX",
+        # 뽑기: 동물이 안 나온 나머지를 코인 : 보석 = COIN_GEM_SPLIT 로 나눔, 보석이 나오면 GACHA_GEMS 개, 연속 뽑기 MULTI_PULL 회
+        "gacha": _consts(gacha, ("GACHA_COST", "ANIMAL_CHANCE", "COIN_GEM_SPLIT", "GACHA_GEMS", "MULTI_PULL",
+                                 "GACHA_COIN_RATIO", "DUP_GEMS", "SLOT_START", "SLOT_MAX",
                                  "SLOT_PRICES", "WALK_SLOT_START", "WALK_SLOT_MAX", "WALK_SLOT_PRICES")),
         "macro": _consts(macro, ("PRESS_CAP", "FAST_RATE", "SUSPECT_WINDOW", "SUSPECT_SECONDS", "CLEAR_SECONDS")),
         "rates": _consts(rates, ("RATE_KEYS", "MULT_KEYS", "GACHA_KEYS", "RATE_RANGES", "DEFAULT_RATES")),

@@ -5,12 +5,13 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
 사용법:  uv run python scripts/web_golden.py
 
 [파일 모양] 장면 하나 = 파일 하나
-  {"name", "start": {"total", "farm"}, "rates": {...} | null, "rng": [...], "steps": [...], "after": [...]}
+  {"name", "start": {"total", "farm"}, "rates": {...} | null, ["hide_animals": true,] "rng": [...], "steps": [...], "after": [...]}
   - start: Game 을 만든 직후의 총 횟수와 농장 (Game 이 평생 횟수 counts 를 맞춘 뒤의 모습)
   - rates: 시작할 때 set_rates 로 넣을 배율 (없으면 null)
+  - hide_animals: 있으면(true) 내장 펫을 모두 숨긴 목록으로 돌립니다 (뽑을 동물이 없는 뽑기). 없는 장면이 대부분이고 그때는 줄도 없음
   - rng: 난수 목록. 앞에서부터 차례로 하나씩 꺼내 쓰는 값이고, 장면이 쓰는 만큼만 들어 있습니다 (남지도 모자라지도 않음)
   - steps[i] 를 하나씩 실행하고, 그 직후의 상태를 after[i] = {"total", "farm", "result", "suspect"} 로 남겼습니다.
-    result 는 파이썬 함수가 돌려준 값을 JSON 으로 (없으면 null, 튜플은 없음, dict 는 그대로). suspect 는 매크로 의심 상태(bool)입니다.
+    result 는 파이썬 함수가 돌려준 값을 JSON 으로 (없으면 null, 튜플은 배열로, dict 는 그대로). suspect 는 매크로 의심 상태(bool)입니다.
 
 [단계 op 와 파이썬 대응]
   press{n, at, times?}   -> Game.press(n, now=at, times=times)      결과: 센 횟수. at 은 단조 시계 눈금의 시각 (아래 '시계').
@@ -21,7 +22,12 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   level_boost{mult}      -> Game.buy_level_boost(mult)              결과: "ok" / "blocked" / null
   skin{id} / font{id}    -> Game.select_skin / select_font          결과: true(바뀜) / false(이미 그 스킨·글꼴) / null(가지지 않았거나 표에 없어 못 고름)
   slot / walk_slot       -> Game.buy_slot / buy_walk_slot           결과: true/false
-  pull                   -> Game.do_pull()                          결과: {"kind":"animal","id","count"} / {"kind":"coin","amount"} / null
+  pull                   -> Game.do_pull()                          결과: {"kind":"animal","id","count"} / {"kind":"coin","amount"} /
+                                                                    {"kind":"gem","amount"} / null
+  pulls{n}               -> Game.do_pulls(n)                        결과: 뽑은 순서대로 결과 목록 / null (보석이 모자라거나 n < 1)
+  odds                   -> Game.gacha_odds()                       결과: [동물, 코인, 보석] 확률 (튜플 -> 배열)
+  gacha_coins{rate}      -> Game.gacha_coins(rate)                  결과: 코인 수 (rate 가 null 이면 서버 배율)
+  auto_count             -> dict(Game.auto_count)                   결과: {작물 이름: 자동 수확한 횟수} (저장 안 하는 화면용 값)
   exchange               -> Game.exchange_dups()                    결과: 바꾼 중복 수
   toggle{walk, aid}      -> Game.toggle_animal(walk, aid)           결과: "on" / "off" / "full" / null
   rates{rates}           -> Game.set_rates(rates)                   결과: 바뀌었으면 true
@@ -41,7 +47,9 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
         index = bisect_right(cum, random() * total, 0, len(pool) - 1)
               (bisect_right: x 보다 큰 첫 칸의 위치. x 가 cum[i] 와 정확히 같으면 i + 1. hi = len(pool) - 1 로 막혀 있음)
         돌려줄 값 = [pool[index]]
-  Game.do_pull 은 random() 한 번(동물이 나올지, '< 동물 확률') 뒤, 나오면 choices 한 번(random() 한 번 더)을 씁니다.
+  뽑기 한 번(Game._roll)은 random() 한 번 r 을 꺼내: 뽑을 동물이 있고 r < 동물 확률이면 동물(choices 로 random() 한 번 더),
+  아니고 r >= 1 - 보석 확률이면 보석, 그 사이는 코인입니다. 뽑을 동물이 없으면 동물 몫도 코인 (random() 은 그래도 한 번).
+  do_pulls(n) 은 가격을 먼저 다 빼고 이것을 n 번, do_pull 은 do_pulls(1) 입니다.
   remote_input 의 클릭은 클릭마다 random() 한 번('< 보석 확률')입니다.
 
 [그 밖의 약속]
@@ -159,14 +167,24 @@ def REMOTE(presses=0, clicks=0, gems=0):
     return {"op": "remote", "presses": presses, "clicks": clicks, "gems": gems}
 
 
+def PULLS(n):
+    return {"op": "pulls", "n": n}
+
+
+def GCOINS(rate=None):
+    return {"op": "gacha_coins", "rate": rate}
+
+
 PULL = {"op": "pull"}
+ODDS = {"op": "odds"}
+AUTO = {"op": "auto_count"}
 EXCHANGE = {"op": "exchange"}
 SLOT = {"op": "slot"}
 WALK_SLOT = {"op": "walk_slot"}
 
 
-def scene(farm, steps, rng=(), rates=None, total=0):
-    return {"farm": farm, "total": total, "rates": rates, "rng": list(rng), "steps": steps}
+def scene(farm, steps, rng=(), rates=None, total=0, hide_animals=False):
+    return {"farm": farm, "total": total, "rates": rates, "rng": list(rng), "steps": steps, "hide_animals": hide_animals}
 
 
 # ---------- 장면 ----------
@@ -183,8 +201,8 @@ def crops_grow_harvest():
         B("auto"), B("auto"),
         C(120), C(1000), P(33, 60.0), C(2000), C(6000),
         B("boost", "b2"), C(100), C(400), WAIT(1801.0), C(100),
-        B("boost", "b5"), C(80), C(70), P(45, 100.0), WAIT(181.0), C(60),
-        C(25000),
+        B("boost", "b5"), C(80), C(70), P(45, 100.0), WAIT(181.0), C(60),      # b5(3분 5배)는 없앤 부스트라 못 삼
+        C(25000), AUTO,
     ]
     return scene(farm, steps)
 
@@ -261,14 +279,15 @@ def shop_all():
 
 
 def round_price_half_even():
-    """뽑기 코인(1,000타당 수입 x 3 x 배율)이 정확히 x.5 가 되는 가격: 파이썬 round 는 짝수쪽(10.5 -> 10, 17.5 -> 18).
-    웹의 Math.round 는 위쪽(10.5 -> 11)이라 이 장면이 둘을 구별함"""
+    """뽑기 코인(1,000타당 수입 x GACHA_COIN_RATIO x 배율)이 정확히 x.5 가 되는 가격: 파이썬 round 는 짝수쪽(10.5 -> 10, 17.5 -> 18).
+    웹의 Math.round 는 위쪽(10.5 -> 11)이라 이 장면이 둘을 구별함. 새 농장의 1,000타당 수입은 700/9, GACHA_COIN_RATIO 는 1.
+    난수 0.5 는 동물(0.2 미만)도 보석(0.9 이상)도 아닌 코인 자리"""
     farm = farm_with(gems=500)
-    rates = [0.45, 0.75, 1.05, 1.35, 2.25, 2.85, 3.45, 4.5]
+    rates = [0.135, 0.225, 0.495, 0.675, 1.35, 2.25, 4.95, 7.65]
     steps = []
     for r in rates:
-        steps += [RATES(gacha_coin=r, gacha_animal=0.2), PULL]
-    return scene(farm, steps, rng=[0.9] * len(rates))
+        steps += [RATES(gacha_coin=r, gacha_animal=0.2), PULL, GCOINS(r)]
+    return scene(farm, steps, rng=[0.5] * len(rates))
 
 
 def _boundary_picks():
@@ -285,16 +304,17 @@ def _boundary_picks():
 
 
 def gacha():
-    """뽑기(동물/코인), 중복, 교환, 칸 늘리기, 켜고 끄기. 배율 gacha_cost 1.5(7.5 -> 8), gacha_animal 0.5, gacha_coin 2"""
+    """뽑기(동물/코인/보석), 중복, 교환, 칸 늘리기, 켜고 끄기. 배율 gacha_cost 1.5(7.5 -> 8), gacha_animal 0.5, gacha_coin 2.
+    보석 확률은 0.5 x 1/8 = 0.0625 라서 난수 0.9375 이상이 보석 (0.99)"""
     on, below = _boundary_picks()
     # 뽑기 한 번 = [동물이 나올지 난수, (나오면) 고르는 난수]
     pulls = [
         (0.1, 0.001), (0.2, 0.001), (0.3, 0.001),            # 같은 동물 세 번 (중복)
-        (0.9, None), (0.5, None),                            # 코인 (0.5 는 < 0.5 가 아니라서 코인)
+        (0.9, None), (0.5, None),                            # 코인 (0.5 는 < 0.5 가 아니라서 코인, 0.9 는 보석 자리 아래)
         (0.49, 0.5), (0.0, 0.5),                             # 가운데쯤 같은 동물 두 번
         (0.1, 0.999), (0.1, on), (0.1, below),               # 맨 끝 / 가중치 경계 / 경계 바로 아래
         (0.4, 0.2),
-        (0.99, None), (0.01, 0.7),
+        (0.99, None), (0.01, 0.7),                           # 0.99 는 보석
     ]
     rng = [x for p in pulls for x in p if x is not None]
     farm = farm_with(gems=140, coins=0, crops=[crop("데이지", 4), crop("쌀", 2), crop("호두")])
@@ -336,7 +356,7 @@ def remote_gems():
         RATES(gem=5), REMOTE(clicks=100, gems=2),
         RATES(gem=10, grow=3, exp=2, coin=1.5), REMOTE(presses=999, clicks=50, gems=1),
         B("boost", "b2"), LB(2), REMOTE(presses=500, clicks=30),
-        RATES(gem=0.1), REMOTE(presses=10, clicks=30, gems=0),
+        RATES(gem=0.1), REMOTE(presses=10, clicks=30, gems=0), AUTO,
     ]
     return scene(farm, steps, rng=rng)
 
@@ -374,6 +394,47 @@ def unknown_ids():
     return scene(farm, steps)
 
 
+def gacha_multi():
+    """10연속 뽑기(do_pulls): 가격을 먼저 다 빼고 한 번씩 뽑음. 동물·코인·보석이 섞인 결과, 확률 경계(동물 0.2 / 보석 0.9),
+    보석이 모자라거나 n < 1 이면 아무것도 바뀌지 않음, 뽑기 확률(gacha_odds)과 코인(gacha_coins, 배율을 따로 주기), 배율을 바꾼 뒤.
+    난수는 단계마다 따로 적음: 동물이 나오는 칸(A) 바로 뒤의 수는 어느 동물인지 고르는 난수"""
+    below_animal = math.nextafter(0.2, 0.0)              # 동물 확률 바로 아래: 동물
+    below_gem = math.nextafter(0.9, 0.0)                 # 보석 자리(1 - 0.1) 바로 아래: 코인
+    farm = farm_with(gems=113, coins=0, crops=[crop("데이지", 4), crop("쌀", 2), crop("호두")])
+    plan = [
+        (ODDS, []), (GCOINS(), []), (GCOINS(2.5), []), (GCOINS(0.1), []),
+        # 10연속 (가격 50): A, 코인, 보석, 보석(경계 0.9), 코인(경계 바로 아래), 코인(동물 경계 0.2), A(바로 아래), A(0), 코인, 코인
+        (PULLS(10), [0.05, 0.3, 0.5, 0.95, 0.9, below_gem, 0.2, below_animal, 0.999, 0.0, 0.0, 0.6, 0.85]),
+        (PULLS(10), [0.99, 0.1, 0.4, 0.89, 0.3, 0.7, 0.91, 0.15, 0.6, 0.45, 0.25, 0.8]),
+        (PULLS(10), []), (PULLS(0), []), (PULLS(-2), []),        # 보석 모자람 / n < 1: 아무것도 안 바뀜
+        (PULL, [0.5]), (PULL, [0.92]), (PULL, [0.1, 0.55]), (PULL, []),     # 코인, 보석, A, 모자람
+        (RATES(gacha_cost=1.5, gacha_animal=0.6, gacha_coin=3), []), (ODDS, []), (GCOINS(), []), (GCOINS(1), []),
+        (REMOTE(gems=100), []), (EXCHANGE, []),
+        (PULLS(3), [0.59, 0.5, 0.6, 0.97]),                      # 가격 8 x 3: A, 코인, 보석 (보석 자리 0.95)
+        (RATES(gacha_animal=1.0), []), (ODDS, []),               # 동물 확률 1: 보석 확률 0
+        (PULLS(2), [0.999, 0.25, 0.0, 0.75]),
+        (RATES(gacha_animal=0.01, gacha_cost=0.1), []), (ODDS, []),         # 가격 1, 보석 0.99/8
+        (PULLS(10), [0.005, 0.5, 0.01, 0.2, 0.876, 0.8763, 0.9, 0.99, 0.3, 0.123, 0.0099, 0.7]),
+    ]
+    steps = [st for st, _ in plan]
+    rng = [x for _, xs in plan for x in xs]
+    return scene(farm, steps, rng=rng)
+
+
+def gacha_empty_pool():
+    """뽑을 동물이 없을 때(내장 펫을 모두 숨김): 동물 몫도 코인이고 난수는 그래도 한 번씩, 보석 자리는 그대로.
+    gacha_odds 는 펫 목록을 보지 않으므로 그대로 (0.2, 0.7, 0.1)"""
+    farm = farm_with(gems=70, coins=0, crops=[crop("데이지", 2), crop("쌀")])
+    plan = [
+        (ODDS, []), (PULL, [0.0]), (PULL, [0.19]), (PULL, [0.95]),
+        (PULLS(10), [0.05, 0.5, 0.9, 0.89, 0.1, 0.999, 0.2, 0.3, 0.91, 0.0]),
+        (PULLS(1), [0.92]), (PULLS(2), []),
+    ]
+    steps = [st for st, _ in plan]
+    rng = [x for _, xs in plan for x in xs]
+    return scene(farm, steps, rng=rng, hide_animals=True)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -385,6 +446,8 @@ SCENARIOS = {
     "remote_gems": remote_gems,
     "season_reset": season_reset_scene,
     "unknown_ids": unknown_ids,
+    "gacha_multi": gacha_multi,
+    "gacha_empty_pool": gacha_empty_pool,
 }
 
 
@@ -412,6 +475,14 @@ def apply(game, clock, step):
         return game.buy_walk_slot()
     if op == "pull":
         return game.do_pull()
+    if op == "pulls":
+        return game.do_pulls(step["n"])
+    if op == "odds":
+        return list(game.gacha_odds())
+    if op == "gacha_coins":
+        return game.gacha_coins(step["rate"])
+    if op == "auto_count":
+        return dict(game.auto_count)
     if op == "exchange":
         return game.exchange_dups()
     if op == "toggle":
@@ -433,16 +504,28 @@ def run(sc, name):
     """장면(scene 이 만든 dict)을 파이썬 Game 으로 돌려 골든 dict 를 만듦. 쓴 난수만 rng 에 남김"""
     clock = Clock()
     rng = ScriptRng(sc["rng"])
-    game = Game(copy.deepcopy(sc["farm"]), clock=clock, rng=rng, total=sc["total"])
-    if sc["rates"]:
-        game.set_rates(sc["rates"])
-    start = {"total": game.total, "farm": copy.deepcopy(game.farm)}
-    after = []
-    for step in sc["steps"]:
-        result = apply(game, clock, step)
-        after.append({"total": game.total, "farm": copy.deepcopy(game.farm), "result": result, "suspect": game.suspect})
-    return {"name": name, "start": start, "rates": sc["rates"], "rng": sc["rng"][:rng.used],
-            "steps": sc["steps"], "after": after}
+    hide = sc.get("hide_animals", False)
+    keep = [dict(a) for a in animals.ANIMALS]
+    if hide:
+        animals.set_animals([dict(a, hidden=True) for a in keep])      # 뽑을 동물이 없는 목록 (끝나면 되돌림)
+    try:
+        game = Game(copy.deepcopy(sc["farm"]), clock=clock, rng=rng, total=sc["total"])
+        if sc["rates"]:
+            game.set_rates(sc["rates"])
+        start = {"total": game.total, "farm": copy.deepcopy(game.farm)}
+        after = []
+        for step in sc["steps"]:
+            result = apply(game, clock, step)
+            after.append({"total": game.total, "farm": copy.deepcopy(game.farm), "result": result,
+                          "suspect": game.suspect})
+    finally:
+        if hide:
+            animals.set_animals(keep)
+    out = {"name": name, "start": start, "rates": sc["rates"], "rng": sc["rng"][:rng.used],
+           "steps": sc["steps"], "after": after}
+    if hide:
+        out["hide_animals"] = True
+    return out
 
 
 class _Tables:
@@ -484,8 +567,10 @@ def dump(g):
     """파일에 쓸 글자: 한글 그대로, 맨 위 칸마다 한 줄, 단계·결과는 한 줄씩, 끝에 줄바꿈 하나"""
     lines = ['{"name": ' + _j(g["name"]) + ',',
              '"start": ' + _j(g["start"]) + ',',
-             '"rates": ' + _j(g["rates"]) + ',',
-             '"rng": ' + _j(g["rng"]) + ',',
+             '"rates": ' + _j(g["rates"]) + ',']
+    if g.get("hide_animals"):
+        lines.append('"hide_animals": true,')
+    lines += ['"rng": ' + _j(g["rng"]) + ',',
              '"steps": [']
     lines.append(",\n".join(_j(s) for s in g["steps"]))
     lines.append('],')

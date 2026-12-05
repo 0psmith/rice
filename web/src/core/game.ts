@@ -18,6 +18,7 @@
 //  - 웹에는 마우스 클릭(click)이 없고, 업데이트로 다시 켤 때 부스트 넘기기(carry_state / restore_carry),
 //    디버그(pin_suspect), 오락실(arcade_*)도 없습니다. 농장의 arcade 기록은 건드리지 않고 그대로 남깁니다.
 //  - addGems(n): 폰 흔들기로 얻은 보석을 확률 없이 그대로 더합니다 (웹에만 있음, 평생 클릭에는 넣지 않음).
+//  - 없앤 부스트(RETIRED_BOOSTS, 3분 5배 등)는 업데이트로 넘겨받을 때만 쓰는 것이라 웹에는 없습니다 (넘겨받기가 없음).
 //  - 숫자가 아닌 인자는 파이썬처럼 오류를 내지 않고 0(또는 null)으로 봅니다.
 import { type Animal, gachaPool } from './animals'
 import type { ContentTables, CropData } from './content'
@@ -56,6 +57,8 @@ const GEM_CHANCE = DATA.gem_chance
 const AUTO_PRICE = DATA.auto_price
 const GACHA_COST = GACHA.GACHA_COST as number
 const GACHA_COIN_RATIO = GACHA.GACHA_COIN_RATIO as number
+const COIN_GEM_SPLIT = GACHA.COIN_GEM_SPLIT as number[]
+const GACHA_GEMS = GACHA.GACHA_GEMS as number
 const DUP_GEMS = GACHA.DUP_GEMS as number
 const SLOT_PRICES = GACHA.SLOT_PRICES as number[]
 const WALK_SLOT_PRICES = GACHA.WALK_SLOT_PRICES as number[]
@@ -64,7 +67,10 @@ const { REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS } = DATA.sync
 // ---------- 작은 도우미 ----------
 
 export type BoostKind = 'crop' | 'level'
-export type PullResult = { kind: 'animal'; id: string; count: number } | { kind: 'coin'; amount: number }
+export type PullResult =
+  | { kind: 'animal'; id: string; count: number }
+  | { kind: 'coin'; amount: number }
+  | { kind: 'gem'; amount: number }
 export interface RemoteResult {
   presses: number
   clicks: number
@@ -141,6 +147,8 @@ export class Game {
   rates: Rates = { ...DEFAULT_RATES }
   private expFrac = 0.0
   private coinFrac = 0.0
+  /** 작물 이름 -> 자동 수확한 횟수 (저장 안 함, replace 해도 그대로). 화면이 늘어난 것을 보고 수확 그림을 잠깐 보입니다 */
+  autoCount: Record<string, number> = {}
 
   constructor(farm: Farm, opts: GameOptions) {
     this.farm = farm
@@ -387,11 +395,17 @@ export class Game {
       for (const st of this.crops()) {
         if (st.stage >= 3) {
           this.harvest(st.id)
+          this.bumpAuto(st.id, 1)
           harvested += 1
         }
       }
     }
     return harvested
+  }
+
+  /** 자동 수확한 횟수를 n 만큼 늘림 (autoCount) */
+  private bumpAuto(name: string, n: number): void {
+    this.autoCount[name] = (hasOwn(this.autoCount, name) ? this.autoCount[name] : 0) + n
   }
 
   /** 다 자란 작물을 수확합니다. 얻은 코인(배율 반영)을 돌려주고, 수확할 게 없으면 null */
@@ -435,7 +449,11 @@ export class Game {
       if (f.fonts.includes(arg) || !t.sellable('font', arg) || !t.fontOk(arg)) return null
       return t.get('font', arg)?.data.price ?? null
     }
-    if (act === 'boost') return this.boostActive() ? null : this.boostPrice(arg) // 사용 중엔 못 삼
+    if (act === 'boost') {
+      // 사용 중엔 못 삼, 표에 없는 부스트(없앤 b5 등)도 못 삼
+      if (this.boostActive() || !BOOST_BY_ID.has(arg)) return null
+      return this.boostPrice(arg)
+    }
     return null
   }
 
@@ -546,6 +564,7 @@ export class Game {
       if (left) advance(st, left * m, steps)
       if (h) {
         this.earnCoins(h * this.baseCoins(st))
+        this.bumpAuto(st.id, h)
         harvested += h
       }
     }
@@ -661,27 +680,64 @@ export class Game {
     return this.rates.gacha_animal
   }
 
-  /** 뽑기에서 동물이 안 나왔을 때 받는 코인: 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로) */
-  gachaCoins(): number {
-    return roundPrice(this.incomePer1000() * GACHA_COIN_RATIO * this.rates.gacha_coin)
+  /** 뽑기에서 보석(GACHA_GEMS 개)이 나올 확률: 동물이 안 나온 나머지(1 - 동물 확률)를 코인 : 보석 = COIN_GEM_SPLIT 로 나눈
+   * 보석 몫. 기본 0.8 x 1/8 = 10%. 나머지는 코인 */
+  gachaGemChance(): number {
+    const [coin, gem] = COIN_GEM_SPLIT
+    return (Math.max(0.0, 1.0 - this.animalChance()) * gem) / (coin + gem)
   }
 
-  /** 뽑기 1회. {kind: 'animal', id, count} 또는 {kind: 'coin', amount}, 보석이 모자라면 null */
-  doPull(): PullResult | null {
-    const cost = this.gachaCost()
-    if (this.gems < cost) return null
-    this.gems -= cost
+  /** 뽑기 결과 확률 [동물, 코인, 보석]. 셋을 더하면 1 */
+  gachaOdds(): [number, number, number] {
+    const a = this.animalChance()
+    const g = this.gachaGemChance()
+    return [a, Math.max(0.0, 1.0 - a - g), g]
+  }
+
+  /** 뽑기에서 코인이 나왔을 때 받는 코인: 1,000타당 수입 x GACHA_COIN_RATIO x 뽑기 코인 배율 (읽기 쉬운 값으로).
+   * rate 를 주면 서버 배율 대신 그 배율로 셉니다 */
+  gachaCoins(rate: number | null = null): number {
+    const r = rate ?? this.rates.gacha_coin
+    return roundPrice(this.incomePer1000() * GACHA_COIN_RATIO * r)
+  }
+
+  /** 보석을 뺀 뒤의 뽑기 한 번. 난수 하나로 [0, 동물) 동물, [1 - 보석, 1) 보석, 그 사이는 코인.
+   * 뽑을 동물이 없으면(모두 숨김) 동물 몫도 코인입니다 */
+  private roll(): PullResult {
+    const r = this.rng.random()
     const pool = gachaPool(this.animals) // 숨긴 펫은 뽑기에서 빠짐
-    if (pool.length && this.rng.random() < this.animalChance()) {
+    if (pool.length && r < this.animalChance()) {
       const aid = this.rng.choices(pool, pool.map((a) => a.weight ?? 1.0)).id
       const animals = this.farm.animals
       const n = (hasOwn(animals, aid) ? animals[aid] : 0) + 1
       animals[aid] = n
       return { kind: 'animal', id: aid, count: n }
     }
+    if (r >= 1.0 - this.gachaGemChance()) {
+      this.gems += GACHA_GEMS
+      return { kind: 'gem', amount: GACHA_GEMS }
+    }
     const amount = this.gachaCoins()
     this.farm.coins += amount
     return { kind: 'coin', amount }
+  }
+
+  /** 뽑기 1회. {kind: 'animal', id, count} / {kind: 'coin', amount} / {kind: 'gem', amount}, 보석이 모자라면 null */
+  doPull(): PullResult | null {
+    const res = this.doPulls(1)
+    return res ? res[0] : null
+  }
+
+  /** 뽑기 n회를 한 번에 (연속 뽑기는 GACHA.MULTI_PULL 회). 가격(gachaCost() x n)이 모자라거나 n < 1 이면 아무것도 바꾸지 않고 null,
+   * 아니면 먼저 다 빼고 1회와 같은 규칙으로 n번 뽑은 결과 목록(뽑은 순서) */
+  doPulls(n: number): PullResult[] | null {
+    const k = pyInt(n) ?? 0
+    const cost = this.gachaCost() * k
+    if (k < 1 || this.gems < cost) return null
+    this.gems -= cost
+    const out: PullResult[] = []
+    for (let i = 0; i < k; i++) out.push(this.roll())
+    return out
   }
 
   /** 중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다 (보상은 dupReward). 바꾼 중복 수 */

@@ -25,6 +25,8 @@ interface Golden {
   name: string
   start: { total: number; farm: Farm }
   rates: Record<string, unknown> | null
+  /** 있으면 내장 펫을 모두 숨긴 목록으로 돌림 (뽑을 동물이 없는 뽑기) */
+  hide_animals?: boolean
   rng: number[]
   steps: Step[]
   after: After[]
@@ -69,6 +71,14 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return game.buyWalkSlot()
     case 'pull':
       return game.doPull()
+    case 'pulls':
+      return game.doPulls(s.n as number)
+    case 'odds':
+      return game.gachaOdds()
+    case 'gacha_coins':
+      return game.gachaCoins(s.rate as number | null)
+    case 'auto_count':
+      return { ...game.autoCount }
     case 'exchange':
       return game.exchangeDups()
     case 'toggle':
@@ -108,7 +118,7 @@ describe('파이썬 정답 파일과 같은 결과', () => {
         rng,
         clock: () => clock.t,
         tables,
-        animals: builtinAnimals(),
+        animals: g.hide_animals ? builtinAnimals().map((a) => ({ ...a, hidden: true })) : builtinAnimals(),
       })
       if (g.rates) game.setRates(g.rates)
       expect(game.total).toBe(g.start.total)

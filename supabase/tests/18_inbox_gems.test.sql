@@ -1,5 +1,5 @@
 -- 우편함의 흔들기 보석 칸: press_inbox.gems, saves.absorbed_gems, push_presses 의 p_gems. 실행: npx supabase test db
--- 설계: docs/plans/2026-12-05-웹-버전.md "흔들기 보석 보내기". 서버 일은 20261217000000_inbox_gems.sql
+-- 설계: docs/plans/2026-12-05-웹-버전.md "흔들기 보석 보내기". 서버 일은 20261219000000_inbox_gems.sql
 begin;
 create extension if not exists pgtap with schema extensions;
 select plan(31);

@@ -16,7 +16,8 @@ wg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wg)
 
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
-         "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids"]
+         "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
+         "gacha_multi", "gacha_empty_pool"]
 
 
 def load(name):
@@ -55,7 +56,10 @@ class FilesTest(unittest.TestCase):
                 self.assertNotIn(b"\r", raw)
                 self.assertTrue(raw.endswith(b"\n"))
                 g = json.loads(raw)
-                self.assertEqual(list(g), ["name", "start", "rates", "rng", "steps", "after"])
+                keys = ["name", "start", "rates", "rng", "steps", "after"]
+                if g.get("hide_animals"):                   # 펫을 모두 숨긴 장면만: rates 뒤에 한 줄
+                    keys.insert(3, "hide_animals")
+                self.assertEqual(list(g), keys)
                 self.assertEqual(g["name"], name)
                 self.assertEqual(sorted(g["start"]), ["farm", "total"])
                 self.assertEqual(len(g["steps"]), len(g["after"]))
@@ -160,7 +164,8 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn(True, buys)
         self.assertIn(False, buys)
         lv = [r for s, r in results(g, "level_boost")]
-        self.assertTrue({"ok", "blocked", None} <= set(lv))
+        self.assertTrue({"ok", None} <= set(lv))        # 레벨 부스터가 2배 하나뿐이라 'blocked' 는 나올 수 없음 (5배는 없앰)
+        self.assertEqual({r for s, r in results(g, "buy") if s["arg"] == "b5"}, {False})     # 없앤 3분 5배는 못 삼
         for op in ("skin", "font"):
             self.assertTrue({True, None} <= {r for s, r in results(g, op)}, op)
         # 레벨이 모자라 못 사는 작물: 고추는 코인은 충분한데(그 단계 직전 코인 >= 가격) 안 사짐 = 레벨 때문
@@ -210,11 +215,42 @@ class ScenarioTest(unittest.TestCase):
         self.assertTrue(any(r and r["kind"] == "animal" and r["count"] >= 2 for r in pulls))
         self.assertTrue(any(r and r["kind"] == "coin" for r in pulls))
         self.assertIn(None, pulls)                                    # 보석이 모자람
+        self.assertTrue(any(r and r["kind"] == "gem" for r in pulls))  # 보석 결과
         ops = {s["op"] for s in g["steps"]}
         self.assertTrue({"exchange", "slot", "walk_slot", "toggle"} <= ops)
         toggles = {r for s, r in results(g, "toggle")}
         self.assertTrue({"on", "off", "full", None} <= toggles)
         self.assertTrue(any(r > 0 for s, r in results(g, "exchange")))
+
+    def test_gacha_multi(self):
+        g = load("gacha_multi")
+        pulls = [r for s, r in results(g, "pulls")]
+        tens = [r for s, r in results(g, "pulls") if s["n"] == 10 and r]
+        self.assertTrue(any({x["kind"] for x in r} == {"animal", "coin", "gem"} for r in tens))   # 10연속에 셋이 섞임
+        self.assertTrue(all(len(r) == 10 for r in tens))
+        self.assertIn(None, pulls)
+        for s, a, b in zip(g["steps"], g["after"], [g["start"]] + g["after"][:-1]):
+            if s["op"] == "pulls" and a["result"] is None:          # 모자라거나 n < 1: 아무것도 안 바뀜
+                self.assertEqual(a["farm"], b["farm"])
+        odds = [r for s, r in results(g, "odds")]
+        self.assertIn([1.0, 0.0, 0.0], odds)
+        for o in odds:
+            self.assertAlmostEqual(sum(o), 1.0)
+        self.assertEqual(len({r for s, r in results(g, "gacha_coins")}), len(results(g, "gacha_coins")) - 1)  # 배율 없음 = 1
+
+    def test_gacha_empty_pool(self):
+        g = load("gacha_empty_pool")
+        self.assertIs(g.get("hide_animals"), True)
+        kinds = [r["kind"] for s, r in results(g, "pull") if r] +                 [x["kind"] for s, r in results(g, "pulls") if r for x in r]
+        self.assertNotIn("animal", kinds)
+        self.assertTrue({"coin", "gem"} <= set(kinds))
+        self.assertEqual(g["after"][-1]["farm"]["animals"], {})
+        self.assertLess(min(g["rng"]), 0.2)                         # 동물 자리 난수도 코인
+
+    def test_auto_count(self):
+        for name in ("crops_grow_harvest", "remote_gems"):
+            r = results(load(name), "auto_count")[-1][1]
+            self.assertTrue(r and all(v > 0 for v in r.values()), name)
 
     def test_remote_gems(self):
         g = load("remote_gems")
