@@ -313,6 +313,86 @@ describe('화면을 떠날 때', () => {
   })
 })
 
+describe('화면을 떠날 때 (고친 것)', () => {
+  it('pagehide 는 서버 일보다 먼저 이 브라우저에 바로 저장', async () => {
+    await started()
+    press(c.tab, 5)
+    c.page.fire('pagehide')
+    expect(c.tab.store.loadRecord()?.total).toBe(c.tab.game.total) // 기다리지 않고
+    await c.tab.online.idle()
+  })
+
+  it('떠날 때 올리기가 같이 치기로 끝나는 판단 뒤에 섰으면 올리지 않고 밀린 몫을 보냄', async () => {
+    await started()
+    press(c.tab, 3) // 주 기기로 친 것 (기록에 있고, 다른 기기로 넘길 때 보낼 몫)
+    c.srv.users.get('u1')!.save = pcRow(900, { ...newFarm(), coins: 70 }, c.sched.now) // PC 가 이어 받음
+    const writes = c.writes()
+    c.tab.online.beginSync() // 판단 (같이 치기로 끝남)
+    void c.tab.online.flush() // 그 뒤에 섬 (부를 때는 아직 주 기기)
+    await c.tab.online.idle()
+    expect(c.tab.online.helping).toBe(true)
+    expect(c.writes()).toBe(writes) // 같이 치는 기기로 올리지 않음
+    expect(c.save()?.device_id).toBe('pc')
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ presses: 3 }) // 차례가 왔을 때 역할대로 보냄
+  })
+})
+
+describe('고른 답 잃지 않기', () => {
+  it('일이 있는 동안 고른 충돌 답은 미뤘다가 함', async () => {
+    c.srv.users.get('u1')!.save = pcRow(200, { ...newFarm(), coins: 9 }, c.sched.now - LEASE_MS - 60_000)
+    c.tab.game.replace(50, { ...newFarm(), coins: 3 })
+    await started()
+    expect(c.tab.online.status).toBe('conflict')
+    c.tab.online.beginSync(false) // 다시 판단하는 중
+    expect(c.tab.online.syncBusy).toBe(true)
+    c.tab.online.resolve('server')
+    await c.tab.online.idle()
+    expect(c.tab.online.status).toBe('synced')
+    expect(c.tab.game.total).toBe(200)
+  })
+
+  it('일이 있는 동안 고른 "여기를 주 기기로" 는 미뤘다가 함', async () => {
+    await asHelper()
+    press(c.tab, 2)
+    c.tab.online.syncNow() // 보내기 일
+    expect(c.tab.online.syncBusy).toBe(true)
+    c.tab.online.takeOver()
+    await c.tab.online.idle()
+    expect(c.tab.online.helping).toBe(false)
+    expect(c.save()?.device_id).toBe('web-1')
+  })
+
+  it('새 시즌 안내는 다른 상자(충돌 고르기) 위에 겹쳐 띄우지 않음', async () => {
+    c.srv.users.get('u1')!.save = pcRow(200, { ...newFarm(), coins: 9 }, c.sched.now - LEASE_MS - 60_000)
+    c.tab.game.replace(50, { ...newFarm(), coins: 3 })
+    let close: (v: string | null) => void = () => {}
+    let open = 0
+    let most = 0
+    const kinds: string[] = []
+    c.tab.online.onAsk((kind) => {
+      kinds.push(kind)
+      open++
+      most = Math.max(most, open)
+      return new Promise<string | null>((r) => {
+        close = (v) => {
+          open--
+          r(v)
+        }
+      })
+    })
+    await c.tab.online.start()
+    await new Promise((r) => setTimeout(r, 20)) // 충돌 상자가 떠 있음 (답을 기다림)
+    expect(kinds).toEqual(['conflict'])
+    // 그 사이 새 시즌 안내가 생김
+    ;(c.tab.online as unknown as { seasonNotice(d: unknown, reset: boolean): void }).seasonNotice({ season: 2, backup: null }, true)
+    expect(kinds).toEqual(['conflict'])
+    expect(c.tab.online.notice).toContain('새 시즌')
+    close(null)
+    await c.tab.online.idle()
+    expect(most).toBe(1)
+  })
+})
+
 describe('시간표', () => {
   it('주 기기는 60초마다 바뀐 기록만 올리고, 농장을 바꾸면 3초 뒤 올림', async () => {
     await started()
@@ -474,11 +554,93 @@ describe('새 버전 (stale_web)', () => {
 })
 
 describe('보석 (흔들기)', () => {
-  it('주 기기: 흔들기 보석은 기록에 바로 더함', async () => {
+  it('주 기기: 흔들기 보석도 우편함 길로 (곧 보내고, 자기 줄을 읽어 기록에 한 번)', async () => {
+    await started()
+    c.tab.online.count(0, 2)
+    expect(c.tab.game.gems).toBe(0) // 기록에 바로 굽지 않음
+    expect(c.tab.online.engine!.unsent().gems).toBe(2)
+    expect(c.tab.online.displayGems()).toBe(2)
+    await c.sched.advance(3000) // 3초 뒤 올리기: 보석만 우편함으로
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 2 })
+    await c.sched.advance(ABSORB_IDLE_EVERY_MS + UPLOAD_EVERY_MS)
+    expect(c.tab.game.gems).toBe(2)
+    expect(c.tab.online.displayGems()).toBe(2)
+    expect((c.save()?.farm as Farm).gems).toBe(2)
+  })
+
+  it('로그인하지 않았으면 흔들기 보석은 기록에 바로 더함', async () => {
+    c.auth.user = null
     await started()
     c.tab.online.count(0, 2)
     expect(c.tab.game.gems).toBe(2)
-    expect(c.tab.online.engine!.unsent().gems).toBe(0)
+    expect(c.tab.store.loadRecord()?.farm).toMatchObject({ gems: 2 })
+  })
+
+  it('켤 때 판단(checkStart)을 기다리는 사이 흔든 보석: 같이 치기로 끝나도 주 기기 기록에 정확히 한 번', async () => {
+    c.srv.users.get('u1')!.save = pcRow(500, { ...newFarm(), coins: 70 }, c.sched.now - 10_000)
+    let shake: (() => void) | null = null
+    const inner = c.auth.api()
+    const api: Api = {
+      ...inner,
+      select: async (t, cols, o) => {
+        const r = await inner.select(t, cols, o)
+        if (t === 'saves' && shake) {
+          const f = shake
+          shake = null
+          f() // 서버 기록을 읽어 온 뒤, 판단이 끝나기 전에 흔듦
+        }
+        return r
+      },
+    }
+    const t = c.makeTab({ api })
+    shake = () => t.online.count(0, 3)
+    await started(t)
+    expect(t.online.helping).toBe(true)
+    expect(shake).toBe(null) // 판단 중에 흔들었음
+    expect(t.online.displayGems()).toBe(3)
+    await c.sched.advance(PUSH_EVERY_MS)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 3 })
+    // PC 가 꺼져 이 기기가 이어 받고 자기 우편함 줄을 반영
+    c.srv.setSaveTime('u1', c.sched.now - LEASE_MS - 1000)
+    await c.sched.advance(20_000)
+    expect(t.online.helping).toBe(false)
+    await c.sched.advance(5 * ABSORB_IDLE_EVERY_MS + 2 * UPLOAD_EVERY_MS)
+    expect(t.game.gems).toBe(3)
+    expect(t.online.displayGems()).toBe(3)
+    expect((c.save()?.farm as Farm).gems).toBe(3)
+  })
+
+  it('여기를 주 기기로(takeOver) 하는 사이 흔든 보석: 서버 기록으로 바꿔 끼워도 정확히 한 번', async () => {
+    c.srv.users.get('u1')!.save = pcRow(200, { ...newFarm(), coins: 9, gems: 5 }, c.sched.now - LEASE_MS - 60_000)
+    let shake: (() => void) | null = null
+    const inner = c.auth.api()
+    const api: Api = {
+      ...inner,
+      select: async (t, cols, o) => {
+        const r = await inner.select(t, cols, o)
+        if (t === 'saves' && shake) {
+          const f = shake
+          shake = null
+          f()
+        }
+        return r
+      },
+    }
+    const t = c.makeTab({ api })
+    t.game.replace(50, { ...newFarm(), coins: 3 })
+    await started(t)
+    expect(t.online.status).toBe('conflict') // 고르지 않음
+    shake = () => t.online.count(0, 3)
+    t.online.takeOver()
+    await t.online.idle()
+    expect(shake).toBe(null)
+    expect(t.online.status).toBe('synced')
+    expect(t.game.total).toBe(200) // 서버 기록으로 바꿔 끼움
+    expect(t.online.displayGems()).toBe(8)
+    await c.sched.advance(5 * ABSORB_IDLE_EVERY_MS + 2 * UPLOAD_EVERY_MS)
+    expect(t.game.gems).toBe(8)
+    expect(t.online.displayGems()).toBe(8)
+    expect((c.save()?.farm as Farm).gems).toBe(8)
   })
 
   it('같이 치는 기기: 보석은 밀린 몫으로 보내고, 화면에는 기록 위에 더해 보임', async () => {
@@ -587,6 +749,11 @@ describe('탭 두 개', () => {
     expect(b.online.leader).toBe(false)
     expect(b.online.otherTab).toBe(true)
     expect(b.online.notice).toBe('다른 탭에서 쌀먹이 열려 있어요')
+    // 보기만 하는 탭: count 는 하지 않고 guard 는 막음 (묻지 않음)
+    expect(b.online.guard('buy')).toBe(false)
+    expect(b.asks).toHaveLength(0)
+    b.online.count(0, 2)
+    expect(b.game.gems).toBe(0)
     press(b, 3)
     await c.sched.advance(2 * UPLOAD_EVERY_MS)
     expect(reqs.filter((r) => r !== 'my_profile')).toEqual([])

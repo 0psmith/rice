@@ -248,6 +248,10 @@ export interface OnlineOptions {
   log?: (message: string) => void
 }
 
+/** 줄에서 차례가 왔을 때 할 일이 아니게 됨 (역할이 바뀜 등): 뒤처리(done)도 하지 않음 */
+const SKIP: unique symbol = Symbol('skip')
+type Skip = typeof SKIP
+
 interface StartResult {
   plan: Plan
   d: Decision
@@ -333,6 +337,10 @@ export class Online {
   private mirrorHash: string | null = null
   private mirrorRow: SyncRow | null = null
   private flushing: Promise<void> | null = null
+  /** 일이 있어 미뤄 둔 사용자 선택 (줄이 비면 함) */
+  private deferred: (() => void) | null = null
+  /** 떠 있는 안내 상자 (새 시즌): 닫힌 뒤 다음 질문을 띄움 */
+  private openAsk: Promise<unknown> | null = null
   private queue: Promise<void> = Promise.resolve()
   private pendingWork = 0
   private asker: Asker | null = null
@@ -652,7 +660,11 @@ export class Online {
 
   /** 동기화 일 (파이썬 _sync_job): work 가 끝나면 syncBusy 를 풀고 done(결과, 오류). done 도 같은 줄 차례 안에서 돌아
    * 엔진 상태를 다른 일과 섞지 않습니다 (done 이 새 일을 부르면 그 일은 이 뒤에 섬) */
-  private syncJob<T>(name: string, work: () => Promise<T>, done: (res: T | null, err: unknown) => void | Promise<void>): Promise<void> {
+  private syncJob<T>(
+    name: string,
+    work: () => Promise<T | Skip>,
+    done: (res: T | null, err: unknown) => void | Promise<void>,
+  ): Promise<void> {
     this.pendingWork++
     return this.serial(async () => {
       if (this.stale) {
@@ -660,7 +672,7 @@ export class Online {
         this.pendingWork--
         return
       }
-      let res: T | null = null
+      let res: T | Skip | null = null
       let err: unknown = null
       try {
         res = await work()
@@ -669,11 +681,41 @@ export class Online {
       }
       this.pendingWork--
       try {
-        await done(res, err)
+        if (res !== SKIP) await done(res, err)
       } catch (e) {
         this.log(`[온라인] ${name} 뒤처리 중 오류: ${String(e)}`)
       }
+      this.runDeferred()
     })
+  }
+
+  /** 줄이 비면, 일이 있어 미뤄 둔 사용자 선택(충돌 고르기·여기를 주 기기로)을 합니다 (버리지 않음) */
+  private runDeferred(): void {
+    if (this.pendingWork > 0 || this.deferred === null) return
+    const f = this.deferred
+    this.deferred = null
+    f()
+  }
+
+  /** 지금 이 기기가 주 기기로 올려도 되는지 (줄에서 차례가 왔을 때 다시 봄: 앞의 일이 같이 치기로 바꿨을 수 있음) */
+  private mainTurn(engine: SyncEngine): boolean {
+    return !this.helping && engine.role !== HELPER
+  }
+
+  /** 주 기기 올리기 일 (60초·3초·지금 동기화·떠날 때). 차례가 왔을 때 같이 치는 기기가 됐으면 올리지 않고,
+   * 떠날 때(leave)면 밀린 몫만 보냄 */
+  private async uploadWork(engine: SyncEngine, opts: { leave?: boolean; force?: boolean } = {}): Promise<Decision | null | Skip> {
+    if (!this.mainTurn(engine)) {
+      if (opts.leave && this.helping) {
+        const u = engine.unsent()
+        if (u.presses || u.clicks || u.gems) await engine.push()
+      }
+      return SKIP
+    }
+    const [t, f] = this.snapshot()
+    const counted = engine.unsent()
+    if (!opts.force && !(await this.needsUpload(t, f))) return null
+    return engine.tick(t, f, { force: true, counted })
   }
 
   /** 올리거나 비교할 지금 기록 (먼저 저장). 줄에서 자기 차례가 된 일 안에서 부릅니다 */
@@ -729,16 +771,31 @@ export class Online {
     return this.syncStatus === 'synced' || this.syncStatus === 'syncing' || this.syncStatus === 'offline'
   }
 
+  /** 다른 탭이 맞추고 있어 이 탭은 보기만 함 (count 는 하지 않고 guard 는 막음) */
+  get viewOnly(): boolean {
+    return this.otherTab && !this.leader
+  }
+
+  /** 흔들기 보석을 엔진의 밀린 몫으로 보낼 때인지: 로그인해 맞추는 탭이면 늘 (주 기기·같이 치기·판단 중·충돌·오프라인·새 버전 모두).
+   * 판단 중이나 이어 받는 중에 기록에 바로 더하면, 그 판단이 서버 기록으로 바꿔 끼울 때(같이 치기·받기·이어 받기) 보석이 사라짐 */
+  private gemRoute(): boolean {
+    return this.engine !== null && this.leader && this.user !== null && this.profile !== null
+  }
+
   /** 터치(센 키 입력)와 흔들기 보석을 알립니다. 키 입력은 Game.press 가 이미 기록에 넣은 것이고, 같이 치기 동안 밀린 몫에도 더해
    * localStorage 에 바로 씁니다 (같이 치는 기기면 우편함으로 보내고, 주 기기면 다른 기기로 넘길 때 보낼 몫).
-   * 흔들기 보석은 이것 하나로 넘깁니다 (화면이 game.addGems 를 따로 부르지 않음): 같이 치는 기기면 밀린 몫으로 보내 주 기기가 반영하고
-   * (화면에는 displayGems 로 더해 보임), 그 밖에는 기록에 바로 더하고 저장합니다 */
+   * 흔들기 보석은 이것 하나로 넘깁니다 (화면이 game.addGems 를 따로 부르지 않음). 로그인해 맞추는 중이면 역할과 상관없이 밀린 몫으로
+   * 보내고(주 기기도 우편함 길: 보석만 보낸 뒤 자기 우편함 줄을 읽어 기록에 넣음), 화면에는 displayGems 로 더해 보입니다.
+   * 로그인하지 않았으면 기록에 바로 더하고 저장합니다. 다른 탭이 맞추는 중이면(viewOnly) 아무것도 하지 않습니다 */
   count(presses: number, gems = 0): void {
+    if (this.viewOnly) return
     const g = countOf(gems)
     if (g > 0) {
-      if (this.helping && this.engine !== null) {
-        this.engine.count(0, g)
+      if (this.gemRoute()) {
+        ;(this.engine as SyncEngine).count(0, g)
         this.changed()
+        this.emitGame('money') // 보이는 보석(displayGems)이 바뀜
+        this.farmChanged() // 주 기기면 곧 보냄
       } else {
         this.game.addGems(g)
         this.saveGame()
@@ -750,8 +807,10 @@ export class Online {
   }
 
   /** 농장을 바꾸는 동작(사기·뽑기·켜기·스킨/글꼴 고르기 등) 앞에서 부릅니다. true 면 해도 됨.
-   * 같이 치는 기기면 false 를 돌려주고 화면에 묻습니다 ('blocked'): TAKE_OVER 를 고르면 이 기기가 주 기기가 됩니다 */
+   * 같이 치는 기기면 false 를 돌려주고 화면에 묻습니다 ('blocked'): TAKE_OVER 를 고르면 이 기기가 주 기기가 됩니다.
+   * 다른 탭이 맞추는 중이면(viewOnly) 묻지 않고 false */
   guard(action = ''): boolean {
+    if (this.viewOnly) return false // 다른 탭이 맞추는 중: 이 탭은 보기만
     if (!this.helping) return true
     if (!this.asking && this.asker !== null) void this.tracker.track(this.askBlocked(action))
     return false
@@ -781,11 +840,7 @@ export class Online {
       this.changed()
       void this.syncJob(
         'sync-now',
-        async () => {
-          const [t, f] = this.snapshot()
-          const counted = engine.unsent()
-          return engine.tick(t, f, { force: true, counted })
-        },
+        () => this.uploadWork(engine, { force: true }),
         (d, err) => this.periodicDone(d, err),
       )
     } else {
@@ -821,37 +876,25 @@ export class Online {
   /** 화면을 떠날 때 한 번 (visibilitychange -> hidden, pagehide): 주 기기면 바뀐 기록을 올리고, 같이 치는 기기면 밀린 몫을 보냅니다.
    * 둘이 같이 와도 한 번만 (하는 중이면 그 일을 돌려줌) */
   flush(): Promise<void> {
+    this.saveGame() // 먼저 이 브라우저에 (pagehide 뒤 비동기 일은 끝나지 못할 수 있음)
     if (this.flushing !== null) return this.flushing
     const engine = this.engine
     if (engine === null || !this.leader || this.stale || this.stopped || this.user === null || this.profile === null || !this.started) {
       return Promise.resolve()
     }
     engine.persist()
-    let p: Promise<void>
     if (this.helping) {
       const u = engine.unsent()
       if (!(u.presses || u.clicks || u.gems)) return Promise.resolve()
-      p = this.syncJob(
-        'leave-push',
-        () => engine.push(),
-        (_, err) => {
-          if (err !== null) this.onlineFailed(err)
-          else this.noteGemsHeld()
-        },
-      )
-    } else {
-      if (!(this.syncStatus === 'synced' || this.syncStatus === 'offline' || this.syncStatus === 'syncing')) return Promise.resolve()
-      p = this.syncJob(
-        'leave-upload',
-        async () => {
-          const [t, f] = this.snapshot()
-          const counted = engine.unsent()
-          if (!(await this.needsUpload(t, f))) return null
-          return engine.tick(t, f, { force: true, counted })
-        },
-        (d, err) => this.periodicDone(d, err),
-      )
+    } else if (!(this.syncStatus === 'synced' || this.syncStatus === 'offline' || this.syncStatus === 'syncing')) {
+      return Promise.resolve()
     }
+    // 무엇을 할지(올리기 / 밀린 몫 보내기)는 줄에서 차례가 왔을 때 역할을 보고 정함 (앞의 판단이 역할을 바꿀 수 있음)
+    const p = this.syncJob(
+      'leave',
+      () => this.uploadWork(engine, { leave: true }),
+      (d, err) => this.periodicDone(d, err),
+    )
     const f = p.finally(() => {
       this.flushing = null
     })
@@ -1018,7 +1061,10 @@ export class Online {
     this.syncStatus = 'conflict'
     this.conflict = { d, server }
     this.changed()
-    if (ask && !this.dismissed) void this.tracker.track(this.askConflict())
+    if (ask && !this.dismissed) {
+      const open = this.openAsk ?? Promise.resolve() // 새 시즌 안내가 떠 있으면 닫힌 뒤에
+      void this.tracker.track(open.then(() => this.askConflict()))
+    }
   }
 
   // ----- 기록 바꾸기 -----
@@ -1061,9 +1107,17 @@ export class Online {
     if (!reset || !d.season || engine === null || !engine.noteSeason(d.season)) return
     this.notice = SEASON_NOTICE + (d.backup ? ' 지난 시즌 기록은 이 브라우저에 따로 남겨 두었어요.' : '')
     this.changed()
-    if (this.asker !== null && !this.stopped) {
-      const asker = this.asker
-      void asker('season', { text: SEASON_NOTICE }).catch(() => null)
+    if (this.asker !== null && !this.stopped && !this.asking) {
+      // 다른 상자(충돌 고르기 등) 위에 겹쳐 띄우지 않음. 이 상자가 닫힐 때까지 다음 질문은 기다림 (openAsk)
+      this.asking = true
+      const p = this.asker('season', { text: SEASON_NOTICE })
+        .catch(() => null)
+        .finally(() => {
+          this.asking = false
+          this.openAsk = null
+        })
+      this.openAsk = p
+      void this.tracker.track(p)
     }
   }
 
@@ -1144,7 +1198,8 @@ export class Online {
     const u = engine.unsent()
     void this.syncJob(
       'push',
-      () => engine.push({ presence: !(u.presses || u.clicks || u.gems) }),
+      // 차례가 왔을 때 주 기기가 됐으면 보내지 않음 (주 기기의 밀린 키 입력은 이미 기록에 있어 보내면 두 번 셈)
+      async () => (this.helping ? engine.push({ presence: !(u.presses || u.clicks || u.gems) }) : SKIP),
       (_, err) => {
         if (err !== null) return this.onlineFailed(err)
         this.noteGemsHeld()
@@ -1247,7 +1302,7 @@ export class Online {
     if (engine === null || this.syncBusy || this.stale) return
     void this.syncJob(
       'touch',
-      () => engine.touch(),
+      async () => (this.mainTurn(engine) ? engine.touch() : SKIP),
       (t, err) => {
         if (err !== null) return this.onlineFailed(err)
         if (t === null && !this.helping) {
@@ -1265,17 +1320,17 @@ export class Online {
     if (engine === null || this.helping || this.syncBusy || this.stale || !this.leader) return
     void this.syncJob(
       'periodic',
-      async () => {
-        const [t, f] = this.snapshot()
-        const counted = engine.unsent()
-        if (!(await this.needsUpload(t, f))) return null
-        return engine.tick(t, f, { force: true, counted })
-      },
+      () => this.uploadWork(engine),
       (d, err) => this.periodicDone(d, err),
     )
   }
 
   private periodicDone(d: Decision | null, err: unknown): void {
+    if (this.helping) {
+      // 떠날 때 일이 같이 치는 기기로서 밀린 몫을 보냄 (uploadWork)
+      if (err !== null) this.onlineFailed(err)
+      return
+    }
     if (err !== null) return this.syncFailed(err)
     if (d === null) {
       // 올릴 것이 없음
@@ -1342,7 +1397,11 @@ export class Online {
   resolve(choice: Choice): void {
     const engine = this.engine
     const conflict = this.conflict
-    if (engine === null || conflict === null || this.syncBusy || this.stale) return
+    if (engine === null || conflict === null || this.stale) return
+    if (this.syncBusy) {
+      this.deferred = () => this.resolve(choice) // 하던 일이 끝나면 (그때 충돌이 남아 있으면)
+      return
+    }
     this.syncStatus = 'syncing'
     this.changed()
     void this.syncJob(
@@ -1368,7 +1427,11 @@ export class Online {
    *   gone: 주 기기가 꺼져 저절로 이어 받을 때 그 기기 이름 (그 사이 다른 기기가 먼저 이어 받았으면 그대로 같이 치기).
    * - 그 밖: 이 기기 기록을 백업하고 서버 기록을 받아 바로 이 기기 이름으로 올립니다 */
   takeOver(gone?: string): void {
-    if (this.syncBusy || this.stopped || this.stale || !this.leader || this.user === null || this.profile === null) return
+    if (this.stopped || this.stale || !this.leader || this.user === null || this.profile === null) return
+    if (this.syncBusy) {
+      this.deferred = () => this.takeOver(gone) // 하던 일이 끝나면
+      return
+    }
     const engine = this.ensureEngine()
     this.syncStatus = 'syncing'
     this.changed()
