@@ -1,10 +1,10 @@
-"""쌀먹 Qt - 카드 줄 부품: 구역 제목, 카드 한 장(왼쪽 글, 오른쪽 버튼·스위치), 켜고 끄는 스위치.
+"""쌀먹 Qt - 카드 줄 부품: 구역 제목, 카드 한 장(왼쪽 글, 오른쪽 버튼·스위치·슬라이더), 켜고 끄는 스위치, 슬라이더.
 설정 창과 온라인 창들(계정, 친구·순위, 권한)이 같은 모양을 쓰도록 여기에 둡니다 (RowsMixin 을 창에 섞어 씀)."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QSlider, QVBoxLayout, QWidget
 
-from ssalmeok.ui.theme.consts import SWITCH_H, SWITCH_W
+from ssalmeok.ui.theme.consts import SLIDER_W, SWITCH_H, SWITCH_W
 from ssalmeok.ui.theme.style import font_css, font_spec, skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label
 
@@ -46,6 +46,29 @@ class Switch(QWidget):
     def mouseReleaseEvent(self, e):
         if self.enabled and e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             self.cb(not self.on)
+
+
+class Slider(QSlider):
+    """가로 슬라이더. 휠은 받지 않습니다 (목록을 굴리다가 값이 바뀌지 않게, 휠은 바깥 스크롤로).
+    끄는 도중에 숨겨지면(창이 닫히거나 목록을 다시 만듦) on_cancel 을 부릅니다 (미리 보던 것을 되돌리게)."""
+
+    def __init__(self, value, maximum, step, on_cancel=None):
+        super().__init__(Qt.Horizontal)
+        self.setRange(0, maximum)
+        self.setSingleStep(step)
+        self.setPageStep(step * 2)
+        self.setValue(value)
+        self.setFixedWidth(SLIDER_W)
+        self.setCursor(Qt.PointingHandCursor)
+        self.on_cancel = on_cancel
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+    def hideEvent(self, e):
+        if self.isSliderDown() and self.on_cancel is not None:
+            self.on_cancel()
+        super().hideEvent(e)
 
 
 class RowsMixin:
@@ -90,6 +113,35 @@ class RowsMixin:
         ml, rl = self.card(lay)
         self.text_block(ml, name, desc)
         rl.addWidget(Switch(self.ctl, on, callback, enabled), 0, Qt.AlignRight)
+
+    def slider(self, lay, name, desc, value, maximum, step, text_of, on_move, on_set):
+        """글과 오른쪽 슬라이더 + 값 글자. 끄는 동안은 on_move(값)(미리 보기, 끄다 말면 on_move(None)),
+        놓거나 누르거나 방향키로 바꾸면 on_set(값)(저장). 만든 슬라이더를 돌려줍니다."""
+        ml, rl = self.card(lay)
+        self.text_block(ml, name, desc)
+        box = clear(QWidget())
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(8)
+        sl = Slider(value, maximum, step, lambda: on_move(None))
+        val = label(text_of(value), "hot9")
+        val.ensurePolished()
+        val.setMinimumWidth(val.fontMetrics().horizontalAdvance(text_of(maximum)) + 2)
+        val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        hl.addWidget(sl)
+        hl.addWidget(val)
+
+        def changed(v):
+            val.setText(text_of(v))
+            if sl.isSliderDown():
+                on_move(v)
+            else:
+                on_set(v)
+
+        sl.valueChanged.connect(changed)
+        sl.sliderReleased.connect(lambda: on_set(sl.value()))
+        rl.addWidget(box, 0, Qt.AlignRight)
+        return sl
 
     def action(self, lay, name, desc, btn_text, callback, obj="ghost", enabled=True):
         """글과 오른쪽 버튼 하나. 만든 버튼을 돌려줍니다."""

@@ -37,6 +37,7 @@ from ssalmeok.core.game import Game
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
+from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
 
@@ -46,9 +47,9 @@ ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
              "boost": {"money"}}
-# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. card_translucent: 배경 그림 스킨에서 기본 화면 작물 카드를 반투명하게
+# 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "bg_anim": True, "mini_crops": True, "auto_update": True, "card_translucent": False}
+            "bg_anim": True, "mini_crops": True, "auto_update": True}
 
 
 class Controller(QObject):
@@ -430,6 +431,19 @@ class Controller(QObject):
         if key == "mini_crops" and not self.mini_crops_can_hide():
             return
         self.settings[key] = bool(on)
+        self.emit({"settings"}, save_now=True)
+
+    def card_clear(self):
+        """기본 화면 작물 칸 투명도 % (0 = 불투명)"""
+        return card_clear(self.settings)
+
+    def set_card_clear(self, value):
+        """작물 칸 투명도를 바꾸고 저장합니다. 예전 스위치(card_translucent)는 지움. 같은 값이면 아무것도 안 함."""
+        value = clean_card_clear(value)
+        if value == self.card_clear() and CARD_CLEAR_KEY in self.settings:
+            return
+        self.settings[CARD_CLEAR_KEY] = value
+        self.settings.pop(LEGACY_KEY, None)
         self.emit({"settings"}, save_now=True)
 
     def set_walk_monitor(self, dev, mons):
