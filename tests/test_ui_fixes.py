@@ -350,6 +350,18 @@ class TipsTest(Case):
             self.assertEqual(tips._tip.text(), name)
         self.assertEqual(tips._tip.styleSheet(), tip_stylesheet(*win.ctl.look_ids()))
 
+    def test_money_icon_tips(self):
+        """이슈 #6: 상단 재화 그림 말풍선은 무엇인지와 얻는 법, 숫자 말풍선은 단위로 줄이지 않은 전체 숫자"""
+        win = self.window(coins=123_456_789)
+        want = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}
+        for kind, tip in want.items():
+            m = win.topbar.money[kind]
+            self.assertIsNotNone(m["pic"])
+            self.assertEqual(m["pic"].toolTip(), tip)
+            tips._show(m["pic"])
+            self.assertEqual(tips._tip.text(), tip)
+        self.assertEqual(win.topbar.money["coin"]["lbl"].toolTip(), "123,456,789 코인")
+
     def test_mini_icons_have_tips(self):
         """F3: 미니 화면의 아이콘(부스트 그림)도 말풍선이 있음"""
         win = self.window({"mini": True})
