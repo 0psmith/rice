@@ -5,6 +5,15 @@ import { type Farm, newFarm } from '../src/core/farm'
 import { type Api, ApiError, AuthError, NetError, apiErrorFrom } from '../src/net/api'
 import { ServerClock } from '../src/net/clock'
 import { BACKUP_KEEP, MemoryStorage, SyncStore } from '../src/net/store'
+
+/** 고른 칸에 쓰기가 실패하는 저장소 (저장 공간이 모자람 흉내) */
+class FailingStorage extends MemoryStorage {
+  readonly fail = new Set<string>()
+  override setItem(key: string, value: string): void {
+    if (this.fail.has(key)) throw new DOMException('꽉 참', 'QuotaExceededError')
+    super.setItem(key, value)
+  }
+}
 import {
   DEFAULT_DEVICE_NAME,
   LeaseLostError,
@@ -12,6 +21,7 @@ import {
   SaveVersionOlderError,
   SeasonChangedError,
   ServerNewerError,
+  StoreError,
   SyncEngine,
 } from '../src/net/syncEngine'
 import {
@@ -277,14 +287,14 @@ describe('엔진: 주 기기', () => {
     expect([c.save()!.device_id, c.save()!.total]).toEqual([c.eng.deviceId, 200])
   })
 
-  it('받기는 반영 위치(보석 포함)를 그 기록의 것으로 바꾸고 밀린 몫을 지움', async () => {
+  it('받기는 반영 위치(보석 포함)를 그 기록의 것으로 바꾸고 밀린 키 입력을 지움 (밀린 보석은 남김)', async () => {
     c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c, { absorbed: { mac: { presses: 11, clicks: 1 } }, absorbed_gems: { pad: 7, x: 'y' } })
     c.eng.count(3, 1)
     await c.eng.download()
     expect(c.eng.absorbed()).toEqual({ mac: { presses: 11, clicks: 1 } })
     expect(c.eng.absorbedGems()).toEqual({ pad: 7, x: 0 })
     expect(stateOf(c.storage).absorbed_gems).toEqual({ pad: 7, x: 0 })
-    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 1 })
   })
 
   it('보석 반영 위치는 기록과 같이 올라가고, 다른 계정이면 지움', async () => {
@@ -678,5 +688,132 @@ describe('엔진: 시즌', () => {
       throw new NetError()
     })
     await expect(c.eng.checkStart(...A)).rejects.toBeInstanceOf(NetError)
+  })
+})
+
+describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음', () => {
+  /** 예전 서버에서 같이 치던 기기: 보석 2개가 밀려 있음 (gemsHeld) */
+  async function heldHelper(): Promise<SyncEngine> {
+    c.srv.oldGems = true
+    c.srv.users.get('u1')!.save = pcRow(B, 10_000, c)
+    c.eng.setRole(HELPER)
+    c.eng.count(5, 2)
+    await c.eng.push()
+    expect(c.eng.gemsHeld).toBe(true)
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 2 })
+    return c.eng
+  }
+
+  it('예전 서버, 밀린 보석 -> 주 기기가 꺼져 이어 받기(RESUME, push 뒤 claim) -> 서버 농장에 보석, 밀린 몫은 비움', async () => {
+    const eng = await heldHelper()
+    c.t.now += 130_000 // 주 기기가 꺼짐
+    const [d, server] = await eng.checkStart(...B)
+    expect(planStart(d, server, eng.role, eng.deviceId, c.clock.now())).toBe(RESUME)
+    await eng.push() // 보내지 못한 보석은 그대로
+    const [total, f] = await eng.claim(server!)
+    expect([total, f.gems]).toEqual([200, 2]) // 돌려준 기록에 들어 있음 (부르는 쪽이 이것을 씀)
+    expect((c.save()!.farm as Farm).gems).toBe(2)
+    expect(c.save()!.device_id).toBe(eng.deviceId)
+    expect(eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    expect(stateOf(c.storage).outbox).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    // 그 뒤 켤 때 NOTHING 이어도 두 번 넣지 않음
+    const [d2] = await eng.checkStart(total, f)
+    expect(d2.action).toBe(NOTHING)
+    expect((c.save()!.farm as Farm).gems).toBe(2)
+  })
+
+  it('claim 올리기가 실패하면 밀린 보석은 그대로 남음 (다음에 다시)', async () => {
+    const eng = await heldHelper()
+    const stale = { ...c.save()!, updated_at: iso(T0 - 99_000) } // 그 사이 다른 기기가 씀
+    await expect(eng.claim(stale)).rejects.toBeInstanceOf(LeaseLostError)
+    expect(eng.unsent().gems).toBe(2)
+    expect(stateOf(c.storage).outbox).toMatchObject({ gems: 2 })
+    expect((c.save()!.farm as Farm).gems).toBe(0)
+    c.srv.offline = true
+    await expect(eng.claim(c.save()!)).rejects.toBeInstanceOf(NetError)
+    expect(eng.unsent().gems).toBe(2)
+    c.srv.offline = false
+    const [, f] = await eng.claim(c.save()!)
+    expect([f.gems, (c.save()!.farm as Farm).gems, eng.unsent().gems]).toEqual([2, 2, 0])
+  })
+
+  it('켤 때 NOTHING·받기는 밀린 보석을 지우지 않고, takeOver(claim)·resolve(LOCAL) 가 넣어 올림', async () => {
+    const eng = await heldHelper()
+    await eng.download()
+    expect(eng.heldGems()).toBe(2)
+    const [d] = await eng.checkStart(...B)
+    expect(d.action).not.toBe(UPLOAD)
+    expect(eng.heldGems()).toBe(2)
+    const [got] = await eng.takeOver(...B, { claim: true })
+    expect([got![1].gems, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([2, 2, 0])
+    // resolve(LOCAL): 넣었으면 null 대신 올린 기록
+    eng.count(0, 3)
+    c.srv.users.get('u1')!.save = pcRow(A, 3_600_000, c)
+    const [rec] = await eng.resolve(LOCAL, ...B, c.save())
+    expect([rec![1].gems, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([3, 3, 0])
+    const [none] = await eng.resolve(LOCAL, ...B, c.save())
+    expect(none).toBeNull() // 밀린 보석이 없으면 파이썬처럼 null
+  })
+
+  it('주 기기 켤 때 NOTHING 이어도 밀린 보석이 있으면 UPLOAD (record 에 넣음), tick 도 넣어 올리고 기록을 돌려줌', async () => {
+    await c.eng.upload(...A)
+    c.eng.count(0, 2) // 예: 같이 치다 남은 보석
+    const [d] = await c.eng.checkStart(...A)
+    expect([d.action, d.moved, d.heldGems, d.record![1].gems, d.local!.gems]).toEqual([UPLOAD, true, 2, 2, 2])
+    expect(c.eng.heldGems()).toBe(2) // 올리기 전에는 그대로
+    await c.eng.upload(...d.record!, { heldGems: d.heldGems })
+    expect([(c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([2, 0])
+    // tick: 기록이 같아도 밀린 보석을 넣어 올림
+    c.eng.count(0, 1)
+    const t = await c.eng.tick(...d.record!, { force: true })
+    expect([t.action, t.moved, t.record![1].gems, (c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([UPLOAD, true, 3, 3, 0])
+    expect((await c.eng.tick(...t.record!, { force: true })).action).toBe(NOTHING)
+  })
+
+  it('upload 의 counted 는 보석을 빼지 않음 (보석은 heldGems 로만)', async () => {
+    c.eng.count(4, 2)
+    await c.eng.upload(...A, { counted: c.eng.unsent() })
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 2 })
+    const [rec, n] = c.eng.withHeldGems(...A)
+    await c.eng.upload(...rec, { heldGems: n })
+    expect([(c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([2, 0])
+  })
+})
+
+describe('고침 2·3: 저장소에 못 쓰면 덮어쓰거나 보내지 않음', () => {
+  function failing() {
+    const st = new FailingStorage()
+    const eng = c.make({ storage: st })
+    return { st, eng }
+  }
+
+  it('백업을 못 남기면 resolve(SERVER)·resolve(LOCAL)·takeOver·becomeHelper·seasonBackup 이 StoreError, 기록은 그대로', async () => {
+    const { st, eng } = failing()
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c)
+    const [, server] = await eng.checkStart(...A)
+    st.fail.add('ssalmeok:backups')
+    const before = JSON.stringify(stateOf(st))
+    await expect(eng.resolve(SERVER, ...A, server)).rejects.toBeInstanceOf(StoreError)
+    await expect(eng.resolve(LOCAL, ...A, server)).rejects.toBeInstanceOf(StoreError)
+    await expect(eng.takeOver(...A, { claim: true })).rejects.toBeInstanceOf(StoreError)
+    expect(() => eng.seasonBackup(1, ...A)).toThrow(StoreError)
+    expect(JSON.stringify(stateOf(st))).toBe(before) // 받지 않음
+    expect(c.writes()).toBe(0) // 올리지 않음
+    expect(c.save()!.total).toBe(200)
+    eng.setRole(MAIN)
+    await expect(eng.becomeHelper(...B)).rejects.toBeInstanceOf(StoreError)
+    expect(eng.role).toBe(MAIN) // 같이 치기로 바꾸지 않음
+  })
+
+  it('보내기 전에 inflight 를 못 적으면 보내지 않음', async () => {
+    const { st, eng } = failing()
+    eng.count(7, 1)
+    st.fail.add('ssalmeok:sync')
+    await expect(eng.push()).rejects.toBeInstanceOf(StoreError)
+    expect(c.srv.pushes).toEqual([])
+    st.fail.clear()
+    await eng.push() // 다시 쓸 수 있으면 같은 묶음을 보냄
+    expect(c.srv.pushes.map((p) => [p.p_presses, p.p_gems, p.p_seq])).toEqual([[7, 1, 1]])
+    expect(eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
   })
 })

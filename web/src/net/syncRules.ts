@@ -36,9 +36,8 @@ export const TOUCH_EVERY_MS = SYNC.TOUCH_EVERY * 1000
 /** 한 번에 보내는 키 입력·클릭 상한 (서버 push_presses 와 같음) */
 export const PUSH_MAX_PRESSES = SYNC.PUSH_MAX_PRESSES
 export const PUSH_MAX_CLICKS = SYNC.PUSH_MAX_CLICKS
-/** 한 번에 보내는 흔들기 보석 상한: 서버 push_presses 의 p_gems 상한 (supabase/migrations/20261217000000_inbox_gems.sql 의 100).
- * 파이썬 PC 앱은 보석을 보내지 않아 이 숫자가 파이썬에 없습니다 (게임 숫자가 아니라 서버 약속). */
-export const PUSH_MAX_GEMS = 100
+/** 한 번에 보내는 흔들기 보석 상한 (서버 push_presses 의 p_gems 상한과 같음, 파이썬 net/sync.py PUSH_MAX_GEMS) */
+export const PUSH_MAX_GEMS = SYNC.PUSH_MAX_GEMS
 /** 반영 위치를 기억하는 기기 수 상한 */
 export const ABSORBED_MAX = SYNC.ABSORBED_MAX
 /** 같이 치는 기기에서 온 것을 한 번에 반영하는 상한 (core/game.ts remoteInput 과 같음) */
@@ -130,6 +129,8 @@ export interface Decision {
   season: number
   /** 화면이 남긴 시즌 백업 이름 */
   backup: string
+  /** record 에 넣은 밀린 흔들기 보석 (엔진이 채움. upload 의 heldGems 로 넘김) */
+  heldGems: number
 }
 
 export function decision(action: Action, over: Partial<Omit<Decision, 'action'>> = {}): Decision {
@@ -146,6 +147,7 @@ export function decision(action: Action, over: Partial<Omit<Decision, 'action'>>
     stale: false,
     season: 0,
     backup: '',
+    heldGems: 0,
     ...over,
   }
 }

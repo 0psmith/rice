@@ -83,6 +83,7 @@ ABSORB_IDLE_EVERY = 30                  # 주 기기: 같이 치는 기기가 �
 TOUCH_EVERY = 30                        # 주 기기: 올리지 않은 채 이만큼 지나면 '켜 있음'만 새로 함 (LEASE_SECS 보다 충분히 짧게)
 PUSH_MAX_PRESSES = 200_000              # 한 번에 보내는 키 입력 상한 (서버 push_presses 와 같음)
 PUSH_MAX_CLICKS = 20_000                # 한 번에 보내는 클릭 상한 (서버와 같음)
+PUSH_MAX_GEMS = 100                     # 한 번에 보내는 흔들기 보석 상한 (서버 push_presses 의 p_gems 와 같음. PC 앱은 보석을 보내지 않고 웹이 씀)
 ABSORBED_MAX = 20                       # 반영 위치를 기억하는 기기 수 상한 (서버 우편함도 한 사람당 20줄)
 
 UPLOAD, DOWNLOAD, CONFLICT, NOTHING, OTHER_DEVICE = "upload", "download", "conflict", "nothing", "other_device"

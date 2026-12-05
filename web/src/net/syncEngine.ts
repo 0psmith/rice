@@ -15,7 +15,13 @@
 //    (보석이 있는 묶음만. 보석이 없으면 p_gems 를 넣지 않아 예전 서버에서도 그대로 동작). p_gems 를 모르는 예전 서버(404 / PGRST202)면
 //    보석은 밀린 몫으로 되돌려 이 브라우저에 모아 두고(gemsHeld), 같은 seq 로 횟수만 다시 보냅니다. 그 뒤로 이 엔진은 보석을 보내지 않고
 //    (다음에 켜면 다시 해 봄), 보석은 버리지 않습니다.
+//  - 밀린 보석(outbox.gems)은 서버가 받은 적 없는 보석입니다. 어느 기록에도 들어 있지 않다고 보고, 지우지 않습니다:
+//    받기(download)·켤 때 NOTHING·dropUnsent 는 키 입력·클릭만 지우고 보석은 남깁니다 (counted 의 gems 도 보지 않음).
+//    이 기기가 주 기기가 되며 올릴 때(claim, takeOver(claim), resolve(LOCAL), 지난 시즌 받기의 다시 올리기) 보석을 기록의 farm.gems 에
+//    더해 올리고, 올리기가 잘 됐을 때만 밀린 몫에서 뺍니다. 그때 돌려주는 기록에 그 보석이 들어 있으니 부르는 쪽은 그 기록을 씁니다.
+//    다른 길로 올릴 때는 withHeldGems 로 더한 기록과 heldGems 를 upload 에 넘깁니다. 화면은 밀린 보석을 기록에 굽지 말고 pendingGems 로 더해 보입니다.
 //  - count(presses, gems) 는 바로 저장합니다 (파이썬은 몇 초마다 persist).
+//  - 백업(store.backup)이나 보내기 전 저장을 못 하면 StoreError 로 멈춥니다 (덮어쓰거나 보내지 않음, 파이썬 write_backup 이 OSError 를 내는 것과 같음).
 //  - 백업은 파일이 아니라 store.backup (최근 5벌). 남긴 이름을 돌려줍니다.
 //  - 서버 최소 버전 거절(min_version.sql)은 오류 이름이 같은 save_version_older 라 서버가 붙인 안내(hint)로 가립니다.
 import { type CropLike, isDict } from '../core/farm'
@@ -25,6 +31,7 @@ import { CLOCK } from './clock'
 import { currentSeason } from './feeds'
 import { type Backup, type Box, type Inflight, type SyncState, SyncStore } from './store'
 import {
+  summary,
   type Absorbed,
   type AbsorbedGems,
   type Choice,
@@ -99,6 +106,13 @@ export class SaveVersionOlderError extends ServerNewerError {}
 export class MinVersionError extends SaveVersionOlderError {
   constructor(version: string) {
     super(version, `이 버전으로는 기록을 올릴 수 없어요 (v${version} 이상 필요). 쌀먹을 새로 고쳐 주세요.`)
+  }
+}
+
+/** 이 브라우저 저장소에 쓰지 못했음 (저장 공간이 모자람 등). 기록을 덮어쓰거나 보내기 전에 멈춥니다 */
+export class StoreError extends OnlineError {
+  constructor(message: string = '이 브라우저에 기록을 남기지 못했어요. 저장 공간을 확인해 주세요.') {
+    super(message)
   }
 }
 
@@ -249,12 +263,33 @@ export class SyncEngine {
     this.state.outbox = b
   }
 
+  /** 키 입력·클릭의 밀린 몫과 보내는 중인 묶음을 지웁니다. 밀린 보석은 남김 (서버가 받은 적 없고 어느 기록에도 없음) */
   private clearOutbox(): void {
-    this.state.outbox = zeroBox()
+    this.state.outbox = { ...zeroBox(), gems: boxOf(this.state.outbox).gems }
     delete this.state.inflight
   }
 
-  /** 밀린 몫을 버립니다 (그 몫이 이미 들어 있는 이 기기 기록을 통째로 올릴 때) */
+  /** 밀린 보석 (서버가 받은 적 없음) */
+  heldGems(): number {
+    return boxOf(this.state.outbox).gems
+  }
+
+  /** 기록에 밀린 보석을 더한 것: [기록, 더한 보석]. upload(..., {heldGems}) 에 그 수를 넘기면 올린 뒤 밀린 몫에서 뺍니다 */
+  withHeldGems(total: unknown, farm: unknown): [SyncRecord, number] {
+    const [t, f] = this.normalize(total, farm)
+    const n = this.heldGems()
+    if (n > 0) f.gems += n
+    return [[t, f], n]
+  }
+
+  /** 백업을 남기고 이름을 돌려줌. 못 남기면 StoreError (덮어쓰기 전에 멈춤) */
+  private backupOrThrow(label: string, total: number, farm: unknown): string {
+    const name = this.store.backup(label, total, farm)
+    if (name === null) throw new StoreError('고르지 않은 기록을 이 브라우저에 남기지 못해서 바꾸지 않았어요. 저장 공간을 확인해 주세요.')
+    return name
+  }
+
+  /** 밀린 키 입력·클릭을 버립니다 (그 몫이 이미 들어 있는 이 기기 기록을 통째로 올릴 때). 밀린 보석은 남김 */
   dropUnsent(): void {
     this.clearOutbox()
     this.save()
@@ -321,7 +356,7 @@ export class SyncEngine {
     const was = this.state.role
     const base = this.state.last_synced_local_hash
     if (was !== HELPER && total && (await this.hash(total, farm)) !== base) {
-      name = this.store.backup('local', total, farm)
+      name = this.backupOrThrow('local', total, farm)
     }
     this.setRole(HELPER)
     return name
@@ -370,10 +405,10 @@ export class SyncEngine {
     return this.season
   }
 
-  /** 지난 시즌 기록을 'season-<번호>' 백업으로 남깁니다. 남긴 이름 */
-  seasonBackup(oldSeason: number, total: unknown, farm: unknown): string | null {
+  /** 지난 시즌 기록을 'season-<번호>' 백업으로 남깁니다. 남긴 이름 (못 남기면 StoreError: 초기화하기 전에 멈춤) */
+  seasonBackup(oldSeason: number, total: unknown, farm: unknown): string {
     const [t, f] = this.normalize(total, farm)
-    return this.store.backup(`season-${oldSeason}`, t, f)
+    return this.backupOrThrow(`season-${oldSeason}`, t, f)
   }
 
   /** 남긴 기록들 */
@@ -418,9 +453,20 @@ export class SyncEngine {
     const state = { ...this.state }
     let d = await decideStart(state, total, farm, server, this.deviceId, uid, this.now(), localTime, this.appVersion, this.crops())
     ;[d, server] = await seasonPlan(d, state, total, farm, server, season, uid, this.crops())
+    const held = this.heldGems()
+    if (held > 0 && (d.action === UPLOAD || d.action === NOTHING)) {
+      // 밀린 보석(서버가 받은 적 없음)이 있으면 올릴 기록에 넣음: NOTHING 도 UPLOAD 로 (같이 치던 기기면 planStart 가 RESUME -> claim).
+      // 부르는 쪽은 d.record 를 화면에 쓰고(moved) upload(...d.record, {heldGems: d.heldGems}) 로 올림
+      if (d.action === NOTHING) {
+        this.clearOutbox() // NOTHING 과 같이: 밀린 키 입력은 서버 기록에 이미 있음 (보석은 남김)
+        this.save()
+      }
+      const [rec] = this.withHeldGems(...(d.record ?? [total, farm]))
+      d = { ...d, action: UPLOAD, record: rec, moved: true, heldGems: held, local: summary(rec[0], rec[1], d.local?.time ?? localTime, this.crops()) }
+    }
     if (d.action === NOTHING && server) {
       this.mark(uid, server.updated_at, await this.hash(total, farm))
-      this.clearOutbox() // 서버와 같음: 이 기기에서 친 것은 모두 서버 기록에 있음
+      this.clearOutbox() // 서버와 같음: 이 기기에서 친 것은 모두 서버 기록에 있음 (밀린 보석은 남김)
       this.state.role = MAIN
       this.save()
     }
@@ -440,14 +486,22 @@ export class SyncEngine {
     return (await this.periodic(total, farm))[0]
   }
 
-  /** 시간표가 부르는 한 번: 때가 됐고(force 면 늘) 할 일이 UPLOAD 면 올립니다. Decision 을 돌려줌
+  /** 시간표가 부르는 한 번: 때가 됐고(force 면 늘) 할 일이 UPLOAD 면 올립니다. Decision 을 돌려줌.
+   * 밀린 보석을 넣어 올렸으면 Decision 의 moved 가 true 이고 record 가 올린 기록입니다 (부르는 쪽이 그 기록을 화면에 씀)
    * (OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 부르는 쪽이 묻기·알리기).
    * counted: 이 기록에 들어 있는 밀린 몫 (올리면 밀린 몫에서 뺌). 멈춘 상태(halted)면 서버에 가지 않고 그 오류 */
   async tick(total: number, farm: unknown, options: { force?: boolean; counted?: Partial<Unsent> | null } = {}): Promise<Decision> {
     if (this.halted) throw this.halted
     if (!options.force && !due(this.lastUpload, this.now())) return decision(NOTHING)
-    const [d, meta] = await this.periodic(total, farm)
-    if (d.action === UPLOAD) await this.upload(total, farm, { checked: meta, counted: options.counted }) // 방금 읽은 행으로 확인
+    let [d, meta] = await this.periodic(total, farm)
+    const held = this.heldGems()
+    if (held > 0 && d.action === NOTHING) d = decision(UPLOAD) // 기록은 같아도 밀린 보석을 넣어 올림
+    if (d.action === UPLOAD) {
+      // 방금 읽은 행으로 확인. 밀린 보석이 있으면 넣어 올리고 그 기록을 돌려줌 (moved: 부르는 쪽이 record 를 화면에 씀)
+      const [rec] = this.withHeldGems(total, farm)
+      await this.upload(rec[0], rec[1], { checked: meta, counted: options.counted, heldGems: held })
+      if (held > 0) d = { ...d, record: rec, moved: true, heldGems: held }
+    }
     return d
   }
 
@@ -460,8 +514,14 @@ export class SyncEngine {
   /** 이 기기 기록을 서버에 올리고 동기화 상태를 고칩니다. 서버가 돌려준 행.
    * checked: 방금 읽은 서버 행(전체 또는 기기·시각·버전, 없으면 null). 안 주면(undefined) 올리기 전에 새로 읽습니다.
    * 서버 행이 있으면 그 시각이 그대로일 때만 고치고(아니면 LeaseLostError), 없으면 새로 넣습니다.
-   * 반영 위치(absorbed, 예전 서버가 아니면 absorbed_gems)도 같이 올리고 이 기기를 주 기기로 적습니다. */
-  async upload(total: number, farm: unknown, options: { checked?: SyncRow | null; counted?: Partial<Unsent> | null } = {}): Promise<SyncRow> {
+   * 반영 위치(absorbed, 예전 서버가 아니면 absorbed_gems)도 같이 올리고 이 기기를 주 기기로 적습니다.
+   * counted: 이 기록에 들어 있는 밀린 키 입력·클릭 (gems 는 보지 않음). heldGems: 이 기록에 더한 밀린 보석 (withHeldGems).
+   * 둘 다 올리기가 잘 됐을 때만 밀린 몫에서 뺍니다. */
+  async upload(
+    total: number,
+    farm: unknown,
+    options: { checked?: SyncRow | null; counted?: Partial<Unsent> | null; heldGems?: number } = {},
+  ): Promise<SyncRow> {
     if (this.halted) throw this.halted
     const uid = this.user()
     const checked = options.checked === undefined ? await this.fetchMeta() : options.checked
@@ -504,7 +564,8 @@ export class SyncEngine {
     }
     const back = isDict(rows[0]) ? rows[0] : {}
     this.mark(uid, back.updated_at, await this.hash(t, f))
-    this.uncount(options.counted)
+    if (options.counted) this.uncount({ presses: options.counted.presses, clicks: options.counted.clicks })
+    if (options.heldGems) this.uncount({ gems: options.heldGems })
     this.state.role = MAIN
     this.state.multi_user = uid
     this.save()
@@ -539,12 +600,18 @@ export class SyncEngine {
     this.clearOutbox()
     this.save()
     this.lastUpload = this.now()
-    if (row[STALE]) await this.upload(t, f, { checked: row })
+    if (row[STALE]) {
+      // 지난 시즌 기록을 새 시즌으로 다시 올림 (주 기기로): 밀린 보석도 넣어 올리고 그 기록을 돌려줌
+      const [rec, held] = this.withHeldGems(t, f)
+      await this.upload(rec[0], rec[1], { checked: row, heldGems: held })
+      return rec
+    }
     return [t, f]
   }
 
   /** CONFLICT 에서 고른 쪽으로 맞춥니다. 고르지 않은 쪽은 백업으로 남깁니다.
-   * LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> [null, 남긴 이름]
+   * LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> [null, 남긴 이름] (밀린 보석을 넣어 올렸으면 null 대신 올린 기록)
+   * 백업을 못 남기면 아무것도 하지 않고 StoreError
    * SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> [[total, farm], 남긴 이름]
    * 고르는 사이 더 새 버전이 썼거나 server 가 더 새 버전의 것이면 아무것도 하지 않고 ServerNewerError */
   async resolve(
@@ -560,14 +627,15 @@ export class SyncEngine {
       let name: string | null = null
       if (server) {
         const [st, sf] = this.normalize(server.total, server.farm)
-        name = this.store.backup('server', st, sf)
+        name = this.backupOrThrow('server', st, sf)
       }
-      await this.upload(total, farm, { checked: meta, counted: options.counted })
-      return [null, name]
+      const [rec, held] = this.withHeldGems(total, farm)
+      await this.upload(rec[0], rec[1], { checked: meta, counted: options.counted, heldGems: held })
+      return [held > 0 ? rec : null, name] // 밀린 보석을 넣었으면 그 기록을 써야 함
     }
     if (choice === SERVER) {
       this.refuseNewer(server)
-      const name = this.store.backup('local', total, farm)
+      const name = this.backupOrThrow('local', total, farm)
       return [await this.download(server), name]
     }
     throw new Error(`choice 는 '${LOCAL}' / '${SERVER}' 중 하나예요`)
@@ -580,11 +648,13 @@ export class SyncEngine {
     this.user() // 로그인 확인 (백업을 만들기 전에)
     const server = await this.fetchServer()
     this.refuseNewer(server)
-    const name = this.store.backup('local', total, farm)
+    const name = this.backupOrThrow('local', total, farm)
     const got = server ? await this.download(server) : null
     if (options.claim) {
-      const [t, f] = got ?? [total, farm]
-      await this.upload(t, f, { checked: server })
+      // 이 기기가 주 기기가 됨: 밀린 보석(서버가 받은 적 없음)을 넣어 올리고, 넣었으면 그 기록을 돌려줌
+      const [rec, held] = this.withHeldGems(...(got ?? [total, farm]))
+      await this.upload(rec[0], rec[1], { checked: server, heldGems: held })
+      return [got || held > 0 ? rec : null, name]
     }
     return [got, name]
   }
@@ -612,7 +682,8 @@ export class SyncEngine {
         this.uncount(fl)
         this.state.inflight = fl
       }
-      this.save() // 보내기 전에 적어 둠: 응답 전에 꺼져도 다음에 같은 번호로 다시
+      // 보내기 전에 적어 둠: 응답 전에 꺼져도 다음에 같은 번호로 다시. 못 적으면 보내지 않음 (다시 켰을 때 두 번 셀 수 있으므로)
+      if (!this.save()) throw new StoreError()
       const askedPresence = presence
       presence = false
       const args: Record<string, unknown> = {
@@ -679,14 +750,16 @@ export class SyncEngine {
 
   /** 같이 치던 이 기기가 주 기기가 됩니다: 서버 기록(server, 방금 읽은 전체 행)을 그대로 이 기기 이름으로 올려
    * (그 사이 다른 기기가 쓰지 않았을 때만, 아니면 LeaseLostError) 그 기록 [total, farm] 을 돌려줍니다.
-   * 반영 위치도 그 기록의 것을 이어 씁니다. 밀린 몫은 먼저 push 해 두면 주 기기로서 우편함에서 반영합니다. */
+   * 반영 위치도 그 기록의 것을 이어 씁니다. 밀린 몫은 먼저 push 해 두면 주 기기로서 우편함에서 반영합니다.
+   * 그래도 남은 밀린 보석은 돌려주는 기록의 farm.gems 에 들어 있습니다 (부르는 쪽은 이 기록을 씀). */
   async claim(server: SyncRow): Promise<SyncRecord> {
     this.user()
     this.refuseNewer(server)
-    const [t, f] = this.normalize(server.total, server.farm)
+    // 밀린 보석(예전 서버라 보내지 못한 것 등, 서버가 받은 적 없음)은 기록에 넣어 올리고, 잘 올렸을 때만 밀린 몫에서 뺌
+    const [[t, f], held] = this.withHeldGems(server.total, server.farm)
     this.state.absorbed = cleanAbsorbed(server.absorbed)
     this.state.absorbed_gems = cleanAbsorbedGems(server.absorbed_gems)
-    await this.upload(t, f, { checked: server })
+    await this.upload(t, f, { checked: server, heldGems: held })
     return [t, f]
   }
 

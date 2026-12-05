@@ -109,7 +109,7 @@ def build():
                                  "SHAKE_TAP_NEED")),
         "sync": dict(_consts(net_sync, ("LEASE_SECS", "UPLOAD_EVERY", "PUSH_EVERY", "PRESENCE_EVERY", "MIRROR_EVERY",
                                         "ABSORB_EVERY", "ABSORB_IDLE_EVERY", "TOUCH_EVERY", "PUSH_MAX_PRESSES",
-                                        "PUSH_MAX_CLICKS", "ABSORBED_MAX")),
+                                        "PUSH_MAX_CLICKS", "PUSH_MAX_GEMS", "ABSORBED_MAX")),
                      REMOTE_MAX_PRESSES=REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS=REMOTE_MAX_CLICKS,
                      REMOTE_MAX_GEMS=REMOTE_MAX_GEMS),
         "policy": {"POLICY_CHECK_MS": POLICY_CHECK_MS, "POLICY_SEEN_MS": POLICY_SEEN_MS, "DUE_MAX_MS": DUE_MAX_MS},
