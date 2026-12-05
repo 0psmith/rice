@@ -26,16 +26,26 @@ as $$
          ('min_seconds', 0, 600, 10, true)
 $$;
 
--- 등수의 보상 (1~3 밖이면 0)
+-- 있던 설정에는 2·3등 칸이 없어 기본값(30, 15)이 붙음: 1등 보상이 그보다 작거나 0(주간 보상 끔)이면 순서가 깨지므로
+-- 2등 = least(30, 1등), 3등 = least(15, 2등) 으로 적어 둠 (이미 칸이 있으면 그 값도 순서에 맞춤)
+update public.app_config c
+   set value = (cfg || jsonb_build_object('weekly_bonus_2', b2, 'weekly_bonus_3', least((cfg ->> 'weekly_bonus_3')::int, b2)))::text,
+       updated_at = now()
+  from (select private.arcade_cfg() as cfg) s
+       cross join lateral (select least((s.cfg ->> 'weekly_bonus_2')::int, (s.cfg ->> 'weekly_bonus')::int) as b2) x
+ where c.key = 'arcade';
+
+-- 등수의 보상 (1~3 밖이면 0). 저장된 값이 순서를 어겨도 윗 등수보다 많이 주지 않음 (예전 앱은 1등 보상으로 자름)
 create function private.arcade_prize(p_rank bigint)
 returns int
 language sql stable set search_path = ''
 as $$
-  select case p_rank when 1 then (c ->> 'weekly_bonus')::int
-                     when 2 then (c ->> 'weekly_bonus_2')::int
-                     when 3 then (c ->> 'weekly_bonus_3')::int
+  select case p_rank when 1 then b1
+                     when 2 then least(b2, b1)
+                     when 3 then least(b3, b2, b1)
                      else 0 end
-    from (select private.arcade_cfg() as c) s
+    from (select (c ->> 'weekly_bonus')::int as b1, (c ->> 'weekly_bonus_2')::int as b2, (c ->> 'weekly_bonus_3')::int as b3
+            from (select private.arcade_cfg() as c) t) s
 $$;
 
 -- ---------------------------------------------------------------------------

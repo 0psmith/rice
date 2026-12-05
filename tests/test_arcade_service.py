@@ -12,7 +12,7 @@ from test_online_service import OnlineCase
 from test_window import APP
 
 from ssalmeok.core.arcade import GAME_BY_ID, kst_day  # noqa: E402
-from ssalmeok.core.balance.arcade import DEFAULT_CONFIG  # noqa: E402
+from ssalmeok.core.balance.arcade import CONFIG_RANGES, DEFAULT_CONFIG  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.storage.save import load  # noqa: E402
 from ssalmeok.ui import arcade as ui_arcade  # noqa: E402
@@ -322,13 +322,24 @@ class MailTest(ArcadeCase):
         self.assertEqual(self.arcade_calls("claim"), [])                 # 저장하지 못하면 서버에 받음을 알리지 않음
         self.assertIsNone(self.cloud.arcade_mail[0]["claimed_at"])
 
-    def test_claim_clamped_to_largest_bonus(self):
-        self.mail(gems=500)
+    def test_claim_pays_settled_gems_after_admin_lowers_prize(self):
+        """정산 뒤 관리자가 보상을 낮춰도 우편에 적힌 만큼 줌 (몇 주 뒤에 받을 수 있으므로)"""
+        self.mail(gems=50)
+        self.cloud.arcade["weekly_bonus"] = 20
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.assertEqual(self.arc.cfg["weekly_bonus"], 20)
+        self.claim()
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+
+    def test_claim_clamped_to_range_max(self):
+        self.mail(gems=5000)                                  # 서버 값이 이상해도 보상 칸의 가장 큰 값(1000)까지
         self.service("u1")
         gems = self.ctl.game.gems
         self.refresh()
         self.claim()
-        self.assertEqual(self.ctl.game.gems, gems + DEFAULT_CONFIG["weekly_bonus"])
+        self.assertEqual(self.ctl.game.gems, gems + CONFIG_RANGES["weekly_bonus"][1])
         self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
 
     def test_many_mail_at_most_claimed_keep_per_claim(self):

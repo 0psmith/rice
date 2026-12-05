@@ -20,7 +20,7 @@ claim(ids) 가 받기: 항목마다 Controller.arcade_bonus(농장 arcade.claime
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ssalmeok.core.arcade import GAME_BY_ID, clean_config, gems_for
-from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
 from ssalmeok.view.arcade import bonus_text, mail_text
 
 ARCADE_FIRST_MS = 10_000        # 앱을 켠 뒤 처음 설정·우편함을 확인할 때까지 (Controller.start_arcade)
@@ -194,7 +194,8 @@ class ArcadeService(QObject):
         rows = rows[:CLAIMED_KEEP]              # claimed 는 최근 CLAIMED_KEEP 개만 남으므로, 한 번에 그보다 많이 받으면 밀려난 번호를 다시 줄 수 있음
         if not rows:
             return False
-        cap = max(self.cfg[k] for k in BONUS_KEYS)      # 서버 값이 이상해도 가장 큰 보상보다 많이 주지 않음
+        cap = CONFIG_RANGES[BONUS_KEYS[0]][1]           # 서버 값이 이상해도 보상 칸의 가장 큰 값까지 (지금 설정이 아님: 정산 뒤
+        #                                                 관리자가 보상을 낮춰도 몇 주 뒤 받는 우편은 적힌 만큼)
         for r in rows:
             gems = min(r["gems"], cap)
             if self.ctl.arcade_bonus(r["id"], gems) and gems > 0:

@@ -833,9 +833,11 @@ class FakeCloud:
         return None
 
     def arcade_prize(self, rank):
-        """서버 private.arcade_prize: 등수의 보상 (1~3 밖이면 0)"""
+        """서버 private.arcade_prize: 등수의 보상 (1~3 밖이면 0). 저장된 값이 순서를 어겨도 윗 등수보다 많이 주지 않음"""
         cfg = self.arcade_cfg()
-        return {1: cfg["weekly_bonus"], 2: cfg["weekly_bonus_2"], 3: cfg["weekly_bonus_3"]}.get(rank, 0)
+        b1 = cfg["weekly_bonus"]
+        b2 = min(cfg["weekly_bonus_2"], b1)
+        return {1: b1, 2: b2, 3: min(cfg["weekly_bonus_3"], b2)}.get(rank, 0)
 
     def arcade_settle(self, game):
         """서버 private.arcade_settle: 끝난 주 중 아직 정산하지 않은 주를 한 번만 (1~3등, 동점이면 같은 등수 모두 보상)"""
