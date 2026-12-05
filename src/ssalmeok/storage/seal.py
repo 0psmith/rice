@@ -10,7 +10,9 @@
   꺼낼 수 있습니다. 이 봉인은 쉬운 고치기(메모장)를 막는 정도입니다.
 
 확인 결과 (check): OK 맞음 / EDITED 봉인이 맞지 않거나 모양이 이상함 / DEBUG 키 없는 실행이 쓴 파일 / MISSING 봉인 없음 /
-None 키가 없어 확인하지 않음. 농장에 남길 표시는 load_mark(저장 파일) / import_mark(불러오기)가 정합니다."""
+None 키가 없어 확인하지 않음. 농장에 남길 표시는 load_mark(저장 파일) / import_mark(불러오기)가 정합니다.
+쓰는 쪽(storage/save.py, 주인 결정 2026-12-05): 'edited' 저장 파일은 쓰지 않고 마지막 정상 기록으로 되돌리며(정상 기록이 없을 때만
+표시하고 씀), 불러오기는 EDITED / MISSING 파일을 받지 않습니다."""
 import hashlib
 import hmac
 import json

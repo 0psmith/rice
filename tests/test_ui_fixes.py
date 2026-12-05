@@ -337,10 +337,10 @@ class TipsTest(Case):
         self.assertFalse(tips._tip.isVisible())
 
     def test_icon_buttons_have_app_tips(self):
-        """F3: 상단 아이콘 버튼마다 이름 말풍선. QToolTip 이 아니라 앱 말풍선(스킨 색·글꼴)으로 뜸."""
+        """F3: 상단 아이콘 버튼마다 이름 말풍선. QToolTip 이 아니라 앱 말풍선(스킨 색·글꼴)으로 뜸.
+        이슈 #28: 상점·뽑기·공지 버튼은 대메뉴 하나로 묶음 (판 안의 버튼 말풍선은 test_main_menu)"""
         win = self.window()
-        want = {"shop": "상점", "gacha": "뽑기", "notice": "공지·패치노트", "settings": "설정",
-                "minimize": "최소화", "close": "닫기"}
+        want = {"menu": "대메뉴", "settings": "설정", "minimize": "최소화", "close": "닫기"}
         self.assertEqual({k for k, *_ in BUTTONS}, set(want))
         for key, name in want.items():
             btn = win.topbar.buttons[key]
@@ -349,6 +349,18 @@ class TipsTest(Case):
             self.assertTrue(tips._tip.isVisible())
             self.assertEqual(tips._tip.text(), name)
         self.assertEqual(tips._tip.styleSheet(), tip_stylesheet(*win.ctl.look_ids()))
+
+    def test_money_icon_tips(self):
+        """이슈 #6: 상단 재화 그림 말풍선은 무엇인지와 얻는 법, 숫자 말풍선은 단위로 줄이지 않은 전체 숫자"""
+        win = self.window(coins=123_456_789)
+        want = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}
+        for kind, tip in want.items():
+            m = win.topbar.money[kind]
+            self.assertIsNotNone(m["pic"])
+            self.assertEqual(m["pic"].toolTip(), tip)
+            tips._show(m["pic"])
+            self.assertEqual(tips._tip.text(), tip)
+        self.assertEqual(win.topbar.money["coin"]["lbl"].toolTip(), "123,456,789 코인")
 
     def test_mini_icons_have_tips(self):
         """F3: 미니 화면의 아이콘(부스트 그림)도 말풍선이 있음"""
@@ -647,8 +659,9 @@ class GifGlobTest(unittest.TestCase):
 
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
-    POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "공지·패치노트": "notice_win", "레벨 표": "levels_win",
-              "설정": "settings_win", "계정": "account_win", "친구·순위": "social_win"}
+    POPUPS = {"설정": "settings_win"}
+    SUB_POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "계정": "account_win", "순위": "social_win",
+                  "공지": "notice_win"}
 
     @staticmethod
     def texts(menu):
@@ -656,25 +669,18 @@ class MenuTest(Case):
 
     def check_menu(self, win, switch_text):
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["상점", "뽑기", "오락실", "공지·패치노트", "레벨 표", "작물 레벨 표", "설정", "-",
-                                            "계정", "친구·순위", "-",           # 온라인 (로그인 전: 권한·관리 없음)
-                                            switch_text, "최소화", "-", "종료"])
+        # 레벨 표·작물 레벨 표는 뺌 (주인 결정: 레벨 표는 레벨 글자를, 작물 레벨 표는 카드 이름을 눌러 엶). 로그인 전: 권한·관리 없음
+        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", switch_text, "최소화", "-", "종료"])
         self.assertIs(menu.parentWidget(), win)                      # 창의 스타일시트(스킨 색·글꼴)를 물려받음
         acts = {a.text(): a for a in menu.actions()}
-        for text, attr in self.POPUPS.items():
-            acts[text].trigger()
+        sub = {a.text(): a for a in acts["대메뉴"].menu().actions()}
+        for text, attr in list(self.POPUPS.items()) + list(self.SUB_POPUPS.items()):
+            (acts[text] if text in acts else sub[text]).trigger()
             APP.processEvents()
             w = getattr(win, attr)
             self.assertIsNotNone(w, text)
             self.assertTrue(w.isVisible(), text)
             w.close()
-        sub = acts["작물 레벨 표"].menu()
-        self.assertEqual([a.text() for a in sub.actions()], [st["id"] for st in win.game.farm["crops"]])
-        sub.actions()[1].trigger()
-        APP.processEvents()
-        self.assertTrue(win.crop_win.isVisible())
-        self.assertEqual(win.crop_win.crop, win.game.farm["crops"][1]["id"])
-        win.crop_win.close()
         return menu, acts
 
     def test_menu_normal_and_mini(self):

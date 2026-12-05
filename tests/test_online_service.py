@@ -72,6 +72,10 @@ class OnlineCase(WindowCase):
         self.svc.enabled = True
         self.asker = asker or FakeAsker()
         self.svc.asker = self.asker
+        # 한 테스트에서 make 를 두 번 부르면(앱을 다시 켬) 앞의 Controller 를 아무도 잡지 않아 GC 가 거둘 수 있음: 그러면 그 자식인
+        # OnlineService·타이머의 C++ 객체가 지워져 아래 정리가 RuntimeError 가 되고, 아직 도는 스레드가 지운 객체를 건드려 죽음(CI).
+        # 테스트가 끝날 때까지 붙잡아 두고, 마지막(정리는 거꾸로 돎)에 그 스레드 일이 끝나기를 기다림
+        self.addCleanup(lambda svc=self.svc, ctl=self.ctl: svc.wait_idle(10))
         self.addCleanup(self.svc.timer.stop)
         self.addCleanup(self.svc.fast.stop)
         self.addCleanup(self.svc.soon.stop)
@@ -481,6 +485,171 @@ class SyncDecisionTest(OnlineCase):
         svc.tick()                                              # 60초마다 올리기는 같이 치는 동안 하지 않음
         self.idle()
         self.assertEqual(self.saves_posted(), [])
+
+
+class EditedSaveTest(OnlineCase):
+    """켤 때 저장 파일이 앱 밖에서 바뀌었음 (Controller.prefer_server, 주인 결정 2026-12-05): 서버 기록이 기준"""
+    backups = SyncDecisionTest.backups
+    def start_edited(self, local, server, asker=None, used_edited=False, played=False):
+        self.cloud.add_user("u1", "쌀먹왕", save=server)
+        svc = self.make(total=local[0], farm=copy.deepcopy(local[1]), token="ref-u1", asker=asker or FakeAsker())
+        self.ctl.remember_load(True, used_edited)
+        if played:
+            self.ctl.game.total += 1                                    # 켠 뒤 로그인 전에 더 침
+        svc.start()
+        self.idle()
+        return svc
+
+    def test_server_record_taken_without_asking(self):
+        svc = self.start_edited((500, farm_with(30, 500)), server_row("u1", 900, farm_with(80, 900)))
+        self.assertEqual(self.asker.conflicts, [])                   # 평소라면 고르기 상자
+        self.assertEqual(svc.status, SYNCED)
+        self.assertEqual((self.ctl.game.total, self.ctl.game.farm["coins"]), (900, 80))
+        self.assertEqual(self.read_save()["total"], 900)
+        self.assertEqual(self.saves_posted(), [])                     # 이 컴퓨터 기록은 올리지 않음
+        self.assertFalse(self.ctl.prefer_server)
+        self.assertTrue(svc.notice.startswith("저장 파일이 앱 밖에서 바뀌어서 서버에 있는 기록으로 맞췄어요."))
+        [bak] = self.backups("local")                                 # 되돌린 정상 기록은 불러오기로 다시 쓸 수 있게
+        self.assertIn(os.path.basename(bak), svc.notice)
+
+    def test_edited_file_on_disk_then_login(self):
+        """처음부터 끝까지: 키가 있는 앱에서 data.json 을 고침 -> 켤 때 .bak 으로 되돌림 -> 로그인 되살리기 -> 서버 기록을 묻지 않고 받음"""
+        from unittest import mock
+
+        from ssalmeok.storage import save as store
+        from ssalmeok.storage import seal
+        with mock.patch.object(seal, "KEY", bytes(range(32))):
+            store.save(400, {}, farm_with(40, 400))
+            store.save(500, {}, farm_with(50, 500))
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            d["farm"]["coins"] = 10**9
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            ctl, note = Controller.from_disk()
+            self.assertEqual((ctl.game.total, ctl.game.farm["coins"], ctl.prefer_server), (400, 40, True))
+            self.assertIn("마지막 정상 기록으로 되돌렸어요", note)
+            self.cloud.add_user("u1", "쌀먹왕", save=server_row("u1", 900, farm_with(80, 900)))
+            self.ctl = ctl
+            asker = FakeAsker()
+            svc = ctl.start_online(self.dir, client=self.cloud.client(), store=MemStore("ref-u1"),
+                                   open_url=lambda url: None, ports=free_ports(3), device_name="이 PC")
+            svc.enabled = True
+            svc.asker = asker
+            self.svc = svc
+            for t in (svc.timer, svc.fast, svc.soon):
+                self.addCleanup(t.stop)
+            svc.start()
+            self.idle()
+        self.assertEqual(asker.conflicts, [])
+        self.assertEqual((ctl.game.total, ctl.game.farm["coins"]), (900, 80))
+        self.assertEqual(self.saves_posted(), [])
+        self.assertFalse(ctl.prefer_server)
+
+    def test_known_device_local_changed_still_downloads(self):
+        """이 기기에서 맞춘 적 있고 이 컴퓨터 기록만 바뀐 것처럼 보여도(평소라면 올림) 서버 기록을 받음"""
+        base = farm_with(10, 100)
+        self.cloud.add_user("u1", "쌀먹왕", save=server_row("u1", 100, base))
+        svc = self.make(total=100, farm=copy.deepcopy(base), token="ref-u1")
+        svc.start()
+        self.idle()
+        self.assertEqual(svc.status, SYNCED)
+        n = len(self.saves_posted())
+        self.ctl.game.farm["coins"] = 10**9                           # 바뀐 파일의 숫자라고 침
+        self.ctl.remember_load(True)
+        svc.started = False
+        svc.begin_sync()
+        self.idle()
+        self.assertEqual(self.ctl.game.farm["coins"], 10)
+        self.assertEqual(len(self.saves_posted()), n)
+
+    def test_edited_record_is_not_backed_up(self):
+        """바뀐 파일의 기록을 표시와 함께 쓰던 중(정상 기록이 없었음): 서버 기록을 받고, 바뀐 기록은 가져올 수 있는 백업으로 남기지 않음"""
+        local = farm_with(10**9, 500)
+        local["dev"] = "edited"
+        svc = self.start_edited((500, local), server_row("u1", 900, farm_with(80, 900)), used_edited=True)
+        self.assertEqual((self.ctl.game.total, self.ctl.game.farm["coins"]), (900, 80))
+        self.assertNotIn("dev", self.ctl.game.farm)                  # 서버 기록 그대로
+        self.assertEqual(self.backups("local"), [])
+        self.assertEqual(svc.notice, "저장 파일이 앱 밖에서 바뀌어서 서버에 있는 기록으로 맞췄어요.")
+
+    def test_no_server_record_keeps_local(self):
+        svc = self.start_edited((500, farm_with(30, 500)), None)
+        self.assertEqual(svc.status, SYNCED)
+        self.assertEqual(self.ctl.game.total, 500)
+        self.assertEqual(self.saves_posted()[-1]["total"], 500)
+        self.assertFalse(self.ctl.prefer_server)
+
+    def test_other_device_active_helper_without_backup(self):
+        local = farm_with(10**9, 500)
+        local["dev"] = "edited"
+        row = server_row("u1", 900, farm_with(80, 900), updated=iso(time.time() - 30))
+        svc = self.start_edited((500, local), row, used_edited=True)
+        self.assertTrue(svc.helping)
+        self.assertEqual(self.ctl.game.total, 900)
+        self.assertEqual(self.backups("local"), [])
+        self.assertEqual(self.saves_posted(), [])
+        self.assertFalse(self.ctl.prefer_server)                       # 같이 치기로 서버 기록에 맞춤: 끝
+
+    def test_legit_old_mark_still_backed_up(self):
+        """예전 규칙으로 'edited' 표시가 붙은 정상 기록(되돌린 기록): 서버 기록을 받기 전에 백업은 남김"""
+        local = farm_with(30, 500)
+        local["dev"] = "edited"
+        svc = self.start_edited((500, local), server_row("u1", 900, farm_with(80, 900)))
+        self.assertEqual(self.ctl.game.total, 900)
+        self.assertEqual(len(self.backups("local")), 1)
+        self.assertIn(os.path.basename(self.backups("local")[0]), svc.notice)
+
+    def test_played_after_load_asks_as_usual(self):
+        """켠 뒤 로그인 전에 계속 쳤으면(기록이 바뀜) 평소대로 판단: 두 기록이 다르면 고르기 상자"""
+        asker = FakeAsker(conflict=None)
+        svc = self.start_edited((500, farm_with(30, 500)), server_row("u1", 900, farm_with(80, 900)), asker,
+                                played=True)
+        self.assertEqual(len(asker.conflicts), 1)
+        self.assertEqual(svc.status, CONFLICT)
+        self.assertEqual(self.ctl.game.total, 501)
+        self.assertEqual(self.saves_posted(), [])
+
+    def test_edited_in_use_takes_server_even_after_playing(self):
+        """바뀐 파일의 기록을 그대로 쓰는 중(정상 기록 없음)이면 켠 뒤 계속 쳤어도 서버 기록을 받음 (백업 없음)"""
+        local = farm_with(10**9, 500)
+        local["dev"] = "edited"
+        asker = FakeAsker(conflict=None)
+        svc = self.start_edited((500, local), server_row("u1", 900, farm_with(80, 900)), asker, used_edited=True,
+                                played=True)
+        self.assertEqual(asker.conflicts, [])
+        self.assertEqual(svc.status, SYNCED)
+        self.assertEqual((self.ctl.game.total, self.ctl.game.farm["coins"]), (900, 80))
+        self.assertEqual(self.backups("local"), [])
+        self.assertEqual(self.saves_posted(), [])
+        self.assertFalse(self.ctl.prefer_server)
+
+    def test_after_take_over_later_sync_does_not_download_silently(self):
+        """같이 치기 -> 여기를 주 기기로 (서버 기록을 이어 받음) 뒤에는 바뀐 저장 파일 규칙이 끝남: 나중 판단은 평소대로"""
+        asker = FakeAsker(conflict=None)
+        row = server_row("u1", 900, farm_with(80, 900), updated=iso(time.time() - 30))
+        svc = self.start_edited((500, farm_with(30, 500)), row, asker)
+        self.assertTrue(svc.helping)
+        svc.take_over()
+        self.idle()
+        self.assertFalse(svc.helping)
+        self.assertEqual((self.ctl.prefer_server, self.ctl.load_hash), (False, None))
+        self.ctl.game.farm["coins"] = 1234                              # 이 기기에서 바뀜
+        self.cloud.users["u1"]["save"] = dict(self.cloud.users["u1"]["save"], total=950,
+                                              farm=farm_with(90, 950), device_id="other-device",
+                                              updated_at=iso(time.time() - 3600))   # 그 사이 다른 기기도 바꿈
+        svc.started = False
+        svc.begin_sync()                                                # 다시 판단 (시즌 확인·올리기 경쟁·다시 로그인 등)
+        self.idle()
+        self.assertEqual(len(asker.conflicts), 1)                       # 묻지 않고 받지 않음
+        self.assertEqual(self.ctl.game.farm["coins"], 1234)
+
+    def test_logout_drops_rule(self):
+        svc = self.start_edited((500, farm_with(30, 500)), None)
+        self.ctl.remember_load(True)
+        svc.logout()
+        self.idle()
+        self.assertFalse(self.ctl.prefer_server)
 
 
 class PeriodicTest(OnlineCase):

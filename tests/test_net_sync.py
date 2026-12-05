@@ -110,6 +110,23 @@ class DecideStartTest(unittest.TestCase):
                 else:
                     self.assertIsNone(d.server)
 
+    def test_prefer_server(self):
+        """이 컴퓨터 저장 파일이 앱 밖에서 바뀜(prefer_server): 서버 기록이 있고 다르면 묻지 않고 받음"""
+        synced_a = {"user_id": "u", "last_synced_local_hash": H_A, "last_synced_server_updated_at": "s1"}
+        old = iso(NOW - 3600)
+        cases = [
+            ("서버 비었음: 이 기록을 올림", {}, A, None, S.UPLOAD),
+            ("처음, 다른 기록: 묻지 않고 받음", {}, A, row(B, old), S.DOWNLOAD),
+            ("이 기기만 바뀜: 그래도 받음", synced_a, B, row(A, "s1"), S.DOWNLOAD),
+            ("같은 기록", synced_a, A, row(A, "s1"), S.NOTHING),
+            ("다른 기기가 2분 안에 올림: 같이 치기", synced_a, B, row(A, iso(NOW - 30)), S.OTHER_DEVICE),
+            ("더 새 버전 기록: 그대로 멈춤", synced_a, B, dict(row(A, old), app_version="99.0.0"), S.OUTDATED),
+        ]
+        for name, state, local, server, want in cases:
+            with self.subTest(name):
+                d = S.decide_start(state, *local, server, "me", "u", NOW, prefer_server=True)
+                self.assertEqual(d.action, want)
+
     def test_other_device_name(self):
         d = S.decide_start({}, *A, row(B, iso(NOW - 5), name="거실 PC"), "me", "u", NOW)
         self.assertEqual((d.action, d.device_name), (S.OTHER_DEVICE, "거실 PC"))

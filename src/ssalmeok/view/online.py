@@ -48,17 +48,15 @@ def flag_texts(reason):
     return FLAG_TITLE, FLAG_DESC, FLAG_RANK_NOTE
 
 
-# 기록 불러오기(가져오기) 확인 상자의 경고: 가져오면 농장에 'dev' 표시가 붙어 온라인 순위에서 빠질 때
-IMPORT_EDITED = "이 파일은 쌀먹 밖에서 바뀌었거나 예전 버전에서 내보낸 파일이라, 가져오면 온라인 순위에서 빠져요."
+# 기록 불러오기(가져오기) 확인 상자의 경고: 가져오면 농장에 'dev' 표시가 붙어 온라인 순위에서 빠질 때.
+# 쌀먹 밖에서 바뀌었거나 봉인이 없는 파일은 경고가 아니라 아예 가져오지 않습니다 (storage/save.py 의 parse_import).
 IMPORT_DEBUG = "이 파일은 개발용으로 켠 쌀먹(디버그 모드)에서 내보낸 파일이라, 가져오면 온라인 순위에서 빠져요."
 IMPORT_MARKED = "이 기록에는 디버그 기능이나 저장 파일을 바꾼 흔적이 남아 있어서, 가져오면 온라인 순위에서 빠져요."
 
 
 def import_warning(mark, farm):
-    """불러오기 확인 상자에 덧붙일 경고 글 (없으면 ""). mark: 이번에 새로 남긴 표시 (storage.save.parse_import report=True),
-    farm: 가져올 농장 (원래 'dev' 표시가 있던 기록인지 봄)."""
-    if mark == "edited":
-        return IMPORT_EDITED
+    """불러오기 확인 상자에 덧붙일 경고 글 (없으면 ""). mark: 이번에 새로 남긴 표시 (storage.save.parse_import report=True,
+    "debug" 또는 None), farm: 가져올 농장 (원래 'dev' 표시가 있던 기록인지 봄)."""
     if mark == "debug":
         return IMPORT_DEBUG
     if isinstance(farm, dict) and farm.get("dev") in TAMPER_REASONS:

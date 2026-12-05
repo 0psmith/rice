@@ -71,6 +71,26 @@ class GrowTest(unittest.TestCase):
         self.assertEqual(g.farm["coins"], 10)
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
+    def test_auto_count(self):
+        """자동 수확한 횟수를 작물별로 셉니다 (화면이 수확 그림을 잠깐 보이려고 늘어난 것을 봄). 직접 수확은 세지 않음."""
+        g = make(auto=True)
+        self.assertEqual(g.auto_count, {})
+        g.count_presses(299)
+        self.assertEqual(g.auto_count, {})
+        g.count_presses(1)
+        self.assertEqual(g.auto_count, {"데이지": 1})
+        g2 = make()
+        g2.count_presses(300)
+        g2.harvest("데이지")
+        self.assertEqual(g2.auto_count, {})
+
+    def test_auto_count_remote_input(self):
+        """같이 치는 기기에서 온 입력으로 자동 수확해도 셉니다 (한 번에 여러 바퀴 돌면 그만큼)"""
+        g = make(auto=True)
+        out = g.remote_input(1000, 0)
+        self.assertEqual(sum(g.auto_count.values()), out["harvested"])
+        self.assertGreater(g.auto_count["데이지"], 1)
+
     def test_income(self):
         g = make()
         self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000 + 20 / 450 * 1000)
@@ -136,22 +156,23 @@ class BoostTest(unittest.TestCase):
     def test_prices(self):
         g = make()
         self.assertEqual(g.boost_price("b2"), 230)
-        self.assertEqual(g.boost_price("b5"), 93)
+        self.assertIsNone(g.price_for("boost", "b5"))    # 없앤 3분 5배는 못 삼
+        self.assertFalse(g.buy("boost", "b5"))
 
     def test_crop_boost_timing(self):
         clk = Clock(1000.0)
         g = make(clock=clk, coins=1000)
-        self.assertTrue(g.buy("boost", "b5"))            # 3분 5배
-        self.assertEqual(g.farm["coins"], 1000 - 93)
-        self.assertEqual(g.boost_info("crop"), (5, 1180.0))
+        self.assertTrue(g.buy("boost", "b2"))            # 30분 2배
+        self.assertEqual(g.farm["coins"], 1000 - 230)
+        self.assertEqual(g.boost_info("crop"), (2, 2800.0))
         self.assertIsNone(g.price_for("boost", "b2"))    # 사용 중에는 못 삼
         g.press(10, clk.t)
-        self.assertEqual(g.crop_state("데이지")["progress"], 50)
+        self.assertEqual(g.crop_state("데이지")["progress"], 20)
         self.assertEqual(g.total, 10)                    # 타자 수는 그대로
-        clk.t = 1179.9
+        clk.t = 2799.9
         self.assertTrue(g.boost_active())
         self.assertEqual(g.pop_expired(), set())
-        clk.t = 1180.0
+        clk.t = 2800.0
         self.assertFalse(g.boost_active())
         self.assertEqual(g.pop_expired(), {"boost"})
         self.assertEqual(g.pop_expired(), set())
@@ -161,13 +182,12 @@ class BoostTest(unittest.TestCase):
         clk = Clock(1000.0)
         g = make(clock=clk, gems=4)
         self.assertIsNone(g.buy_level_boost(3))          # 없는 배수
+        self.assertIsNone(g.buy_level_boost(5))          # 없앤 레벨 5배 (3분)
         self.assertEqual(g.buy_level_boost(2), "ok")
         self.assertEqual(g.gems, 3)
         self.assertEqual(g.boost_info("level"), (2, 1300.0))
         g.press(10, clk.t)
         self.assertEqual((g.total, g.exp), (10, 20))
-        self.assertEqual(g.buy_level_boost(5), "blocked")   # 다른 배수가 켜져 있음
-        self.assertEqual(g.gems, 3)
         self.assertEqual(g.buy_level_boost(2), "ok")        # 같은 배수는 시간 추가
         self.assertEqual(g.boost_info("level"), (2, 1600.0))
         g.gems = 0
@@ -175,6 +195,14 @@ class BoostTest(unittest.TestCase):
         clk.t = 1600.0
         self.assertEqual(g.lvl_mult(), 1)
         self.assertEqual(g.pop_expired(), {"lboost"})
+
+    def test_five_x_removed_from_tables(self):
+        """#24: 작물 '3분 5배'와 레벨 '5배 (3분)'은 팔지 않음 (업데이트로 넘어온 것만 이어 켬: CarryStateTest)"""
+        from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS, RETIRED_BOOSTS, RETIRED_LEVEL_BOOSTS
+        self.assertEqual([b["id"] for b in BOOSTS], ["b2"])
+        self.assertEqual([b["mult"] for b in LEVEL_BOOSTS], [2])
+        self.assertEqual([b["id"] for b in RETIRED_BOOSTS], ["b5"])
+        self.assertEqual([b["mult"] for b in RETIRED_LEVEL_BOOSTS], [5])
 
 
 class InputTest(unittest.TestCase):
@@ -272,8 +300,8 @@ class GachaTest(unittest.TestCase):
         self.assertIsNone(g.do_pull())                   # 보석 부족
         g.gems = 5
         rng.value = 0.5
-        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 230})
-        self.assertEqual(g.farm["coins"], 230)
+        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 78})   # 1,000타당 수입 그대로 (×1)
+        self.assertEqual(g.farm["coins"], 78)
 
     def test_seeded_pulls_are_repeatable(self):
         def run(seed):
@@ -284,10 +312,11 @@ class GachaTest(unittest.TestCase):
         b, fb = run(7)
         self.assertEqual(a, b)
         self.assertEqual(fa, fb)
-        self.assertEqual(fa["gems"], 0)
         animals = [r for r in a if r["kind"] == "animal"]
+        gems = [r for r in a if r["kind"] == "gem"]
         self.assertEqual(sum(fa["animals"].values()), len(animals))
-        self.assertEqual(fa["coins"], 230 * (20 - len(animals)))
+        self.assertEqual(fa["gems"], len(gems))                          # 보석 결과는 1개씩
+        self.assertEqual(fa["coins"], 78 * (20 - len(animals) - len(gems)))
 
     def test_exchange_dups(self):
         g = make(animals={"cat": 3, "dog": 1, "fox": 2}, gems=1)
@@ -416,12 +445,12 @@ class MonotonicTest(unittest.TestCase):
 
     def test_wall_clock_back_does_not_extend_boost(self):
         g = self.g
-        self.assertTrue(g.buy("boost", "b5"))            # 180초
+        self.assertTrue(g.buy("boost", "b2"))            # 1800초
         self.wall.t -= 3600
         self.mono.t += 100
         self.assertTrue(g.boost_active())
-        self.assertAlmostEqual(g.boost_left("crop"), 80.0)
-        self.mono.t += 80                                # 벽시계로는 아직 한 시간 남았어도 끝남
+        self.assertAlmostEqual(g.boost_left("crop"), 1700.0)
+        self.mono.t += 1700                              # 벽시계로는 아직 한 시간 남았어도 끝남
         self.assertFalse(g.boost_active())
         self.assertEqual(g.pop_expired(), {"boost"})
 
@@ -480,23 +509,23 @@ class CarryStateTest(unittest.TestCase):
     def test_round_trip_both_boosts(self):
         a, ac, b, bc = self.pair()
         a.buy("boost", "b2")
-        a.buy_level_boost(5)
+        a.buy_level_boost(2)
         ac.t += 30
         state = a.carry_state()
         self.assertEqual(state["crop"]["id"], "b2")
         self.assertAlmostEqual(state["crop"]["left"], 1770.0)
-        self.assertEqual(state["level"]["mult"], 5)
+        self.assertEqual(state["level"]["mult"], 2)
         self.assertEqual(sorted(b.restore_carry(state, elapsed=5)), ["crop", "level"])
         self.assertAlmostEqual(b.boost_left("crop"), 1765.0)
-        self.assertEqual((b.boost_mult(), b.lvl_mult()), (2, 5))
+        self.assertEqual((b.boost_mult(), b.lvl_mult()), (2, 2))
         bc.t += 1765
         self.assertFalse(b.boost_active())
         self.assertEqual(b.pop_expired(), {"boost"})
 
     def test_expired_when_elapsed_exceeds_left(self):
         a, ac, b, _ = self.pair()
-        a.buy("boost", "b5")
-        ac.t += 170
+        a.buy("boost", "b2")
+        ac.t += 1790
         self.assertEqual(b.restore_carry(a.carry_state(), elapsed=20), [])
         self.assertIsNone(b.boost)
 
@@ -512,18 +541,38 @@ class CarryStateTest(unittest.TestCase):
 
     def test_left_is_capped(self):
         _, _, b, _ = self.pair()
-        b.restore_carry({"crop": {"id": "b5", "left": 10**9}})
-        self.assertAlmostEqual(b.boost_left("crop"), 180.0)          # 그 부스트의 최대 시간까지
+        b.restore_carry({"crop": {"id": "b5", "left": 10**9}})       # 없앤 5배도 그 부스트의 최대 시간까지
+        self.assertAlmostEqual(b.boost_left("crop"), 180.0)
         b.restore_carry({"level": {"mult": 2, "left": 10**12}})
         self.assertAlmostEqual(b.boost_left("level"), 24 * 3600.0)
 
     def test_does_not_override_running_boost(self):
         a, _, b, _ = self.pair()
-        b.farm["coins"] = 10**6
-        b.buy("boost", "b5")
+        b.restore_carry({"crop": {"id": "b5", "left": 100}})
         a.buy("boost", "b2")
         self.assertEqual(b.restore_carry(a.carry_state()), [])
         self.assertEqual(b.boost["id"], "b5")
+
+    def test_retired_five_x_keeps_running_until_expiry(self):
+        """#24: 5배를 없애기 전 앱이 켜 둔 5배(carry.json)는 남은 시간까지 그대로 돌고, 끝나면 다시 살 수 없음"""
+        a, _, b, bc = self.pair()
+        state = {"crop": {"id": "b5", "left": 120}, "level": {"mult": 5, "left": 90}}
+        self.assertEqual(sorted(b.restore_carry(state, elapsed=10)), ["crop", "level"])
+        self.assertEqual((b.boost_mult(), b.lvl_mult()), (5, 5))
+        self.assertAlmostEqual(b.boost_left("crop"), 110.0)
+        self.assertAlmostEqual(b.boost_left("level"), 80.0)
+        b.press(10, bc.t)
+        self.assertEqual((b.exp, b.crop_state("데이지")["progress"]), (50, 50))
+        self.assertEqual(b.carry_state()["crop"]["id"], "b5")              # 또 업데이트해도 남은 시간 그대로 넘김
+        b.farm["gems"] = 10
+        self.assertEqual(b.buy_level_boost(2), "blocked")                  # 레벨 부스터는 겹치지 않음
+        self.assertIsNone(b.price_for("boost", "b2"))                      # 작물 부스트도 사용 중
+        bc.t += 110
+        self.assertEqual((b.boost_mult(), b.lvl_mult()), (1, 1))
+        self.assertEqual(b.pop_expired(), {"boost", "lboost"})
+        self.assertIsNone(b.price_for("boost", "b5"))
+        self.assertIsNone(b.buy_level_boost(5))
+        self.assertEqual(b.buy_level_boost(2), "ok")
 
 
 class MacroTest(unittest.TestCase):

@@ -4,7 +4,7 @@
 확인 (로그인과 상관없이, 익명으로 읽음):
 - start(): 받아 둔 배율(rates.json, 예약과 서버 시각 차이 포함)·콘텐츠·펫을 바로 반영 → PET_SYNC_FIRST_MS 뒤 첫 확인(전체) →
   POLICY_CHECK_MS(1분)마다 정책 번호만 묻기(policy_head). 번호가 마지막으로 적용한 번호와 다를 때만 전체를 다시 받습니다.
-- 전체 받기: game_policy(지금 배율 + 다음 예약, 정책 번호, 서버 시각) → 펫 목록·그림 → 지금 시즌 → 콘텐츠 표·파일.
+- 전체 받기: game_policy(지금 배율 + 다음 예약, 정책 번호, 서버 시각) → 펫 목록·그림 → 지금 시즌 → 콘텐츠 표·파일 → 공지.
   모두 잘 받았을 때만 그 번호를 '적용한 번호'로 적습니다 (반쯤 받았으면 다음 1분 확인에서 다시 받음).
 - check_now(): 지금 전체를 받음 (켤 때, 로그인이 바뀌었을 때, 콘텐츠 관리 창에서 저장한 뒤). 확인 중이면 끝난 뒤 한 번 더.
 - 예전 서버(policy_head·game_policy 가 없음, 404): 예전처럼 PET_SYNC_EVERY_MS(5분)마다 전체를 받고 배율은 game_rates 로 받습니다.
@@ -21,6 +21,18 @@
 - 전체를 받아 적용한 뒤와 POLICY_SEEN_MS(5분)마다 policy_seen(적용한 번호, 앱 버전)을 부릅니다.
   돌려받은 번호가 내 번호보다 크면 바로 다시 받습니다. 로그인하지 않았으면 아무것도 보내지 않습니다.
 
+받아 둔 파일 바꿔치기 막기 (net/filecheck.py, 펫 그림과 콘텐츠 그림·글꼴):
+- 켤 때: 받아 둔 것을 반영할 때(PetCache.animals, ContentCache.items) 파일을 확인해 받은 것과 다른 파일은 쓰지 않고
+  (펫은 그림이 없는 것처럼, 콘텐츠는 내장·기본 모양) 고칠 일(_repair)로 적어 둡니다. 잠시 뒤의 첫 전체 확인이 다시 받습니다.
+- 확인할 때마다(1분 확인 포함): 스레드에서 먼저 verify 로 확인해 바꿔치기된 파일을 지웁니다. 하나라도 있거나 고칠 일이 남았으면
+  정책 번호만 묻지 않고 전체를 받아 다시 받습니다 (모두 멀쩡하면 서버에 더 묻지 않음). 오프라인이면 지운 채로(쓰지 않고)
+  서버에 닿을 때까지 1분마다 다시 해 봅니다. 예전 서버의 5분 사이 1분 확인은 화면 스레드에서 읽기만 해서 확인합니다.
+- 펫과 콘텐츠의 고칠 일은 따로 적고 따로 지웁니다 (한쪽 실패가 다른 쪽을 붙잡지 않게). 고칠 일 때문에 전체를 받았는데도
+  두 번 이어 고쳐지지 않으면(지울 수 없는 파일, 계속 실패하는 받기) 그 뒤로는 REPAIR_BACKOFF_S(10분)에 한 번만 전체를 받습니다.
+- 비용: 확인한 파일의 크기·시각을 캐시 목록에 적어 두어, 그대로인 파일은 os.stat 만 합니다 (내용은 바뀐 파일만 다시 읽음).
+  다만 켤 때마다 확인 스레드의 첫 확인은 기록을 믿지 않고 모든 파일을 한 번 읽습니다 (기록을 손으로 고친 경우).
+- 바꿔치기를 찾았으면 다시 받은 뒤 목록이 그대로여도 그림 캐시를 비웁니다 (core.animals.touch, content_sync.refresh).
+
 그 밖에:
 - 네트워크(목록·그림 받기)는 스레드에서 하고, 반영(core.animals.apply_server, Controller.set_rates, content_sync)은 화면
   스레드에서 합니다.
@@ -28,6 +40,8 @@
   한 줄만 적고(서버에 다시 닿을 때까지 되풀이해 적지 않음) 다음 확인에서 다시 합니다.
 - 펫이 바뀌면 controller.changed({"animals"}), 배율이 바뀌면 Controller.set_rates 가 changed({"money"}), 콘텐츠가 바뀌면
   ui/content_sync 가 changed({"all"}) 를 보냅니다. 받은 배율·시즌·예약은 저장 폴더의 rates.json 에 둡니다 (net/game.py).
+- 공지(game_notice)는 저장 폴더의 notice.json 에 두고(net/notice.py), 글이 바뀌면 notice_changed 를 보냅니다 (공지 창이 다시 그림).
+  공지 함수가 없는 예전 서버면 받아 둔 공지(없으면 앱에 들어 있는 공지)를 그대로 씁니다.
 pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py."""
 import os
 import sys
@@ -39,6 +53,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 import ssalmeok.storage.save as store
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net import game as net_game
+from ssalmeok.net import notice as net_notice
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.client import Client, NetError, OnlineError
 from ssalmeok.net.content import ContentCache
@@ -54,6 +69,8 @@ OFFLINE = "서버에 연결하지 못했어요"
 FAILED = "확인하지 못했어요"
 POLICY, LEGACY = "policy", "legacy"     # 서버 모양: 정책 번호를 앎 / 예전 서버 (5분마다 전체)
 DUE_SLACK_MS = 30                       # 예약 시각 바로 뒤에 깨도록 조금 늦게
+REPAIR_FREE_TRIES = 2                   # 고칠 일로 바로 전체를 받는 횟수 (이어 실패하면 그 뒤로는 띄엄띄엄)
+REPAIR_BACKOFF_S = 600                  # 그 뒤 고칠 일로 전체를 받는 가장 짧은 간격 (초)
 
 
 def _log(msg):
@@ -83,6 +100,7 @@ def ensure(ctl):
 class PetSync(QObject):
     updated = Signal(int)           # 반영한 펫 수 (새로 생김·바뀜·숨김·빠짐)
     status = Signal(str)            # 지금 상태 글자 (CHECKING / UP_TO_DATE / OFFLINE / FAILED / "펫 N마리를 새로 받았어요")
+    notice_changed = Signal()       # 서버 공지가 바뀌어 notice.json 에 새로 적음
     _finished = Signal(object)      # 스레드 -> 화면 스레드 (결과 dict)
 
     def __init__(self, ctl, cache=None, game_dir=None, content_cache=None, clock=None):
@@ -113,6 +131,11 @@ class PetSync(QObject):
         self.last_result = None         # 마지막 PetCache.sync 결과 (확인용)
         self.checked_at = None          # 마지막으로 서버에 닿은 시각
         self.heads = 0                  # policy_head 를 물은 수 (확인용)
+        self._repair_pets = False       # 바꿔치기된 펫 그림을 찾았고 아직 서버에서 다시 받지 못함 (다음 확인은 전체)
+        self._repair_content = False    # 같은 일, 콘텐츠 파일
+        self._repair_tries = 0          # 고칠 일로 전체를 받았는데 고쳐지지 않은 횟수 (이어서)
+        self._repair_at = None          # 마지막으로 고칠 일로 전체를 받은 때 (time.monotonic)
+        self.repairs = 0                # 확인에서 바꿔치기를 찾은 수 (확인용)
         self.due_at = None              # 다음 예약 시각 (서버 시각, 없으면 None)
         self.timer = QTimer(self)       # 1분 확인 (예전 서버면 그중 5분마다만 전체)
         self.timer.timeout.connect(self.tick)
@@ -139,6 +162,20 @@ class PetSync(QObject):
             QTimer.singleShot(first, self, self.check_now)
         return self
 
+    @property
+    def _repair(self):
+        """고칠 일이 남았는지 (펫 또는 콘텐츠)"""
+        return self._repair_pets or self._repair_content
+
+    @_repair.setter
+    def _repair(self, value):
+        self._repair_pets = self._repair_content = bool(value)
+
+    def _force_ok(self):
+        """고칠 일로 지금 전체를 받아도 되는지 (두 번 이어 실패한 뒤로는 REPAIR_BACKOFF_S 에 한 번)"""
+        return (self._repair_tries < REPAIR_FREE_TRIES or self._repair_at is None
+                or time.monotonic() - self._repair_at >= REPAIR_BACKOFF_S)
+
     def apply_cached(self):
         """네트워크 없이 캐시만 반영합니다. 반영한 펫 수"""
         try:
@@ -146,6 +183,8 @@ class PetSync(QObject):
         except Exception as e:                      # 캐시가 깨졌어도 내장 펫으로 계속
             _log(f"캐시를 읽지 못했어요: {e!r}")
             return 0
+        if getattr(self.cache, "bad", None):        # 바꿔치기된 그림은 빠졌음: 다음 확인에서 다시 받음
+            self._repair_pets = True
         return self._apply(server)
 
     # ----- 서버 콘텐츠 -----
@@ -159,10 +198,14 @@ class PetSync(QObject):
     def apply_cached_content(self):
         """받아 둔 콘텐츠를 지금 서버 시각에 맞는 모습으로 반영합니다 (네트워크 없음). 바뀐 (kind, id) 수"""
         try:
-            return len(content_sync.apply_cached(ctl=self.ctl, cache=self._content(), now=self.clock.now()))
+            cache = self._content()
+            n = len(content_sync.apply_cached(ctl=self.ctl, cache=cache, now=self.clock.now()))
         except Exception as e:
             _log(f"콘텐츠 캐시를 반영하지 못했어요: {e!r}")
             return 0
+        if getattr(cache, "bad", None):             # 바꿔치기된 파일은 빠졌음: 다음 확인에서 다시 받음
+            self._repair_content = True
+        return n
 
     def _fetch_content(self):
         """콘텐츠 확인 (스레드). {"result", "error"} (error: None / ("offline" | "failed", 글))"""
@@ -199,12 +242,42 @@ class PetSync(QObject):
 
     # ----- 확인 -----
     def tick(self):
-        """1분 타이머: 정책 번호만 묻기. 예전 서버면 5분마다 전체"""
+        """1분 타이머: 받아 둔 파일 확인 + 정책 번호만 묻기. 예전 서버면 5분마다 전체 (그 사이에는 파일 확인만,
+        바꿔치기된 파일이 있으면 바로 전체)"""
         if self.mode == LEGACY:
             if self._last_full is not None and time.monotonic() - self._last_full < PET_SYNC_EVERY_MS / 1000 - 1:
+                if (self._repair or self._local_bad()) and self._force_ok():
+                    return self.check(full=True)
                 return False
             return self.check(full=True)
         return self.check(full=False)
+
+    def _local_bad(self):
+        """받아 둔 파일 중 바꿔치기된 것이 있는지 (화면 스레드, 읽기만: 그대로인 파일은 os.stat 만)"""
+        for cache in (self.cache, self._content()):
+            check = getattr(cache, "bad_files", None)
+            try:
+                if check is not None and check():
+                    return True
+            except Exception as e:
+                _log(f"받아 둔 파일을 확인하지 못했어요: {e!r}")
+        return False
+
+    def _verify(self, out):
+        """받아 둔 파일 확인 (스레드). 바꿔치기된 파일을 지우고 out 에 적습니다. 펫이 빠졌으면 그 목록도 (오프라인이어도 반영)"""
+        for name, get in (("bad_pets", lambda: self.cache), ("bad_content", self._content)):
+            try:
+                verify = getattr(get(), "verify", None)
+                out[name] = sorted(verify()) if verify is not None else []
+            except Exception as e:                  # 확인을 못 해도 평소 확인은 그대로
+                out[name] = []
+                _log(f"받아 둔 파일을 확인하지 못했어요: {e!r}")
+        if out["bad_pets"]:
+            try:
+                out["server"] = self.cache.animals()
+            except Exception:
+                pass
+        return bool(out["bad_pets"] or out["bad_content"])
 
     def check_now(self):
         """지금 서버에서 전체를 받습니다 (스레드). 이미 확인 중이면 끝난 뒤 한 번 더. 시작했으면 True."""
@@ -220,14 +293,18 @@ class PetSync(QObject):
         if full:
             self._last_full = time.monotonic()
         self._set_status(CHECKING)
-        threading.Thread(target=self._work, args=(full,), name="pet-sync", daemon=True).start()
+        threading.Thread(target=self._work, args=(full, self._repair, self._force_ok()), name="pet-sync",
+                         daemon=True).start()
         return True
 
-    def _work(self, full):
-        out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None,
-               "legacy": None, "same": False, "full": full}
+    def _work(self, full, repair=False, force_ok=True):
+        out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None, "notice": None,
+               "legacy": None, "same": False, "full": full, "bad_pets": [], "bad_content": [], "repairing": False}
         client = getattr(self.cache, "client", None)
         try:
+            if self._verify(out) or repair:         # 바꿔치기된 파일: 번호만 묻지 않고 전체를 받아 다시 받음
+                if full or force_ok:                # (이어 실패했으면 띄엄띄엄)
+                    full = out["full"] = out["repairing"] = True
             self._work_in(client, full, out)
         except Exception as e:                      # 생각 못 한 실패도 화면 스레드로 (busy 가 남지 않게)
             out["error"] = out["error"] or ("failed", f"{e.__class__.__name__}: {e}")
@@ -275,6 +352,23 @@ class PetSync(QObject):
         if not (out["error"] and out["error"][0] == "offline") and not (out["result"] or {}).get("offline"):
             out["game"] = self._fetch_game(client, pol, out["legacy"])   # 서버에 닿을 때만
             out["content"] = self._fetch_content()
+            out["notice"] = self._fetch_notice(client)
+
+    def _fetch_notice(self, client):
+        """서버 공지 받기 (스레드). 받은 공지는 notice.json 에 씁니다.
+        "changed"(글이 바뀜) / "same" / "missing"(공지 함수가 없는 예전 서버) / None(못 받음, 다음 확인에서 다시)"""
+        if client is None:
+            return None
+        try:
+            got = net_notice.fetch(client)
+        except Exception as e:
+            return "missing" if net_policy.missing_function(e) else None
+        old = net_notice.load_cache(self.game_dir)
+        if old is not None and old["text"] == got["text"]:
+            return "same"
+        if not net_notice.save_cache(self.game_dir, got):
+            return None
+        return "changed"
 
     def _fetch_game(self, client, pol, legacy):
         """시즌(정책을 아는 서버) 또는 배율·시즌(예전 서버) 받기 (스레드). (정책, 시즌), 실패하면 None (조용히).
@@ -373,6 +467,14 @@ class PetSync(QObject):
     @Slot(object)
     def _finish(self, out):
         self.busy = False
+        bad_pets, bad_content = out.get("bad_pets"), out.get("bad_content")
+        if bad_pets:
+            self._repair_pets = True
+        if bad_content:
+            self._repair_content = True
+        if bad_pets or bad_content:
+            self.repairs += 1
+            _log(f"받아 둔 파일 {len(bad_pets or []) + len(bad_content or [])}개가 받은 것과 달라 쓰지 않고 다시 받아요")
         if out.get("legacy") is True:
             self.mode = LEGACY
         elif out.get("legacy") is False:
@@ -399,15 +501,30 @@ class PetSync(QObject):
         n = 0
         if out.get("server") is not None:           # 오프라인이어도 캐시 목록(지난번 것)은 반영해 둠
             n = self._apply(out["server"])
+        if bad_pets and not n:                      # 목록은 그대로(다시 받음): 바꿔치기된 그림을 읽어 둔 캐시만 비움
+            self._touch_pets()
         content_ok = False
         try:
             content_ok = self._finish_content(out.get("content"), quiet=err is not None)
         except Exception as e:                      # 콘텐츠가 안 돼도 펫·게임은 그대로
             _log(f"콘텐츠를 반영하지 못했어요: {e!r}")
+        if err is None and out.get("result") is not None:     # 펫을 서버와 맞췄음 (아직 다르면 남김)
+            self._repair_pets = bool(getattr(self.cache, "bad", None))
+        if content_ok:                              # 콘텐츠를 서버와 맞췄음 (아직 다르면 아래 반영에서 다시 적힘)
+            self._repair_content = bool(getattr(self.content_cache, "bad", None))
         try:
             self.apply_schedule()                   # 콘텐츠·배율을 지금 서버 시각에 맞게 (그리고 다음 예약 타이머)
         except Exception as e:
             _log(f"예약을 반영하지 못했어요: {e!r}")
+        if out.get("repairing"):                    # 고칠 일로 전체를 받음: 그래도 남았으면 실패로 셈 (띄엄띄엄 다시)
+            self._repair_at = time.monotonic()
+            self._repair_tries = self._repair_tries + 1 if self._repair else 0
+        elif not self._repair:
+            self._repair_tries = 0
+        if bad_content:                             # 표가 그대로여도 그림 캐시를 비우고 글꼴을 다시 등록
+            content_sync.refresh(self.ctl)
+        if out.get("notice") == "changed":          # 공지 글이 바뀜 (notice.json 에 이미 적음)
+            self.notice_changed.emit()
         if err is None:
             self.checked_at = time.time()
             self._logged = None
@@ -416,7 +533,7 @@ class PetSync(QObject):
                 _log("받지 못한 펫: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
             self._set_status(f"펫 {n}마리를 새로 받았어요" if n else UP_TO_DATE)
             pol = out.get("policy")
-            if pol is not None and content_ok and not failed:
+            if pol is not None and content_ok and not failed and out.get("notice") is not None:
                 self.version = pol["version"]       # 다 받았음: 이 번호까지 적용
                 self.report_seen()
         elif err[0] == "offline":
@@ -452,6 +569,13 @@ class PetSync(QObject):
             sig.emit(frozenset({"animals"}))
         self.updated.emit(len(changed))
         return len(changed)
+
+    def _touch_pets(self):
+        """펫 목록은 그대로이고 그림 파일만 바뀜: 그림 캐시가 다시 읽게 하고 화면에 알림"""
+        core_animals.touch()
+        sig = getattr(self.ctl, "changed", None)
+        if sig is not None:
+            sig.emit(frozenset({"animals"}))
 
     def _set_status(self, text):
         self.last = text

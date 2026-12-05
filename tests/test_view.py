@@ -173,36 +173,42 @@ class ShopViewTest(unittest.TestCase):
         g = game()
         self.assertNotEqual(shop.tab_sig(g, 3, NO_ART, {"skin": None}), shop.tab_sig(g, 3, NO_ART, {"skin": "pink"}))
 
+    def test_feature_sig_sees_slots_and_gems(self):
+        """U2: 칸 수나 가격이 바뀌면 상점 기능 탭의 모양도 바뀜. 보석 숫자만 바뀌면 같고, 보석이 모자라게 되면 바뀜"""
+        tab = shop.SHOP_TAB_SECTIONS.index("feature")
+        g = game(gems=100)
+        before = shop.tab_sig(g, tab, NO_ART)
+        g.farm["animal_slots"] = 6
+        self.assertNotEqual(shop.tab_sig(g, tab, NO_ART), before)
+        g2 = game(gems=100)
+        self.assertEqual(shop.tab_sig(g2, tab, NO_ART), before)
+        g2.farm["gems"] = 101                                                 # 보석 숫자만 바뀌면 같음
+        self.assertEqual(shop.tab_sig(g2, tab, NO_ART), before)
+        g2.farm["gems"] = 0                                                   # 보석 부족: 구매 버튼 -> 부족 표시
+        self.assertNotEqual(shop.tab_sig(g2, tab, NO_ART), before)
+
 
 class GachaViewTest(unittest.TestCase):
-    def test_shape_sees_slots_and_price(self):
-        """U2: 칸 수나 가격이 바뀌면 기능 탭의 모양도 바뀜 (예전 sig 는 보석이 충분한지만 봤음)"""
-        g = game(gems=100)
-        before = gacha.features_shape(g)
-        g.farm["animal_slots"] = 6
-        self.assertNotEqual(gacha.features_shape(g), before)
-        g2 = game(gems=100)
-        self.assertEqual(gacha.features_shape(g2), before)
-        g2.farm["gems"] = 101                                                 # 보석 숫자만 바뀌면 같음
-        self.assertEqual(gacha.features_shape(g2), before)
 
     def test_pull_info_and_results(self):
         aid = ANIMALS[0]["id"]
         g = game(gems=5, animals={aid: 2})
         info = gacha.pull_info(g)
         self.assertEqual((info["can"], info["got"], info["total"], info["cost"]), (True, 1, len(ANIMALS), 5))
-        self.assertEqual(info["odds"], "동물 20% · 코인 80%")
+        self.assertEqual(info["odds"], "동물 20% · 코인 70% · 보석 10%")
+        self.assertEqual((info["multi"], info["multi_cost"], info["multi_can"]), (10, 50, False))
         r = gacha.result_lines({"kind": "animal", "id": aid, "count": 1})
         self.assertEqual((r["title"], r["sub"], r["new"]), (f"{ANIMALS[0]['name']}를 뽑았어요!", "새로운 동물이에요!", True))
         self.assertIn("지금 3마리", gacha.result_lines({"kind": "animal", "id": aid, "count": 3})["sub"])
         self.assertEqual(gacha.result_lines({"kind": "coin", "amount": 1230})["title"], "코인 1,230을 받았어요!")
+        self.assertEqual(gacha.result_lines({"kind": "gem", "amount": 1})["title"], "보석 1개를 받았어요!")
 
     def test_dex_texts(self):
         g = game(animals={"cat": 3, "dog": 1})
         self.assertEqual(gacha.dex_modes(g.farm), [("화면 안", 0, 3), ("작업표시줄", 0, 1)])
         self.assertEqual(gacha.exchange_question(g), "중복 2마리를 보석 4개로 바꿀까요?\n(동물은 종류마다 한 마리씩 남아요)")
         self.assertIsNone(gacha.exchange_question(game()))
-        self.assertEqual(gacha.toggle_message("full", False), "칸이 가득 찼어요 (기능 탭에서 칸을 늘릴 수 있어요)")
+        self.assertEqual(gacha.toggle_message("full", False), "칸이 가득 찼어요 (상점 > 기능에서 칸을 늘릴 수 있어요)")
         self.assertEqual(gacha.toggle_message("on", False), "")
 
 

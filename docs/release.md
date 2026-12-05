@@ -18,13 +18,21 @@
    ```powershell
    uv run python scripts/check.py v2.4
    ```
-4. 커밋하고 태그를 올립니다.
+4. 서버 마이그레이션을 확인합니다(아래 "서버 마이그레이션 확인"). 아직 실제 서버에 올리지 않은 것이 있으면 **태그를 올리기 전에** 올립니다.
+5. 커밋해 PR로 올리고, 승인을 받아 합친 뒤 master에서 태그를 올립니다(2026-12-05부터 master에는 PR로만 합침, `AGENTS.md` 2절).
    ```powershell
-   git commit -am "v2.4"
-   git tag v2.4
-   git push origin master v2.4
+   git switch -c release/v2.5.0
+   git commit -am "v2.5.0"
+   git push -u origin release/v2.5.0
+   gh pr create --fill
+   # 승인을 받은 뒤
+   gh pr merge --merge --delete-branch
+   git switch master
+   git pull --ff-only
+   git tag v2.5.0
+   git push origin v2.5.0
    ```
-5. GitHub Actions(`build`)가 다음을 합니다. 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
+6. GitHub Actions(`build`)가 다음을 합니다. 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
    - `build` job: 읽기 권한(`contents: read`)만 가진다. 다음 순서로 진행한다.
      - 확인: 태그와 버전이 같은지, 노트가 있는지, 자산 이름이 맞는지, import, 단위 테스트
      - 포터블 exe 빌드(`1_build.bat`)
@@ -42,6 +50,23 @@
 
    실행 중인 앱은 켤 때나 30분마다(2.8.0 전 버전은 1시간, 2.4.1 이하는 6시간) 이 릴리스를 찾아 업데이트 창을 띄웁니다. 포터블은 exe를 받아 바꾸고, 설치판은 설치 파일을 받아 조용히 설치한 뒤 다시 켜집니다([ADR 0002](adr/0002-인스톨러.md)). Mac 앱은 zip을 받아 `.app`을 바꾼 뒤 다시 켜집니다([ADR 0003](adr/0003-macOS.md)).
    `build-mac`이 실패하면 릴리스가 만들어지지 않습니다(Windows 자산도 함께 멈춤).
+
+## 서버 마이그레이션 확인
+
+새 앱이 쓰는 서버 함수·표(`supabase/migrations/`)가 실제 서버에 없으면, 앱은 대개 조용히 예전처럼 동작하지만 새 기능은 동작하지 않습니다(예: 서버 공지, 2026-12-05). 그래서 게시할 때마다 태그 전에 확인합니다(주인 결정 2026-12-05).
+
+```powershell
+npx supabase migration list            # Local 에만 있고 Remote 가 빈 줄 = 아직 안 올림
+npx supabase db push                   # 승인을 받은 뒤: 안 올린 것을 이름 순서대로 모두 올림
+npx supabase migration list            # 다시 확인 (모든 줄에 Remote 가 있어야 함)
+```
+
+- 처음 쓰는 컴퓨터면 `npx supabase login`, `npx supabase link --project-ref <프로젝트-id>`가 먼저 필요합니다([online-setup.md](online-setup.md)).
+- `db push`는 이번 버전 것만이 아니라 **아직 안 올린 것을 모두** 올립니다. 목록에 이번 버전과 상관없는 파일이 섞여 있으면 각각이 무엇을 바꾸는지 먼저 확인합니다.
+- 먼저 올려도 되는 것: 표·함수·칸을 **더하기만** 하는 변경. 예전 앱은 새 함수를 부르지 않으므로 영향이 없습니다.
+- 순서를 따로 정해야 하는 것: 함수·칸을 지우거나 이름을 바꿈, 함수가 받는 인자나 돌려주는 모양을 바꿈, 예전 앱이 보내지 않는 칸을 필수로 만듦. 예전 앱이 아직 많으므로, 새 앱과 예전 앱이 함께 돌 수 있는 단계로 나눕니다.
+- 올리기 전에 로컬에서 `npx supabase test db`(Docker 필요)로 점검해 두면 안전합니다.
+- 올린 뒤에는 `docs/online-setup.md`에 어느 파일을 실제 서버에 적용했는지 적습니다.
 
 ## 로컬에서 설치 파일 만들기
 

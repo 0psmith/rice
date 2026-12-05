@@ -15,6 +15,9 @@ ContentCache (받기, 펫의 net/pets.PetCache 와 같은 방식):
 - 서버에 닿지 않으면 캐시 그대로 씁니다 (오프라인). 목록 대신 이상한 답(프록시 페이지의 JSON 등)이 오면 캐시를 건드리지 않고
   ContentCacheError. 서버 목록에서 사라진 항목은 지우지 않고 숨김(gone)으로 둡니다 (가진 사람에게는 보이게).
 - 같은 캐시 폴더를 여러 스레드가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다.
+- 바꿔치기 막기 (net/filecheck.py): 받아 둔 파일이 서버 지문(없으면 받을 때 적어 둔 sha256)과 다르면 그 항목은 파일이 없는
+  것처럼 쓰지 않고(items: 내장·기본 모양으로, 글꼴도 등록하지 않음), verify / sync 가 그 파일을 지워 다시 받습니다.
+  확인한 파일의 크기·시각은 index.json 의 "checked" 에 적어 두어, 그대로인 파일은 다시 읽지 않습니다.
 
 ServerContentStore (관리자·주인이 서버에 저장):
 - list(kind): 서버 행 전부(숨긴 것 포함, 미리보기 파일은 캐시에 받아 둠). save(...): 검사 → 바뀐 파일만 올리기 → 행 쓰기.
@@ -31,6 +34,7 @@ import time
 
 import ssalmeok.storage.save as store
 from ssalmeok.core import content as C
+from ssalmeok.net import filecheck
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq, friendly
 from ssalmeok.net.policy import iso_time, parse_time
 
@@ -130,7 +134,8 @@ def safe_path(kind, iid, path):
     if not isinstance(path, str):
         return None
     parts = path.split("/")
-    if len(parts) != 3 or parts[0] != kind or parts[1] != iid or parts[2].startswith(".") \
+    if not isinstance(iid, str) or not C.ID_RE.match(iid) \
+            or len(parts) != 3 or parts[0] != kind or parts[1] != iid or parts[2].startswith(".") \
             or not C.FILE_RE.match(parts[2]):
         return None
     return path
@@ -242,6 +247,14 @@ def plan_sync(rows, index, exists=os.path.exists, root=""):
     return need
 
 
+def _entry_paths(e, look=None):
+    """캐시 목록 항목(look 을 주면 그 모습)의 {칸: 서버 경로} 중 모양이 맞는 것 (캐시 폴더 밖을 가리키지 않게)"""
+    paths = (e if look is None else look).get("paths")
+    if not isinstance(paths, dict):
+        return {}
+    return {slot: p for slot, p in paths.items() if slot in C.SLOTS[e["kind"]] and safe_path(e["kind"], e["id"], p)}
+
+
 # ---------- 캐시 ----------
 class ContentCache:
     """<save_dir>/content 아래의 서버 콘텐츠 파일과 목록. client 는 익명으로도 됩니다 (표와 버킷은 공개 읽기).
@@ -254,6 +267,7 @@ class ContentCache:
         self.client = client
         self.bundled = bundled
         self.reused = 0                     # 내려받지 않고 내장 파일을 쓴 수 (확인용)
+        self.bad = set()                    # 마지막 확인에서 받은 것과 다른(바꿔치기된) 파일의 서버 경로
 
     @property
     def index_path(self):
@@ -302,8 +316,9 @@ class ContentCache:
             return None
         return data if sha256(data)[:len(sha)] == sha else None
 
-    def _download(self, r):
+    def _download(self, r, checked=None):
         """항목 하나의 파일을 모두(예약 중이면 prev 의 파일도) 받아 확인한 뒤 제자리에 둡니다.
+        checked: 캐시 목록의 "checked" (준 경우 쓴 파일의 크기·시각·지문을 적음).
         하나라도 실패하면 예외 (아무것도 안 바꿈)"""
         got = {}
         looks = [r["files"]] + ([r["prev"]["files"]] if r.get("prev") else [])
@@ -325,7 +340,10 @@ class ContentCache:
             part = dest + ".part"
             with open(part, "wb") as fh:
                 fh.write(data)
-            os.replace(part, dest)
+            filecheck.replace(part, dest)
+            rec = filecheck.record(dest, data)
+            if checked is not None and rec is not None:
+                checked[path] = rec
 
     def sync(self, rows=None, now=None, server_now=None):
         """서버 목록과 캐시를 맞춥니다. rows 를 주지 않으면 서버에서 받습니다.
@@ -367,7 +385,10 @@ class ContentCache:
                 result["failed"][key] = bad
                 continue
             parsed.append(r)
+        bad, _ = self._check(index, fix=True)   # 바꿔치기된 파일은 지움 -> 아래에서 다시 받음
         need = set(plan_sync(parsed, entries, root=self.root))
+        need |= {key for key, e in self._entries(index)
+                 if any(bad & set(_entry_paths(e, look).values()) for look in (e, e.get("prev")) if isinstance(look, dict))}
         for r in parsed:
             key = item_key(r["kind"], r["id"])
             if key in need and result["offline"]:     # 받다가 연결이 끊겼으면 나머지는 다음에
@@ -375,7 +396,7 @@ class ContentCache:
                 continue
             if key in need:
                 try:
-                    self._download(r)
+                    self._download(r, index["checked"])
                 except NetError:
                     result["offline"] = True
                     result["failed"][key] = "offline"
@@ -395,27 +416,69 @@ class ContentCache:
             if key not in seen and isinstance(e, dict) and not e.get("gone"):
                 e["gone"] = True
                 result["gone"].append(key)
+        self._check(index, fix=True)            # 새로 받은 것을 적고 안 쓰는 기록을 뺌 (bad 도 받은 뒤 모습으로)
         index["synced_at"] = time.time() if now is None else now
         self._save_index(index)
         return result
 
-    def _entries(self):
-        """캐시 목록에서 모양이 맞는 항목 [(열쇠, 항목)]"""
-        index = self.load_index()["items"]
+    # ----- 바꿔치기 확인 (net/filecheck.py) -----
+    def _wants(self, index):
+        """{서버 경로: 서버 지문 또는 None} (캐시 목록의 모든 항목, 예약 중인 prev 의 파일 포함)"""
+        wants = {}
+        for _key, e in self._entries(index):
+            for look in (e, e.get("prev")):
+                if not isinstance(look, dict):
+                    continue
+                shas = look.get("shas") if isinstance(look.get("shas"), dict) else {}
+                for slot, path in _entry_paths(e, look).items():
+                    sha = shas.get(slot)
+                    wants[path] = sha if _sha_ok(sha) else wants.get(path)
+        return wants
+
+    def _check(self, index, fix=False, deep=False):
+        """캐시 목록의 파일을 확인합니다. (바꿔치기된 서버 경로 집합, 기록을 고쳤는지). fix 는 잠금 안에서만.
+        deep: 기록을 믿지 않고 모두 읽어 셈"""
+        if not isinstance(index.get("checked"), dict):
+            index["checked"] = {}
+        bad, changed = filecheck.check_files(self.root, self._wants(index), index["checked"], fix=fix, deep=deep)
+        self.bad = bad
+        return bad, changed
+
+    def bad_files(self):
+        """받은 것과 다른 파일의 서버 경로 집합 (읽기만: 화면 스레드에서 불러도 됨, 바뀌지 않은 파일은 다시 읽지 않음)"""
+        return self._check(self.load_index())[0]
+
+    def verify(self):
+        """파일을 확인해 바꿔치기된 파일을 지우고(다음 sync 가 다시 받음) 확인 기록을 적습니다 (서버 확인 스레드에서).
+        이번 실행의 첫 확인은 적어 둔 기록을 믿지 않고 모든 파일을 읽습니다. 바꿔치기된 서버 경로 집합"""
+        with _lock_for(self.root):
+            deep = filecheck.deep_pending(self.root)
+            index = self.load_index()
+            bad, changed = self._check(index, fix=True, deep=deep)
+            if changed:
+                self._save_index(index)
+            if deep:
+                filecheck.deep_done(self.root)
+            return bad
+
+    def _entries(self, whole=None):
+        """캐시 목록에서 모양이 맞는 항목 [(열쇠, 항목)]. whole: 이미 읽은 캐시 목록 (생략하면 읽음)"""
+        index = (whole or self.load_index())["items"]
         for key in sorted(index):
             e = index[key]
             if not isinstance(e, dict) or e.get("kind") not in C.KINDS or not isinstance(e.get("id"), str) \
-                    or item_key(e["kind"], e["id"]) != key or not isinstance(e.get("paths"), dict):
+                    or not C.ID_RE.match(e["id"]) or item_key(e["kind"], e["id"]) != key \
+                    or not isinstance(e.get("paths"), dict):
                 continue
             yield key, e
 
-    def _local_files(self, e, paths):
-        """서버 경로 목록 -> {칸: 캐시 파일 절대 경로}. 하나라도 없거나 이상하면 None"""
+    def _local_files(self, e, paths, bad=frozenset()):
+        """서버 경로 목록 -> {칸: 캐시 파일 절대 경로}. 하나라도 없거나 이상하거나 바꿔치기됐으면(bad) None"""
         if not isinstance(paths, dict):
             return None
         files = {}
         for slot, p in paths.items():
-            if slot in C.SLOTS[e["kind"]] and safe_path(e["kind"], e["id"], p):
+            if slot in C.SLOTS[e["kind"]] and safe_path(e["kind"], e["id"], p) and p not in bad:
                 files[slot] = self.file_path(p)
         if len(files) != len(paths) or not all(os.path.isfile(p) for p in files.values()):
             return None
@@ -427,14 +490,16 @@ class ContentCache:
         now: 서버 시각 (epoch 초, 생략하면 이 컴퓨터 시계). 적용 시각 전인 항목은 prev 모습 (prev 가 없으면 빠짐)"""
         now = time.time() if now is None else now
         out = []
-        for _key, e in self._entries():
+        whole = self.load_index()
+        bad, _ = self._check(whole)
+        for _key, e in self._entries(whole):
             look = e
             at = e.get("at")
             if isinstance(at, (int, float)) and not isinstance(at, bool) and now < at:
                 look = e.get("prev")
                 if not isinstance(look, dict):
                     continue                    # 그 시각에 처음 나타나는 항목
-            files = self._local_files(e, look.get("paths"))
+            files = self._local_files(e, look.get("paths"), bad)
             if files is None:
                 continue
             out.append({"kind": e["kind"], "id": e["id"], "data": look.get("data") or {}, "files": files,

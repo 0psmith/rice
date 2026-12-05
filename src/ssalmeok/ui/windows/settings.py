@@ -11,19 +11,20 @@ from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
-from ssalmeok.ui.theme.consts import SETTINGS_LIST_H, SETTINGS_TABS
+from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
-from ssalmeok.ui.theme.style import skin_colors
+from ssalmeok.ui.theme.style import has_art, skin_colors
 from ssalmeok.ui.widgets.common import button, label, swatch_row
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: 예전 자리에서 import 하는 곳이 있어 남겨 둠)
 from ssalmeok.update.version import VERSION
+from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
 from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
-GACHA_DEX_TAB = 2           # 뽑기 창의 '내 동물' 탭 번호
+GACHA_DEX_TAB = GACHA_TABS.index("내 동물")     # 뽑기 창의 '내 동물' 탭 번호
 RECORD_TAB = SETTINGS_TABS.index("기록")     # 기록 탭 번호
 
 
@@ -86,7 +87,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.swap(self.scroll, content, keep)
 
     def fill_general(self, lay):
-        """일반: 창, 작업표시줄 동물이 걷는 모니터"""
+        """일반: 창(작물 칸 투명도 포함), 작업표시줄 동물이 걷는 모니터"""
         ctl = self.ctl
         self.section(lay, "창")
         self.switch(lay, "topmost", "항상 위에 표시", "다른 창 위에 항상 떠 있어요")
@@ -96,11 +97,23 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     "끄면 미니 화면에서 작물 칸이 사라져요 (수확은 자동으로 계속 · 창 크기는 그대로)" if can
                     else "자동 수확을 사면 쓸 수 있어요",
                     ctl.mini_crops_shown(), lambda on: ctl.set_switch("mini_crops", on), can)
+        self.fill_card_clear(lay)
         self.fill_autostart(lay)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
         self.fill_monitors(lay)
         self.fill_update(lay)
         self.fill_online(lay)
+
+    def fill_card_clear(self, lay):
+        """작물 칸 투명도 슬라이더 (view/cards.py). 끄는 동안은 기본 화면 카드에 미리 보이고, 놓으면 저장."""
+        ctl = self.ctl
+        strip = self.win.strip
+        if has_art(ctl.look_ids()[0], "normal"):
+            desc = "높일수록 배경 그림이 작물 칸 뒤로 비쳐 보여요 · 0%면 불투명 · 글씨가 잘 안 보이면 낮춰 주세요"
+        else:
+            desc = "배경 그림이 있는 스킨에서만 비쳐 보여요 (지금 스킨은 바뀌지 않아요)"
+        self.slider(lay, "작물 칸 투명도 (기본 화면)", desc, ctl.card_clear(), CLEAR_MAX, CLEAR_STEP, clear_text,
+                    strip.preview_clear, ctl.set_card_clear)
 
     def fill_online(self, lay):
         """온라인: 지금 로그인 상태를 한 줄로 보여 주고 계정 창을 엶 (ui/online.py, ui/windows/account.py)"""
@@ -153,13 +166,11 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.skin_rows(lay, False)
 
     def fill_backgrounds(self, lay):
-        """배경: 배경 애니메이션·작물 칸 반투명 스위치, 배경 그림이 있는 스킨, 효과"""
+        """배경: 배경 애니메이션 스위치, 배경 그림이 있는 스킨, 효과 (작물 칸 투명도는 일반 탭)"""
         ctl = self.ctl
         farm = self.game.farm
         self.section(lay, "배경 스킨")
         self.switch(lay, "bg_anim", "배경 애니메이션", "배경 그림이 움직여요 (끄면 첫 장으로 멈춰요)")
-        self.switch(lay, "card_translucent", "작물 칸 반투명 (기본 화면)",
-                    "배경 그림이 작물 칸 뒤로 비쳐 보여요. 글씨가 잘 안 보이면 꺼 주세요.")
         self.skin_rows(lay, True)
         self.section(lay, "효과")
         for e in listed("effect", farm.get("effects", [])):

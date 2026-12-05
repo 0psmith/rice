@@ -409,9 +409,11 @@ class GachaRatesTest(unittest.TestCase):
             self.assertEqual(g.gems, shown - 1)
 
     def test_animal_chance_is_absolute(self):
-        self.assertEqual(VG.pull_info(self.game())["odds"], "동물 20% · 코인 80%")
-        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.35))["odds"], "동물 35% · 코인 65%")
-        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.01))["odds"], "동물 1% · 코인 99%")
+        # 나머지(1 - 동물)는 코인 : 보석 = 7 : 1 (이슈 #19)
+        self.assertEqual(VG.pull_info(self.game())["odds"], "동물 20% · 코인 70% · 보석 10%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.35))["odds"], "동물 35% · 코인 56.88% · 보석 8.12%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=0.01))["odds"], "동물 1% · 코인 86.62% · 보석 12.38%")
+        self.assertEqual(VG.pull_info(self.game(gacha_animal=1.0))["odds"], "동물 100% · 코인 0% · 보석 0%")
         for p in (0.01, 0.5, 1.0):
             g = self.game(gacha_animal=p)
             g.gems = 10**6
@@ -433,6 +435,15 @@ class GachaRatesTest(unittest.TestCase):
         res = next(r for r in iter(double.do_pull, None) if r["kind"] == "coin")
         self.assertEqual(res["amount"], double.gacha_coins())
         self.assertGreaterEqual(double.farm["coins"], coins + res["amount"])
+
+    def test_coin_reward_is_income_per_1000(self):
+        """이슈 #5: 배율 1이면 뽑기 코인 = 1,000타당 수입 그대로 (2.9 전에는 x3). rate 를 주면 그 배율로 셈"""
+        from ssalmeok.core.fmt import round_price
+        g = self.game()
+        self.assertGreater(g.income_per_1000(), 10)
+        self.assertEqual(g.gacha_coins(), round_price(g.income_per_1000()))
+        self.assertEqual(g.gacha_coins(2.5), round_price(g.income_per_1000() * 2.5))
+        self.assertEqual(self.game(gacha_coin=3).gacha_coins(), g.gacha_coins(3))
 
     def test_defaults_unchanged(self):
         g = Game(new_farm(), clock=lambda: 1000.0)
