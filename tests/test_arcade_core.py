@@ -61,6 +61,13 @@ class ConfigTest(unittest.TestCase):
         for k in DEFAULT_CONFIG:
             self.assertEqual(clean_config({k: 100001})[k], DEFAULT_CONFIG[k])
 
+    def test_whack_config(self):
+        self.assertEqual(clean_config(None)["games"]["whack"], {"max_cps": 8})
+        for bad in (0, 31, -1, "9", 2.5, None, True):
+            self.assertEqual(clean_config({"games": {"whack": {"max_cps": bad}}})["games"]["whack"], {"max_cps": 8})
+        for good in (1, 30, 12):
+            self.assertEqual(clean_config({"games": {"whack": {"max_cps": good}}})["games"]["whack"], {"max_cps": good})
+
     def test_edges(self):
         self.assertEqual(clean_config({"gem_score": 1})["gem_score"], 1)
         self.assertEqual(clean_config({"gem_score": 100000})["gem_score"], 100000)
