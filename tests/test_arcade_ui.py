@@ -682,11 +682,18 @@ class WhackTest(ArcadeUICase):
         self.assertIn("콤보 -", texts(aw))
         self.assertIn("단계 1", texts(aw))
         self.assertIn("60초", texts(aw))
+        view.model.combo = 3
+        view.update_labels()
+        self.assertIn("콤보 3", texts(aw))
+        self.assertEqual(view.combo_lbl.objectName(), "ltext")
         view.model.combo = 7
         view.model.time_left = 37.2
         view.update_labels()
-        self.assertIn("콤보 ×7", texts(aw))
+        self.assertIn("콤보 7 (×2)", texts(aw))
+        self.assertEqual(view.combo_lbl.objectName(), "lgold")          # 배수가 붙으면 금색
         self.assertIn("38초", texts(aw))
+        self.assertEqual([W.combo_text(n) for n in (0, 1, 2, 4, 5, 9, 10, 99)],
+                         ["콤보 -", "콤보 -", "콤보 2", "콤보 4", "콤보 5 (×2)", "콤보 9 (×2)", "콤보 10 (×3)", "콤보 99 (×3)"])
 
     def test_run_ends_and_reports(self):
         win = self.window()

@@ -88,6 +88,14 @@ def sprite_of(t, bare_at=None):
     return sheet, int(t.age / BLINK) % 2
 
 
+def combo_text(combo):
+    """콤보 글자: 연속으로 잡은 수, 점수 배수가 붙으면 그 배수도 ('콤보 -' / '콤보 3' / '콤보 7 (×2)')"""
+    if combo < 2:
+        return "콤보 -"
+    mult = combo_mult(combo)
+    return f"콤보 {combo}" if mult == 1 else f"콤보 {combo} (×{mult})"
+
+
 def time_text(left):
     """남은 시간 글자: 올림한 초 ('38초')"""
     return f"{max(0, math.ceil(left - 1e-9))}초"
@@ -464,7 +472,7 @@ class WhackView(QWidget):
             return
         self.score_lbl.setText(f"점수 {m.score:,}")
         self.stage_lbl.setText(f"단계 {m.stage}")
-        self.combo_lbl.setText(f"콤보 ×{m.combo}" if m.combo > 1 else "콤보 -")
+        self.combo_lbl.setText(combo_text(m.combo))
         obj = "lgold" if combo_mult(m.combo) > 1 else "ltext"     # 점수 배수가 붙으면 금색
         if self.combo_lbl.objectName() != obj:
             self.combo_lbl.setObjectName(obj)

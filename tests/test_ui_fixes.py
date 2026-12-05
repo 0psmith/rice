@@ -211,7 +211,7 @@ class FontFitTest(Case):
         aw.close()
 
     def test_whack_fits_every_font(self):
-        """두더지 잡기 위 줄(점수 999,999 · 단계 6 · 콤보 ×3)과 남은 시간이 어느 글꼴로도 잘리지 않고, 창 크기가 목록과 같음"""
+        """두더지 잡기 위 줄(점수 999,999 · 단계 6 · 콤보 99 (×3))과 남은 시간이 어느 글꼴로도 잘리지 않고, 창 크기가 목록과 같음"""
         register_fonts()
         fonts = [f["id"] for f in FONTS if f["ok"]]
         self.assertGreater(len(fonts), 1)
@@ -226,11 +226,11 @@ class FontFitTest(Case):
             aw.play("whack", rng=random.Random(3))
             view = aw.view
             m = view.model
-            m.score, m.stage, m.combo, m.time_left = 999_999, 6, 3, 59.5
+            m.score, m.stage, m.combo, m.time_left = 999_999, 6, 99, 59.5
             view.update_labels()
             APP.processEvents()
             self.assertEqual([view.score_lbl.text(), view.stage_lbl.text(), view.combo_lbl.text(), view.time_lbl.text()],
-                             ["점수 999,999", "단계 6", "콤보 ×3", "60초"], fid)
+                             ["점수 999,999", "단계 6", "콤보 99 (×3)", "60초"], fid)
             self.check_fits(aw.game_page, fid, "whack")
             self.assertEqual(aw.size(), size, fid)                          # 목록 <-> 게임에서 창 크기가 그대로
         aw.close()
