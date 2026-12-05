@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 다섯:
+"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 여섯:
 - 배율: 경험치 / 작물 자라는 속도 / 수확 코인 / 클릭 보석 확률 / 뽑기 코인 / 뽑기 가격을 0.1 ~ 10, 뽑기 동물 확률을 1% ~ 100% 로
   정하고 [적용]. 바로 바뀌지 않고 예약됩니다 (적용 시각: 비우면 2분 뒤, 켜 있는 모든 앱이 같은 서버 시각에 바뀜).
   창을 열 때 서버의 지금 값과 예약(game_policy)을 받아, 예약이 있으면 예약 값을 칸에 넣습니다 (다음에 바뀔 값에서 고치게).
@@ -10,16 +10,20 @@
 - 오락실: 점수당 보석·하루 상한·1등 보상·최소 판 시간 (고급: 게임별 초당 최대 글자·단계당 단어)을 정하고 [적용]
   (바꾼 칸만 admin_arcade_config 로. 서버가 준 칸만 바꾸고 나머지는 그대로 둠), 게임을 골라 이번 주 상위 10판
   (admin_arcade_top)을 보고 [무효] (확인 뒤 admin_arcade_void). 범위 밖 값이면 문제 글이 보이고 [적용]이 꺼짐.
+- 공지: 공지 창 맨 위 글(마크다운)을 고치는 칸, 글자 수, 미리보기, [되돌리기]/[적용] (확인 뒤 admin_set_notice, 바로 바뀜).
+  적용하면 이 컴퓨터도 서버 확인(PetSync.check_now)을 바로 돌려 공지 창에 반영합니다.
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QMessageBox, QSpinBox, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
 from ssalmeok.core.arcade import GAMES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.admin import RATE_KEYS, Admin
 from ssalmeok.net.arcade import Arcade
+from ssalmeok.net.notice import NOTICE_MAX
+from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
@@ -30,7 +34,9 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view import admin as A
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS, ARCADE = 0, 1, 2, 3, 4   # 탭 번호 (ADMIN_TABS 순서)
+RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE = 0, 1, 2, 3, 4, 5   # 탭 번호 (ADMIN_TABS 순서)
+NOTICE_EDIT_H = 180                     # 공지 입력 칸 높이
+NOTICE_PREVIEW_H = 150                  # 공지 미리보기 높이
 SPIN_W = 74                             # 배율 입력 칸 너비
 ARCADE_SPIN_W = 92                      # 오락실 숫자 칸 너비 (여섯 자리까지)
 ARCADE_SPIN_MAX = 10_000_000            # 오락실 숫자 칸이 받는 가장 큰 값 (범위 검사는 view.admin.arcade_problems 가 해서 문제 글을 보임)
@@ -152,8 +158,11 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.arc_spins = {}             # 그려 둔 오락실 숫자 칸 (키 -> ArcadeBox)
         self.arc_problem = None         # 그려 둔 문제 글
         self.arc_apply = None           # 그려 둔 오락실 [적용] 버튼
+        self.notice = None              # 서버 공지 {"text", "updated_at"} (못 받았으면 None)
+        self.notice_draft = None        # 공지 입력 칸의 글 (None 이면 서버 공지 그대로)
+        self.notice_widgets = None      # 그려 둔 (입력 칸, 글자 수, 미리보기, 문제 글, [적용])
         self.msg = ""                   # 마지막 결과·오류 안내
-        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void'
+        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
         self.picker = None              # 그려 둔 적용 시각 고르기 (WhenPicker)
         self.at_state = (False, None)   # 적용 시각 고르기의 값 (다시 그려도 이어 씀)
@@ -187,6 +196,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.rates, self.base, self.values, self.season, self.flagged = None, {}, {}, None, None
             self.next, self.status, self.at_state = None, None, (False, None)
             self.arc_cfg, self.arc_base, self.arc_vals, self.arc_top = None, {}, {}, None
+            self.notice, self.notice_draft = None, None
             self.msg = ""
             self.loading.clear()
 
@@ -204,7 +214,8 @@ class AdminWindow(RowsMixin, PopupWindow):
         """지금 탭의 자료를 서버에서 다시 받습니다 (창을 열 때, 탭을 바꿀 때, [새로 고침])"""
         self._check_user()
         if self.allowed():
-            (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade)[self.tab]()
+            (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade,
+             self.load_notice)[self.tab]()
         self.refresh()
 
     def _run(self, key, work, done):
@@ -298,6 +309,17 @@ class AdminWindow(RowsMixin, PopupWindow):
             elif not err:
                 self.arc_top = rows
         self._run("arc_top", lambda: api.admin_top(game), done)
+
+    def load_notice(self):
+        """서버 공지를 받음. 고치던 글이 서버 글과 다르면 그대로 둠 (새로 고침으로 쓰던 글을 잃지 않게)"""
+        admin = self.admin
+
+        def done(n, err):
+            if not err:
+                self.notice = n
+                if self.notice_draft is not None and not A.notice_changed(self.notice_draft, n["text"]):
+                    self.notice_draft = None
+        self._run("notice", admin.notice, done)
 
     # ----- 동작 -----
     def confirm(self, title, text, yes):
@@ -481,6 +503,66 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.refresh()
 
     # ----- 그리기 -----
+    def notice_text(self):
+        """입력 칸의 지금 글 (고치지 않았으면 서버 공지)"""
+        if self.notice_draft is not None:
+            return self.notice_draft
+        return (self.notice or {}).get("text", "")
+
+    def set_notice_draft(self, text):
+        self.notice_draft = text
+        self.update_notice_state()
+
+    def update_notice_state(self):
+        """입력이 바뀔 때마다: 글자 수·미리보기·문제 글·[적용] (다시 그리지 않아 쓰는 중인 칸이 그대로)"""
+        if self.notice_widgets is None:
+            return
+        _, count, preview, problem, apply, revert = self.notice_widgets
+        text = self.notice_text()
+        bad = A.notice_problem(text, NOTICE_MAX)
+        try:
+            count.setText(A.notice_count(text, NOTICE_MAX))
+            preview.setMarkdown(text)
+            problem.setText(bad or "")
+            problem.setVisible(bool(bad))
+            apply.setEnabled(not bad and "notice_apply" not in self.loading)
+            set_tip(apply, bad or "")
+            revert.setEnabled(self.notice_draft is not None)
+        except RuntimeError:                        # 이미 지운 위젯
+            pass
+
+    def revert_notice(self):
+        self.notice_draft = None
+        self.refresh()
+
+    def apply_notice(self):
+        if self.notice is None or "notice_apply" in self.loading:
+            return
+        text = self.notice_text()
+        if not A.notice_changed(text, self.notice["text"]):
+            self.msg = A.NOTICE_SAME
+            self.refresh()
+            return
+        if A.notice_problem(text, NOTICE_MAX):
+            self.refresh()
+            return
+        if not self.confirm("공지 바꾸기", A.NOTICE_CONFIRM, A.APPLY_TEXT):
+            return
+        self.msg = ""
+        admin = self.admin
+
+        def done(n, err):
+            if not err:
+                self.notice = n
+                self.notice_draft = None
+                self.msg = A.NOTICE_DONE
+                try:
+                    pet_sync.ensure(self.ctl).check_now()       # 이 컴퓨터의 공지 창에도 바로
+                except Exception:
+                    pass
+        self._run("notice_apply", lambda: admin.set_notice(text), done)
+        self.refresh()
+
     def on_changed(self, kinds):
         before = self.user
         self._check_user()
@@ -501,6 +583,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 pass
         self.spins = {}
         self.arc_spins, self.arc_problem, self.arc_apply = {}, None, None
+        self.notice_widgets = None
         self.picker = None
         content = QWidget()
         lay = QVBoxLayout(content)
@@ -514,7 +597,8 @@ class AdminWindow(RowsMixin, PopupWindow):
                 ml, rl = self.card(lay)
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
-            (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade)[self.tab](lay)
+            (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade,
+             self.fill_notice)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
@@ -776,3 +860,48 @@ class AdminWindow(RowsMixin, PopupWindow):
             b = button(A.VOID_TEXT, "buy", lambda _=False, row=r: self.void_run(row))
             b.setEnabled("void" not in self.loading and "arc_top" not in self.loading)     # 다시 받는 동안은 끔
             rl.addWidget(b, 0, Qt.AlignRight)
+
+    def fill_notice(self, lay):
+        ml, _ = self.card(lay)
+        self.text_block(ml, A.NOTICE_HEAD, A.NOTICE_DESC)
+        if self.notice is None:
+            self.busy_note(lay, "notice", A.NOTICE_UNKNOWN)
+            lay.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()), 0, Qt.AlignRight)
+            return
+        when = A.notice_updated(self.notice)
+        if when:
+            self.note(lay, when)
+        edit = QPlainTextEdit()
+        edit.setPlainText(self.notice_text())
+        edit.setFixedHeight(NOTICE_EDIT_H)
+        edit.setEnabled("notice_apply" not in self.loading)
+        edit.textChanged.connect(lambda e=edit: self.set_notice_draft(e.toPlainText()))
+        lay.addWidget(edit)
+        count = label("", "lsub")
+        lay.addWidget(count, 0, Qt.AlignRight)
+        problem = label("", "gold9")
+        problem.setWordWrap(True)
+        lay.addWidget(problem)
+        lay.addWidget(label(A.NOTICE_PREVIEW, "hdr"))
+        preview = QTextEdit()
+        preview.setReadOnly(True)
+        preview.setFrameShape(QFrame.NoFrame)
+        preview.setFixedHeight(NOTICE_PREVIEW_H)
+        lay.addWidget(preview)
+        bar = clear(QWidget())
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(0, 4, 0, 0)
+        bl.setSpacing(6)
+        if "notice_apply" in self.loading:
+            bl.addWidget(label("적용하는 중...", "lsub"))
+        bl.addStretch(1)
+        bl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()))
+        rv = button(A.NOTICE_REVERT, "ghost", lambda _=False: self.revert_notice())
+        rv.setEnabled(self.notice_draft is not None)
+        bl.addWidget(rv)
+        ap = button(A.APPLY_TEXT, "buy", lambda _=False: self.apply_notice())
+        bl.addWidget(ap)
+        lay.addWidget(bar)
+        self.notice_widgets = (edit, count, preview, problem, ap, rv)
+        self.update_notice_state()
+

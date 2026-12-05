@@ -13,6 +13,8 @@
   p_min_version 보다 낮은 앱은 그 뒤로 기록을 올리지 못함 (서버 min_app_version, 낮추지는 않음).
 - admin_flagged() -> 매크로 의심 표시된 사람 [{user_id, nickname, level, total, flag_reason, updated_at}].
   admin_clear_flag(target) 로 풉니다.
+- game_notice() -> {"text", "updated_at"} (누구나), admin_set_notice(p_text) -> 같은 모양 (관리자·주인만, 바로 바뀜).
+  공지는 0 ~ 4000자 (net/notice.py 의 NOTICE_MAX), 넘으면 notice_invalid. 서버는 supabase/migrations/20261217000000_notice.sql.
 관리 동작은 모두 서버가 권한을 다시 확인합니다 (아니면 not_admin). 서버 오류 이름은 ADMIN_MESSAGES 의 한국어로 바꿔
 AdminApiError 로 올리고 (err.matches("not_admin") 로 고름), 앱에서 먼저 걸러낸 잘못된 값은 AdminError 입니다.
 로그인이 풀린 것(AuthError)은 그대로 올립니다 (OnlineService 가 로그아웃 처리)."""
@@ -21,6 +23,7 @@ import math
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_KEYS, RATE_MAX, RATE_MIN, RATE_RANGES
 from ssalmeok.net import policy as P
 from ssalmeok.net.client import ApiError, AuthError, OnlineError
+from ssalmeok.net.notice import NOTICE_MAX, clean_notice
 from ssalmeok.net.social import clean_season
 
 RATE_DEFAULT = 1.0              # 배수의 기본값 (칸마다는 DEFAULT_RATES, 뽑기 동물 확률은 0.2)
@@ -37,6 +40,8 @@ ADMIN_MESSAGES = {
     "season_name_invalid": f"시즌 이름은 1~{SEASON_NAME_MAX}자로 정해 주세요.",
     "season_confirm_mismatch": "확인으로 입력한 시즌 이름이 처음 이름과 달라요.",
     "version_invalid": "앱 버전을 읽지 못했어요.",
+    "notice_invalid": f"공지는 {NOTICE_MAX:,}자까지 쓸 수 있어요.",
+    "notice_missing": "서버에 아직 공지 기능이 없어요. 서버를 먼저 새로 맞춰야 해요.",
     # 오락실 (net/arcade.py 의 ARCADE_MESSAGES 가 이 글을 그대로 씀)
     "arcade_game_invalid": "아직 없는 게임이에요.",
     "arcade_busy": "게임을 너무 자주 시작했어요. 잠시 뒤에 다시 해 주세요.",
@@ -292,3 +297,25 @@ class Admin:
         self._rpc("admin_clear_flag", {"target": user_id})
         return True
 
+    def notice(self):
+        """지금 서버 공지 {"text", "updated_at"} (누구나). 서버에 공지 기능이 없으면 AdminError("notice_missing")"""
+        try:
+            return clean_notice(self._rpc("game_notice", login=False))
+        except ApiError as e:
+            if P.missing_function(e):
+                raise AdminError("notice_missing") from e
+            raise
+
+    def set_notice(self, text):
+        """공지 바꾸기 (관리자·주인, 바로 바뀜). 서버가 정리한 공지 {"text", "updated_at"} 를 돌려줌"""
+        if not isinstance(text, str):
+            raise AdminError("notice_invalid")
+        text = text.replace("\r\n", "\n").rstrip(" \t\n")
+        if len(text) > NOTICE_MAX:
+            raise AdminError("notice_invalid")
+        try:
+            return clean_notice(self._rpc("admin_set_notice", {"p_text": text}))
+        except ApiError as e:
+            if P.missing_function(e):
+                raise AdminError("notice_missing") from e
+            raise

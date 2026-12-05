@@ -168,6 +168,9 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/policy_head", self._policy_head)
         s.on("POST", "/rest/v1/rpc/game_policy", self._game_policy)
         s.on("POST", "/rest/v1/rpc/policy_seen", self._policy_seen)
+        # 서버 공지 (supabase/migrations/20261217000000_notice.sql): 누구나 읽음. 관리자 쓰기는 admin_fake
+        self.notice = {"text": "- 서버 공지", "updated_at": "2026-12-05T05:06:00+00:00"}
+        s.on("POST", "/rest/v1/rpc/game_notice", lambda r: (200, dict(self.notice)))
         for name in ("start", "finish", "board", "inbox", "claim"):
             s.on("POST", f"/rest/v1/rpc/arcade_{name}", getattr(self, f"_arcade_{name}"))
         s.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (200, dict(self.arcade_cfg())))
@@ -296,6 +299,11 @@ class FakeCloud:
     def bump(self):
         with self.lock:
             self.policy_version += 1
+
+    def drop_notice(self):
+        """공지 함수가 없는 예전 서버 흉내 (404)"""
+        for name in ("game_notice", "admin_set_notice"):
+            self.srv.routes.pop(("POST", f"/rest/v1/rpc/{name}"), None)
 
     def drop_policy(self):
         """예전 서버 흉내: 정책 함수가 없음 (404)"""
