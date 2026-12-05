@@ -230,9 +230,9 @@ class BoardTest(Base):
         self.assertEqual(len(a_mail), 1)
         self.assertEqual(len(b_mail), 1)
         self.assertEqual({k: a_mail[0][k] for k in ("game", "gems")}, {"game": "word_rain", "gems": 50})
-        self.assertEqual(self.arcade("c").inbox(), [])
+        self.assertEqual([(m["rank"], m["gems"]) for m in self.arcade("c").inbox()], [(3, 15)])   # 1등이 둘이면 다음은 3등
         self.assertEqual(self.api.inbox(), a_mail)                    # 받기 전에는 그대로
-        self.assertEqual(len(self.cloud.arcade_mail), 2)              # 우편함에 두 번 들어가지 않음
+        self.assertEqual(len(self.cloud.arcade_mail), 3)              # 우편함에 두 번 들어가지 않음
         self.assertEqual(self.api.claim([a_mail[0]["id"], 999]), 1)
         self.assertEqual(self.api.claim([a_mail[0]["id"]]), 0)        # 이미 받음
         self.assertEqual(self.api.inbox(), [])
@@ -255,6 +255,64 @@ class BoardTest(Base):
         self.play(self.api, 2000)
         self.cloud.time_shift += 8 * DAY
         self.assertEqual(self.api.inbox(), [])
+
+    def test_settlement_top_three_with_ties(self):
+        for uid, score in (("a", 3000), ("b", 2000), ("c", 2000)):
+            self.play(self.arcade(uid), score)
+        self.cloud.add_user("d", "디")
+        self.play(self.arcade("d"), 1000)                             # 4등 (2등이 둘이라 3등은 없음)
+        self.cloud.time_shift += 8 * DAY
+        got = {u: [(m["rank"], m["gems"]) for m in self.arcade(u).inbox()] for u in ("a", "b", "c", "d")}
+        self.assertEqual(got, {"a": [(1, 50)], "b": [(2, 30)], "c": [(2, 30)], "d": []})
+        board = self.api.board("word_rain")
+        self.assertEqual([(p["rank"], p["nickname"], p["score"], p["gems"]) for p in board["last_podium"]],
+                         [(1, "에이", 3000, 50), (2, "비", 2000, 30), (2, "씨", 2000, 30)])
+        self.assertEqual(board["last"]["nickname"], "에이")             # 예전 칸 그대로
+
+    def test_zero_prize_stays_in_podium_without_mail(self):
+        self.cloud.arcade["weekly_bonus_3"] = 0
+        for uid, score in (("a", 3000), ("b", 2000), ("c", 1000)):
+            self.play(self.arcade(uid), score)
+        self.cloud.time_shift += 8 * DAY
+        self.assertEqual(self.arcade("c").inbox(), [])
+        self.assertEqual([(p["rank"], p["gems"]) for p in self.api.board("word_rain")["last_podium"]],
+                         [(1, 50), (2, 30), (3, 0)])
+
+    def test_podium_is_a_snapshot(self):
+        self.play(self.api, 3000)
+        self.cloud.time_shift += 8 * DAY
+        self.api.inbox()                                              # 정산
+        self.cloud.flagged.add("a")                                   # 정산 뒤 의심 표시가 붙어도
+        self.assertEqual([p["nickname"] for p in self.arcade("b").board("word_rain")["last_podium"]], ["에이"])
+
+    def test_ends_at_is_next_monday_kst(self):
+        board = self.api.board("word_rain")
+        monday = datetime.datetime(2026, 12, 13, 15, 0, tzinfo=datetime.timezone.utc).timestamp()   # 12월 14일 0시 KST
+        self.assertEqual(board["ends_at"], monday)
+
+    def test_mailbox_keeps_claimed_newest_first(self):
+        self.play(self.api, 3000)
+        self.cloud.time_shift += 8 * DAY
+        self.play(self.api, 3000)
+        self.cloud.time_shift += 7 * DAY
+        mail = self.api.mailbox()
+        self.assertEqual([(m["rank"], m["gems"], m["claimed_at"]) for m in mail], [(1, 50, None), (1, 50, None)])
+        self.assertGreater(mail[0]["id"], mail[1]["id"])               # 최근 것이 위
+        self.api.claim([mail[1]["id"]])
+        again = self.api.mailbox()
+        self.assertEqual([m["id"] for m in again], [m["id"] for m in mail])   # 받은 것도 남음
+        self.assertIsNone(again[0]["claimed_at"])
+        self.assertIsInstance(again[1]["claimed_at"], float)
+        self.assertEqual([m["id"] for m in self.api.inbox()], [mail[0]["id"]])
+
+    def test_mailbox_on_old_server_falls_back_to_inbox(self):
+        self.play(self.api, 3000)
+        self.cloud.time_shift += 8 * DAY
+        self.cloud.arcade_old = True                                  # arcade_mailbox 가 없는 서버 (404)
+        mail = self.api.mailbox()
+        self.assertEqual([(m["rank"], m["gems"], m["claimed_at"]) for m in mail], [(1, 50, None)])
+        self.api.claim([mail[0]["id"]])
+        self.assertEqual(self.api.mailbox(), [])                      # 예전 서버는 받은 내역을 주지 않음
 
     def test_week_with_only_ineligible_has_no_winner(self):
         self.cloud.users["a"]["profile"]["public_rank"] = False
@@ -321,10 +379,25 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(got["last"], {"nickname": "나", "score": 5})
         for bad in (None, [], "x", {"top": "x", "me": "x", "last": "x", "week": 3}):
             self.reply("arcade_board", bad)
-            self.assertEqual(self.api.board("word_rain"), {"week": None, "top": [], "me": None, "last": None})
+            self.assertEqual(self.api.board("word_rain"), {"week": None, "top": [], "me": None, "last": None,
+                                                           "last_podium": [], "ends_at": None})
         self.reply("arcade_board", {"me": {"best": "x"}, "last": {"nickname": "나"}})
         got = self.api.board("word_rain")
         self.assertEqual((got["me"], got["last"]), (None, {"nickname": "나", "score": 0}))
+
+    def test_board_podium_and_ends_at(self):
+        self.reply("arcade_board", {
+            "last_podium": [{"rank": 1, "nickname": "가", "score": 90, "gems": 50}, {"rank": "2", "nickname": "나", "score": "80"},
+                            {"rank": 4, "nickname": "라", "score": 1, "gems": 1}, {"rank": 3, "nickname": "", "score": 1},
+                            {"rank": 3, "nickname": None}, "junk", None],
+            "ends_at": "2026-12-13T15:00:00+00:00"})
+        got = self.api.board("word_rain")
+        self.assertEqual(got["last_podium"], [{"rank": 1, "nickname": "가", "score": 90, "gems": 50},
+                                              {"rank": 2, "nickname": "나", "score": 80, "gems": 0}])   # 4등·닉네임 없는 줄은 뺌
+        self.assertEqual(got["ends_at"], datetime.datetime(2026, 12, 13, 15, tzinfo=datetime.timezone.utc).timestamp())
+        self.reply("arcade_board", {"last_podium": "x", "ends_at": "no"})
+        got = self.api.board("word_rain")
+        self.assertEqual((got["last_podium"], got["ends_at"]), ([], None))
 
     def test_board_top_is_capped_at_fifty(self):
         self.reply("arcade_board", {"top": [{"rank": i, "nickname": "x", "score": i} for i in range(1, 80)]})
@@ -334,8 +407,15 @@ class CleanTest(unittest.TestCase):
         self.reply("arcade_inbox", [{"id": 3, "game": "word_rain", "week": "2026-12-07", "gems": 50},
                                     {"id": "x", "game": "word_rain", "gems": 1}, {"id": 4, "game": "", "gems": 1},
                                     {"id": 5, "game": "word_rain", "week": 9, "gems": "x"}, "junk", None])
-        self.assertEqual(self.api.inbox(), [{"id": 3, "game": "word_rain", "week": "2026-12-07", "gems": 50},
-                                            {"id": 5, "game": "word_rain", "week": None, "gems": 0}])
+        self.assertEqual(self.api.inbox(), [{"id": 3, "game": "word_rain", "week": "2026-12-07", "gems": 50, "rank": 1,
+                                             "claimed_at": None},
+                                            {"id": 5, "game": "word_rain", "week": None, "gems": 0, "rank": 1, "claimed_at": None}])
+        self.reply("arcade_inbox", [{"id": 1, "game": "g", "rank": 2}, {"id": 2, "game": "g", "rank": "3"},
+                                    {"id": 3, "game": "g", "rank": 4}, {"id": 4, "game": "g", "rank": 0},
+                                    {"id": 5, "game": "g", "rank": True, "claimed_at": "2026-12-14T01:00:00+00:00"}])
+        got = self.api.inbox()
+        self.assertEqual([m["rank"] for m in got], [2, 3, 1, 1, 1])     # 1~3 밖이거나 이상하면 1
+        self.assertIsInstance(got[4]["claimed_at"], float)
         for bad in (None, {}, "x", 5):
             self.reply("arcade_inbox", bad)
             self.assertEqual(self.api.inbox(), [])
@@ -395,11 +475,20 @@ class AdminTest(Base):
         if clean_config is not None:
             self.assertEqual(got, clean_config(self.cloud.arcade_cfg()))
         before = self.cloud.policy_version
-        self.boss.admin_config({"weekly_bonus": 7})
+        self.boss.admin_config({"weekly_bonus": 70})
         self.assertGreater(self.cloud.policy_version, before)                    # 정책 번호가 오름
         result = self.play(self.api, 1700)                                     # 1700 // 100 = 17 이지만 하루 5
         self.assertEqual((result["gems"], result["cap_left"]), (5, 0))
         self.assertEqual(self.play(self.api, 1700, cts=counts(5, 100, 2))["status"], "done")   # 5단어면 2단계(단계당 5단어)
+
+    def test_config_bonus_order(self):
+        for bad in ({"weekly_bonus_2": 60}, {"weekly_bonus_3": 31}, {"weekly_bonus": 20}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ApiError) as cm:
+                    self.boss.admin_config(bad)
+                self.assertTrue(cm.exception.matches("arcade_config_invalid"))
+        got = self.boss.admin_config({"weekly_bonus": 20, "weekly_bonus_2": 20, "weekly_bonus_3": 5})
+        self.assertEqual((got["weekly_bonus"], got["weekly_bonus_2"], got["weekly_bonus_3"]), (20, 20, 5))
 
     def test_config_invalid(self):
         for bad in ({"daily_cap": 5000}, {"daily_cap": 1.5}, {"nope": 1}, {"games": {"pong": {"x": 1}}},
