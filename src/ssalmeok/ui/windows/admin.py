@@ -164,6 +164,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.msg = ""                   # 마지막 결과·오류 안내
         self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
+        self.gacha_eg = None            # 그려 둔 뽑기 코인 미리보기 글
         self.picker = None              # 그려 둔 적용 시각 고르기 (WhenPicker)
         self.at_state = (False, None)   # 적용 시각 고르기의 값 (다시 그려도 이어 씀)
         self.status_timer = QTimer(self)
@@ -337,6 +338,19 @@ class AdminWindow(RowsMixin, PopupWindow):
 
     def set_value(self, key, value):
         self.values[key] = A.clamp_rate(value, key)
+        if key == "gacha_coin":
+            self.show_gacha_example()
+
+    def show_gacha_example(self):
+        """뽑기 코인 칸 아래 '내 농장이면 ×1 → 1,200코인' (입력 칸의 지금 값으로)"""
+        lb = self.gacha_eg
+        if lb is None:
+            return
+        rate = self.values.get("gacha_coin", A.default_of("gacha_coin"))
+        try:
+            lb.setText(A.gacha_coin_example(rate, self.ctl.game.gacha_coins(rate)))
+        except RuntimeError:                        # 이미 지운 위젯
+            self.gacha_eg = None
 
     def step(self, key, n):
         spin = self.spins.get(key)
@@ -429,9 +443,15 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.arc_vals[key] = value
         self.update_arc_state()
 
+    def arc_problems(self):
+        """오락실 칸의 문제 글: 바꾼 칸의 범위 + 보상 순서(1등 >= 2등 >= 3등, 칸 전체로 봄)"""
+        problems = A.arcade_problems(A.arcade_changed(self.arc_vals, self.arc_base))
+        order = A.arcade_order_problem(self.arc_vals)
+        return problems + [order] if order else problems
+
     def update_arc_state(self):
         """입력이 바뀔 때마다: 문제 글을 보이고, 문제가 있으면 [적용]을 끔 (다시 그리지 않아 입력 중인 칸이 그대로)"""
-        problems = A.arcade_problems(A.arcade_changed(self.arc_vals, self.arc_base))
+        problems = self.arc_problems()
         try:
             if self.arc_problem is not None:
                 self.arc_problem.setText("\n".join(problems))
@@ -465,7 +485,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.msg = A.ARCADE_SAME
             self.refresh()
             return
-        if A.arcade_problems(send):
+        if self.arc_problems():
             self.refresh()
             return
         self.msg = ""
@@ -582,6 +602,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             except RuntimeError:                    # 이미 지운 위젯
                 pass
         self.spins = {}
+        self.gacha_eg = None
         self.arc_spins, self.arc_problem, self.arc_apply = {}, None, None
         self.notice_widgets = None
         self.picker = None
@@ -635,6 +656,9 @@ class AdminWindow(RowsMixin, PopupWindow):
             ml, rl = self.card(lay)
             self.text_block(ml, name, A.rate_desc(key))
             ml.addWidget(label(A.server_rate_text(self.rates.get(key), key, nxt.get(key)), "gold9"))
+            if key == "gacha_coin":
+                self.gacha_eg = label("", "lsub")
+                ml.addWidget(self.gacha_eg)
             box = clear(QWidget())
             hl = QHBoxLayout(box)
             hl.setContentsMargins(0, 0, 0, 0)
@@ -648,6 +672,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             hl.addWidget(button(A.reset_text(key), "ghost", lambda _=False, k=key: self.reset_rate(k)))
             rl.addWidget(box, 0, Qt.AlignRight)
             self.spins[key] = spin
+        self.show_gacha_example()
         ml, _ = self.card(lay)
         self.text_block(ml, A.AT_HEAD, A.AT_DESC)
         self.picker = WhenPicker(self.ctl)

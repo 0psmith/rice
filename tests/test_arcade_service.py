@@ -1,6 +1,7 @@
 """오락실 판 흐름(ui/arcade.py 의 ArcadeService)과 Controller.arcade_* 테스트: 판 시작·끝, 보석(서버 값과 앱 쪽 남은 수 중 작은 쪽),
-로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(앱 규칙, 다시 보내지 않음), 같이 치는 기기(0개), 주간 1등 우편함(한 번만).
+로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(앱 규칙, 다시 보내지 않음), 같이 치는 기기(0개), 주간 보상 우편함(직접 받기, 한 번만).
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 화면 없이(offscreen) 돕니다."""
+import gc
 import copy
 import time
 import unittest
@@ -12,12 +13,12 @@ from test_online_service import OnlineCase
 from test_window import APP
 
 from ssalmeok.core.arcade import GAME_BY_ID, kst_day  # noqa: E402
-from ssalmeok.core.balance.arcade import DEFAULT_CONFIG  # noqa: E402
+from ssalmeok.core.balance.arcade import CONFIG_RANGES, DEFAULT_CONFIG  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.storage.save import load  # noqa: E402
 from ssalmeok.ui import arcade as ui_arcade  # noqa: E402
 from ssalmeok.ui.arcade import ArcadeService  # noqa: E402
-from ssalmeok.view.arcade import bonus_text  # noqa: E402
+from ssalmeok.view.arcade import bonus_text, mail_text  # noqa: E402
 
 GAME = "word_rain"
 COUNTS = {"words": 40, "letters": 200, "stage": 2}     # 서버 점검(60초, 초당 10글자)을 통과하는 횟수: 점수 12000 까지
@@ -261,100 +262,186 @@ class RunTest(ArcadeCase):
         self.assertEqual(arc.today("whack"), (0, DEFAULT_CONFIG["daily_cap"]))
 
 
-class BonusTest(ArcadeCase):
-    def mail(self, rid=1, gems=50):
-        self.cloud.arcade_mail.append({"id": rid, "user_id": "u1", "game": GAME,
-                                       "week": self.cloud.arcade_week(1), "gems": gems, "claimed": False})
+class MailTest(ArcadeCase):
+    """주간 보상 우편함: 자동으로 받지 않고 claim() 으로만 받음. 받은 것도 mail 에 남음."""
+    NAME = GAME_BY_ID[GAME]["name"]
 
-    def test_bonus_once_even_if_claim_lost(self):
+    def mail(self, rid=1, gems=50, rank=1, uid="u1"):
+        self.cloud.arcade_mail.append({"id": rid, "user_id": uid, "game": GAME, "week": self.cloud.arcade_week(1),
+                                       "gems": gems, "rank": rank, "claimed_at": None})
+
+    def service(self, uid=None, farm=None, total=0):
+        arc = super().service(uid, farm, total)
+        self.arrived = []
+        arc.mail_arrived.connect(self.arrived.append)
+        return arc
+
+    def refresh(self):
+        self.arc.refresh()
+        self.idle()
+
+    def claim(self, ids=None):
+        started = self.arc.claim(ids)
+        self.idle()
+        self.idle()                                          # 받음 알린 뒤 우편함을 다시 받음
+        return started
+
+    def test_refresh_does_not_claim(self):
         self.mail()
         self.service("u1")
         gems = self.ctl.game.gems
+        self.refresh()
+        self.assertEqual(self.ctl.game.gems, gems)
+        self.assertEqual(self.arcade_calls("claim"), [])
+        self.assertEqual([m["id"] for m in self.arc.mail], [1])
+        self.assertEqual([m["id"] for m in self.arc.unclaimed()], [1])
+        self.assertEqual(self.arrived, [mail_text(self.NAME, 1)])
+        self.assertEqual(self.bonuses, [])
+
+    def test_arrived_once_per_new_mail(self):
+        self.mail()
+        self.service("u1")
+        self.refresh()
+        self.refresh()
+        self.assertEqual(len(self.arrived), 1)                # 같은 우편은 한 번만 알림
+        self.mail(rid=2)
+        self.mail(rid=3)
+        self.refresh()
+        self.assertEqual(self.arrived[1:], [mail_text(None, 2)])
+
+    def test_claim_all_keeps_row(self):
+        self.mail(rank=2, gems=30)
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.assertTrue(self.claim())
+        self.assertEqual(self.ctl.game.gems, gems + 30)
+        self.assertEqual(self.bonuses, [bonus_text(self.NAME, 30, 2)])
+        self.assertEqual(self.read_save()["farm"]["gems"], gems + 30)
+        self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
+        self.assertEqual([m["id"] for m in self.arc.mail], [1])           # 받은 우편도 남음
+        self.assertIsNotNone(self.arc.mail[0]["claimed_at"])
+        self.assertEqual(self.arc.unclaimed(), [])
+        self.assertFalse(self.claim())                                    # 받을 것이 없음
+        self.assertEqual(self.ctl.game.gems, gems + 30)
+
+    def test_claim_one(self):
+        self.mail(rid=1)
+        self.mail(rid=2, rank=2, gems=30)
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.claim([2])
+        self.assertEqual(self.ctl.game.gems, gems + 30)
+        self.assertEqual([m["id"] for m in self.arc.unclaimed()], [1])
+
+    def test_claim_lost_is_resent_without_gems(self):
+        self.mail()
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
         self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", (500, {"message": "boom"}))   # 받음 알리기가 실패
-        self.arc.refresh()
-        self.idle()
+        self.claim()
         self.assertEqual(self.ctl.game.gems, gems + 50)
-        self.assertEqual(self.bonuses, [bonus_text(GAME_BY_ID[GAME]["name"], 50)])
-        self.assertEqual(self.read_save()["farm"]["gems"], gems + 50)        # 받음 알리기 전에 저장
-        self.assertFalse(self.cloud.arcade_mail[0]["claimed"])
+        self.assertEqual(self.read_save()["farm"]["gems"], gems + 50)    # 받음 알리기 전에 저장
+        self.assertIsNone(self.cloud.arcade_mail[0]["claimed_at"])
+        self.assertEqual(self.arc.unclaimed(), [])                       # 이 농장은 받았으니 받을 것으로 보이지 않음
         # 앱을 다시 켬 (같은 농장): 보석은 더하지 않고 받음만 알림
         total, _settings, farm = load()
         self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", self.cloud._arcade_claim)
         self.service("u1", farm=farm, total=total)
-        self.assertEqual(self.ctl.game.gems, gems + 50)
-        self.arc.refresh()
+        gc.collect()                                                     # 앞의 Controller 를 거둬도 정리(타이머 멈춤)가 깨지지 않음
+        self.ctl.press(3)                                                # 저장할 것이 남아 있어도
+        self.refresh()
         self.idle()
         self.assertEqual(self.ctl.game.gems, gems + 50)
-        self.assertEqual(self.bonuses, [])
-        self.assertTrue(self.cloud.arcade_mail[0]["claimed"])
-        self.arc.refresh()                                   # 우편함이 비면 더 묻지 않음
-        self.idle()
-        self.assertEqual(len(self.arcade_calls("claim")), 2)
-
-    def test_claim_sent_even_with_unsaved_typing(self):
-        """다시 켠 뒤 키를 쳐서 저장할 것이 남아 있어도(보통 상황) 저장하고 '받음'을 알림. 보석은 한 번만"""
-        self.mail()
-        self.service("u1")
-        gems = self.ctl.game.gems
-        self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", (500, {"message": "boom"}))
-        self.arc.refresh()
-        self.idle()
-        self.assertFalse(self.cloud.arcade_mail[0]["claimed"])
-        total, _settings, farm = load()
-        self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", self.cloud._arcade_claim)
-        self.service("u1", farm=farm, total=total)
-        self.ctl.press(3)
-        self.assertTrue(self.ctl.unsaved)
-        self.arc.refresh()
-        self.idle()
-        self.assertTrue(self.cloud.arcade_mail[0]["claimed"])
-        self.assertEqual(self.ctl.game.gems, gems + 50)
-        self.assertEqual(self.bonuses, [])
+        self.assertEqual((self.bonuses, self.arrived), ([], []))
+        self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
         self.assertFalse(self.ctl.unsaved)
 
-    def test_many_mail_at_most_claimed_keep_per_refresh(self):
-        """우편함이 CLAIMED_KEEP(20)보다 많으면 한 번에 20개만: 밀려난 번호를 두 번 주지 않음"""
+    def test_save_failure_sends_no_claim(self):
+        self.mail()
+        self.service("u1")
+        self.refresh()
+        with mock.patch.object(self.ctl, "save_now", return_value=False):
+            self.claim()
+        self.assertEqual(self.arcade_calls("claim"), [])                 # 저장하지 못하면 서버에 받음을 알리지 않음
+        self.assertIsNone(self.cloud.arcade_mail[0]["claimed_at"])
+
+    def test_claim_pays_settled_gems_after_admin_lowers_prize(self):
+        """정산 뒤 관리자가 보상을 낮춰도 우편에 적힌 만큼 줌 (몇 주 뒤에 받을 수 있으므로)"""
+        self.mail(gems=50)
+        self.cloud.arcade["weekly_bonus"] = 20
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.assertEqual(self.arc.cfg["weekly_bonus"], 20)
+        self.claim()
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+
+    def test_claim_clamped_to_range_max(self):
+        self.mail(gems=5000)                                  # 서버 값이 이상해도 보상 칸의 가장 큰 값(1000)까지
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.claim()
+        self.assertEqual(self.ctl.game.gems, gems + CONFIG_RANGES["weekly_bonus"][1])
+        self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
+
+    def test_many_mail_at_most_claimed_keep_per_claim(self):
+        """CLAIMED_KEEP(20)보다 많으면 한 번에 20개만: 밀려난 번호를 두 번 주지 않음"""
         for i in range(1, 26):
             self.mail(rid=i)
         self.service("u1")
         gems = self.ctl.game.gems
-        self.arc.refresh()
-        self.idle()
+        self.refresh()
+        self.claim()
         self.assertEqual(self.ctl.game.gems, gems + 20 * 50)
-        self.assertEqual(sum(m["claimed"] for m in self.cloud.arcade_mail), 20)
-        self.arc.refresh()
-        self.idle()
-        self.assertEqual(self.ctl.game.gems, gems + 25 * 50)
-        self.assertTrue(all(m["claimed"] for m in self.cloud.arcade_mail))
-        self.arc.refresh()
-        self.idle()
+        self.assertEqual(sum(m["claimed_at"] is not None for m in self.cloud.arcade_mail), 20)
+        self.claim()
         self.assertEqual(self.ctl.game.gems, gems + 25 * 50)
         self.assertEqual(len(self.bonuses), 25)
-
-    def test_bonus_clamped_to_weekly_bonus(self):
-        self.mail(gems=500)
-        self.service("u1")
-        gems = self.ctl.game.gems
-        self.arc.refresh()
-        self.idle()
-        self.assertEqual(self.ctl.game.gems, gems + DEFAULT_CONFIG["weekly_bonus"])
-        self.assertTrue(self.cloud.arcade_mail[0]["claimed"])
+        self.assertFalse(self.claim())
 
     def test_not_logged_in_no_inbox(self):
         self.service(None)
-        self.arc.refresh()
-        self.idle()
+        self.refresh()
         self.assertEqual(self.arcade_calls(), ["/rest/v1/rpc/arcade_config"])
+        self.assertEqual(self.arc.mail, [])
+        self.assertFalse(self.arc.claim())
 
-    def test_helper_skips_inbox(self):
+    def test_helper_sees_mail_but_cannot_claim(self):
         self.mail()
         self.service("u1")
         self.ctl.online.helping = True
         gems = self.ctl.game.gems
-        self.arc.refresh()
-        self.idle()
-        self.assertEqual(self.arcade_calls("inbox"), [])
+        self.refresh()
+        self.assertEqual(len(self.arc.mail), 1)
+        self.assertFalse(self.claim())
         self.assertEqual(self.ctl.game.gems, gems)
+        self.assertEqual(self.arcade_calls("claim"), [])
+
+    def test_logout_clears_mail(self):
+        self.mail()
+        self.service("u1")
+        self.refresh()
+        seen = []
+        self.arc.mail_changed.connect(lambda: seen.append(1))
+        self.ctl.online.logout()
+        self.idle()
+        self.assertEqual(self.arc.mail, [])
+        self.assertTrue(seen)
+
+    def test_old_server_mailbox(self):
+        self.cloud.arcade_old = True
+        self.mail()
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.assertEqual([m["id"] for m in self.arc.unclaimed()], [1])
+        self.claim()
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+        self.assertEqual(self.arc.unclaimed(), [])
 
     def test_config_applied(self):
         self.cloud.arcade = {"daily_cap": 7, "gem_score": 100}
@@ -368,6 +455,17 @@ class BonusTest(ArcadeCase):
 
 
 class StartTest(ArcadeCase):
+    def test_mail_checked_again_later(self):
+        self.make()
+        with mock.patch.object(ui_arcade, "ARCADE_FIRST_MS", 0), mock.patch.object(ui_arcade, "MAIL_CHECK_MS", 5), \
+                mock.patch.object(ArcadeService, "refresh") as refresh:
+            self.ctl.start_arcade()
+            end = time.monotonic() + 2
+            while refresh.call_count < 3 and time.monotonic() < end:
+                APP.processEvents()
+                time.sleep(0.005)
+            self.assertGreaterEqual(refresh.call_count, 3)               # 켠 뒤 한 번, 그 뒤 MAIL_CHECK_MS 마다
+
     def test_start_arcade_once_and_refresh_later(self):
         self.make()
         self.assertIsNone(self.ctl.arcade)

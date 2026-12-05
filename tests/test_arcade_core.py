@@ -3,8 +3,8 @@ import copy
 import json
 import unittest
 
-from ssalmeok.core.arcade import GAME_BY_ID, GAMES, clean_config, gems_for, kst_day
-from ssalmeok.core.balance.arcade import CLAIMED_KEEP, DEFAULT_CONFIG, GAME_DEFAULTS
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES, bonus_for, clean_config, gems_for, kst_day, week_end
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net import sync as S
@@ -28,6 +28,21 @@ def make(clock=None):
 CFG = clean_config({})
 
 
+class PrizeAndWeekTest(unittest.TestCase):
+    def test_bonus_for(self):
+        self.assertEqual([bonus_for(r, CFG) for r in (1, 2, 3, 4, 0, -1)], [50, 30, 15, 0, 0, 0])
+        cfg = clean_config({"weekly_bonus": 100, "weekly_bonus_2": 0, "weekly_bonus_3": 0})
+        self.assertEqual([bonus_for(r, cfg) for r in (1, 2, 3)], [100, 0, 0])
+        self.assertEqual(bonus_for(True, CFG), 0)            # 참/거짓은 등수가 아님
+        self.assertEqual(bonus_for(2, {}), 30)               # 칸이 없으면 기본값
+
+    def test_week_end(self):
+        monday = 1765119600                                  # 2025-12-08 0:00 KST (월요일)
+        self.assertEqual(week_end(monday - 60), monday)      # 일요일 23:59 -> 1분 뒤
+        self.assertEqual(week_end(monday), monday + 7 * DAY)  # 월요일 0:00 은 새 주의 시작
+        self.assertEqual(week_end(monday + 3 * DAY + 5), monday + 7 * DAY)
+
+
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
         self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
@@ -49,7 +64,10 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(set(GAME_ROWS), set(GAME_DEFAULTS))
 
     def test_defaults(self):
-        self.assertEqual(DEFAULT_CONFIG, {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})
+        self.assertEqual(DEFAULT_CONFIG, {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30,
+                                          "weekly_bonus_3": 15, "min_seconds": 10})
+        self.assertEqual(BONUS_KEYS, ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3"))
+        self.assertEqual([CONFIG_RANGES[k] for k in BONUS_KEYS], [(0, 1000)] * 3)
         self.assertEqual(CLAIMED_KEEP, 20)
         cfg = clean_config({})
         for k, v in DEFAULT_CONFIG.items():
@@ -62,8 +80,8 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(clean_config(bad), clean_config({}))
 
     def test_good_values_kept(self):
-        raw = {"gem_score": 1000, "daily_cap": 0, "weekly_bonus": 1000, "min_seconds": 600,
-               "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30}}}
+        raw = {"gem_score": 1000, "daily_cap": 0, "weekly_bonus": 1000, "weekly_bonus_2": 1000, "weekly_bonus_3": 0,
+               "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30}}}
         self.assertEqual(clean_config(raw), raw)
 
     def test_out_of_range_is_default(self):

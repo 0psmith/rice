@@ -11,6 +11,7 @@ from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.style import card_rule
+from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_bar_value, set_tip
@@ -37,6 +38,10 @@ class CropCard(QFrame):
         self._img_key = None
         self._mode = None
         self._last = {}
+        self._st = None                       # 마지막으로 그린 작물 상태와 코인 (자동 수확 그림이 끝나면 다시 그림)
+        self._coins = 0
+        self.flash = AutoFlash(self)          # 자동 수확하면 수확 그림을 잠깐 보임
+        self.flash.ended.connect(self._flash_ended)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 10)
@@ -97,19 +102,28 @@ class CropCard(QFrame):
             self._last[key] = text
             widget.setText(text)
 
-    def update_card(self, st, coins):
-        """작물 상태(st)와 지금 수확하면 얻는 코인(coins)에 맞춰 카드를 고칩니다. 바뀐 것만 고칩니다."""
+    def _flash_ended(self):
+        if self._st is not None:
+            self.update_card(self._st, self._coins)
+
+    def update_card(self, st, coins, auto_n=None):
+        """작물 상태(st)와 지금 수확하면 얻는 코인(coins)에 맞춰 카드를 고칩니다. 바뀐 것만 고칩니다.
+        auto_n: 이 작물의 자동 수확 횟수(Game.auto_count). 늘었으면 수확 그림을 잠깐 보입니다 (생략하면 지켜보지 않음)."""
         crop = CROP_BY_NAME[st["id"]]
         stage = st["stage"]
         top = len(crop["levels"])
+        self._st, self._coins = st, coins
+        if auto_n is not None:
+            self.flash.feed(auto_n)
         self._text("name", self.name, crop["name"])
-        if self._img_key != (st["id"], stage):             # 단계가 바뀔 때만 그림을 바꿈
-            pm = crop_pixmap(st["id"], stage, CARD_IMG)
+        shown = 3 if self.flash.active else stage         # 자동 수확은 바로 다시 자라므로 수확 그림을 잠깐 붙들어 둠
+        if self._img_key != (st["id"], shown):             # 단계가 바뀔 때만 그림을 바꿈
+            pm = crop_pixmap(st["id"], shown, CARD_IMG)
             if pm is not None:
                 self.pic.setPixmap(pm)
             else:
                 self.pic.clear()
-            self._img_key = (st["id"], stage)
+            self._img_key = (st["id"], shown)
         top_lv = st["level"] >= top
         # 카드 폭(156px)에 어느 글꼴로도 들어가게 짧게: 'Lv. 20 ★ · 10.88K코인'. 자세한 글은 말풍선
         self._text("info", self.info, f"Lv. {st['level']}{' ★' if top_lv else ''} · {fmt(coins)}코인")
@@ -246,8 +260,9 @@ class CardStrip(QScrollArea):
         self.inner.setFixedSize(inner_width(len(self.cards)), CARD_H + 8)
 
     def refresh(self, crops, harvest_coins):
+        autos = auto_counts(self)
         for card, st in zip(self.cards, crops):
-            card.update_card(st, harvest_coins(st))
+            card.update_card(st, harvest_coins(st), autos.get(st["id"], 0))
 
     def scroll_units(self, direction):
         """휠 한 칸: direction -1(왼쪽) / +1(오른쪽)"""

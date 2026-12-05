@@ -1,13 +1,16 @@
 """쌀먹 - 미니게임 오락실 통신 (화면과 무관, Qt 없음). 오락실 창과 결과 처리(ui/arcade 쪽)가 씁니다.
-서버 약속 (supabase/migrations/20261216000000_arcade.sql, docs/online-setup.md 의 "오락실"):
+서버 약속 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, docs/online-setup.md 의 "오락실"):
 - arcade_config() -> 지금 설정 (누구나, 로그인 안 해도). core.arcade.clean_config 로 정리.
 - arcade_start(p_game) -> {"run_id", "started_at"}. 시작 시각은 서버 시각.
 - arcade_finish(p_run_id, p_score, p_counts) -> {"gems", "score", "best", "rank", "cap_left", "status"}.
   status 는 done / rejected (rejected 는 보석 0, 순위에 안 오름). best·rank 는 이번 주 이 게임의 내 최고와 등수
   (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts 는 게임마다 칸이 다름 (COUNT_KEYS: 단어 소나기 words·letters·stage, 두더지 잡기 hits·taps·stage).
 - arcade_board(p_game) -> {"week", "top": [{rank, nickname, score, at}] (50), "me": {best, rank} 또는 None,
-  "last": {nickname, score} 또는 None}. 끝난 주를 먼저 정산.
-- arcade_inbox() -> [{id, game, week, gems}] 받지 않은 1등 보상. arcade_claim(p_ids) -> 이번에 받음으로 바꾼 수.
+  "last": {nickname, score} 또는 None, "last_podium": [{rank, nickname, score, gems}] (지난 주 1~3등), "ends_at"(이번 주 끝)}.
+  끝난 주를 먼저 정산.
+- arcade_inbox() -> [{id, game, week, gems, rank}] 받지 않은 1~3등 보상. arcade_claim(p_ids) -> 이번에 받음으로 바꾼 수.
+- arcade_mailbox() -> [{id, game, week, rank, gems, claimed_at}] 받은 것도 포함한 최근 30개 (id 내림차순).
+  이 함수가 없는 예전 서버(404 / PGRST202)면 arcade_inbox 로 대신 (받은 내역은 없음).
 - admin_arcade_config(p_config) -> 바뀐 설정 전체, admin_arcade_top(p_game) -> [{run_id, nickname, score, seconds, at}] (10),
   admin_arcade_void(p_run_id) -> true (모두 관리자·주인만, 아니면 not_admin).
 서버 오류 이름은 ARCADE_MESSAGES / ADMIN_MESSAGES 의 한국어로 바꿔 AdminApiError 로 올립니다 (err.matches("arcade_busy") 로 고름).
@@ -23,6 +26,7 @@ ARCADE_MESSAGES = {k: ADMIN_MESSAGES[k] for k in
                    ("arcade_game_invalid", "arcade_busy", "arcade_run_invalid", "arcade_config_invalid")}
 SCORE_MAX = 10 ** 9        # 서버 arcade_int 가 받는 가장 큰 값 (보내는 점수·횟수의 위쪽 한계)
 BOARD_MAX = 50              # 순위표에 보이는 줄 수 (서버와 같음)
+PODIUM_MAX = 3              # 주간 보상을 받는 등수 (1~3등)
 COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage")}   # 게임마다 보내는 횟수 칸
 STATUSES = ("done", "rejected")
 
@@ -71,7 +75,8 @@ def clean_finish(d):
 
 def clean_board(d):
     """arcade_board 결과 -> {"week": 글자 또는 None, "top": [{"rank", "nickname", "score", "at"(epoch 초 또는 None)}] (50줄까지, 등수가 1 이상 정수가 아닌 줄은 뺌),
-    "me": {"best", "rank"(정수 또는 None)} 또는 None, "last": {"nickname", "score"} 또는 None}"""
+    "me": {"best", "rank"(정수 또는 None)} 또는 None, "last": {"nickname", "score"} 또는 None,
+    "last_podium": [{"rank"(1~3), "nickname", "score", "gems"}] (등수·닉네임을 읽지 못한 줄은 뺌), "ends_at": epoch 초 또는 None}"""
     d = _first(d)
     d = d if isinstance(d, dict) else {}
     top = []
@@ -89,12 +94,20 @@ def clean_board(d):
     last = d.get("last")
     last = {"nickname": last["nickname"], "score": _whole(last.get("score"))} \
         if isinstance(last, dict) and isinstance(last.get("nickname"), str) and last["nickname"] else None
+    podium = []
+    for r in d.get("last_podium") if isinstance(d.get("last_podium"), list) else []:
+        rank = _whole(r.get("rank"), 0, 1) if isinstance(r, dict) else 0
+        if not 1 <= rank <= PODIUM_MAX or not isinstance(r.get("nickname"), str) or not r["nickname"]:
+            continue
+        podium.append({"rank": rank, "nickname": r["nickname"], "score": _whole(r.get("score")), "gems": _whole(r.get("gems"))})
     week = d.get("week")
-    return {"week": week if isinstance(week, str) and week else None, "top": top[:BOARD_MAX], "me": me, "last": last}
+    return {"week": week if isinstance(week, str) and week else None, "top": top[:BOARD_MAX], "me": me, "last": last,
+            "last_podium": podium, "ends_at": P.parse_time(d.get("ends_at"))}
 
 
 def clean_inbox(rows):
-    """arcade_inbox 결과 -> [{"id": 1 이상 정수, "game": 글자, "week": 글자 또는 None, "gems": 0 이상 정수}].
+    """arcade_inbox·arcade_mailbox 결과 -> [{"id": 1 이상 정수, "game": 글자, "week": 글자 또는 None, "gems": 0 이상 정수,
+    "rank": 1~3 (없거나 이상하면 1, 예전 서버는 1등만 줌), "claimed_at": 받은 때 epoch 초 또는 None}].
     id 나 game 이 없는 줄은 뺌"""
     out = []
     for r in rows if isinstance(rows, list) else []:
@@ -103,8 +116,10 @@ def clean_inbox(rows):
         rid = _whole(r.get("id"), 0, 1)
         if rid:
             week = r.get("week")
+            rank = _whole(r.get("rank"), 1, 1)
             out.append({"id": rid, "game": r["game"], "week": week if isinstance(week, str) and week else None,
-                        "gems": _whole(r.get("gems"))})
+                        "gems": _whole(r.get("gems")), "rank": rank if rank <= PODIUM_MAX else 1,
+                        "claimed_at": P.parse_time(r.get("claimed_at"))})
     return out
 
 
@@ -191,8 +206,20 @@ class Arcade:
         return clean_board(self._rpc("arcade_board", {"p_game": self._game(game)}))
 
     def inbox(self):
-        """받지 않은 1등 보상 (clean_inbox 모양)"""
+        """받지 않은 1~3등 보상 (clean_inbox 모양)"""
         return clean_inbox(self._rpc("arcade_inbox"))
+
+    def mailbox(self):
+        """우편함: 받은 것도 포함한 최근 30개 (clean_inbox 모양, 최근 것이 위). 끝난 주는 이때 정산됨.
+        서버에 arcade_mailbox 가 없으면(예전 서버) 받지 않은 것만 (arcade_inbox)"""
+        try:
+            return clean_inbox(self._rpc("arcade_mailbox"))
+        except AuthError:
+            raise
+        except ApiError as e:
+            if not P.missing_function(e):
+                raise
+        return sorted(self.inbox(), key=lambda m: -m["id"])
 
     def claim(self, ids):
         """받음 표시 -> 이번에 받음으로 바뀐 수. 번호가 없으면 서버에 묻지 않고 0"""

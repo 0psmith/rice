@@ -19,6 +19,7 @@ from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
 from ssalmeok.ui.windows.gacha import DexBox, PopPicture  # noqa: E402
+from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
 
 A0, A1 = ANIMALS[0]["id"], ANIMALS[1]["id"]
 _patches = []
@@ -116,7 +117,9 @@ class ControllerTest(unittest.TestCase):
         self.check({"money", "animals"})
         self.assertEqual(self.ctl.buy_level_boost(2), "ok")
         self.check({"money"})
-        self.assertEqual(self.ctl.buy_level_boost(5), "blocked")
+        self.assertIsNone(self.ctl.buy_level_boost(5))              # 없앤 레벨 5배 (3분)
+        self.game.lboost["mult"] = 5                                 # 업데이트로 넘어온 5배가 켜져 있으면
+        self.assertEqual(self.ctl.buy_level_boost(2), "blocked")
         self.assertEqual(self.take(), [])
         gained = self.ctl.exchange_dups()                            # A0 4마리(뽑은 것 포함) -> 중복 3마리 x 2
         self.assertEqual(gained, 6)
@@ -233,7 +236,7 @@ class RefreshTest(WindowCase):
     def test_u1_gacha_after_reset(self):
         """U1/C5: 초기화 뒤 '내 동물' 탭에 예전 칸이 남지 않고, 가지지 않은 동물은 켜지지 않음"""
         win = self.window(animals={A0: 1})
-        win.open_gacha(2)
+        win.open_gacha(1)
         g = win.gacha_win
         self.assertEqual(len([b for b in g.scroll.widget().findChildren(DexBox) if b.cb is not None]), 1)
         win.ctl.reset()
@@ -245,29 +248,31 @@ class RefreshTest(WindowCase):
         self.assertEqual(win.animals.sprites, {})
 
     def test_u2_pull_and_feature_tabs_after_reset_import(self):
-        """U2: 초기화·불러오기 뒤 뽑기 탭의 예전 결과, 기능 탭의 예전 칸 수·가격이 남지 않음"""
+        """U2: 초기화·불러오기 뒤 뽑기 탭의 예전 결과, 상점 기능 탭의 예전 칸 수·가격이 남지 않음"""
         win = self.window(gems=5)
         win.game.rng = FakeRng(0.99)                                 # 코인
-        win.open_gacha(1)
+        win.open_gacha(0)
         g = win.gacha_win
         g.do_pull()
         self.assertTrue(any("받았어요" in t for t in self.labels(g.scroll.widget())))
         win.ctl.reset()
         APP.processEvents()
         self.assertFalse(any("받았어요" in t for t in self.labels(g.scroll.widget())))
-        g.select_tab(0)
+        win.open_shop()
+        shop = win.shop_win
+        shop.select_tab(SHOP_TAB_SECTIONS.index("feature"))
         farm = new_farm()
         farm.update({"animal_slots": 6, "gems": 3})
         win.ctl.import_data(0, {}, farm)
         APP.processEvents()
-        texts = self.labels(g.scroll.widget())
+        texts = self.labels(shop.scroll.widget())
         self.assertTrue(any("(6칸 → 7칸" in t for t in texts), texts)
 
     def test_u4_pop_anim_survives_last_pull(self):
         """U4: 보석이 딱 한 번 뽑을 만큼일 때도 결과 그림이 튀어나옴 (창을 한 번만 다시 그림)"""
         win = self.window(gems=5)
         win.game.rng = FakeRng(0.0)                                  # 동물
-        win.open_gacha(1)
+        win.open_gacha(0)
         g = win.gacha_win
         g.do_pull()
         APP.processEvents()
@@ -281,13 +286,14 @@ class RefreshTest(WindowCase):
         win.open_settings()
         sw = win.settings_win
         sw.select_tab(4)
-        win.open_gacha(0)
-        g = win.gacha_win
+        win.open_shop()
+        g = win.shop_win
+        g.select_tab(SHOP_TAB_SECTIONS.index("feature"))
         before_s, before_g = sw.scroll.widget(), g.scroll.widget()
         with modal():
             win.ctl.set_switch("show_strip", False)                  # 설정 창이 그려야 할 바뀜
             sw.refresh()                                             # 업데이트 확인 결과가 직접 부르는 길
-            win.ctl.buy_slot()                                       # 뽑기 창이 그려야 할 바뀜
+            win.ctl.buy_slot()                                       # 상점 기능 탭이 그려야 할 바뀜
             APP.processEvents()
             self.assertIs(sw.scroll.widget(), before_s)
             self.assertIs(g.scroll.widget(), before_g)
@@ -304,14 +310,14 @@ class RefreshTest(WindowCase):
         sw.select_tab(4)
         self.assertTrue(any("켜 둔 동물 0/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.open_gacha(0)
-        win.gacha_win.select_tab(2)
+        win.gacha_win.select_tab(1)
         win.gacha_win.toggle_animal(A0)
         APP.processEvents()
         self.assertTrue(any("켜 둔 동물 1/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.gacha_win.select_tab(0)
         btn = next(b for b in sw.scroll.widget().findChildren(QPushButton) if b.text() == "뽑기 창 열기")
         btn.click()
-        self.assertEqual(win.gacha_win.tab, 2)
+        self.assertEqual(win.gacha_win.tab, 1)
 
     @mock.patch("ssalmeok.ui.windows.shop.SHOP_FLASH_MS", 60_000)   # 느린 컴퓨터(CI)에서 확인 전에 반짝임이 끝나지 않게
     def test_u12_flash_for_cosmetics(self):

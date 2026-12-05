@@ -1,11 +1,11 @@
 """쌀먹 - 미니게임 오락실 (Qt 없음). 게임 목록, 서버 설정 정리, 점수 -> 보석 계산이 여기 있습니다.
 게임 하나의 규칙은 같은 폴더의 파일(word_rain.py, whack.py)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
 
-하루는 한국 시간(KST, UTC+9) 자정에 바뀝니다(kst_day). 하루 상한과 보너스 받기는 Game.arcade_* 가 맡습니다."""
+하루는 한국 시간(KST, UTC+9) 자정에, 주는 한국 시간 월요일 0시에 바뀝니다(kst_day, week_end). 하루 상한과 보너스 받기는 Game.arcade_* 가 맡습니다."""
 import datetime
 import math
 
-from ssalmeok.core.balance.arcade import CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES
 
 GAMES = [
     {"id": "word_rain", "name": "단어 소나기",
@@ -50,6 +50,21 @@ def clean_config(d):
 def kst_day(epoch):
     """벽시계 초(epoch) -> 한국 시간 날짜 'YYYY-MM-DD' (하루는 한국 시간 자정에 바뀜)"""
     return datetime.datetime.fromtimestamp(epoch, KST).strftime("%Y-%m-%d")
+
+
+def week_end(epoch):
+    """벽시계 초(epoch)가 든 주가 끝나는 때(다음 월요일 0시 한국 시간)의 epoch 초. 주간 보상 정산 시각"""
+    now = datetime.datetime.fromtimestamp(epoch, KST)
+    start = (now - datetime.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (start + datetime.timedelta(days=7)).timestamp()
+
+
+def bonus_for(rank, cfg):
+    """주간 순위 rank 등의 보상 보석 (1~3등만, 아니면 0). cfg 는 clean_config 를 거친 설정 (칸이 없으면 기본값)"""
+    if isinstance(rank, bool) or not isinstance(rank, int) or not 1 <= rank <= len(BONUS_KEYS):
+        return 0
+    key = BONUS_KEYS[rank - 1]
+    return cfg.get(key, DEFAULT_CONFIG[key])
 
 
 def gems_for(score, seconds, cfg):

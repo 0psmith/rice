@@ -133,7 +133,7 @@ class SmokeTest(WindowCase):
             APP.processEvents()
         g.select_dex_mode(1)
         g.select_dex_mode(0)
-        g.select_tab(1)
+        g.select_tab(0)                                 # 뽑기 탭
         g.do_pull()
 
         win.open_settings()
@@ -172,6 +172,70 @@ class SmokeTest(WindowCase):
         win.on_press(3)
         win.ctl.save_now()
         self.assertEqual(self.read_save()["total"], 3)
+
+
+class GachaPullTest(WindowCase):
+    """뽑기 탭의 1회 / 10회 버튼과 10회 결과 (이슈 #18). SSALMEOK_SHOTS 에 폴더를 주면 그림을 저장합니다 (예: .ai/gacha)."""
+
+    class Rng:
+        """random() 은 정해 둔 값을 차례로, choices() 는 첫 동물 (새 동물·중복·코인·보석이 모두 나오게)"""
+        def __init__(self, values):
+            self.values = list(values)
+
+        def random(self):
+            return self.values.pop(0) if self.values else 0.5
+
+        def choices(self, seq, weights=None):
+            return [seq[0]]
+
+    @classmethod
+    def setUpClass(cls):
+        if os.environ.get("SSALMEOK_SHOTS"):                         # 그림으로 볼 때만: offscreen 에는 한글 글꼴이 없어
+            from PySide6.QtGui import QFontDatabase                   # 맑은 고딕을 창을 만들기 전에 직접 등록
+            for font in ("malgun.ttf", "malgunbd.ttf"):
+                path = os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", font)
+                if os.path.exists(path):
+                    QFontDatabase.addApplicationFont(path)
+
+    def shot(self, widget, name):
+        shots = os.environ.get("SSALMEOK_SHOTS")
+        if shots:
+            from PySide6.QtTest import QTest
+            QTest.qWait(500)                                          # 결과 그림이 튀어나오는 움직임(POP_MS)이 끝난 뒤
+            os.makedirs(shots, exist_ok=True)
+            widget.grab().save(os.path.join(shots, f"{name}.png"))
+
+    def test_ten_pull(self):
+        from ssalmeok.ui.theme.consts import GACHA_TABS
+        farm = new_farm()
+        farm["gems"] = 55
+        self.write_save(0, {"auto_update": False}, farm)
+        win = self.make_window()
+        win.show()
+        win.open_gacha()
+        g = win.gacha_win
+        g.select_tab(GACHA_TABS.index("뽑기"))
+        APP.processEvents()
+        self.assertTrue(g.pull_btn.can and g.multi_btn.can)
+        self.shot(g, "pull_tab")
+        win.game.rng = self.Rng([0.1, 0.1, 0.5, 0.5, 0.95, 0.5, 0.5, 0.5, 0.5, 0.5])
+        g.do_multi_pull()
+        APP.processEvents()
+        self.assertIsInstance(g.result, list)
+        self.assertEqual(len(g.result), 10)
+        self.assertEqual(win.game.gems, 6)                            # 55 - 50 + 보석 1
+        self.assertEqual(self.read_save()["farm"]["gems"], 6)          # 한 번에 저장됨
+        self.assertFalse(g.multi_btn.can)                              # 이제 모자라서 10회는 꺼짐
+        self.assertTrue(g.pull_btn.can)
+        self.shot(g, "multi_result")
+        before = win.game.gems
+        g.do_multi_pull()                                              # 모자라면 아무것도 안 바뀜
+        self.assertEqual(win.game.gems, before)
+        win.game.rng = self.Rng([0.95])
+        g.do_pull()                                                    # 1회 결과는 예전 모양 그대로 (보석 결과)
+        APP.processEvents()
+        self.assertEqual(g.result, {"kind": "gem", "amount": 1})
+        self.shot(g, "gem_result")
 
 
 class SaveSafetyTest(WindowCase):

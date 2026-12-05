@@ -17,9 +17,11 @@ put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본
 ([{"rates", "at"}], 배율 예약), 서버 시각은 server_time() = time.time() + self.time_shift (테스트가 시계를 앞으로 돌림).
 policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
 검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버).
-오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_whack.sql 흉내): arcade_config / arcade_start / arcade_finish / arcade_board /
-arcade_inbox / arcade_claim 을 서버와 같은 숫자·규칙으로 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
+오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, 20261219000000_arcade_whack.sql 흉내):
+arcade_config / arcade_start / arcade_finish / arcade_board / arcade_inbox / arcade_mailbox / arcade_claim 을 서버와 같은 숫자·규칙으로
+흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
 arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜, 게임): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
+arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
 시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만."""
 import datetime
 import hashlib
@@ -128,8 +130,9 @@ class FakeCloud:
         self.arcade = self.arcade_clean(None)       # app_config 'arcade' (모든 칸이 있는 설정)
         self.arcade_runs = {}       # id -> 판 {id, user_id, game, started_at, ended_at, seconds, score, counts, gems, week, status, reason}
         self.arcade_daily = {}      # (uid, date, game) -> 그날 그 게임으로 준 보석 (상한도 게임마다)
-        self.arcade_weeks = {}      # (game, date) -> {"top_score", "winner", "bonus"} (정산한 주)
-        self.arcade_mail = []       # 1등 보상 우편함 [{id, user_id, game, week, gems, claimed}]
+        self.arcade_weeks = {}      # (game, date) -> {"top_score", "winner", "bonus", "podium": [{rank, user_id, score, gems}]}
+        self.arcade_mail = []       # 1~3등 보상 우편함 [{id, user_id, game, week, gems, rank, claimed_at(서버 시각 또는 None)}]
+        self.arcade_old = False     # 참이면 arcade_mailbox 가 없는 예전 서버
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -171,7 +174,7 @@ class FakeCloud:
         # 서버 공지 (supabase/migrations/20261217000000_notice.sql): 누구나 읽음. 관리자 쓰기는 admin_fake
         self.notice = {"text": "- 서버 공지", "updated_at": "2026-12-05T05:06:00+00:00"}
         s.on("POST", "/rest/v1/rpc/game_notice", lambda r: (200, dict(self.notice)))
-        for name in ("start", "finish", "board", "inbox", "claim"):
+        for name in ("start", "finish", "board", "inbox", "mailbox", "claim"):
             s.on("POST", f"/rest/v1/rpc/arcade_{name}", getattr(self, f"_arcade_{name}"))
         s.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (200, dict(self.arcade_cfg())))
         # 서버 콘텐츠 (표 content, 버킷 content)
@@ -756,9 +759,10 @@ class FakeCloud:
             self.pet_objects[key] = req.body
         return 200, {"Key": f"pets/{key}"}, None
 
-    # ----- 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_whack.sql 흉내) -----
+    # ----- 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261219000000_arcade_whack.sql 흉내) -----
     ARCADE_SPEC = {"gem_score": (1, 1000000, 500, True), "daily_cap": (0, 1000, 30, True),
-                   "weekly_bonus": (0, 10000, 50, True), "min_seconds": (0, 600, 10, True)}
+                   "weekly_bonus": (0, 10000, 50, True), "weekly_bonus_2": (0, 10000, 30, True),
+                   "weekly_bonus_3": (0, 10000, 15, True), "min_seconds": (0, 600, 10, True)}
     ARCADE_GAMES = {"word_rain": {"max_lps": (1, 100, 10, False), "stage_words": (1, 1000, 15, True)},
                     "whack": {"max_cps": (1, 100, 8, False)}}
     ARCADE_START_LIMIT = 60     # 1시간 안에 한 게임을 시작할 수 있는 수
@@ -854,27 +858,35 @@ class FakeCloud:
             return "score"
         return None
 
+    def arcade_prize(self, rank):
+        """서버 private.arcade_prize: 등수의 보상 (1~3 밖이면 0). 저장된 값이 순서를 어겨도 윗 등수보다 많이 주지 않음"""
+        cfg = self.arcade_cfg()
+        b1 = cfg["weekly_bonus"]
+        b2 = min(cfg["weekly_bonus_2"], b1)
+        return {1: b1, 2: b2, 3: min(cfg["weekly_bonus_3"], b2)}.get(rank, 0)
+
     def arcade_settle(self, game):
-        """서버 private.arcade_settle: 끝난 주 중 아직 정산하지 않은 주를 한 번만 (1등, 동점이면 모두 보상)"""
+        """서버 private.arcade_settle: 끝난 주 중 아직 정산하지 않은 주를 한 번만 (1~3등, 동점이면 같은 등수 모두 보상)"""
         cur = self.arcade_week(0)
         done = [k[1] for k in self.arcade_weeks if k[0] == game]
         last = max(done) if done else None
         weeks = sorted({r["week"] for r in self.arcade_runs.values()
                         if r["game"] == game and r["status"] == "done" and r["week"] < cur
                         and (last is None or r["week"] > last)})
-        prize = self.arcade_cfg()["weekly_bonus"]
         for w in weeks:
             if (game, w) in self.arcade_weeks:
                 continue
             ranked = self.arcade_ranked(game, w)
+            podium = [{"rank": rk, "user_id": uid, "score": sc, "gems": self.arcade_prize(rk)}
+                      for uid, sc, _, rk in ranked if rk <= 3]
             self.arcade_weeks[(game, w)] = {"top_score": ranked[0][1] if ranked else None,
-                                            "winner": ranked[0][0] if ranked else None, "bonus": prize}
-            if ranked and prize > 0:
-                for uid, _, _, rk in ranked:
-                    if rk == 1 and not any(m["user_id"] == uid and m["game"] == game and m["week"] == w
-                                           for m in self.arcade_mail):
-                        self.arcade_mail.append({"id": len(self.arcade_mail) + 1, "user_id": uid, "game": game,
-                                                 "week": w, "gems": prize, "claimed": False})
+                                            "winner": ranked[0][0] if ranked else None,
+                                            "bonus": self.arcade_prize(1), "podium": podium}
+            for p in podium:
+                if p["gems"] > 0 and not any(m["user_id"] == p["user_id"] and m["game"] == game and m["week"] == w
+                                             for m in self.arcade_mail):
+                    self.arcade_mail.append({"id": len(self.arcade_mail) + 1, "user_id": p["user_id"], "game": game,
+                                             "week": w, "gems": p["gems"], "rank": p["rank"], "claimed_at": None})
 
     def _arcade_user(self, req):
         uid = self.uid_of(req)
@@ -956,11 +968,15 @@ class FakeCloud:
             last = None
             if k and k["winner"] is not None and nick(k["winner"]) is not None:
                 last = {"nickname": nick(k["winner"]), "score": k["top_score"]}
+            podium = [{"rank": p["rank"], "nickname": nick(p["user_id"]), "score": p["score"], "gems": p["gems"]}
+                      for p in (k or {}).get("podium") or [] if nick(p["user_id"]) is not None]
+            ends = datetime.datetime.combine(cur + datetime.timedelta(days=7), datetime.time(),
+                                             datetime.timezone(datetime.timedelta(hours=9)))
             return 200, {"week": cur.isoformat(),
                          "top": [{"rank": rk, "nickname": nick(u), "score": sc, "at": iso(at)}
                                  for u, sc, at, rk in ranked[:50] if nick(u) is not None],
                          "me": {"best": max(best), "rank": mine[3] if mine else None} if best else None,
-                         "last": last}
+                         "last": last, "last_podium": podium, "ends_at": ends.isoformat()}
 
     def _arcade_inbox(self, req):
         uid, bad = self._arcade_user(req)
@@ -969,8 +985,23 @@ class FakeCloud:
         with self.lock:
             for g in sorted(self.ARCADE_GAMES):
                 self.arcade_settle(g)
-            return 200, [{"id": m["id"], "game": m["game"], "week": m["week"].isoformat(), "gems": m["gems"]}
-                         for m in self.arcade_mail if m["user_id"] == uid and not m["claimed"]]
+            return 200, [{"id": m["id"], "game": m["game"], "week": m["week"].isoformat(), "gems": m["gems"],
+                          "rank": m["rank"]}
+                         for m in self.arcade_mail if m["user_id"] == uid and m["claimed_at"] is None]
+
+    def _arcade_mailbox(self, req):
+        if self.arcade_old:                                     # 예전 서버: 함수가 없음
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.arcade_mailbox"}
+        uid, bad = self._arcade_user(req)
+        if bad:
+            return bad
+        with self.lock:
+            for g in sorted(self.ARCADE_GAMES):
+                self.arcade_settle(g)
+            mine = sorted((m for m in self.arcade_mail if m["user_id"] == uid), key=lambda m: -m["id"])[:30]
+            return 200, [{"id": m["id"], "game": m["game"], "week": m["week"].isoformat(), "rank": m["rank"],
+                          "gems": m["gems"], "claimed_at": None if m["claimed_at"] is None else iso(m["claimed_at"])}
+                         for m in mine]
 
     def _arcade_claim(self, req):
         uid, bad = self._arcade_user(req)
@@ -980,8 +1011,8 @@ class FakeCloud:
         with self.lock:
             n = 0
             for m in self.arcade_mail:
-                if m["user_id"] == uid and m["id"] in ids and not m["claimed"]:
-                    m["claimed"] = True
+                if m["user_id"] == uid and m["id"] in ids and m["claimed_at"] is None:
+                    m["claimed_at"] = self.server_time()
                     n += 1
             return 200, n
 

@@ -72,6 +72,10 @@ class OnlineCase(WindowCase):
         self.svc.enabled = True
         self.asker = asker or FakeAsker()
         self.svc.asker = self.asker
+        # 한 테스트에서 make 를 두 번 부르면(앱을 다시 켬) 앞의 Controller 를 아무도 잡지 않아 GC 가 거둘 수 있음: 그러면 그 자식인
+        # OnlineService·타이머의 C++ 객체가 지워져 아래 정리가 RuntimeError 가 되고, 아직 도는 스레드가 지운 객체를 건드려 죽음(CI).
+        # 테스트가 끝날 때까지 붙잡아 두고, 마지막(정리는 거꾸로 돎)에 그 스레드 일이 끝나기를 기다림
+        self.addCleanup(lambda svc=self.svc, ctl=self.ctl: svc.wait_idle(10))
         self.addCleanup(self.svc.timer.stop)
         self.addCleanup(self.svc.fast.stop)
         self.addCleanup(self.svc.soon.stop)

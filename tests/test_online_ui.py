@@ -248,7 +248,13 @@ class AccountWindowTest(OnlineUICase):
 class TopBarAndMenuTest(OnlineUICase):
     @staticmethod
     def menu_texts(win):
-        return [a.text() for a in win.build_menu().actions()]
+        """우클릭 메뉴 글자 (대메뉴 > 안의 글자도 같이)"""
+        out = []
+        for a in win.build_menu().actions():
+            out.append(a.text())
+            if a.text() == "대메뉴":
+                out += [b.text() for b in a.menu().actions()]
+        return out
 
     def test_sync_dot(self):
         self.cloud.add_user("u1", "쌀먹왕")
@@ -304,7 +310,7 @@ class TopBarAndMenuTest(OnlineUICase):
         win = self.window()
         t = self.menu_texts(win)
         self.assertIn("계정", t)
-        self.assertIn("친구·순위", t)
+        self.assertIn("순위", t)
         self.assertNotIn("권한", t)
         self.assertNotIn("콘텐츠 관리", t)
         self.login_as("u1")

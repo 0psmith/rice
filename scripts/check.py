@@ -3,6 +3,7 @@
 사용법:  uv run python scripts/check.py [태그]      예: scripts/check.py v2.3  (태그를 주면 태그와 버전이 같은지도 봄)
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
+import faulthandler
 import importlib
 import os
 import pathlib
@@ -190,9 +191,26 @@ def check_mac_imports():
                 fail(f"{rel}:{line} 이(가) {mod} 를 맨 위에서 import 해요 (macOS 전용이라 함수 안에서 import 해야 함)")
 
 
+class _NowResult(unittest.TextTestResult):
+    """실패·오류를 그 자리에서 바로 찍음: 뒤에서 프로세스가 갑자기 죽어도(CI) 무엇이 왜 실패했는지 남게"""
+
+    def _now(self, kind, test, err):
+        self.stream.writeln(f"\n{kind}: {test.id()}\n{self._exc_info_to_string(err, test)}")
+        self.stream.flush()
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._now("ERROR", test, err)
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._now("FAIL", test, err)
+
+
 def run_tests():
+    faulthandler.enable()                   # 네이티브 크래시면 그때의 파이썬 스택을 찍음
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
-    res = unittest.TextTestRunner(verbosity=1).run(suite)
+    res = unittest.TextTestRunner(verbosity=1, resultclass=_NowResult).run(suite)
     print(f"테스트: {res.testsRun}개")
     if not res.wasSuccessful():
         fail("단위 테스트 실패")

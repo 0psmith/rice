@@ -6,6 +6,8 @@ DEFAULT_CONFIG = {
     "gem_score": 500,       # 점수 이만큼마다 보석 1개
     "daily_cap": 30,        # 하루(한국 시간)에 오락실로 벌 수 있는 보석 수 (0이면 못 벎)
     "weekly_bonus": 50,     # 주간 1등 보너스 보석 수 (보너스는 하루 상한과 따로)
+    "weekly_bonus_2": 30,   # 주간 2등 보너스
+    "weekly_bonus_3": 15,   # 주간 3등 보너스
     "min_seconds": 10,      # 이 시간(초)보다 짧게 한 판은 보석 없음
 }
 
@@ -14,8 +16,13 @@ CONFIG_RANGES = {
     "gem_score": (1, 100000),
     "daily_cap": (0, 500),
     "weekly_bonus": (0, 1000),
+    "weekly_bonus_2": (0, 1000),
+    "weekly_bonus_3": (0, 1000),
     "min_seconds": (0, 600),
 }
+
+# 주간 보상 칸: 1등, 2등, 3등 차례 (서버는 1등 >= 2등 >= 3등만 받음)
+BONUS_KEYS = ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3")
 
 # 게임마다 서버가 정할 수 있는 값의 기본값 (게임 id -> {이름: 값})
 GAME_DEFAULTS = {

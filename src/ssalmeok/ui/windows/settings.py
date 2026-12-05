@@ -11,7 +11,7 @@ from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
-from ssalmeok.ui.theme.consts import SETTINGS_LIST_H, SETTINGS_TABS
+from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import has_art, skin_colors
 from ssalmeok.ui.widgets.common import button, label, swatch_row
@@ -24,7 +24,7 @@ from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
-GACHA_DEX_TAB = 2           # 뽑기 창의 '내 동물' 탭 번호
+GACHA_DEX_TAB = GACHA_TABS.index("내 동물")     # 뽑기 창의 '내 동물' 탭 번호
 RECORD_TAB = SETTINGS_TABS.index("기록")     # 기록 탭 번호
 
 

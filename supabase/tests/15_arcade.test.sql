@@ -1,4 +1,5 @@
--- 오락실: 설정, 판 시작·끝 확인, 하루 상한, 주간 순위, 지난 주 1등 우편함(정산), 관리 RPC, 권한. 실행: npx supabase test db
+-- 오락실: 설정, 판 시작·끝 확인, 하루 상한, 주간 순위, 지난 주 1~3등 우편함(정산), 관리 RPC, 권한.
+-- 1~3등 보상·podium·우편함(arcade_mailbox)은 17_arcade_podium 에서 자세히 봅니다 (20261218000000_arcade_podium.sql). 실행: npx supabase test db
 -- 테스트 안에서 now() 는 늘 같으므로, "시간이 흐름"은 서버 안의 일(postgres)로 started_at·ended_at 을 지난 때로 바꿔 흉내 냅니다.
 -- 판 번호는 사용자 권한에서 받은 값을 set_config('arc.*') 에 두고 current_setting 으로 다시 씁니다.
 begin;
@@ -39,12 +40,12 @@ update public.profiles set public_rank = false where user_id = 'e1500000-0000-00
 
 -- ---------- 설정과 권한 ----------
 select is((select value::jsonb from public.app_config where key = 'arcade'),
-          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '마이그레이션이 기본 설정을 넣음');
 set local role anon;
 select is(public.arcade_config(),
-          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '로그인 안 해도 설정을 읽음');
 select throws_ok($$ select public.arcade_start('word_rain') $$, '42501', null, '로그인 안 하면 판을 시작하지 못함');
@@ -253,7 +254,7 @@ insert into public.arcade_runs (user_id, game, started_at, ended_at, score, week
   ('c1500000-0000-0000-0000-00000000000c', 'word_rain', pg_temp.wk(1) + interval '1 day', pg_temp.wk(1) + interval '1 day 1 minute', 5000, pg_temp.wk(1), 'done'),
   ('d1500000-0000-0000-0000-00000000000d', 'word_rain', pg_temp.wk(1) + interval '1 day', pg_temp.wk(1) + interval '1 day 1 minute', 6000, pg_temp.wk(1), 'done'),
   ('e1500000-0000-0000-0000-00000000000e', 'word_rain', pg_temp.wk(1) + interval '1 day', pg_temp.wk(1) + interval '1 day 1 minute', 7000, pg_temp.wk(1), 'done'),
-  -- 2주 전: Arc1·Arc2 동점 2000, Arc6 1000 → 둘 다 1등
+  -- 2주 전: Arc1·Arc2 동점 2000, Arc6 1000 → 둘 다 1등, Arc6 은 3등
   ('a1500000-0000-0000-0000-00000000000a', 'word_rain', pg_temp.wk(2) + interval '2 day', pg_temp.wk(2) + interval '2 day 1 minute', 2000, pg_temp.wk(2), 'done'),
   ('b1500000-0000-0000-0000-00000000000b', 'word_rain', pg_temp.wk(2) + interval '1 day', pg_temp.wk(2) + interval '1 day 1 minute', 2000, pg_temp.wk(2), 'done'),
   ('f1500000-0000-0000-0000-00000000000f', 'word_rain', pg_temp.wk(2) + interval '1 day', pg_temp.wk(2) + interval '1 day 1 minute', 1000, pg_temp.wk(2), 'done'),
@@ -270,24 +271,28 @@ reset role;
 select is((select array_agg(user_id::text order by user_id) from public.arcade_inbox where week = pg_temp.wk(1)),
           array['a1500000-0000-0000-0000-00000000000a'], '지난 주 1등만 우편함');
 select is((select array_agg(user_id::text order by user_id) from public.arcade_inbox where week = pg_temp.wk(2)),
-          array['a1500000-0000-0000-0000-00000000000a', 'b1500000-0000-0000-0000-00000000000b'], '동점 1등은 둘 다 우편함');
+          array['a1500000-0000-0000-0000-00000000000a', 'b1500000-0000-0000-0000-00000000000b', 'f1500000-0000-0000-0000-00000000000f'],
+          '동점 1등은 둘 다 우편함, 그다음은 3등 (2등 없음)');
 select is((select count(*)::int from public.arcade_inbox where week = pg_temp.wk(3)), 0, 'done 판이 없는 주는 우편함 없음');
 select is((select count(*)::int from public.arcade_inbox where week = pg_temp.wk(4)), 0, '판 없는 주는 우편함 없음');
-select is((select min(gems) from public.arcade_inbox), 50, '1등 보상은 설정의 weekly_bonus');
+select is((select array_agg(distinct gems) from public.arcade_inbox where rank = 1), array[50], '1등 보상은 설정의 weekly_bonus');
 
 select set_config('request.jwt.claims', '{"sub":"b1500000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 select ok(public.arcade_board('word_rain') ? 'top', '다른 사람이 다시 읽음');
 select is(jsonb_array_length(public.arcade_inbox()), 1, 'Arc2 우편함 하나 (정산을 두 번 해도)');
 reset role;
-select is((select count(*)::int from public.arcade_inbox), 3, '두 번 읽어도 우편함은 그대로');
+select is((select count(*)::int from public.arcade_inbox), 4, '두 번 읽어도 우편함은 그대로');
 select is((select count(*)::int from public.arcade_weeks where week = pg_temp.wk(1)), 1, '정산함 표시는 주마다 하나');
 -- 정산한 뒤 가장 늦게 정산한 주(지난 주)보다 앞의 주에 들어온 done 판은 다시 보지 않음
 insert into public.arcade_runs (user_id, game, started_at, ended_at, score, week, status) values
   ('f1500000-0000-0000-0000-00000000000f', 'word_rain', pg_temp.wk(5) + interval '1 day', pg_temp.wk(5) + interval '1 day 1 minute', 4000, pg_temp.wk(5), 'done');
-select set_config('request.jwt.claims', '{"sub":"f1500000-0000-0000-0000-00000000000f","role":"authenticated"}', true);
+select set_config('request.jwt.claims', '{"sub":"f1500000-0000-0000-0000-00000000000f","role":"authenticated"}', true),
+       set_config('arc.w5', pg_temp.wk(5)::text, true);
 set local role authenticated;
-select is(public.arcade_inbox(), '[]'::jsonb, '가장 늦게 정산한 주보다 앞의 주는 정산하지 않음');
+select is((select count(*)::int from jsonb_array_elements(public.arcade_inbox()) e
+            where (e ->> 'week')::date = current_setting('arc.w5')::date), 0,
+          '가장 늦게 정산한 주보다 앞의 주는 정산하지 않음');
 reset role;
 select is((select count(*)::int from public.arcade_weeks where week = pg_temp.wk(5)), 0, '앞의 주는 정산 표시도 없음');
 select is((select count(*)::int from public.arcade_weeks), 2, '정산한 주는 판이 있던 두 주뿐');
@@ -315,7 +320,7 @@ update mark set v = pg_temp.head();
 select set_config('request.jwt.claims', '{"sub":"a1500000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.admin_arcade_config('{"gem_score": 400, "games": {"word_rain": {"max_lps": 12.5}}}'),
-          '{"gem_score": 400, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
+          '{"gem_score": 400, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '준 칸만 바꾸고 바뀐 설정 전체를 돌려줌');
 select throws_ok($$ select public.admin_arcade_config('{"gem_score": 0}') $$, 'P0001', 'arcade_config_invalid', '범위 밖 거절');
@@ -338,7 +343,7 @@ reset role;
 update public.app_config set value = '{"gem_score": -1, "daily_cap": 5, "games": {"word_rain": {"stage_words": 0}}}' where key = 'arcade';
 set local role anon;
 select is(public.arcade_config(),
-          '{"gem_score": 500, "daily_cap": 5, "weekly_bonus": 50, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 5, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '이상한 칸만 기본값');
 reset role;

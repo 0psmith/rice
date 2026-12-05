@@ -161,11 +161,23 @@ class ControllerCarryTest(CarryBase):
     def test_both_boosts_restored(self):
         old, oc = self.make_ctl()
         old.buy("boost", "b2")
-        old.buy_level_boost(5)
+        old.buy_level_boost(2)
         self.assertTrue(old.write_carry())
         new, _ = self.make_ctl()
         self.assertEqual(sorted(new.restore_carry(os.getpid())), ["crop", "level"])
-        self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (2, 5))
+        self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (2, 2))
+
+    def test_retired_five_x_from_old_app(self):
+        """#24: 5배를 없애기 전 앱이 쓴 carry.json (작물 b5, 레벨 5배)도 깨지지 않고 남은 시간까지 이어 켬"""
+        store.write_carry({"crop": {"id": "b5", "left": 150.0}, "level": {"mult": 5, "left": 100.0}}, os.getpid())
+        new, nc = self.make_ctl(start=500.0)
+        self.assertEqual(sorted(new.restore_carry(os.getpid())), ["crop", "level"])
+        self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (5, 5))
+        self.assertEqual(new.buy_level_boost(2), "blocked")                # 켜진 5배가 끝날 때까지는 2배 못 삼
+        nc.t += 150
+        self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (1, 1))
+        self.assertEqual(new.buy_level_boost(2), "ok")
+        self.assertFalse(new.buy("boost", "b5"))                           # 다시 살 수는 없음
 
     def test_pid_mismatch_gives_no_boost(self):
         old, _ = self.make_ctl()
@@ -198,8 +210,8 @@ class ControllerCarryTest(CarryBase):
 
     def test_expired_boost_not_written(self):
         old, oc = self.make_ctl()
-        old.buy("boost", "b5")
-        oc.t += 1000
+        old.buy("boost", "b2")
+        oc.t += 1800
         self.assertFalse(old.write_carry())
 
     def test_save_format_unchanged(self):

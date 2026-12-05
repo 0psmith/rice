@@ -1,4 +1,10 @@
-"""오락실 창에 보일 글자 계산 (Qt 없음, 순수 함수)."""
+"""오락실 창·우편함 창에 보일 글자 계산 (Qt 없음, 순수 함수)."""
+import datetime
+
+from ssalmeok.core.arcade import KST
+from ssalmeok.core.balance.arcade import BONUS_KEYS, DEFAULT_CONFIG
+
+PODIUM = 3                  # 명예의 전당에 보이는 등수 (주간 보상을 받는 등수)
 _MODE_MESSAGES = {
     "local": "로그인하면 주간 순위에 올라가요",
     "offline": "서버에 연결되지 않아 이번 판은 순위에 올라가지 않아요",
@@ -69,6 +75,71 @@ def last_text(board):
     return f"지난 주 1등: {last['nickname']} · {_score(last['score'])}"
 
 
-def bonus_text(game_name, gems):
-    """지난 주 1등 보너스 안내."""
-    return f"지난 주 '{game_name}' 1등! 보석 {_n(gems)}개를 받았어요"
+def bonus_text(game_name, gems, rank=1):
+    """주간 보상을 받았을 때 안내."""
+    return f"지난 주 '{game_name}' {rank}등! 보석 {_n(gems)}개를 받았어요"
+
+
+# ----- 우편함 -----
+def mail_text(game_name, n):
+    """받을 우편이 새로 왔을 때 안내. 하나면 게임 이름으로, 여럿이면 개수로 (game_name 은 None 이어도 됨)"""
+    if n == 1 and game_name:
+        return f"'{game_name}' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요"
+    return f"주간 보상 우편이 {_n(n)}개 왔어요. 우클릭 → 우편함에서 받아요"
+
+
+def mail_badge(n):
+    """우클릭 메뉴 글자: 받을 우편이 있으면 개수"""
+    return f"우편함 ({_n(n)})" if n > 0 else "우편함"
+
+
+def _md(d):
+    return f"{d.month}월 {d.day}일"
+
+
+def mail_row(row, game_name, claimed):
+    """우편 한 줄 (제목, 설명, 상태). row 는 net.arcade.clean_inbox 모양, claimed 는 받았는지 (서버 또는 이 농장 기준).
+    상태는 받지 않았으면 "", 받았으면 "받음 · 12월 7일" (받은 때를 모르면 "받음")."""
+    title = f"'{game_name}' {row.get('rank') or 1}등"
+    gems = f"보석 {_n(row.get('gems') or 0)}개"
+    try:
+        start = datetime.date.fromisoformat(row.get("week") or "")
+        desc = f"{_md(start)} ~ {_md(start + datetime.timedelta(days=6))} · {gems}"
+    except (TypeError, ValueError):
+        desc = gems
+    state = ""
+    if claimed:
+        at = row.get("claimed_at")
+        state = f"받음 · {_md(datetime.datetime.fromtimestamp(at, KST))}" if at is not None else "받음"
+    return title, desc, state
+
+
+# ----- 명예의 전당 -----
+def countdown_text(seconds):
+    """정산(이번 주가 끝나는 때)까지 남은 시간. 분은 내림, 1분 아래와 지난 뒤는 '곧 정산돼요'"""
+    m = int(seconds) // 60
+    if m < 1:
+        return "곧 정산돼요"
+    d, rest = divmod(m, 24 * 60)
+    h, m = divmod(rest, 60)
+    if d:
+        return f"정산까지 {d}일 {h}시간 {m}분"
+    if h:
+        return f"정산까지 {h}시간 {m}분"
+    return f"정산까지 {m}분"
+
+
+def prize_text(cfg):
+    """주간 보상 한 줄: '보상 1등 50 · 2등 30 · 3등 15'"""
+    return "보상 " + " · ".join(f"{i}등 {_n(cfg.get(k, DEFAULT_CONFIG[k]))}" for i, k in enumerate(BONUS_KEYS, 1))
+
+
+def podium_rows(board, nickname=None):
+    """이번 주 1~3등 줄 (board_rows 와 같은 모양): 지금 순위대로면 보상을 받을 사람들"""
+    return [r for r in board_rows(board, nickname) if r[0] <= PODIUM]
+
+
+def last_podium_rows(board):
+    """지난 주 정산 때의 1~3등 줄: (등수, 닉네임, 점수 글자, 받은 보석 글자(0이면 ""))"""
+    return [(p["rank"], p["nickname"], _score(p["score"]), f"보석 {_n(p['gems'])}" if p.get("gems") else "")
+            for p in board.get("last_podium") or []]
