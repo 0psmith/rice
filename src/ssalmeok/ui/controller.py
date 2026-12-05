@@ -406,6 +406,16 @@ class Controller(QObject):
             self.emit({"money", "animals"}, save_now=True)
         return res
 
+    def pull_many(self, n):
+        """뽑기 n회를 한 번에 (Game.do_pulls): 결과 목록, 보석이 모자라면(같이 치기 중이면) None.
+        한 동작이므로 저장과 알림도 한 번입니다."""
+        if self._blocked():
+            return None
+        res = self.game.do_pulls(n)
+        if res is not None:
+            self.emit({"money", "animals"}, save_now=True)
+        return res
+
     def exchange_dups(self):
         """중복 동물을 보석으로 바꿉니다. 받은 보석 수(없으면 0)"""
         if self._blocked():

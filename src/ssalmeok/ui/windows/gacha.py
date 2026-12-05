@@ -7,12 +7,13 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessage
 
 from ssalmeok.core import animals as core_animals
 from ssalmeok.ui.main.animals import _zoom
-from ssalmeok.ui.theme.consts import BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, POP_MS, PULL_BTN_W
+from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, MULTI_COLS, MULTI_PIC,
+                                      POP_MS, PULL10_BTN_W, PULL_BTN_W)
 from ssalmeok.ui.theme.images import get_pixmap
-from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label
+from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_question,
-                                 pull_info, pull_shape, result_lines, toggle_message)
+                                 multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
 
 class PullButton(QLabel):
     """뽑기 그림 버튼. 누르면 눌린 그림, 버튼 위에서 뗐을 때만 뽑습니다 (밖에서 떼면 취소). can=False면 눌린 모양으로 두고 못 누름."""
@@ -103,7 +104,7 @@ class GachaWindow(PopupWindow):
         super().__init__(win, "뽑기", "gachawin")
         self.tab = 0                    # 0 뽑기 / 1 내 동물
         self.dex_mode = 0               # 도감 선택 대상: 0 = 화면 안 동물 칸, 1 = 작업표시줄 동물 칸
-        self.result = None              # 가장 최근 뽑기 결과 (저장 안 함)
+        self.result = None              # 가장 최근 뽑기 결과 (저장 안 함): 1회면 dict, 연속 뽑기면 결과 list
         self._pulls = 0                 # 뽑은 횟수 (결과가 바뀌면 다시 그리려는 표시)
         self.dex_msg = ""
         self._pop = False               # 방금 뽑았으면 결과 그림을 튀어나오게
@@ -217,7 +218,11 @@ class GachaWindow(PopupWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setAlignment(Qt.AlignCenter)
         res = self.result
-        if res is None:
+        if isinstance(res, list):                  # 연속 뽑기: 배너 자리에 결과를 한꺼번에 (높이는 내용만큼)
+            ban.setMinimumHeight(BANNER_H)
+            ban.setMaximumHeight(16777215)
+            self.fill_multi(bl, res, pop)
+        elif res is None:
             pm = get_pixmap("gacha_banner_384x204", BANNER_W)
             if pm is not None:
                 pic = clear(QLabel())
@@ -226,7 +231,7 @@ class GachaWindow(PopupWindow):
             else:
                 bl.addWidget(label("뽑기", "stitle"), 0, Qt.AlignCenter)
         else:
-            pm = self.still(res["id"], 4) if res["kind"] == "animal" else get_pixmap("coin_16px", 64)
+            pm = self.still(res["id"], 4) if res["kind"] == "animal" else get_pixmap(f"{res['kind']}_16px", 64)
             if pm is not None:
                 bl.addWidget(PopPicture(pm, pop), 0, Qt.AlignHCenter)
             text = result_lines(res)
@@ -247,34 +252,95 @@ class GachaWindow(PopupWindow):
         il.setContentsMargins(0, 0, 0, 0)
         il.setSpacing(2)
         il.addWidget(label(f"모은 동물 {pi['got']}/{pi['total']}마리", "tbold"))
-        il.addWidget(label(pi["odds"], "sub"))
+        odds = label(pi["odds"], "sub")
+        odds.setWordWrap(True)                     # 버튼이 둘이라 자리가 좁음: 글꼴이 넓으면 줄을 바꿈
+        il.addWidget(odds)
         il.addStretch(1)
         row.addWidget(info, 1, Qt.AlignTop)
         right = clear(QWidget())                  # 오른쪽: 버튼 + 그 아래 소모 재화
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(4)
-        normal = get_pixmap("gacha_button_normal_60x24", PULL_BTN_W)
-        pressed = get_pixmap("gacha_button_pressed_60x24", PULL_BTN_W)
+        self.pull_btn = self.pull_column(rl, "gacha_button", 60, PULL_BTN_W, "뽑기", can, pi["cost"], "1회", self.do_pull)
+        row.addWidget(right, 0, Qt.AlignTop)
+        right10 = clear(QWidget())                # 그 오른쪽: 연속 뽑기 버튼 + 가격
+        rl10 = QVBoxLayout(right10)
+        rl10.setContentsMargins(0, 0, 0, 0)
+        rl10.setSpacing(4)
+        n = pi["multi"]
+        self.multi_btn = self.pull_column(rl10, "gacha10_button", 62, PULL10_BTN_W, f"{n}회 뽑기", pi["multi_can"],
+                                          pi["multi_cost"], f"{n}회", self.do_multi_pull)
+        set_tip(self.multi_btn, multi_tip(pi))
+        row.addWidget(right10, 0, Qt.AlignTop)
+        lay.addWidget(brow)
+        lay.addStretch(1)
+        return content
+
+    def pull_column(self, lay, img, src_w, width, text, can, price, unit, callback):
+        """뽑기 버튼(그림, 없으면 글자 버튼)과 그 아래 '💎 5 1회' 줄을 lay 에 넣고 버튼을 돌려줍니다.
+        그림은 원본(src_w x 24)의 정수배(width)라 도트가 흐려지지 않습니다."""
+        normal = get_pixmap(f"{img}_normal_{src_w}x24", width)
+        pressed = get_pixmap(f"{img}_pressed_{src_w}x24", width)
         if normal is not None:
-            rl.addWidget(PullButton(normal, pressed, can, self.do_pull), 0, Qt.AlignRight)
+            btn = PullButton(normal, pressed, can, callback)
         else:
-            b = button("뽑기", "buy", self.do_pull)
-            b.setEnabled(can)
-            rl.addWidget(b, 0, Qt.AlignRight)
+            btn = button(text, "buy", callback)
+            btn.setEnabled(can)
+        lay.addWidget(btn, 0, Qt.AlignRight)
         crow = clear(QWidget())
         cl = QHBoxLayout(crow)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(6)
         cost = MoneyBox("gem", "gemprice")
-        cost.set_amount(pi["cost"])
+        cost.set_amount(price)
         cl.addWidget(cost)
-        cl.addWidget(label("1회" if can else "1회 · 보석 부족", "sub"))
-        rl.addWidget(crow, 0, Qt.AlignRight)
-        row.addWidget(right, 0, Qt.AlignTop)
-        lay.addWidget(brow)
-        lay.addStretch(1)
-        return content
+        cl.addWidget(label(unit if can else f"{unit} · 보석 부족", "sub"))
+        lay.addWidget(crow, 0, Qt.AlignRight)
+        return btn
+
+    def fill_multi(self, bl, results, pop):
+        """연속 뽑기 결과: 맨 위 요약 두 줄, 아래에 뽑은 순서대로 칸 (그림 + 이름 + 새 동물/중복/받은 수)"""
+        bl.setContentsMargins(8, 8, 8, 8)
+        bl.setSpacing(2)
+        head = multi_summary(results)
+        bl.addWidget(label(head["title"], "ghead", Qt.AlignCenter))
+        bl.addWidget(label(head["line"], "hdr", Qt.AlignCenter))
+        if head["total"]:
+            bl.addWidget(label(head["total"], "gcoin", Qt.AlignCenter))
+        grid_box = clear(QWidget())
+        grid = QGridLayout(grid_box)
+        grid.setContentsMargins(0, 6, 0, 0)
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(4)
+        for i, cell in enumerate(multi_cells(results)):
+            grid.addWidget(self.multi_cell(cell, pop), i // MULTI_COLS, i % MULTI_COLS, Qt.AlignTop)
+        bl.addWidget(grid_box, 0, Qt.AlignHCenter)
+
+    def multi_cell(self, cell, pop):
+        holder = clear(QWidget())
+        holder.setFixedWidth((BANNER_W - 16 - 4 * (MULTI_COLS - 1)) // MULTI_COLS)
+        vl = QVBoxLayout(holder)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(0)
+        pic_box = clear(QWidget())                 # 그림 자리는 늘 같은 높이 (칸 줄이 맞게)
+        pic_box.setFixedHeight(MULTI_PIC)
+        pl = QVBoxLayout(pic_box)
+        pl.setContentsMargins(0, 0, 0, 0)
+        if cell["kind"] == "animal":
+            pm = self.still(cell["id"], 2)
+        else:
+            pm = get_pixmap(f"{cell['kind']}_16px", 32)
+        if pm is not None and pm.height() > MULTI_PIC:
+            pm = pm.scaledToHeight(MULTI_PIC, Qt.FastTransformation)
+        if pm is not None:
+            pl.addWidget(PopPicture(pm, pop), 0, Qt.AlignCenter)
+        vl.addWidget(pic_box)
+        name = label(cell["name"], "dexname", Qt.AlignCenter)
+        name.setWordWrap(True)
+        vl.addWidget(name)
+        obj = "hdr" if cell["new"] else ("sub" if cell["kind"] == "animal" else "cnt")
+        vl.addWidget(label(cell["sub"], obj, Qt.AlignCenter))
+        return holder
 
     # ----- 내 동물 탭 (도감) -----
     def build_dex(self):
@@ -348,6 +414,15 @@ class GachaWindow(PopupWindow):
         """한 번 뽑기. 결과를 적어 둔 뒤 한 번만 다시 그려서 결과 그림이 튀어나오는 모습이 남게 합니다."""
         with self.ctl.hold():
             res = self.ctl.pull()
+            if res is not None:
+                self.result = res
+                self._pop = True
+                self._pulls += 1
+
+    def do_multi_pull(self):
+        """연속 뽑기 (1회 x MULTI_PULL, 할인·보장 없음). 한 동작이라 저장·알림도 한 번이고, 결과는 한꺼번에 보여 줍니다."""
+        with self.ctl.hold():
+            res = self.ctl.pull_many(pull_info(self.game)["multi"])
             if res is not None:
                 self.result = res
                 self._pop = True
