@@ -141,7 +141,7 @@ class RunTest(Base):
         with self.assertRaises(ApiError) as cm:
             self.api.board("pong")
         self.assertTrue(cm.exception.matches("arcade_game_invalid"))
-        for _ in range(20):
+        for _ in range(60):                                         # 한 게임은 1시간에 60번까지
             self.api.start("word_rain")
         with self.assertRaises(ApiError) as cm:
             self.api.start("word_rain")
@@ -149,6 +149,28 @@ class RunTest(Base):
         self.assertEqual(str(cm.exception), N.ARCADE_MESSAGES["arcade_busy"])
         self.cloud.time_shift += 3700                               # 1시간이 지나면 다시 시작할 수 있음
         self.assertGreater(self.api.start("word_rain"), 0)
+
+    def test_busy_is_per_game(self):
+        for _ in range(60):
+            self.api.start("word_rain")
+        self.assertGreater(self.api.start("whack"), 0)              # 다른 게임은 따로 셈
+
+    def test_whack_run_checked_and_capped_per_game(self):
+        """두더지 판은 가짜 서버(= 서버 private.arcade_check_whack)가 확인하고, 하루 보석은 게임 칸에 따로 쌓임.
+        앱의 clean_counts 는 아직 두더지 칸을 모르므로(다음 작업) 요청을 클라이언트로 직접 보냄."""
+        day = self.cloud.kst_date(self.cloud.server_time())
+        rid = self.api.start("whack")
+        self.cloud.time_shift += 60
+        got = self.api.client.rpc("arcade_finish", {"p_run_id": rid, "p_score": 1500,
+                                                    "p_counts": {"hits": 20, "taps": 25, "stage": 3}})
+        self.assertEqual(got, {"gems": 3, "score": 1500, "best": 1500, "rank": 1, "cap_left": 27, "status": "done"})
+        self.assertEqual(self.cloud.arcade_daily, {("a", day, "whack"): 3})
+        rid = self.api.start("whack")
+        self.cloud.time_shift += 60
+        bad = self.api.client.rpc("arcade_finish", {"p_run_id": rid, "p_score": 1500,
+                                                    "p_counts": {"hits": 30, "taps": 25, "stage": 3}})
+        self.assertEqual((bad["status"], bad["gems"]), ("rejected", 0))
+        self.assertEqual(self.cloud.arcade_runs[rid]["reason"], "taps")
 
     def test_sends_whole_numbers_only(self):
         rid = self.api.start("word_rain")
@@ -425,7 +447,7 @@ class AdminTest(Base):
         self.assertEqual([t["nickname"] for t in self.boss.admin_top("word_rain")], ["에이", "씨"])
         board = self.api.board("word_rain")
         self.assertEqual([t["nickname"] for t in board["top"]], ["에이", "씨"])   # 순위에서도 빠짐
-        self.assertEqual(self.cloud.arcade_daily[("b", self.cloud.kst_date(self.cloud.server_time()))], 10)   # 준 보석은 그대로
+        self.assertEqual(self.cloud.arcade_daily[("b", self.cloud.kst_date(self.cloud.server_time()), "word_rain")], 10)   # 준 보석은 그대로
         with self.assertRaises(ApiError) as cm:
             self.boss.admin_void(9999)
         self.assertTrue(cm.exception.matches("arcade_run_invalid"))

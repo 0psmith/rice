@@ -17,9 +17,9 @@ put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본
 ([{"rates", "at"}], 배율 예약), 서버 시각은 server_time() = time.time() + self.time_shift (테스트가 시계를 앞으로 돌림).
 policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
 검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버).
-오락실 (supabase/migrations/20261216000000_arcade.sql 흉내): arcade_config / arcade_start / arcade_finish / arcade_board /
+오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_whack.sql 흉내): arcade_config / arcade_start / arcade_finish / arcade_board /
 arcade_inbox / arcade_claim 을 서버와 같은 숫자·규칙으로 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
-arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
+arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜, 게임): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
 시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만."""
 import datetime
 import hashlib
@@ -127,7 +127,7 @@ class FakeCloud:
         # 오락실
         self.arcade = self.arcade_clean(None)       # app_config 'arcade' (모든 칸이 있는 설정)
         self.arcade_runs = {}       # id -> 판 {id, user_id, game, started_at, ended_at, seconds, score, counts, gems, week, status, reason}
-        self.arcade_daily = {}      # (uid, date) -> 그날 준 보석
+        self.arcade_daily = {}      # (uid, date, game) -> 그날 그 게임으로 준 보석 (상한도 게임마다)
         self.arcade_weeks = {}      # (game, date) -> {"top_score", "winner", "bonus"} (정산한 주)
         self.arcade_mail = []       # 1등 보상 우편함 [{id, user_id, game, week, gems, claimed}]
         s = self.srv
@@ -756,10 +756,12 @@ class FakeCloud:
             self.pet_objects[key] = req.body
         return 200, {"Key": f"pets/{key}"}, None
 
-    # ----- 오락실 (supabase/migrations/20261216000000_arcade.sql 흉내) -----
+    # ----- 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_whack.sql 흉내) -----
     ARCADE_SPEC = {"gem_score": (1, 1000000, 500, True), "daily_cap": (0, 1000, 30, True),
                    "weekly_bonus": (0, 10000, 50, True), "min_seconds": (0, 600, 10, True)}
-    ARCADE_GAMES = {"word_rain": {"max_lps": (1, 100, 10, False), "stage_words": (1, 1000, 15, True)}}
+    ARCADE_GAMES = {"word_rain": {"max_lps": (1, 100, 10, False), "stage_words": (1, 1000, 15, True)},
+                    "whack": {"max_cps": (1, 100, 8, False)}}
+    ARCADE_START_LIMIT = 60     # 1시간 안에 한 게임을 시작할 수 있는 수
 
     @staticmethod
     def arcade_num(v, lo, hi, whole):
@@ -837,6 +839,21 @@ class FakeCloud:
             return "score"
         return None
 
+    def arcade_check_whack(self, score, counts, seconds, cfg):
+        """서버 private.arcade_check_whack: 문제가 없으면 None, 있으면 이유 (앱 core/arcade/whack.py 의 check 와 같은 식)"""
+        c = counts if isinstance(counts, dict) else None
+        hits, taps, stage = (self.arcade_int((c or {}).get(k)) for k in ("hits", "taps", "stage"))
+        if c is None or hits is None or taps is None or stage is None:
+            return "counts"
+        secs = max(seconds, 0) + 10
+        if taps > secs * cfg.get("max_cps", 8) or hits > taps:
+            return "taps"
+        if stage < 1 or stage > 6 or stage > 1 + secs // 10:
+            return "stage"
+        if score is None or score < 0 or score > hits * 10 * stage * 3 * 3:
+            return "score"
+        return None
+
     def arcade_settle(self, game):
         """서버 private.arcade_settle: 끝난 주 중 아직 정산하지 않은 주를 한 번만 (1등, 동점이면 모두 보상)"""
         cur = self.arcade_week(0)
@@ -875,7 +892,8 @@ class FakeCloud:
             for r in self.arcade_runs.values():
                 if r["user_id"] == uid and r["status"] == "open" and r["started_at"] < now - 7200:
                     r.update(status="void", reason="timeout")
-            if sum(1 for r in self.arcade_runs.values() if r["user_id"] == uid and r["started_at"] > now - 3600) >= 20:
+            if sum(1 for r in self.arcade_runs.values() if r["user_id"] == uid and r["game"] == game
+                   and r["started_at"] > now - 3600) >= self.ARCADE_START_LIMIT:
                 return err("arcade_busy")
             rid = len(self.arcade_runs) + 1
             self.arcade_runs[rid] = {"id": rid, "user_id": uid, "game": game, "started_at": now, "ended_at": None,
@@ -903,11 +921,12 @@ class FakeCloud:
             why = getattr(self, f"arcade_check_{run['game']}")(score, counts, secs, cfg["games"][run["game"]])
             st = "done" if why is None else "rejected"
             today, cur = self.kst_date(now), self.arcade_week(0)
-            given = self.arcade_daily.setdefault((uid, today), 0)
+            key = (uid, today, run["game"])
+            given = self.arcade_daily.setdefault(key, 0)
             give = 0
             if st == "done" and secs >= cfg["min_seconds"]:
                 give = min(max(score, 0) // cfg["gem_score"], max(cfg["daily_cap"] - given, 0))
-                self.arcade_daily[(uid, today)] = given + give
+                self.arcade_daily[key] = given + give
             run.update(ended_at=now, seconds=round(secs, 1), score=max(score or 0, 0),
                        counts=counts if isinstance(counts, dict) else None, gems=give, week=cur, status=st, reason=why)
             mine = [r["score"] for r in self.arcade_runs.values() if r["user_id"] == uid and r["game"] == run["game"]

@@ -40,12 +40,12 @@ update public.profiles set public_rank = false where user_id = 'e1500000-0000-00
 -- ---------- 설정과 권한 ----------
 select is((select value::jsonb from public.app_config where key = 'arcade'),
           '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '마이그레이션이 기본 설정을 넣음');
 set local role anon;
 select is(public.arcade_config(),
           '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '로그인 안 해도 설정을 읽음');
 select throws_ok($$ select public.arcade_start('word_rain') $$, '42501', null, '로그인 안 하면 판을 시작하지 못함');
 select throws_ok($$ select public.arcade_board('word_rain') $$, '42501', null, '로그인 안 하면 순위를 못 읽음');
@@ -146,7 +146,7 @@ select is((select gems from public.arcade_daily where user_id = 'a1500000-0000-0
           3, '오늘 준 보석 합');
 
 -- ---------- 하루 상한 (Arc2: 오늘 이미 28개) ----------
-insert into public.arcade_daily (user_id, day, gems) values ('b1500000-0000-0000-0000-00000000000b', private.kst_today(), 28);
+insert into public.arcade_daily (user_id, day, game, gems) values ('b1500000-0000-0000-0000-00000000000b', private.kst_today(), 'word_rain', 28);
 select set_config('request.jwt.claims', '{"sub":"b1500000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 select ok(set_config('arc.r5', public.arcade_start('word_rain') ->> 'run_id', true) is not null, '판 r5');
@@ -167,7 +167,7 @@ select is((select gems from public.arcade_daily where user_id = 'b1500000-0000-0
 -- 지금이 0시~1시 59분 KST 면 실제로 자정을 넘긴 판, 그 밖에는 오늘 시작한 판.
 -- 부분 확인: 테스트 안의 now() 는 고정이라 자정을 넘긴 판은 이 테스트를 KST 0시~1시 59분에 돌릴 때만 만들어짐.
 -- 그 밖의 시각에는 "어제 칸이 차 있어도 오늘 칸에 들어감"(하루 = 끝낸 때의 kst_today)만 확인함.
-insert into public.arcade_daily (user_id, day, gems) values ('f1500000-0000-0000-0000-00000000000f', private.kst_today() - 1, 28);
+insert into public.arcade_daily (user_id, day, game, gems) values ('f1500000-0000-0000-0000-00000000000f', private.kst_today() - 1, 'word_rain', 28);
 select set_config('request.jwt.claims', '{"sub":"f1500000-0000-0000-0000-00000000000f","role":"authenticated"}', true);
 set local role authenticated;
 select ok(set_config('arc.r6', public.arcade_start('word_rain') ->> 'run_id', true) is not null, '판 r6');
@@ -185,13 +185,13 @@ select is((select gems from public.arcade_daily where user_id = 'f1500000-0000-0
 select is((select gems from public.arcade_daily where user_id = 'f1500000-0000-0000-0000-00000000000f' and day = private.kst_today() - 1),
           28, '어제 칸은 그대로');
 
--- ---------- 너무 많이 시작 (Arc5: 1시간 안에 20번) ----------
+-- ---------- 너무 많이 시작 (Arc5: 1시간 안에 한 게임을 60번) ----------
 insert into public.arcade_runs (user_id, game, started_at, week, status)
 select 'e1500000-0000-0000-0000-00000000000e', 'word_rain', now() - interval '10 minutes', pg_temp.wk(0), 'void'
-  from generate_series(1, 20);
+  from generate_series(1, 60);
 select set_config('request.jwt.claims', '{"sub":"e1500000-0000-0000-0000-00000000000e","role":"authenticated"}', true);
 set local role authenticated;
-select throws_ok($$ select public.arcade_start('word_rain') $$, 'P0001', 'arcade_busy', '1시간 안에 20번 넘게 시작하면 거절');
+select throws_ok($$ select public.arcade_start('word_rain') $$, 'P0001', 'arcade_busy', '1시간 안에 한 게임을 60번 시작했으면 거절');
 reset role;
 
 -- ---------- 이번 주 순위 ----------
@@ -316,7 +316,7 @@ select set_config('request.jwt.claims', '{"sub":"a1500000-0000-0000-0000-0000000
 set local role authenticated;
 select is(public.admin_arcade_config('{"gem_score": 400, "games": {"word_rain": {"max_lps": 12.5}}}'),
           '{"gem_score": 400, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '준 칸만 바꾸고 바뀐 설정 전체를 돌려줌');
 select throws_ok($$ select public.admin_arcade_config('{"gem_score": 0}') $$, 'P0001', 'arcade_config_invalid', '범위 밖 거절');
 select throws_ok($$ select public.admin_arcade_config('{"daily_cap": 2.5}') $$, 'P0001', 'arcade_config_invalid', '정수 칸에 소수 거절');
@@ -339,7 +339,7 @@ update public.app_config set value = '{"gem_score": -1, "daily_cap": 5, "games":
 set local role anon;
 select is(public.arcade_config(),
           '{"gem_score": 500, "daily_cap": 5, "weekly_bonus": 50, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '이상한 칸만 기본값');
 reset role;
 
