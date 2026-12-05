@@ -129,8 +129,8 @@ export interface Decision {
   season: number
   /** 화면이 남긴 시즌 백업 이름 */
   backup: string
-  /** record 에 넣은 밀린 흔들기 보석 (엔진이 채움. upload 의 heldGems 로 넘김) */
-  heldGems: number
+  /** tick 이 서버 기록에 넣은 밀린 흔들기 보석. 부르는 쪽은 화면 기록의 gems 에 이만큼 더하기만 함 (기록을 바꿔 끼우지 않음) */
+  heldGemsApplied: number
 }
 
 export function decision(action: Action, over: Partial<Omit<Decision, 'action'>> = {}): Decision {
@@ -147,7 +147,7 @@ export function decision(action: Action, over: Partial<Omit<Decision, 'action'>>
     stale: false,
     season: 0,
     backup: '',
-    heldGems: 0,
+    heldGemsApplied: 0,
     ...over,
   }
 }

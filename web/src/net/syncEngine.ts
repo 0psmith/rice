@@ -17,14 +17,20 @@
 //    (다음에 켜면 다시 해 봄), 보석은 버리지 않습니다.
 //  - 밀린 보석(outbox.gems)은 서버가 받은 적 없는 보석입니다. 어느 기록에도 들어 있지 않다고 보고, 지우지 않습니다:
 //    받기(download)·켤 때 NOTHING·dropUnsent 는 키 입력·클릭만 지우고 보석은 남깁니다 (counted 의 gems 도 보지 않음).
-//    이 기기가 주 기기가 되며 올릴 때(claim, takeOver(claim), resolve(LOCAL), 지난 시즌 받기의 다시 올리기) 보석을 기록의 farm.gems 에
-//    더해 올리고, 올리기가 잘 됐을 때만 밀린 몫에서 뺍니다. 그때 돌려주는 기록에 그 보석이 들어 있으니 부르는 쪽은 그 기록을 씁니다.
-//    다른 길로 올릴 때는 withHeldGems 로 더한 기록과 heldGems 를 upload 에 넘깁니다. 화면은 밀린 보석을 기록에 굽지 말고 pendingGems 로 더해 보입니다.
+//    **upload 가 늘 저절로** 밀린 보석을 올리는 기록의 farm.gems 에 더하고, 잘 올렸을 때만 밀린 몫에서 빼서 '화면에 더할 보석'
+//    (gems_owed, 저장함)으로 옮깁니다. 부르는 쪽이 넘긴 기록이나 엔진이 돌려주는 기록에는 그 보석이 없습니다.
+//    부르는 쪽의 약속 (화면 기록 = 지금 Game 의 기록):
+//      * tick: d.heldGemsApplied 만큼 화면 기록의 gems 에 더하기만 함 (기록을 바꿔 끼우지 않음: 올리는 동안 친 키 입력이 남게).
+//      * claim / resolve / takeOver: 돌려준 기록이 있으면 그것으로 바꿔 끼운 뒤(파이썬과 같음) 돌려준 heldGemsApplied 를 더함.
+//      * 그 밖에 upload·download 를 바로 부른 뒤: takeAppliedGems() 를 불러 그만큼 더함.
+//    '화면에 더할 보석'은 한 번만 내줍니다 (tick·claim 등이 내준 뒤 takeAppliedGems 는 0). 부르는 쪽이 아직 받아 가지 않은 보석은
+//    다음 올리기에도 엔진이 넣어 올리므로 서버 기록에서 빠지지 않습니다 (잊어도 두 번 들어가거나 사라지지 않음).
+//    화면은 밀린 보석(아직 안 올린 것)을 기록에 굽지 말고 pendingGems 로 더해 보입니다.
 //  - count(presses, gems) 는 바로 저장합니다 (파이썬은 몇 초마다 persist).
 //  - 백업(store.backup)이나 보내기 전 저장을 못 하면 StoreError 로 멈춥니다 (덮어쓰거나 보내지 않음, 파이썬 write_backup 이 OSError 를 내는 것과 같음).
 //  - 백업은 파일이 아니라 store.backup (최근 5벌). 남긴 이름을 돌려줍니다.
 //  - 서버 최소 버전 거절(min_version.sql)은 오류 이름이 같은 save_version_older 라 서버가 붙인 안내(hint)로 가립니다.
-import { type CropLike, isDict } from '../core/farm'
+import { type CropLike, type Farm, isDict } from '../core/farm'
 import { levelOf } from '../core/levels'
 import { type Api, ApiError, AuthError, NetError, OnlineError, eq, missingFunction } from './api'
 import { CLOCK } from './clock'
@@ -274,12 +280,20 @@ export class SyncEngine {
     return boxOf(this.state.outbox).gems
   }
 
-  /** 기록에 밀린 보석을 더한 것: [기록, 더한 보석]. upload(..., {heldGems}) 에 그 수를 넘기면 올린 뒤 밀린 몫에서 뺍니다 */
-  withHeldGems(total: unknown, farm: unknown): [SyncRecord, number] {
-    const [t, f] = this.normalize(total, farm)
-    const n = this.heldGems()
-    if (n > 0) f.gems += n
-    return [[t, f], n]
+  /** 서버 기록에는 넣었지만 부르는 쪽이 아직 화면 기록에 더하지 않은 보석 */
+  private owedGems(): number {
+    return countOf(this.state.gems_owed)
+  }
+
+  /** 서버 기록에 넣은 밀린 보석 중 아직 화면 기록에 더하지 않은 것을 내주고 0 으로 합니다 (한 번만 내줌).
+   * 부르는 쪽은 받은 만큼 화면 기록의 gems 에 바로 더합니다 */
+  takeAppliedGems(): number {
+    const n = this.owedGems()
+    if (n > 0) {
+      delete this.state.gems_owed
+      this.save()
+    }
+    return n
   }
 
   /** 백업을 남기고 이름을 돌려줌. 못 남기면 StoreError (덮어쓰기 전에 멈춤) */
@@ -335,7 +349,9 @@ export class SyncEngine {
   private checkOwner(uid: string): void {
     const owner = this.state.multi_user
     if (owner !== undefined && owner !== null && owner !== uid) {
-      for (const k of ['role', 'outbox', 'inflight', 'push_seq', 'pushed', 'absorbed', 'absorbed_gems'] as const) delete this.state[k]
+      for (const k of ['role', 'outbox', 'inflight', 'push_seq', 'pushed', 'absorbed', 'absorbed_gems', 'gems_owed'] as const) {
+        delete this.state[k]
+      }
     }
     this.state.multi_user = uid
   }
@@ -453,16 +469,12 @@ export class SyncEngine {
     const state = { ...this.state }
     let d = await decideStart(state, total, farm, server, this.deviceId, uid, this.now(), localTime, this.appVersion, this.crops())
     ;[d, server] = await seasonPlan(d, state, total, farm, server, season, uid, this.crops())
-    const held = this.heldGems()
-    if (held > 0 && (d.action === UPLOAD || d.action === NOTHING)) {
-      // 밀린 보석(서버가 받은 적 없음)이 있으면 올릴 기록에 넣음: NOTHING 도 UPLOAD 로 (같이 치던 기기면 planStart 가 RESUME -> claim).
-      // 부르는 쪽은 d.record 를 화면에 쓰고(moved) upload(...d.record, {heldGems: d.heldGems}) 로 올림
-      if (d.action === NOTHING) {
-        this.clearOutbox() // NOTHING 과 같이: 밀린 키 입력은 서버 기록에 이미 있음 (보석은 남김)
-        this.save()
-      }
-      const [rec] = this.withHeldGems(...(d.record ?? [total, farm]))
-      d = { ...d, action: UPLOAD, record: rec, moved: true, heldGems: held, local: summary(rec[0], rec[1], d.local?.time ?? localTime, this.crops()) }
+    if (d.action === NOTHING && this.heldGems() + this.owedGems() > 0) {
+      // 기록은 같아도 서버에 넣을 보석이 있음: UPLOAD 로 (같이 치던 기기면 planStart 가 RESUME -> claim).
+      // 기록은 바꾸지 않음: upload 가 저절로 보석을 넣으므로 부르는 쪽은 평소처럼 올리고 takeAppliedGems 만큼 더함
+      this.clearOutbox() // NOTHING 과 같이: 밀린 키 입력은 서버 기록에 이미 있음 (보석은 남김)
+      this.save()
+      d = { ...d, action: UPLOAD }
     }
     if (d.action === NOTHING && server) {
       this.mark(uid, server.updated_at, await this.hash(total, farm))
@@ -487,20 +499,19 @@ export class SyncEngine {
   }
 
   /** 시간표가 부르는 한 번: 때가 됐고(force 면 늘) 할 일이 UPLOAD 면 올립니다. Decision 을 돌려줌.
-   * 밀린 보석을 넣어 올렸으면 Decision 의 moved 가 true 이고 record 가 올린 기록입니다 (부르는 쪽이 그 기록을 화면에 씀)
+   * 밀린 보석을 서버 기록에 넣었으면 d.heldGemsApplied 가 그 수입니다: 부르는 쪽은 화면 기록의 gems 에 그만큼 **더하기만** 합니다
+   * (기록을 바꿔 끼우지 않음. 올리는 동안 친 키 입력은 화면 기록에 그대로 있고 다음 올리기에 들어감)
    * (OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 부르는 쪽이 묻기·알리기).
    * counted: 이 기록에 들어 있는 밀린 몫 (올리면 밀린 몫에서 뺌). 멈춘 상태(halted)면 서버에 가지 않고 그 오류 */
   async tick(total: number, farm: unknown, options: { force?: boolean; counted?: Partial<Unsent> | null } = {}): Promise<Decision> {
     if (this.halted) throw this.halted
     if (!options.force && !due(this.lastUpload, this.now())) return decision(NOTHING)
+    this.checkOwner(this.user()) // 다른 계정의 밀린 보석이 이 계정 기록에 들어가지 않게
     let [d, meta] = await this.periodic(total, farm)
-    const held = this.heldGems()
-    if (held > 0 && d.action === NOTHING) d = decision(UPLOAD) // 기록은 같아도 밀린 보석을 넣어 올림
+    if (d.action === NOTHING && this.heldGems() + this.owedGems() > 0) d = decision(UPLOAD) // 기록은 같아도 넣을 보석이 있음
     if (d.action === UPLOAD) {
-      // 방금 읽은 행으로 확인. 밀린 보석이 있으면 넣어 올리고 그 기록을 돌려줌 (moved: 부르는 쪽이 record 를 화면에 씀)
-      const [rec] = this.withHeldGems(total, farm)
-      await this.upload(rec[0], rec[1], { checked: meta, counted: options.counted, heldGems: held })
-      if (held > 0) d = { ...d, record: rec, moved: true, heldGems: held }
+      await this.upload(total, farm, { checked: meta, counted: options.counted }) // 방금 읽은 행으로 확인
+      d = { ...d, heldGemsApplied: this.takeAppliedGems() }
     }
     return d
   }
@@ -515,18 +526,19 @@ export class SyncEngine {
    * checked: 방금 읽은 서버 행(전체 또는 기기·시각·버전, 없으면 null). 안 주면(undefined) 올리기 전에 새로 읽습니다.
    * 서버 행이 있으면 그 시각이 그대로일 때만 고치고(아니면 LeaseLostError), 없으면 새로 넣습니다.
    * 반영 위치(absorbed, 예전 서버가 아니면 absorbed_gems)도 같이 올리고 이 기기를 주 기기로 적습니다.
-   * counted: 이 기록에 들어 있는 밀린 키 입력·클릭 (gems 는 보지 않음). heldGems: 이 기록에 더한 밀린 보석 (withHeldGems).
-   * 둘 다 올리기가 잘 됐을 때만 밀린 몫에서 뺍니다. */
-  async upload(
-    total: number,
-    farm: unknown,
-    options: { checked?: SyncRow | null; counted?: Partial<Unsent> | null; heldGems?: number } = {},
-  ): Promise<SyncRow> {
+   * counted: 이 기록에 들어 있는 밀린 키 입력·클릭 (gems 는 보지 않음, 올리기가 잘 됐을 때만 밀린 몫에서 뺌).
+   * 밀린 보석과 아직 화면에 더하지 않은 보석(gems_owed)은 저절로 farm.gems 에 넣어 올리고, 잘 올렸을 때 밀린 보석을 gems_owed 로 옮깁니다.
+   * 부르는 쪽은 뒤에 takeAppliedGems() 만큼 화면 기록에 더합니다 (넘긴 기록은 고치지 않음). */
+  async upload(total: number, farm: unknown, options: { checked?: SyncRow | null; counted?: Partial<Unsent> | null } = {}): Promise<SyncRow> {
     if (this.halted) throw this.halted
     const uid = this.user()
+    this.checkOwner(uid) // 다른 계정의 밀린 보석은 이미 지움 (이 계정 기록에 넣지 않음)
     const checked = options.checked === undefined ? await this.fetchMeta() : options.checked
     this.refuseNewer(checked)
     const [t, f] = this.normalize(total, farm)
+    const held = this.heldGems() // 서버가 받은 적 없는 보석
+    const owed = this.owedGems() // 지난번에 넣어 올렸지만 아직 화면에 더하지 않은 보석 (빠지지 않게 다시 넣음)
+    f.gems += held + owed
     const row: SyncRow = {
       user_id: uid,
       farm: f,
@@ -565,7 +577,10 @@ export class SyncEngine {
     const back = isDict(rows[0]) ? rows[0] : {}
     this.mark(uid, back.updated_at, await this.hash(t, f))
     if (options.counted) this.uncount({ presses: options.counted.presses, clicks: options.counted.clicks })
-    if (options.heldGems) this.uncount({ gems: options.heldGems })
+    if (held > 0) {
+      this.uncount({ gems: held }) // 서버가 받음: 밀린 몫에서 빼고 '화면에 더할 보석'으로
+      this.state.gems_owed = owed + held
+    }
     this.state.role = MAIN
     this.state.multi_user = uid
     this.save()
@@ -587,7 +602,8 @@ export class SyncEngine {
 
   /** 서버 기록을 [total, farm] 으로 받아 동기화 상태를 고칩니다 (화면은 Game.replace 와 저장을 함).
    * server 를 주면 다시 받지 않고 그 행을 씀. 서버 기록이 없으면 null. 반영 위치도 그 기록의 것으로 바꾸고 밀린 몫은 지웁니다.
-   * server 가 seasonPlan 이 지금 시즌으로 바꾼 행(STALE)이면 받은 기록을 바로 다시 올립니다. */
+   * server 가 seasonPlan 이 지금 시즌으로 바꾼 행(STALE)이면 받은 기록을 바로 다시 올립니다.
+   * 부르는 쪽의 약속: 받은 기록으로 바꿔 끼운 뒤 takeAppliedGems() 만큼 gems 에 더함 (다시 올릴 때 넣은 밀린 보석, 없으면 0). */
   async download(server?: SyncRow | null): Promise<SyncRecord | null> {
     const uid = this.user()
     const row = server || (await this.fetchServer())
@@ -598,21 +614,20 @@ export class SyncEngine {
     this.state.absorbed = cleanAbsorbed(row.absorbed)
     this.state.absorbed_gems = cleanAbsorbedGems(row.absorbed_gems)
     this.clearOutbox()
+    delete this.state.gems_owed // 부르는 쪽이 서버 기록(그 보석이 들어 있음)으로 바꿔 끼우므로 더할 것이 없음
     this.save()
     this.lastUpload = this.now()
-    if (row[STALE]) {
-      // 지난 시즌 기록을 새 시즌으로 다시 올림 (주 기기로): 밀린 보석도 넣어 올리고 그 기록을 돌려줌
-      const [rec, held] = this.withHeldGems(t, f)
-      await this.upload(rec[0], rec[1], { checked: row, heldGems: held })
-      return rec
-    }
+    // 지난 시즌 기록이면 새 시즌으로 다시 올림 (밀린 보석은 upload 가 넣음: 부르는 쪽은 takeAppliedGems 만큼 더함)
+    if (row[STALE]) await this.upload(t, f, { checked: row })
     return [t, f]
   }
 
   /** CONFLICT 에서 고른 쪽으로 맞춥니다. 고르지 않은 쪽은 백업으로 남깁니다.
-   * LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> [null, 남긴 이름] (밀린 보석을 넣어 올렸으면 null 대신 올린 기록)
+   * LOCAL: 서버 기록을 남기고 이 기기 기록을 올림 -> [null, 남긴 이름, 넣은 보석]
+   * SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> [[total, farm], 남긴 이름, 넣은 보석]
+   * 부르는 쪽의 약속: 돌려준 기록이 있으면(SERVER) 화면 기록을 그것으로 바꿔 끼운 뒤(파이썬과 같음), 세 번째 값(넣은 보석)만큼
+   * 화면 기록의 gems 에 더함. LOCAL 이면 화면 기록은 그대로 두고 보석만 더함 (고르는 동안 친 키 입력도 그대로 남음).
    * 백업을 못 남기면 아무것도 하지 않고 StoreError
-   * SERVER: 이 기기 기록을 남기고 서버 기록을 받음 -> [[total, farm], 남긴 이름]
    * 고르는 사이 더 새 버전이 썼거나 server 가 더 새 버전의 것이면 아무것도 하지 않고 ServerNewerError */
   async resolve(
     choice: Choice,
@@ -620,7 +635,7 @@ export class SyncEngine {
     farm: unknown,
     server: SyncRow | null,
     options: { counted?: Partial<Unsent> | null } = {},
-  ): Promise<[SyncRecord | null, string | null]> {
+  ): Promise<[SyncRecord | null, string | null, number]> {
     if (choice === LOCAL) {
       const meta = await this.fetchMeta() // 고르는 동안 시간이 지났을 수 있음: 올리기 전에 버전을 다시 봄
       this.refuseNewer(meta)
@@ -629,34 +644,38 @@ export class SyncEngine {
         const [st, sf] = this.normalize(server.total, server.farm)
         name = this.backupOrThrow('server', st, sf)
       }
-      const [rec, held] = this.withHeldGems(total, farm)
-      await this.upload(rec[0], rec[1], { checked: meta, counted: options.counted, heldGems: held })
-      return [held > 0 ? rec : null, name] // 밀린 보석을 넣었으면 그 기록을 써야 함
+      await this.upload(total, farm, { checked: meta, counted: options.counted })
+      return [null, name, this.takeAppliedGems()]
     }
     if (choice === SERVER) {
       this.refuseNewer(server)
       const name = this.backupOrThrow('local', total, farm)
-      return [await this.download(server), name]
+      const got = await this.download(server)
+      return [got, name, this.takeAppliedGems()]
     }
     throw new Error(`choice 는 '${LOCAL}' / '${SERVER}' 중 하나예요`)
   }
 
   /** 다른 기기에서 하던 것을 이 기기에서 이어 합니다: 이 기기 기록을 백업하고 서버 기록을 받습니다.
    * claim: 받은 기록(없으면 이 기기 기록)을 바로 이 기기 이름으로 올려 '여기서 하는 중'으로 표시.
-   * [받은 기록 또는 null, 남긴 이름]. 서버 기록을 더 새 버전이 썼으면 아무것도 하지 않고 ServerNewerError */
-  async takeOver(total: number, farm: unknown, options: { claim?: boolean } = {}): Promise<[SyncRecord | null, string | null]> {
+   * [받은 기록 또는 null, 남긴 이름, 넣은 보석]. 서버 기록을 더 새 버전이 썼으면 아무것도 하지 않고 ServerNewerError.
+   * 부르는 쪽의 약속: 받은 기록이 있으면 화면 기록을 그것으로 바꿔 끼우고(파이썬과 같음. 그동안 친 키 입력은 파이썬처럼 빠질 수 있음),
+   * 넣은 보석만큼 gems 에 더함. 받은 기록이 없으면 화면 기록은 그대로 두고 보석만 더함. */
+  async takeOver(
+    total: number,
+    farm: unknown,
+    options: { claim?: boolean } = {},
+  ): Promise<[SyncRecord | null, string | null, number]> {
     this.user() // 로그인 확인 (백업을 만들기 전에)
     const server = await this.fetchServer()
     this.refuseNewer(server)
     const name = this.backupOrThrow('local', total, farm)
     const got = server ? await this.download(server) : null
     if (options.claim) {
-      // 이 기기가 주 기기가 됨: 밀린 보석(서버가 받은 적 없음)을 넣어 올리고, 넣었으면 그 기록을 돌려줌
-      const [rec, held] = this.withHeldGems(...(got ?? [total, farm]))
-      await this.upload(rec[0], rec[1], { checked: server, heldGems: held })
-      return [got || held > 0 ? rec : null, name]
+      const [t, f] = got ?? [total, farm]
+      await this.upload(t, f, { checked: server }) // 밀린 보석은 upload 가 넣음
     }
-    return [got, name]
+    return [got, name, this.takeAppliedGems()]
   }
 
   // ----- 같이 치기 -----
@@ -751,16 +770,19 @@ export class SyncEngine {
   /** 같이 치던 이 기기가 주 기기가 됩니다: 서버 기록(server, 방금 읽은 전체 행)을 그대로 이 기기 이름으로 올려
    * (그 사이 다른 기기가 쓰지 않았을 때만, 아니면 LeaseLostError) 그 기록 [total, farm] 을 돌려줍니다.
    * 반영 위치도 그 기록의 것을 이어 씁니다. 밀린 몫은 먼저 push 해 두면 주 기기로서 우편함에서 반영합니다.
-   * 그래도 남은 밀린 보석은 돌려주는 기록의 farm.gems 에 들어 있습니다 (부르는 쪽은 이 기록을 씀). */
-  async claim(server: SyncRow): Promise<SyncRecord> {
+   * 돌려주는 값: [서버 기록 total, farm, 넣은 보석]. 부르는 쪽의 약속 (파이썬 _became_main 과 같음): 화면 기록을 이 기록으로
+   * 바꿔 끼우고, 아직 보내지 못한 키 입력(unsent().presses)을 remoteInput 으로 더하고, 넣은 보석만큼 gems 에 더함.
+   * 돌려주는 farm 에는 넣은 보석이 없습니다 (두 번 더하지 않게). */
+  async claim(server: SyncRow): Promise<[total: number, farm: Farm, heldGemsApplied: number]> {
     this.user()
     this.refuseNewer(server)
-    // 밀린 보석(예전 서버라 보내지 못한 것 등, 서버가 받은 적 없음)은 기록에 넣어 올리고, 잘 올렸을 때만 밀린 몫에서 뺌
-    const [[t, f], held] = this.withHeldGems(server.total, server.farm)
+    const [t, f] = this.normalize(server.total, server.farm)
     this.state.absorbed = cleanAbsorbed(server.absorbed)
     this.state.absorbed_gems = cleanAbsorbedGems(server.absorbed_gems)
-    await this.upload(t, f, { checked: server, heldGems: held })
-    return [t, f]
+    delete this.state.gems_owed // 부르는 쪽이 서버 기록(지난번에 넣은 보석이 들어 있음)으로 바꿔 끼움
+    // 밀린 보석(예전 서버라 보내지 못한 것 등)은 upload 가 넣어 올리고, 잘 올렸을 때만 밀린 몫에서 뺌
+    await this.upload(t, f, { checked: server })
+    return [t, f, this.takeAppliedGems()]
   }
 
   /** 동기화 기준점을 고칩니다 (쓰기는 부른 쪽이 함) */

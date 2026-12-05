@@ -45,6 +45,8 @@ export interface SyncState {
   pushed?: Box
   absorbed?: Absorbed
   absorbed_gems?: AbsorbedGems
+  /** 서버 기록에 넣었지만 부르는 쪽이 아직 화면 기록에 더하지 않은 흔들기 보석 (syncEngine takeAppliedGems) */
+  gems_owed?: number
   /** 새 시즌 안내를 보여 준 마지막 시즌 번호 */
   season_notice?: number
 }
