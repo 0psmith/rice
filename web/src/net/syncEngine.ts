@@ -281,6 +281,14 @@ export class SyncEngine {
     this.save()
   }
 
+  /** 지금 로그인한 계정의 밀린 몫으로 셉니다: 다른 계정의 같이 치기 정보가 남아 있으면 먼저 지우고 이 계정으로 적은 뒤 count.
+   * (그냥 count 하면 다음 서버 일의 계정 확인이 방금 센 몫까지 지움.) 로그인하지 않았으면 AuthError */
+  countOwn(presses: number = 0, gems: number = 0): void {
+    this.checkOwner(this.user())
+    this.count(presses, gems)
+    this.save()
+  }
+
   /** 아직 서버에 닿지 않은 몫: 밀린 것 + 보내는 중(응답을 못 받은 것) */
   unsent(): Unsent {
     const b = boxOf(this.state.outbox)

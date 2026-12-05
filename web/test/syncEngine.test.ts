@@ -1073,6 +1073,16 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     expect([n4, (c.save()!.farm as Farm).gems]).toEqual([0, 0])
   })
 
+  it('countOwn: 다른 계정의 밀린 몫을 먼저 지우고 이 계정으로 셈 (다음 서버 일의 계정 확인이 지우지 않음)', async () => {
+    c.storage.setItem('ssalmeok:sync', JSON.stringify({ ...stateOf(c.storage), multi_user: 'someone', outbox: { presses: 0, clicks: 0, gems: 6 } }))
+    const eng = c.make()
+    eng.countOwn(0, 3)
+    expect(eng.unsent().gems).toBe(3) // 다른 계정의 6 은 지움
+    await eng.push()
+    expect(c.srv.inbox.get('u1')?.get(eng.deviceId)).toMatchObject({ gems: 3 })
+    expect(eng.unsent().gems).toBe(0)
+  })
+
   it('넣은 보석은 ack 전까지 남음: 더하고 저장하기 전에 꺼져도 다음에 다시 알려 주고 서버에서 빠지지 않음', async () => {
     c.eng.gemsHeld = true
     await c.eng.upload(...A)

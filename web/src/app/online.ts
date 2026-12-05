@@ -337,6 +337,10 @@ export class Online {
   private mirrorHash: string | null = null
   private mirrorRow: SyncRow | null = null
   private flushing: Promise<void> | null = null
+  /** 로그인 상태를 처음 알았음 (auth.onUser 의 첫 알림) */
+  private userKnown = false
+  /** 로그인 상태·탭 잠금 결과를 알기 전에 흔든 보석 (기록에 넣지 않고 들고 있다가 releaseShake 가 길을 정함) */
+  private heldShake = 0
   /** 일이 있어 미뤄 둔 사용자 선택 (줄이 비면 함) */
   private deferred: (() => void) | null = null
   /** 떠 있는 안내 상자 (새 시즌): 닫힌 뒤 다음 질문을 띄움 */
@@ -387,10 +391,11 @@ export class Online {
   /** 화면에 보일 보석: 기록의 보석 + 아직 기록에 들어가지 않은 이 기기의 흔들기 보석 (밀린 것·보냈지만 주 기기가 아직 반영하지 않은 것).
    * 밀린 보석은 기록에 굽지 않습니다 (구우면 두 번 들어감) */
   displayGems(): number {
+    const base = this.game.gems + this.heldShake
     const e = this.engine
-    if (e === null || this.user === null) return this.game.gems
+    if (e === null || this.user === null) return base
     const row = this.helping ? (this.mirrorRow ?? {}) : { absorbed_gems: e.absorbedGems() }
-    return this.game.gems + e.pendingGems(row)
+    return base + e.pendingGems(row)
   }
 
   // ---------- 알림 ----------
@@ -472,6 +477,14 @@ export class Online {
   }
 
   private async acquire(): Promise<boolean> {
+    try {
+      return await this.acquireLock()
+    } finally {
+      this.releaseShake()
+    }
+  }
+
+  private async acquireLock(): Promise<boolean> {
     if (this.leader) return true
     const got = await this.lock.tryAcquire()
     if (this.stopped) {
@@ -559,6 +572,15 @@ export class Online {
 
   private onUser(user: AuthUser | null): void {
     if (this.stopped) return
+    this.userKnown = true
+    try {
+      this.userChanged(user)
+    } finally {
+      this.releaseShake()
+    }
+  }
+
+  private userChanged(user: AuthUser | null): void {
     const prev = this.user?.id ?? null
     const next = user?.id ?? null
     this.user = user
@@ -776,23 +798,46 @@ export class Online {
     return this.otherTab && !this.leader
   }
 
-  /** 흔들기 보석을 엔진의 밀린 몫으로 보낼 때인지: 로그인해 맞추는 탭이면 늘 (주 기기·같이 치기·판단 중·충돌·오프라인·새 버전 모두).
-   * 판단 중이나 이어 받는 중에 기록에 바로 더하면, 그 판단이 서버 기록으로 바꿔 끼울 때(같이 치기·받기·이어 받기) 보석이 사라짐 */
+  /** 흔들기 보석을 엔진의 밀린 몫으로 보낼 때인지: 로그인해 맞추는 탭이면 늘 (프로필을 받기 전·주 기기·같이 치기·판단 중·충돌·
+   * 오프라인·새 버전 모두). 판단 전이나 판단 중에 기록에 바로 더하면, 그 판단이 서버 기록으로 바꿔 끼울 때(같이 치기·받기·이어 받기)
+   * 보석이 사라짐. 엔진이 없으면 만듦 (밀린 몫은 계정별: countOwn) */
   private gemRoute(): boolean {
-    return this.engine !== null && this.leader && this.user !== null && this.profile !== null
+    return this.user !== null && this.leader
+  }
+
+  /** 로그인 상태나 탭 잠금 결과를 아직 모름: 흔든 보석의 길을 정할 수 없음 */
+  private shakePending(): boolean {
+    return !this.stopped && (!this.userKnown || (!this.leader && !this.otherTab))
+  }
+
+  /** 들고 있던 보석의 길을 정합니다 (로그인 상태·탭 잠금 결과를 알게 될 때마다 부름) */
+  private releaseShake(): void {
+    if (this.heldShake <= 0 || this.shakePending()) return
+    const g = this.heldShake
+    this.heldShake = 0
+    if (this.viewOnly) {
+      this.log(`[온라인] 다른 탭이 맞추는 중이라 이 탭에서 흔든 보석 ${g}개는 넣지 않았어요`)
+      this.emitGame('money')
+      return
+    }
+    this.count(0, g)
   }
 
   /** 터치(센 키 입력)와 흔들기 보석을 알립니다. 키 입력은 Game.press 가 이미 기록에 넣은 것이고, 같이 치기 동안 밀린 몫에도 더해
    * localStorage 에 바로 씁니다 (같이 치는 기기면 우편함으로 보내고, 주 기기면 다른 기기로 넘길 때 보낼 몫).
    * 흔들기 보석은 이것 하나로 넘깁니다 (화면이 game.addGems 를 따로 부르지 않음). 로그인해 맞추는 중이면 역할과 상관없이 밀린 몫으로
    * 보내고(주 기기도 우편함 길: 보석만 보낸 뒤 자기 우편함 줄을 읽어 기록에 넣음), 화면에는 displayGems 로 더해 보입니다.
-   * 로그인하지 않았으면 기록에 바로 더하고 저장합니다. 다른 탭이 맞추는 중이면(viewOnly) 아무것도 하지 않습니다 */
+   * 로그인하지 않았으면 기록에 바로 더하고 저장합니다. 다른 탭이 맞추는 중이면(viewOnly) 아무것도 하지 않습니다.
+   * 로그인 상태나 탭 잠금 결과를 아직 모르면 보석을 들고 있다가(displayGems 에는 보임) 알게 되면 위 길로 보냅니다 */
   count(presses: number, gems = 0): void {
     if (this.viewOnly) return
     const g = countOf(gems)
     if (g > 0) {
-      if (this.gemRoute()) {
-        ;(this.engine as SyncEngine).count(0, g)
+      if (this.shakePending()) {
+        this.heldShake += g // 로그인 상태·탭 잠금 결과를 알면 길을 정함 (그 전에 기록에 넣으면 판단이 바꿔 끼울 때 사라질 수 있음)
+        this.emitGame('money')
+      } else if (this.gemRoute()) {
+        this.ensureEngine().countOwn(0, g)
         this.changed()
         this.emitGame('money') // 보이는 보석(displayGems)이 바뀜
         this.farmChanged() // 주 기기면 곧 보냄
@@ -1284,11 +1329,12 @@ export class Online {
     if (dp || dc || dg) {
       this.game.remoteInput(dp, dc, dg)
       this.saveGame() // 반영한 농장을 먼저 저장하고, 그다음 반영 위치를 적음
-      this.emitGame('money')
     }
     const moved = !sameJson(nw, old)
     const movedG = !sameJson(nwG, oldG)
     if (moved || movedG) engine.setPositions(moved ? nw : null, movedG ? nwG : null) // 두 반영 위치를 한 번에 씀
+    // 알림은 반영 위치까지 적은 뒤에: 그 전에 알리면 화면이 기록의 보석 + 아직 밀린 것으로 본 같은 보석을 두 번 셈 (displayGems)
+    if (dp || dc || dg) this.emitGame('money')
     if (!sameJson(helpers, this.helpers)) {
       this.helpers = helpers
       this.changed()
@@ -1399,7 +1445,11 @@ export class Online {
     const conflict = this.conflict
     if (engine === null || conflict === null || this.stale) return
     if (this.syncBusy) {
-      this.deferred = () => this.resolve(choice) // 하던 일이 끝나면 (그때 충돌이 남아 있으면)
+      // 하던 일이 끝나면. 그 사이 고른 충돌이 새 충돌로 바뀌었으면 지난 답은 쓰지 않고 다시 묻기
+      this.deferred = () => {
+        if (this.conflict === conflict) this.resolve(choice)
+        else if (this.conflict !== null && this.syncStatus === 'conflict') void this.tracker.track(this.askConflict())
+      }
       return
     }
     this.syncStatus = 'syncing'
@@ -1429,7 +1479,11 @@ export class Online {
   takeOver(gone?: string): void {
     if (this.stopped || this.stale || !this.leader || this.user === null || this.profile === null) return
     if (this.syncBusy) {
-      this.deferred = () => this.takeOver(gone) // 하던 일이 끝나면
+      // 하던 일이 끝나면. 그 사이 역할이 바뀌었으면(이미 이어 받음 등) 고를 때의 뜻과 달라지므로 하지 않음
+      const helping = this.helping
+      this.deferred = () => {
+        if (this.helping === helping) this.takeOver(gone)
+      }
       return
     }
     const engine = this.ensureEngine()
