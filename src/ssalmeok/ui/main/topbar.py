@@ -1,26 +1,28 @@
-"""쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼, 온라인 동기화 표시(작은 동그라미).
+"""쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼(대메뉴·설정·최소화·닫기), 온라인 동기화 표시(작은 동그라미).
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
 글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임).
 매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates)."""
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 
 from ssalmeok.core.fmt import fmt
-from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
+from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_GAP, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import boost_text, full_text, make_clickable, set_bar_value, set_tip
 from ssalmeok.ui.widgets.outline import OutlineLabel
+from ssalmeok.ui.widgets.pixel_button import make_pixel_button
 from ssalmeok.view.macro import LOCK
 from ssalmeok.view.progress import exp_tip_text, level_progress
 from ssalmeok.view.rates import rates_badge
 
-# 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png 가 있으면 그림으로, 없으면 글자 버튼.
-# 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
-BUTTONS = [("shop", "상점", "상점", True), ("gacha", "뽑기", "뽑기", False), ("notice", "공지", "공지·패치노트", False),
-           ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False), ("close", "닫기", "닫기", False)]
+# 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png(누른 모양 btn_<키>_pressed.png)가 있으면 도트 그림으로,
+# 없으면 글자 버튼. 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
+# 상점·뽑기·공지 같은 창 버튼은 대메뉴 하나로 묶었습니다 (누르면 펼침 판, 목록은 view/menu.py)
+BUTTONS = [("menu", "대메뉴", "대메뉴", True), ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False),
+           ("close", "닫기", "닫기", False)]
 BOOST_TIPS = {"crop": "작물 부스트", "level": "레벨 부스터"}      # 부스트 그림 말풍선
 
 
@@ -90,7 +92,7 @@ class SyncDot(QWidget):
 
 class TopBar(QWidget):
     def __init__(self, actions, parent=None):
-        """actions: {"shop": 함수, "gacha": 함수, "notice": 함수, "settings": 함수, "minimize": 함수, "close": 함수, "levels": 함수}"""
+        """actions: {"menu": 함수(대메뉴 판 열기·닫기), "settings": 함수, "minimize": 함수, "close": 함수, "levels": 함수, "account": 함수}"""
         super().__init__(parent)
         self._last = {}
         lay = QHBoxLayout(self)
@@ -247,7 +249,7 @@ class TopBar(QWidget):
         btnbox.setObjectName("btnbox")
         hl = QHBoxLayout(btnbox)
         hl.setContentsMargins(6, 6, 6, 6)
-        hl.setSpacing(6)
+        hl.setSpacing(BTN_GAP)
         self.buttons = {}
         for key, text, tip, primary in BUTTONS:
             hl.addWidget(self.make_btn(key, text, primary, actions[key], tip))
@@ -255,22 +257,9 @@ class TopBar(QWidget):
         lay.addWidget(pad(btnbox, 0, 0, 0, 6), 0, Qt.AlignBottom)
 
     def make_btn(self, key, text, primary, command, tip=""):
-        """상단 버튼. images/btn_<key>.png 가 있으면 그림(글자 없이)으로, 없으면 글자 버튼으로 만듭니다.
+        """상단 버튼. images/btn_<key>.png 가 있으면 도트 그림 버튼(누르면 btn_<key>_pressed.png)으로, 없으면 글자 버튼으로 만듭니다.
         tip: 말풍선 글자 (앱이 직접 그리는 말풍선이라 스킨 색과 글꼴을 따름)"""
-        pm = get_pixmap(f"btn_{key}", BTN_IMG)
-        if pm is not None:
-            btn = QPushButton()
-            btn.setObjectName("imgbtn")
-            btn.setIcon(QIcon(pm))
-            btn.setIconSize(QSize(BTN_IMG, BTN_IMG))
-            btn.setFixedSize(BTN_IMG + 4, BTN_IMG + 4)
-        else:
-            btn = QPushButton(text)
-            btn.setObjectName("hot" if primary else "plain")
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFocusPolicy(Qt.NoFocus)
-        btn.clicked.connect(command)
-        set_tip(btn, tip or text)
+        btn = make_pixel_button(key, BTN_IMG, text, command, tip or text, "hot" if primary else "plain")
         self.buttons[key] = btn
         return btn
 

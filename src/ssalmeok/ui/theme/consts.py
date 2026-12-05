@@ -4,7 +4,7 @@ from ssalmeok.core.content import CROP_IMG, EFFECT_DIR, SKIN_DIR  # noqa: F401  
 
 # ---------- 창·칸 크기 ----------
 NORMAL_W = 1008                # 기본 화면 너비 (고정, 작물 카드가 정확히 6장 보임). 높이는 내용에 맞춰 자동
-LV_BAR_W = 180                 # 레벨 진행 바 길이 (상단 바 폭 1006px 에 어느 글꼴·부스트·배율 표시로도 들어가게)
+LV_BAR_W = 180                 # 레벨 진행 바 길이 (상단 바 폭 1006px 에 어느 글꼴·부스트·배율 표시로도 들어가게. 버튼을 대메뉴로 묶기 전 기준)
 CARD_W, CARD_H = 156, 196      # 작물 카드 크기 (그림 포함)
 CARD_IMG = 64                  # 작물 카드 그림 크기
 WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 픽셀
@@ -16,7 +16,15 @@ IMG_DIR = "images"
 MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.png, gem_16px.png)이 없을 때 쓰는 글자
 MONEY_TIP = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}  # 상단 바 재화 그림 말풍선 (숫자 말풍선은 전체 숫자)
 MONEY_IMG = 16                                    # 재화 그림 크기
-BTN_IMG = 32                   # 상단 버튼 그림 크기 (btn_shop / btn_gacha / btn_notice / btn_settings / btn_minimize / btn_close .png)
+BTN_IMG = 32                   # 상단 버튼 그림 크기: 16px 도트 그림(btn_<이름>.png / btn_<이름>_pressed.png)을 2배로
+BTN_GAP = 6                    # 상단 버튼 사이 간격
+PIXEL_SRC = 16                 # 도트 그림 버튼 원본 크기 (btn_<이름>.png)
+DIM_OPACITY = 0.35             # 막힌 그림 버튼(준비 중 등)을 그리는 불투명도
+
+# ---------- 대메뉴 펼침 판 (ui/main/menu_panel.py, 목록은 view/menu.py) ----------
+MENU_BTN = 32                  # 판의 그림 버튼 크기 (상단 버튼과 같음)
+MENU_GAP = 4                   # 판의 버튼 사이 간격
+MENU_PAD = 6                   # 판 둘레 여백 (위쪽은 ✕ 줄)
 
 # ---------- 부스트 표시 ----------
 FIRE_GIF = "fire_clock_anim_24px.gif"     # 작물 부스트 중 표시 (images 폴더, 없으면 글자만)

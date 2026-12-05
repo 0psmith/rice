@@ -107,7 +107,7 @@ class MenuTest(ArcadeUICase):
     def test_menu_has_arcade_logged_out(self):
         win = self.window()
         self.assertFalse(self.svc.logged_in)
-        acts = {a.text(): a for a in win.build_menu().actions()}
+        acts = {a.text(): a for a in win.build_menu().actions()[0].menu().actions()}     # 대메뉴 > 오락실
         self.assertIn("오락실", acts)
         acts["오락실"].trigger()
         self.idle()
@@ -118,9 +118,9 @@ class MenuTest(ArcadeUICase):
     def test_menu_has_arcade_without_online(self):
         win = self.window()
         self.svc.enabled = False
-        texts_ = [a.text() for a in win.build_menu().actions()]
-        self.assertIn("오락실", texts_)
-        self.assertNotIn("계정", texts_)
+        sub = {a.text(): a for a in win.build_menu().actions()[0].menu().actions()}     # 대메뉴
+        self.assertTrue(sub["오락실"].isEnabled())
+        self.assertFalse(sub["계정 (온라인 꺼짐)"].isEnabled())         # 온라인 기능이 없으면 계정·순위는 막힘
 
 
 class ListTest(ArcadeUICase):

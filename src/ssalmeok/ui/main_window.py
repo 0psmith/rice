@@ -1,8 +1,9 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
-여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·오락실·설정·공지·표) 열기, 우클릭 메뉴, 창 위치.
+여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·오락실·설정·공지·표) 열기,
+대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
-상단 바의 동기화 표시와 우클릭 메뉴(계정, 친구·순위, 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함))를 맞춥니다.
+상단 바의 동기화 표시, 대메뉴의 계정·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py)."""
@@ -22,6 +23,7 @@ from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.macro import MacroBand
+from ssalmeok.ui.main.menu_panel import MenuPanel
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.walkers import WalkerManager
@@ -37,6 +39,7 @@ from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
 from ssalmeok.view.arcade import mail_badge
+from ssalmeok.view.menu import menu_entries
 from ssalmeok.view.online import can_admin, status_tip
 
 
@@ -138,8 +141,7 @@ class MainWindow(QWidget):
         lay.setContentsMargins(*self.margins())
         lay.setSpacing(0)
         actions = {
-            "shop": self.open_shop, "gacha": self.open_gacha,
-            "notice": self.open_notice, "settings": self.open_settings,
+            "menu": self.toggle_menu, "settings": self.open_settings,
             "minimize": self.showMinimized, "close": self.close,
             "levels": self.open_levels, "account": self.open_account,
         }
@@ -149,6 +151,7 @@ class MainWindow(QWidget):
         nl.setSpacing(0)
         self.topbar = TopBar(actions)
         nl.addWidget(self.topbar)
+        self.menu_panel = MenuPanel(self, self.run_menu)     # 대메뉴 펼침 판 (대메뉴 버튼을 누르면 버튼 아래에 뜸)
         self.strip = CardStrip()                    # 작물 카드 영역 (휠 / 아래 막대로 좌우로 넘김)
         nl.addWidget(pad(self.strip, 12, 10, 12, 0))
         self.hbar = HBar(self.strip.horizontalScrollBar())
@@ -187,6 +190,7 @@ class MainWindow(QWidget):
         self.backdrop.sync()
         self.hbar.set_colors(c["LINE"], c["HOT"])
         self.topbar.sync_dot.set_colors(c)
+        self.menu_panel.set_colors(c["BG"], c["LINE"])
         self.mini_page.set_look(c, font)
         self.band.set_font_id(font)
         self.strip.set_look(c["PANEL"], font)
@@ -343,6 +347,8 @@ class MainWindow(QWidget):
             self.pet_sync = None
 
     def sync_topmost(self):
+        """항상 위에 표시(설정 창 스위치·우클릭 메뉴, 컴퓨터마다 다른 창 설정)를 창에 맞춥니다. 기본·미니가 같은 창이라 둘 다 따릅니다.
+        Qt 가 플래그를 바꿀 때 창 자리를 되돌려 두므로 위치는 그대로이고, 작업표시줄 동물 창은 따로 된 창이라 상관없습니다."""
         on = self.ctl.switch("topmost")
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != on:
             self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
@@ -359,6 +365,7 @@ class MainWindow(QWidget):
         mini = self.ctl.switch("mini")
         if mini == self.mini:
             return
+        self.menu_panel.close()                  # 대메뉴 판은 기본 화면 버튼에 붙어 있음
         key, pos = self.pos_entry()
         self.settings[key] = list(pos)           # 지금 화면의 창 위치를 먼저 적어 둠
         self.mini = mini
@@ -642,26 +649,57 @@ class MainWindow(QWidget):
             self.strip.scroll_units(direction)
         e.accept()
 
-    def build_menu(self):
-        """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 상점·뽑기·공지·최소화도 여기서 엽니다
-        (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다."""
-        menu = QMenu(self)
-        menu.addAction("상점", lambda: self.open_shop())
-        menu.addAction("뽑기", lambda: self.open_gacha())
-        menu.addAction("오락실", lambda: self.open_arcade())
-        menu.addAction("공지·패치노트", lambda: self.open_notice())
-        menu.addAction("레벨 표", lambda: self.open_levels())
-        crops = menu.addMenu("작물 레벨 표")              # 가진 작물마다 (기본 화면에서는 카드 이름을 눌러도 열림)
-        for st in self.game.crops():
-            crops.addAction(st["id"]).triggered.connect(lambda _=False, n=st["id"]: self.open_crop_info(n))
-        menu.addAction("설정", lambda: self.open_settings())
+    # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >'가 같은 목록: view/menu.py) -----
+    def menu_actions(self):
+        """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(바구니·도전과제·도움말)은 '준비 중'으로 보입니다."""
+        return {"shop": self.open_shop, "gacha": self.open_gacha, "arcade": self.open_arcade,
+                "account": self.open_account, "ranking": self.open_social, "notice": self.open_notice}
+
+    def menu_entries(self):
+        """지금 그릴 대메뉴 항목 (계정·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
         svc = self.online
-        if svc is not None and svc.enabled:
+        return menu_entries(online=bool(svc is not None and svc.enabled), actions=self.menu_actions())
+
+    def run_menu(self, item_id):
+        """대메뉴 항목 실행 (막힌 항목이면 아무것도 안 함)"""
+        if not any(e["id"] == item_id and e["enabled"] for e in self.menu_entries()):
+            return
+        self.menu_actions()[item_id]()
+
+    def toggle_menu(self):
+        """대메뉴 버튼: 판을 열고 닫습니다."""
+        panel = self.menu_panel
+        if panel.isVisible():
+            panel.close()
+            return
+        hide_all()
+        panel.set_entries(self.menu_entries())
+        panel.open_under(self.topbar.buttons["menu"])
+
+    def build_menu(self):
+        """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
+        (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다.
+        순서: 대메뉴 > / 항상 위에 표시 / 설정 | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
+        미니 화면으로 / 최소화 | 디버그(디버그 모드) | 종료"""
+        menu = QMenu(self)
+        sub = menu.addMenu("대메뉴")
+        for item in self.menu_entries():
+            act = sub.addAction(item["label"])
+            act.setEnabled(item["enabled"])
+            if item["enabled"]:
+                act.triggered.connect(lambda _=False, i=item["id"]: self.run_menu(i))
+        top = menu.addAction("항상 위에 표시")
+        top.setCheckable(True)
+        top.setChecked(self.ctl.switch("topmost"))
+        top.triggered.connect(lambda on: self.ctl.set_switch("topmost", on))
+        menu.addAction("설정", lambda: self.open_settings())
+        # 레벨 표·작물 레벨 표는 뺌 (주인 결정): 레벨 표는 상단 바·미니의 레벨을, 작물 레벨 표는 기본 화면 카드 이름을 눌러 엶
+        svc = self.online
+        mail = bool(svc is not None and svc.enabled and svc.logged_in and self.ctl.arcade is not None)
+        if svc is not None and svc.enabled and (mail or svc.is_owner() or can_admin(svc.role)):
             menu.addSeparator()
-            if svc.logged_in and self.ctl.arcade is not None:
+            if mail:                                 # 오락실 주간 보상 우편함 (로그인했을 때만)
                 menu.addAction(mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
-            menu.addAction("계정", lambda: self.open_account())
-            menu.addAction("친구·순위", lambda: self.open_social())
             if svc.is_owner():
                 menu.addAction("권한", lambda: self.open_roles())
             if can_admin(svc.role):
