@@ -131,6 +131,8 @@ export interface Decision {
   backup: string
   /** tick 이 서버 기록에 넣은 밀린 흔들기 보석. 부르는 쪽은 화면 기록의 gems 에 이만큼 더하기만 함 (기록을 바꿔 끼우지 않음) */
   heldGemsApplied: number
+  /** tick 이 밀린 보석을 우편함으로 보내다 난 오류 (보석은 밀린 몫·보내는 중에 그대로, 다음 tick 에 다시). 올리기는 그대로 함 */
+  pushError?: unknown
 }
 
 export function decision(action: Action, over: Partial<Omit<Decision, 'action'>> = {}): Decision {

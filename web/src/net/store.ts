@@ -45,10 +45,11 @@ export interface SyncState {
   pushed?: Box
   absorbed?: Absorbed
   absorbed_gems?: AbsorbedGems
-  /** 서버 기록에 넣었지만 부르는 쪽이 아직 화면 기록에 더하지 않은 흔들기 보석 (syncEngine takeAppliedGems) */
+  /** 서버 기록에 넣었지만 부르는 쪽이 아직 화면 기록에 더하지 않은 흔들기 보석 (syncEngine appliedGems / ackAppliedGems) */
   gems_owed?: number
-  /** 예전 서버에서 밀린 보석을 기록에 넣어 올리는 중 (응답을 받기 전 저장): 보석 수, 올린 기록 해시, 확인한 서버 시각 */
-  gem_fold?: { gems: number; hash: string; base: string | null }
+  /** 예전 서버에서 밀린 보석을 기록에 넣어 올리는 중 (응답을 받기 전 저장): 보석 수, 올린 기록 해시, 확인한 서버 시각,
+   * 그 뒤 이 기기의 '켜 있음'(touch_save)이 바꾼 서버 시각 (내용은 그대로라 해시로 정할 수 있음) */
+  gem_fold?: { gems: number; hash: string; base: string | null; touched?: string | null }
   /** 새 시즌 안내를 보여 준 마지막 시즌 번호 */
   season_notice?: number
 }

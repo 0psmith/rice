@@ -17,11 +17,16 @@
 //    (다음에 켜면 다시 해 봄), 보석은 버리지 않습니다.
 //  - 밀린 보석(outbox.gems)은 서버가 받은 적 없는 보석입니다. 어느 기록에도 들어 있지 않다고 보고, 지우지 않습니다:
 //    받기(download)·켤 때 NOTHING·dropUnsent 는 키 입력·클릭만 지우고 보석은 남깁니다 (counted 의 gems 도 보지 않음).
+//    보내는 중인 묶음(inflight)도 같습니다: 키 입력·클릭만 버리고(파이썬과 같음) 보석은 같은 seq 로 남겨 다시 보냅니다. 서버가 그 seq 를
+//    이미 받았으면 아무것도 더하지 않고(우편함에 있음), 못 받았으면 보석만 더하므로 어느 쪽이든 한 번입니다. 보석이 없는 묶음은 지우되
+//    그 seq 를 쓴 번호로 적어(push_seq) 다음 묶음이 같은 번호로 무시되지 않게 합니다. 일부러 통째로 지우는 곳은 다른 계정으로 바뀔 때
+//    (checkOwner)와 로그아웃(forget)뿐입니다.
 //    밀린 보석이 서버에 들어가는 길은 둘이고, 어느 길이든 정확히 한 번만 들어가게 합니다.
 //    (1) 우편함 길 (보석 칸이 있는 서버): 주 기기여도 tick 이 보석만 담은 묶음을 push 로 보냅니다 (seq 로 한 번만 더함). 그 뒤는
 //        다른 기기 보석과 같이, 주 기기가 우편함을 읽어 inboxGemDelta 로 반영합니다 (이 기기 자신의 줄도 읽음). 기록에 넣지 않으므로
 //        올리기 응답을 잃어도 두 번 들어가지 않습니다 (push 응답을 잃으면 같은 seq 로 다시). 같이 치던 때의 묶음(키 입력이 든 inflight)이
-//        남아 있으면 주 기기는 그것을 다시 보내지 않으므로 그 동안 보석은 밀린 몫에서 기다립니다.
+//        주 기기에 남아 있으면 tick 이 그 키 입력·클릭을 버리고(주 기기 기록에 있거나 파이썬처럼 버린 몫) 보석만 같은 seq 로 보냅니다.
+//        보석 보내기가 실패해도 tick 은 키 입력·클릭 올리기를 그대로 하고, 그 오류는 d.pushError 로 알려 줍니다.
 //    (2) 기록 길 (예전 서버: gemsHeld 또는 oldGems): upload 가 밀린 보석을 farm.gems 에 넣어 올립니다. 쓰기 전에 표시(gem_fold:
 //        {보석, 올리는 기록의 해시, 확인한 서버 시각})를 저장하고, 결과를 알 때만 지웁니다.
 //        - 잘 올림: 밀린 몫에서 빼고 '화면에 더할 보석'(gems_owed)으로.
@@ -29,6 +34,8 @@
 //        - 응답을 못 받음(NetError·5xx·탭 닫힘): 표시를 남기고, 다음에 서버 행을 볼 때(checkStart·download·claim·takeOver·upload)
 //          정합니다. 서버 기록 해시가 표시의 해시와 같으면 들어감, 서버 시각이 확인한 시각 그대로(또는 행이 그대로 없음)이면 안 들어감,
 //          둘 다 아니면(그 사이 다른 기기가 씀) 알 수 없음. 알 수 없으면 두 번 넣지 않으려고 그 보석을 버리고 기록을 남깁니다 (판정 14).
+//          이 기기의 '켜 있음'(touch)은 내용은 그대로 두고 시각만 옮기므로, touch 가 돌려준 시각도 표시에 적어(touched) '확인한 시각'처럼
+//          봅니다 (해시를 먼저 보므로 넣은 뒤의 touch 도 들어감으로 정함). 그래서 내 touch 만으로 보석을 버리지 않습니다.
 //        absorbed_gems 에 이 기기 칸을 따로 두는 방법은 쓰지 않습니다: PC 의 inbox_gem_delta 가 우편함에 없는 칸을 지우고,
 //        이 기기 id 칸은 이 기기 우편함 줄의 반영 위치라 뜻이 겹칩니다.
 //    '화면에 더할 보석'(gems_owed)은 서버 기록에는 있지만 부르는 쪽의 화면 기록(Game)에는 아직 없는 보석입니다. 올릴 때마다 엔진이
@@ -291,10 +298,42 @@ export class SyncEngine {
     this.state.outbox = b
   }
 
-  /** 키 입력·클릭의 밀린 몫과 보내는 중인 묶음을 지웁니다. 밀린 보석은 남김 (서버가 받은 적 없고 어느 기록에도 없음) */
+  /** 키 입력·클릭의 밀린 몫과 보내는 중인 묶음의 키 입력·클릭을 지웁니다. 밀린 보석과 보내는 중인 보석은 남김
+   * (서버가 받은 적 없거나, 받았어도 우편함에만 있고 같은 seq 로 다시 보내면 서버가 더하지 않음) */
   private clearOutbox(): void {
     this.state.outbox = { ...zeroBox(), gems: boxOf(this.state.outbox).gems }
+    this.dropInflightCounts()
+  }
+
+  /** 보내는 중인 묶음에서 키 입력·클릭만 버립니다 (파이썬 _clear_outbox 와 같은 몫). 보석은 같은 seq 로 남겨 다시 보냅니다:
+   * 서버가 그 seq 를 이미 받았으면 아무것도 더하지 않고, 못 받았으면 보석만 더함 (어느 쪽이든 한 번).
+   * 보석이 없으면 묶음을 지우되 그 seq 는 쓴 것으로 적음: 서버가 이미 받았을 수 있어, 다음 묶음이 같은 번호로 무시되지 않게 */
+  private dropInflightCounts(): void {
+    const fl = this.state.inflight
+    if (!isDict(fl)) {
+      delete this.state.inflight
+      return
+    }
+    const seq = countOf(fl.seq)
+    const gems = countOf(fl.gems)
+    if (gems > 0 && seq > 0) {
+      this.state.inflight = { seq, presses: 0, clicks: 0, gems }
+      return
+    }
     delete this.state.inflight
+    if (seq > countOf(this.state.push_seq)) this.state.push_seq = seq
+    if (gems > 0) {
+      // 번호가 없는 묶음은 보낸 적이 없음: 보석은 밀린 몫으로
+      const b = boxOf(this.state.outbox)
+      b.gems += gems
+      this.state.outbox = b
+    }
+  }
+
+  /** 보내는 중인 묶음이 키 입력·클릭을 담고 있음 (같이 치던 때의 것) */
+  private inflightHasCounts(): boolean {
+    const fl = this.state.inflight
+    return isDict(fl) && (countOf(fl.presses) > 0 || countOf(fl.clicks) > 0)
   }
 
   /** 밀린 보석 (서버가 받은 적 없음) */
@@ -338,13 +377,15 @@ export class SyncEngine {
     if (!isDict(m)) return
     const gems = countOf(m.gems)
     const base = typeof m.base === 'string' && m.base ? m.base : null
+    const touched = typeof m.touched === 'string' && m.touched ? m.touched : null
     const seen = row && typeof row.updated_at === 'string' && row.updated_at ? row.updated_at : null
     if (row && (await this.hash(...this.normalize(row.total, row.farm))) === m.hash) {
       // 들어감: 서버 기록에 있음. 화면 기록에는 없으므로 '화면에 더할 보석'으로 (받아 바꿔 끼우면 download·claim 이 지움)
       this.uncount({ gems })
       this.state.gems_owed = this.owedGems() + gems
-    } else if ((row === null && base === null) || (row !== null && seen === base)) {
-      // 안 들어감: 서버 행이 그대로. 밀린 몫에 그대로 남음
+    } else if ((row === null && base === null) || (row !== null && seen !== null && (seen === base || seen === touched))) {
+      // 안 들어감: 서버 행이 그대로 (확인한 시각이거나, 이 기기의 '켜 있음'만 시각을 옮김: touch 는 내용을 바꾸지 않고, 이 기기 이름일 때만
+      // 되므로 그때 내용은 넣기 전 기록 아니면 넣은 기록. 해시가 다르니 넣기 전 기록). 밀린 몫에 그대로 남음
     } else {
       // 알 수 없음 (그 사이 다른 기기가 씀): 두 번 넣지 않으려고 버림 (판정 14)
       this.uncount({ gems })
@@ -562,23 +603,40 @@ export class SyncEngine {
    * 밀린 보석을 서버 기록에 넣었으면 d.heldGemsApplied 가 그 수입니다: 부르는 쪽은 화면 기록의 gems 에 그만큼 **더하기만** 합니다
    * (기록을 바꿔 끼우지 않음. 올리는 동안 친 키 입력은 화면 기록에 그대로 있고 다음 올리기에 들어감)
    * (OTHER_DEVICE / CONFLICT / OUTDATED 면 올리지 않았으니 부르는 쪽이 묻기·알리기).
+   * 밀린 보석을 우편함으로 보내다 실패하면 던지지 않고 d.pushError 에 담고 올리기는 그대로 합니다 (보석은 남아 다음 tick 에 다시).
+   * 올리기가 실패하면 그 오류를 던집니다.
    * counted: 이 기록에 들어 있는 밀린 몫 (올리면 밀린 몫에서 뺌). 멈춘 상태(halted)면 서버에 가지 않고 그 오류 */
   async tick(total: number, farm: unknown, options: { force?: boolean; counted?: Partial<Unsent> | null } = {}): Promise<Decision> {
     if (this.halted) throw this.halted
     if (!options.force && !due(this.lastUpload, this.now())) return decision(NOTHING)
     this.checkOwner(this.user()) // 다른 계정의 밀린 보석이 이 계정 기록에 들어가지 않게
-    if (!this.noGemRoute()) {
-      // 우편함 길: 보석만 보냄 (예전 서버면 gemsHeld 가 켜지고 아래 기록 길로). 보내는 중인 묶음이 키 입력·클릭을 담고 있으면
-      // (같이 치던 때의 것) 주 기기가 다시 보내지 않음: 부르는 쪽이 그 몫을 이미 기록에 더했을 수 있음
-      const fl = this.state.inflight
-      const gemOnly = isDict(fl) && !countOf(fl.presses) && !countOf(fl.clicks) && countOf(fl.gems) > 0
-      if ((this.heldGems() > 0 && !isDict(fl)) || gemOnly) await this.push({ gemsOnly: true, maxBatches: 3 })
+    if (this.role === MAIN && this.inflightHasCounts()) {
+      // 같이 치던 때 응답을 못 받은 묶음이 주 기기에 남음: 그 키 입력·클릭은 주 기기 기록에 있음(claim 약속) 또는 버린 몫(파이썬과 같음)
+      // 이라 다시 보내지 않고, 보석만 같은 seq 로 남겨 아래에서 보냄 (그대로 두면 보석이 영영 못 감)
+      this.dropInflightCounts()
+      this.save()
+    }
+    const fl = this.state.inflight
+    const gemOnly = isDict(fl) && !this.inflightHasCounts() && countOf(fl.gems) > 0
+    let pushError: unknown = null
+    if (gemOnly || (!this.noGemRoute() && this.heldGems() > 0 && !isDict(fl))) {
+      // 우편함 길: 보석만 보냄. 예전 서버로 아는 중이어도 보내던 보석 묶음은 같은 seq 로 한 번 (예전 서버면 함수를 찾지 못해
+      // 밀린 몫으로 돌아와 기록 길로 감). 실패해도 보석은 밀린 몫·보내는 중에 남고, 키 입력·클릭 올리기는 그대로 함
+      try {
+        await this.push({ gemsOnly: true, maxBatches: this.noGemRoute() ? 1 : 3 })
+      } catch (e) {
+        pushError = e
+      }
     }
     let [d, meta] = await this.periodic(total, farm)
     if (d.action === NOTHING && this.foldable() + this.owedGems() > 0) d = decision(UPLOAD) // 기록은 같아도 넣을 보석이 있음
     if (d.action === UPLOAD) {
       await this.upload(total, farm, { checked: meta, counted: options.counted }) // 방금 읽은 행으로 확인
       d = { ...d, heldGemsApplied: this.appliedGems() }
+    }
+    if (pushError !== null) {
+      d = { ...d, pushError }
+      this.log(`[sync] 보석을 우편함으로 보내지 못했어요 (다음에 다시): ${pushError instanceof Error ? pushError.message : String(pushError)}`)
     }
     return d
   }
@@ -849,6 +907,10 @@ export class SyncEngine {
     if (this.state.user_id === uid) {
       // 서버 내용은 그대로이므로 시각 기준점만 옮김
       this.state.last_synced_server_updated_at = t
+      // 응답을 잃은 보석 넣기가 있으면 이 시각도 적음: 서버 시각이 이것 그대로면 내용은 넣기 전 그대로이거나 넣은 기록 (해시로 정함).
+      // 적지 않으면 내 '켜 있음'만으로 '알 수 없음'이 되어 들어가지 않은 보석을 버리게 됨
+      const fold = this.state.gem_fold
+      if (isDict(fold)) this.state.gem_fold = { ...fold, touched: t }
       this.save()
     }
     return t

@@ -942,7 +942,8 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     // push 응답을 잃어도 같은 seq 로 다시 보내 한 번만
     eng.count(0, 3)
     c.srv.dropPushReply = 1
-    await expect(eng.tick(...got, { force: true })).rejects.toThrow()
+    // (고침 4차: 보석 보내기 실패는 던지지 않고 pushError 로 알림, 올리기는 그대로)
+    expect((await eng.tick(...got, { force: true })).pushError).toBeInstanceOf(ApiError)
     await eng.tick(...got, { force: true })
     expect(c.srv.inbox.get('u1')!.get(eng.deviceId)!.gems).toBe(5)
     expect(await absorbGems(eng)).toBe(3)
@@ -1093,6 +1094,211 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     // ack 는 남은 수까지만 뺌
     eng.ackAppliedGems(5)
     expect(eng.appliedGems()).toBe(0)
+  })
+})
+
+describe('고침 4차: 보내던 보석 묶음 지키기, 켜 있음 알림 뒤에도 판정', () => {
+  /** 주 기기 화면 쪽이 하는 우편함 반영 흉내: 더할 보석을 돌려주고 반영 위치를 적음 */
+  async function absorbGems(eng: SyncEngine): Promise<number> {
+    const rows = await eng.fetchInbox()
+    const [dg, pos] = inboxGemDelta(rows, eng.absorbedGems())
+    eng.setPositions(undefined, pos)
+    return dg
+  }
+
+  /** 고른 함수만 막는 Api: 쓰기(update / upsert)는 서버에 닿기 전 NetError (writes 번), push_presses 는 pushDown 동안 NetError */
+  function flaky(api: Api, o: { writes?: number; pushDown?: { on: boolean } } = {}): Api {
+    let left = o.writes ?? 0
+    return new Proxy(api, {
+      get(target, key, recv) {
+        const v = Reflect.get(target, key, recv)
+        if (typeof v !== 'function') return v
+        if (key === 'update' || key === 'upsert') {
+          return async (...args: unknown[]) => {
+            if (left > 0) {
+              left--
+              throw new NetError()
+            }
+            return v.apply(target, args)
+          }
+        }
+        if (key === 'rpc') {
+          return async (...args: unknown[]) => {
+            if (args[0] === 'push_presses' && o.pushDown?.on) throw new NetError()
+            return v.apply(target, args)
+          }
+        }
+        return v.bind(target)
+      },
+    })
+  }
+
+  const inbox = (eng: SyncEngine) => c.srv.inbox.get('u1')?.get(eng.deviceId) ?? null
+
+  it('주 기기의 보석만 든 보내는 중 묶음은 다시 켜서 NOTHING 이어도 남고, 같은 seq 로 다시 보내 정확히 한 번 (못 받음 / 받았는데 응답 잃음)', async () => {
+    // (1) 서버가 못 받음: 보내다 끊기고 탭이 닫힘
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.offline = true
+    await expect(c.eng.tick(...A, { force: true })).rejects.toBeInstanceOf(NetError)
+    c.srv.offline = false
+    expect(stateOf(c.storage).inflight).toMatchObject({ seq: 1, gems: 2 })
+    const e2 = c.make()
+    const [d] = await e2.checkStart(...A)
+    expect(d.action).toBe(NOTHING)
+    expect(stateOf(c.storage).inflight).toEqual({ seq: 1, presses: 0, clicks: 0, gems: 2 }) // 지우지 않음
+    expect(e2.unsent().gems).toBe(2)
+    await e2.tick(...A, { force: true })
+    expect([inbox(e2)!.gems, inbox(e2)!.seq, e2.unsent().gems]).toEqual([2, 1, 0])
+    expect(await absorbGems(e2)).toBe(2)
+    // (2) 서버는 받았는데 응답을 잃음 -> 다시 켜서 같은 seq 로 보내도 더하지 않음
+    e2.count(0, 3)
+    c.srv.dropPushReply = 1
+    expect((await e2.tick(...A, { force: true })).pushError).toBeInstanceOf(ApiError)
+    const e3 = c.make()
+    expect((await e3.checkStart(...A))[0].action).toBe(NOTHING)
+    expect(e3.unsent().gems).toBe(3)
+    await e3.tick(...A, { force: true })
+    expect(c.srv.pushes.map((p) => [p.p_gems, p.p_seq])).toEqual([
+      [2, 1],
+      [3, 2],
+      [3, 2],
+    ])
+    expect([inbox(e3)!.gems, await absorbGems(e3), e3.unsent().gems]).toEqual([5, 3, 0])
+  })
+
+  it('받기(download)도 보내는 중인 보석은 남기고, 그 뒤 주 기기가 같은 seq 로 보냄', async () => {
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.offline = true
+    await expect(c.eng.tick(...A, { force: true })).rejects.toBeInstanceOf(NetError)
+    c.srv.offline = false
+    c.t.now += 200_000
+    c.srv.users.get('u1')!.save = pcRow(B, 150_000, c) // 그 사이 PC 가 씀
+    const e2 = c.make()
+    const [d, server] = await e2.checkStart(...A)
+    expect(d.action).toBe(DOWNLOAD)
+    const got = (await e2.download(server))!
+    expect(stateOf(c.storage).inflight).toEqual({ seq: 1, presses: 0, clicks: 0, gems: 2 })
+    await e2.upload(...got)
+    await e2.tick(...got, { force: true })
+    expect([inbox(e2)!.gems, await absorbGems(e2)]).toEqual([2, 2])
+  })
+
+  it('같이 치던 묶음을 버릴 때(dropUnsent) 키 입력은 버리고 보석만 같은 seq 로, 보석이 없으면 그 seq 를 다시 쓰지 않음', async () => {
+    c.eng.setRole(HELPER)
+    c.eng.count(30, 2)
+    c.srv.offline = true
+    await expect(c.eng.push()).rejects.toBeInstanceOf(NetError)
+    c.srv.offline = false
+    c.eng.dropUnsent()
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 2 })
+    await c.eng.push()
+    expect(c.srv.pushes.map((p) => [p.p_presses, p.p_gems, p.p_seq])).toEqual([[0, 2, 1]])
+    // 키 입력만 든 묶음: 서버는 받았는데 응답을 잃음 -> 버림. 다음 보석 묶음은 새 번호라 무시되지 않음
+    c.eng.count(40, 0)
+    c.srv.dropPushReply = 1
+    await expect(c.eng.push()).rejects.toBeInstanceOf(ApiError)
+    c.eng.dropUnsent()
+    expect(stateOf(c.storage).inflight).toBeUndefined()
+    c.eng.count(0, 3)
+    await c.eng.push()
+    expect(c.srv.pushes.map((p) => [p.p_presses, p.p_gems ?? 0, p.p_seq]).slice(1)).toEqual([
+      [40, 0, 2],
+      [0, 3, 3],
+    ])
+    expect([inbox(c.eng)!.presses, inbox(c.eng)!.gems]).toEqual([40, 5])
+  })
+
+  it('예전 서버로 알아도 보내던 보석 묶음은 한 번 보내 보고, 함수를 몰라 돌아오면 기록 길로 정확히 한 번 넣음', async () => {
+    c.srv.oldGems = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.offline = true
+    await expect(c.eng.push({ gemsOnly: true })).rejects.toBeInstanceOf(NetError) // 예전 서버인지 알기 전에 끊김
+    c.srv.offline = false
+    const e2 = c.make()
+    expect((await e2.checkStart(...A))[0].action).toBe(NOTHING)
+    expect([e2.oldGems, e2.unsent().gems]).toEqual([true, 2])
+    const t = await e2.tick(...A, { force: true })
+    expect([t.action, t.heldGemsApplied, (c.save()!.farm as Farm).gems, e2.unsent().gems]).toEqual([UPLOAD, 2, 2, 0])
+  })
+
+  it('예전 서버: 넣기가 안 들어간 뒤 이 기기의 켜 있음(touch)이 시각만 옮겨도 버리지 않고 정확히 한 번 넣음', async () => {
+    c.srv.oldGems = true
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    const broken = c.make({ api: flaky(c.srv.api('u1'), { writes: 1 }) })
+    broken.gemsHeld = true
+    await expect(broken.upload(...A)).rejects.toBeInstanceOf(NetError)
+    expect([(c.save()!.farm as Farm).gems, stateOf(c.storage).gem_fold]).toMatchObject([0, { gems: 2 }])
+    c.t.now += 30_000
+    const t = await broken.touch() // 30초마다 '켜 있음'
+    expect(t).toBe(c.save()!.updated_at)
+    expect(stateOf(c.storage).gem_fold).toMatchObject({ touched: t })
+    const e2 = c.make()
+    const [d] = await e2.checkStart(...A)
+    expect([d.action, e2.droppedGems, e2.heldGems()]).toEqual([UPLOAD, 0, 2]) // 안 들어감으로 정함 (버리지 않음)
+    await e2.upload(...A)
+    expect([(c.save()!.farm as Farm).gems, e2.appliedGems(), e2.droppedGems]).toEqual([2, 2, 0])
+  })
+
+  it('예전 서버: 넣기가 들어갔는데 응답을 잃고 그 뒤 touch 해도 해시로 들어감으로 정해 두 번 넣지 않음', async () => {
+    c.srv.oldGems = true
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.dropSaveReply = 1
+    await expect(c.eng.upload(...A)).rejects.toBeInstanceOf(NetError)
+    expect((c.save()!.farm as Farm).gems).toBe(2)
+    c.t.now += 30_000
+    await c.eng.touch()
+    const e2 = c.make()
+    const [d] = await e2.checkStart(...A)
+    expect([e2.heldGems(), e2.appliedGems(), e2.droppedGems]).toEqual([0, 2, 0])
+    expect(d.action).toBe(UPLOAD) // 화면에 더할 보석이 있어 올림 (같은 2개를 다시 넣어 서버 그대로)
+    await e2.upload(...A)
+    expect([(c.save()!.farm as Farm).gems, e2.appliedGems()]).toEqual([2, 2])
+  })
+
+  it('주 기기: 보석 보내기가 실패해도 키 입력 올리기는 하고 오류는 pushError 로, 보석은 다음 tick 에 같은 seq 로', async () => {
+    const down = { on: true }
+    const eng = c.make({ api: flaky(c.srv.api('u1'), { pushDown: down }) })
+    await eng.upload(...A)
+    eng.count(5, 2)
+    const live: Rec = [A[0] + 5, farm({ ...A[1] })]
+    const d = await eng.tick(...live, { force: true, counted: { presses: 5 } })
+    expect(d.action).toBe(UPLOAD)
+    expect(d.pushError).toBeInstanceOf(NetError)
+    expect([c.save()!.total, eng.unsent()]).toEqual([105, { presses: 0, clicks: 0, gems: 2 }])
+    down.on = false
+    const d2 = await eng.tick(...live, { force: true })
+    expect([d2.action, d2.pushError]).toEqual([NOTHING, undefined])
+    expect(c.srv.pushes.map((p) => [p.p_gems, p.p_seq])).toEqual([[2, 1]])
+    expect(await absorbGems(eng)).toBe(2)
+  })
+
+  it('주 기기에 같이 치던 때의 키 입력 묶음이 남아도 보석은 감: 키 입력은 다시 보내지 않고 보석만 같은 seq 로 (받은 경우도 한 번)', async () => {
+    for (const received of [false, true]) {
+      c = setup()
+      await c.eng.upload(...A)
+      c.eng.setRole(HELPER)
+      c.eng.count(30, 1)
+      if (received) c.srv.dropPushReply = 1
+      else c.srv.offline = true
+      await expect(c.eng.push()).rejects.toThrow()
+      c.srv.offline = false
+      c.eng.setRole(MAIN) // 이어 받음 (claim 약속: 남은 키 입력 30 은 부르는 쪽이 기록에 더함)
+      c.eng.count(0, 2)
+      const live: Rec = [A[0] + 30, farm({ ...A[1] })]
+      const d = await c.eng.tick(...live, { force: true })
+      expect([d.action, d.pushError]).toEqual([UPLOAD, undefined])
+      const row = inbox(c.eng)!
+      expect([row.presses, row.gems, c.eng.unsent()]).toEqual([received ? 30 : 0, 3, { presses: 0, clicks: 0, gems: 0 }])
+      expect(c.srv.pushes.filter((p) => p.p_seq === 1).every((p) => p.p_gems === 1)).toBe(true)
+      expect(await absorbGems(c.eng)).toBe(3)
+    }
   })
 })
 
