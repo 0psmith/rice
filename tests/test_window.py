@@ -133,7 +133,7 @@ class SmokeTest(WindowCase):
             APP.processEvents()
         g.select_dex_mode(1)
         g.select_dex_mode(0)
-        g.select_tab(1)
+        g.select_tab(0)                                 # 뽑기 탭
         g.do_pull()
 
         win.open_settings()

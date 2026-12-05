@@ -1,7 +1,8 @@
 """쌀먹 - 상점 줄 목록 계산 (화면 없이 계산만). Tk 버전 TA.py 의 shop_entries / shop_sig 와 같은 결과입니다.
 game 은 core.game.Game 이고, 읽기만 합니다. 스킨에 배경 그림이 있는지(has_art)는 그림 파일을 아는 화면 쪽이 넘겨 줍니다.
 작물·스킨·효과·글꼴은 지금 표(내장 + 서버 콘텐츠, core/content.py)를 씁니다. 숨긴 것은 이미 가진 것만 보입니다(새로 팔지 않음)."""
-from ssalmeok.core.balance.boosts import BOOSTS
+from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
@@ -11,7 +12,8 @@ from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_s
 SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "font"]
 
 # 줄의 act -> 산 뒤에도 같은 줄을 찾는 열쇠의 종류 (사면 act 가 skin -> equip 처럼 바뀌어도 같은 줄)
-ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "boost": "boost",
+ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "boost": "boost", "lboost": "lboost",
+               "slot": "slot", "walk_slot": "walk_slot",
                "skin": "skin", "equip": "skin", "font": "font", "equip_font": "font", "font_missing": "font",
                "effect": "effect", "effect_have": "effect"}
 
@@ -23,16 +25,17 @@ def item_key(act, arg):
 
 def shop_entries(game, has_art):
     """상점에 보여 줄 줄 목록. ('header', 구역 id, 제목) / ('sub', 제목) / ('row', {...}).
-    row 안: name, desc, act, arg, note(있으면 버튼 대신 표시), btn(가격 없이 누르는 버튼 이름), swatch(색 견본), crop, sample(글꼴 견본)
+    row 안: name, desc, act, arg, note(있으면 버튼 대신 표시), btn(가격 없이 누르는 버튼 이름), swatch(색 견본), crop, sample(글꼴 견본),
+    cur(값을 치르는 재화 'coin' / 'gem'), tag(살 수 있을 때 가격 위에 붙는 작은 글자, 예: 사용 중 (사면 5분 추가))
     has_art(스킨 id): 그 스킨에 배경 그림이 있는지 (있으면 배경 구역, 없으면 색상 구역)"""
     farm = game.farm
     lv = level_of(game.exp)
     out = []
 
-    def row(name, desc, act, arg=None, note="", btn="", swatch=None, crop=None, sample=None):
+    def row(name, desc, act, arg=None, note="", btn="", swatch=None, crop=None, sample=None, cur="coin", tag=""):
         out.append(("row", {"name": name, "desc": desc, "act": act, "arg": arg,
                             "note": note, "btn": btn, "swatch": swatch, "crop": crop,
-                            "sample": sample}))
+                            "sample": sample, "cur": cur, "tag": tag}))
 
     new_crops = [c for c in CROPS if not c.get("hidden") and game.crop_state(c["name"]) is None]
     if new_crops:
@@ -55,6 +58,7 @@ def shop_entries(game, has_art):
                 f"작물 Lv. {st['level']} → Lv. {st['level'] + 1} · 수확 {cur:,} → {nxt:,}코인",
                 "level", st["id"], crop=st["id"])
     out.append(("header", "feature", "기능"))
+    out.append(("sub", "작물"))                      # 코인으로 삼 (바구니 확장(#31)도 이 묶음에 한 줄로 더하면 됨)
     row("자동 수확", "다 자란 작물을 알아서 수확해요 (모든 작물)", "auto", None,
         "구매 완료" if farm["auto"] else "")
     for b in BOOSTS:
@@ -64,6 +68,29 @@ def shop_entries(game, has_art):
         row(b["name"],
             f"{b['secs'] // 60}분 동안 작물이 {b['mult']}배 빨리 자라요",
             "boost", b["id"], note)
+    out.append(("sub", "레벨 부스터"))               # 여기부터 보석으로 삼 (예전 뽑기 > 기능 탭)
+    on_mult = game.lboost["mult"] if game.lboost_active() else 0
+    for lb in LEVEL_BOOSTS:
+        mins, sec = divmod(lb["secs"], 60)
+        span = f"{mins}분" + (f" {sec}초" if sec else "")
+        note, tag = "", ""
+        if on_mult == lb["mult"]:
+            tag = f"사용 중 (사면 {span} 추가)"
+        elif on_mult:
+            note = "다른 부스터 사용 중"
+        row(lb["name"], f"{span} 동안 레벨이 {lb['mult']}배로 올라요", "lboost", lb["mult"], note,
+            cur="gem", tag=tag)
+    out.append(("sub", "동물 칸"))
+    n, price = farm["animal_slots"], game.slot_price()
+    row("화면 안 동물 칸 늘리기",
+        (f"화면 안에 나올 동물 칸이 늘어요 ({n}칸 → {n + 1}칸, 최대 {SLOT_MAX}칸)"
+         if price is not None else f"최대({SLOT_MAX}칸)까지 늘렸어요"),
+        "slot", None, "" if price is not None else "최대", cur="gem")
+    n, price = farm["walk_slots"], game.walk_slot_price()
+    row("작업표시줄 동물 칸 늘리기",
+        (f"작업표시줄 위를 걸어 다닐 동물 칸이 늘어요 ({n}칸 → {n + 1}칸, 최대 {WALK_SLOT_MAX}칸)"
+         if price is not None else f"최대({WALK_SLOT_MAX}칸)까지 늘렸어요"),
+        "walk_slot", None, "" if price is not None else "최대", cur="gem")
 
     def skin_rows(with_art):
         for s in listed("skin", farm["skins"]):
@@ -105,12 +132,24 @@ def shop_entries(game, has_art):
     return out
 
 
+def row_price(game, act, arg):
+    """줄의 값 (살 수 없으면 None). 보석 줄(lboost / slot / walk_slot, 줄의 cur 'gem')은 보석 수,
+    나머지는 Game.price_for 의 코인. 보석 줄은 controller.buy_level_boost / buy_slot 으로 삽니다 (코인 buy 아님)."""
+    if act == "lboost":
+        return next((lb["gems"] for lb in LEVEL_BOOSTS if lb["mult"] == arg), None)
+    if act == "slot":
+        return game.slot_price()
+    if act == "walk_slot":
+        return game.walk_slot_price()
+    return game.price_for(act, arg)
+
+
 def tab_items(game, tab, has_art, preview=None):
     """선택한 탭(번호)에 보일 항목: ('sub', 제목) / ('row', {...}).
-    줄마다 price(없으면 None), can_buy(코인이 충분한지, 가격이 없으면 None), key(item_key),
+    줄마다 price(없으면 None, 단위는 줄의 cur), can_buy(그 재화가 충분한지, 가격이 없으면 None), key(item_key),
     previewing(지금 미리보기 중인 줄인지)를 채워 줍니다. preview: {"skin": id, "font": id, "effect": id} (없으면 미리보기 없음)"""
     preview = preview or {}
-    coins = game.farm["coins"]
+    have = {"coin": game.farm["coins"], "gem": game.gems}
     cur, want, items = None, SHOP_TAB_SECTIONS[tab], []
     for entry in shop_entries(game, has_art):
         if entry[0] == "header":
@@ -120,8 +159,8 @@ def tab_items(game, tab, has_art, preview=None):
             continue
         if entry[0] == "row":
             r = dict(entry[1])
-            r["price"] = game.price_for(r["act"], r["arg"])
-            r["can_buy"] = None if r["price"] is None else coins >= r["price"]
+            r["price"] = row_price(game, r["act"], r["arg"])
+            r["can_buy"] = None if r["price"] is None else have[r["cur"]] >= r["price"]
             r["key"] = item_key(r["act"], r["arg"])
             r["previewing"] = r["act"] in preview and preview[r["act"]] == r["arg"]
             items.append(("row", r))
@@ -131,14 +170,14 @@ def tab_items(game, tab, has_art, preview=None):
 
 
 def tab_sig(game, tab, has_art, preview=None):
-    """줄의 '모양'을 나타내는 값. 같으면 줄을 다시 만들 필요가 없습니다 (코인이 모자란 숫자는 제외).
-    코인으로 살 수 있는지(구매 버튼 / 부족 표시)와 미리보기 중인지는 모양에 들어갑니다."""
+    """줄의 '모양'을 나타내는 값. 같으면 줄을 다시 만들 필요가 없습니다 (코인·보석이 모자란 숫자는 제외).
+    코인·보석으로 살 수 있는지(구매 버튼 / 부족 표시)와 미리보기 중인지는 모양에 들어갑니다."""
     preview = preview or {}
     rows = []
     for kind, r in tab_items(game, tab, has_art, preview):
         if kind == "sub":
             rows.append(r)
             continue
-        rows.append((r["name"], r["desc"], r["note"], r["btn"], r["act"], r["arg"], r["price"], r["can_buy"],
-                     r["previewing"]))
+        rows.append((r["name"], r["desc"], r["note"], r["tag"], r["btn"], r["act"], r["arg"], r["cur"], r["price"],
+                     r["can_buy"], r["previewing"]))
     return (tab, tuple(sorted(preview.items())), tuple(rows))
