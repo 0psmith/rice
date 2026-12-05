@@ -9,9 +9,11 @@ flag_reason: 서버가 표시한 까닭 (stats.flag_reason). "debug" / "edited" 
 import datetime
 
 from ssalmeok.core import animals as animal_list
+from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.cosmetics import SKIN_BY_ID
 from ssalmeok.core.fmt import fmt
 from ssalmeok.net import config
+from ssalmeok.net.account import NICK_MAX, NICK_MIN, clean_nickname, nickname_problem
 from ssalmeok.net.sync import parse_time
 from ssalmeok.update.version import VERSION
 
@@ -79,6 +81,55 @@ def role_name(role):
 
 def can_admin(role):
     return role in ADMIN_ROLES
+
+
+# ----- 닉네임 (계정 창) -----
+# 처음 정하는 닉네임은 무료, 바꿀 때는 보석 NICK_GEMS 개 (core/balance/account.py). 글자 수 규칙은 net/account.py.
+NICK_PLACEHOLDER = f"닉네임 ({NICK_MIN}~{NICK_MAX}자)"
+NICK_FREE_NOTE = "처음 정하는 닉네임은 무료예요. 나중에 바꿀 때는 보석이 들어요."
+NICK_SAME = "지금 닉네임과 같아요."
+
+
+def nick_count_text(text):
+    """입력 칸 옆 글자 수: '3/12자' (앞뒤 공백은 세지 않음)"""
+    return f"{len(clean_nickname(text))}/{NICK_MAX}자"
+
+
+def nick_cost_text(gems):
+    """닉네임 바꾸기 편집기의 값 안내: '보석 10개가 들어요 · 가진 보석 25개'"""
+    return f"보석 {NICK_GEMS}개가 들어요 · 가진 보석 {fmt(gems)}개"
+
+
+def nick_gems_short(gems):
+    """보석이 모자라 바꾸지 못할 때 글 (모자라지 않으면 "")"""
+    if gems >= NICK_GEMS:
+        return ""
+    return f"보석이 {NICK_GEMS}개 있어야 닉네임을 바꿀 수 있어요 (지금 {fmt(gems)}개)."
+
+
+def nick_problem(text, current=None, gems=None):
+    """입력한 닉네임으로 [시작하기]/[바꾸기]를 누를 수 없는 까닭 (누를 수 있으면 "").
+    빈 칸이면 아무 글 없이 막도록 None 을 돌려줍니다. current: 지금 닉네임 (바꾸기일 때, 같으면 막음),
+    gems: 가진 보석 (바꾸기일 때, NICK_GEMS 보다 적으면 막음). 처음 정하기는 current·gems 를 주지 않음."""
+    nick = clean_nickname(text)
+    if not nick:
+        return None
+    problem = nickname_problem(nick)
+    if problem:
+        return problem
+    if current is not None and nick == clean_nickname(current):
+        return NICK_SAME
+    if gems is not None:
+        return nick_gems_short(gems)
+    return ""
+
+
+def nick_confirm_text(text):
+    """[바꾸기]를 눌렀을 때 확인 상자 글"""
+    return f"보석 {NICK_GEMS}개를 써서 닉네임을 '{clean_nickname(text)}'(으)로 바꿀까요?"
+
+
+NICK_CHANGED = f"닉네임을 바꿨어요. 보석 {NICK_GEMS}개를 썼어요."
 
 
 def when_text(t):

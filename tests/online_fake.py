@@ -29,6 +29,7 @@ import re
 import struct
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -256,19 +257,40 @@ class FakeCloud:
         u = self.users.get(self.uid_of(req))
         return 200, (u or {}).get("profile")
 
+    def check_nickname(self, nick, mine=None):
+        """서버 트리거(profiles_check_nickname) 흉내: 앞뒤 공백을 자르고 char_length 2~12, 제어 문자 없음, 겹치지 않음.
+        (다듬은 닉네임, None) 또는 (None, 오류 응답). mine: 지금 내 닉네임 (같은 사람이 대소문자만 바꾸는 것은 겹침이 아님)"""
+        nick = str(nick or "").strip(" \t\r\n\u3000")
+        if not 2 <= len(nick) <= 12 or any(unicodedata.category(c) == "Cc" or c in "\u00ad\u200b\ufeff" for c in nick):
+            return None, err("nickname_invalid")
+        if nick.lower() in self.taken and nick.lower() != (mine or "").lower():
+            return None, err("nickname_taken")
+        return nick, None
+
     def _create_profile(self, req):
         uid = self.uid_of(req)
-        nick = (req.json() or {}).get("nickname", "")
-        if nick.lower() in self.taken:
-            return err("nickname_taken")
+        nick, bad = self.check_nickname((req.json() or {}).get("nickname", ""))
+        if bad:
+            return bad
         self.taken.add(nick.lower())
         self.users[uid]["profile"] = {"user_id": uid, "nickname": nick, "role": "user", "public_rank": True}
         return 200, self.users[uid]["profile"]
 
     def _patch_profile(self, req):
         uid = self.uid_of(req)
-        prof = self.users[uid]["profile"]
-        prof.update(req.json() or {})
+        prof = (self.users.get(uid) or {}).get("profile")
+        if prof is None:
+            return 200, []                      # RLS 로 고칠 줄이 없음
+        values = dict(req.json() or {})
+        if "nickname" in values:
+            old = prof["nickname"]
+            nick, bad = self.check_nickname(values["nickname"], mine=old)
+            if bad:
+                return bad
+            self.taken.discard(old.lower())
+            self.taken.add(nick.lower())
+            values["nickname"] = nick
+        prof.update(values)
         return 200, [prof]
 
     def _get_save(self, req):
