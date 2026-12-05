@@ -434,6 +434,15 @@ class GachaRatesTest(unittest.TestCase):
         self.assertEqual(res["amount"], double.gacha_coins())
         self.assertGreaterEqual(double.farm["coins"], coins + res["amount"])
 
+    def test_coin_reward_is_income_per_1000(self):
+        """이슈 #5: 배율 1이면 뽑기 코인 = 1,000타당 수입 그대로 (2.9 전에는 x3). rate 를 주면 그 배율로 셈"""
+        from ssalmeok.core.fmt import round_price
+        g = self.game()
+        self.assertGreater(g.income_per_1000(), 10)
+        self.assertEqual(g.gacha_coins(), round_price(g.income_per_1000()))
+        self.assertEqual(g.gacha_coins(2.5), round_price(g.income_per_1000() * 2.5))
+        self.assertEqual(self.game(gacha_coin=3).gacha_coins(), g.gacha_coins(3))
+
     def test_defaults_unchanged(self):
         g = Game(new_farm(), clock=lambda: 1000.0)
         self.assertEqual((g.gacha_cost(), g.animal_chance()), (GACHA_COST, 0.2))

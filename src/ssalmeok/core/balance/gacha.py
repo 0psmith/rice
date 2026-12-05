@@ -2,7 +2,7 @@
 
 GACHA_COST = 5                  # 뽑기 1회 가격 (보석)
 ANIMAL_CHANCE = 0.2             # 뽑기에서 동물이 나올 확률 (나머지는 코인)
-GACHA_COIN_RATIO = 3.0          # 코인이 나오면 "지금 1,000타당 수입" x 이 배수
+GACHA_COIN_RATIO = 1.0          # 코인이 나오면 "지금 1,000타당 수입" x 이 배수 (서버 뽑기 코인 배율과 곱함, 2.9 전에는 3)
 DUP_GEMS = 2                    # 중복 1마리를 교환하면 받는 보석
 SLOT_START, SLOT_MAX = 3, 10    # 화면에 나올 동물 칸: 처음 / 최대
 SLOT_PRICES = [2, 3, 4, 5, 6, 7, 8]   # 칸을 늘릴 때 드는 보석 (SLOT_START칸부터 차례로)

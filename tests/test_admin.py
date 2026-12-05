@@ -257,6 +257,9 @@ class ViewAdminTest(unittest.TestCase):
         self.assertEqual((A.reset_text("exp"), A.reset_text("gacha_animal")), ("기본값(1)", "기본값(20%)"))
         self.assertEqual(A.server_rate_text(1, "exp", 2), "지금 서버 ×1 → 예약 ×2")
         self.assertEqual(A.server_rate_text(0.2, "gacha_animal", 0.2), "지금 서버 20%")
+        self.assertIn("1,000타", A.rate_desc("gacha_coin"))
+        self.assertEqual(A.gacha_coin_example(1, 1200), "내 농장이면 ×1 → 1,200코인 (1,000타 수입 그대로)")
+        self.assertEqual(A.gacha_coin_example(2.5, 3000), "내 농장이면 ×2.5 → 3,000코인 (2,500타 수입만큼)")
 
     def test_time_texts(self):
         self.assertEqual([A.left_text(s) for s in (-1, 30, 60, 125, 3600, 3700, 90000, None)],
@@ -403,6 +406,12 @@ class AdminRatesTest(AdminUICase):
         self.assertEqual((ga.minimum(), ga.maximum(), ga.value(), ga.rate(), ga.suffix()), (1, 100, 20, 0.2, "%"))
         self.assertFalse(aw.picker.on)                              # 적용 시각: 기본은 꺼짐 (= 2분 뒤)
         self.assertIsNone(aw.picker.value())
+        game = win.ctl.game                                         # 뽑기 코인 칸 아래 미리보기: 입력 칸 값을 따라감
+        self.assertIn(A.gacha_coin_example(1, game.gacha_coins(1)), texts(aw))
+        aw.spins["gacha_coin"].setValue(2)
+        self.assertEqual(aw.gacha_eg.text(), A.gacha_coin_example(2, game.gacha_coins(2)))
+        aw.reset_rate("gacha_coin")
+        self.assertEqual(aw.gacha_eg.text(), A.gacha_coin_example(1, game.gacha_coins(1)))
         self.shot(aw, "admin_rates")
 
         [apply] = buttons(aw, "적용")

@@ -260,8 +260,8 @@ class GachaTest(unittest.TestCase):
         self.assertIsNone(g.do_pull())                   # 보석 부족
         g.gems = 5
         rng.value = 0.5
-        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 230})
-        self.assertEqual(g.farm["coins"], 230)
+        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 78})   # 1,000타당 수입 그대로 (×1)
+        self.assertEqual(g.farm["coins"], 78)
 
     def test_seeded_pulls_are_repeatable(self):
         def run(seed):
@@ -275,7 +275,7 @@ class GachaTest(unittest.TestCase):
         self.assertEqual(fa["gems"], 0)
         animals = [r for r in a if r["kind"] == "animal"]
         self.assertEqual(sum(fa["animals"].values()), len(animals))
-        self.assertEqual(fa["coins"], 230 * (20 - len(animals)))
+        self.assertEqual(fa["coins"], 78 * (20 - len(animals)))
 
     def test_exchange_dups(self):
         g = make(animals={"cat": 3, "dog": 1, "fox": 2}, gems=1)
