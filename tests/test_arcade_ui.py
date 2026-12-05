@@ -547,6 +547,78 @@ class MailboxTest(ArcadeUICase):
         self.assertFalse(any(b.isEnabled() for b in buttons(mw, "받기")))
 
 
+class FameTest(ArcadeUICase):
+    """오락실 목록 맨 위 명예의 전당: 이번 주 1~3등(받을 사람), 지난 주 1~3등과 받은 보석, 정산까지 남은 시간"""
+
+    def add_run(self, uid, score, back=0):
+        rid = len(self.cloud.arcade_runs) + 1
+        now = self.cloud.server_time() - back * 7 * 86400
+        self.cloud.arcade_runs[rid] = {"id": rid, "user_id": uid, "game": GAME, "started_at": now - 60, "ended_at": now,
+                                       "seconds": 60.0, "score": score, "counts": None, "gems": 0,
+                                       "week": self.cloud.arcade_week(back), "status": "done", "reason": None}
+
+    def fame_texts(self, aw):
+        return texts(aw.fame_box)
+
+    def test_logged_out(self):
+        win = self.window()
+        aw = self.open(win)
+        t = self.fame_texts(aw)
+        self.assertIn("명예의 전당", t)
+        self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
+        self.assertIn("보상 1등 50 · 2등 30 · 3등 15", t)
+        self.assertTrue(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
+
+    def test_this_week_and_last_week(self):
+        win = self.window()
+        self.login_as("u1")
+        for uid, nick in (("b", "타자왕"), ("c", "느림보"), ("d", "넷째")):
+            self.cloud.add_user(uid, nick)
+        self.add_run("b", 700, back=1)
+        self.add_run("c", 600, back=1)
+        for uid, score in (("u1", 500), ("b", 900), ("c", 300), ("d", 100)):
+            self.add_run(uid, score)
+        aw = self.open(win)
+        self.idle()
+        t = self.fame_texts(aw)
+        for want in ("단어 소나기", "이번 주", "지난 주", "타자왕", "900점", "쌀먹왕", "500점", "느림보", "300점",
+                     "700점", "보석 50", "600점", "보석 30"):
+            self.assertIn(want, t)
+        self.assertNotIn("넷째", t)                                   # 4등은 명예의 전당에 없음
+        mine = [w for w in aw.fame_box.findChildren(QLabel) if w.text() == "쌀먹왕"]
+        self.assertEqual([w.objectName() for w in mine], ["lhot"])     # 내 줄 강조
+        self.shot(aw, "fame")
+
+    def test_no_records(self):
+        win = self.window()
+        self.login_as("u1")
+        aw = self.open(win)
+        self.idle()
+        t = self.fame_texts(aw)
+        self.assertIn("이번 주 기록이 아직 없어요", t)
+        self.assertIn("지난 주 기록이 없어요", t)
+
+    def test_countdown_and_reload_once_after_end(self):
+        win = self.window()
+        self.login_as("u1")
+        aw = self.open(win)
+        self.idle()
+        ends = aw.fame_ends()
+        aw.now = lambda: ends - (5 * 3600 + 12 * 60 + 30)
+        aw.tick_fame()
+        self.assertEqual(aw.fame_time.text(), "정산까지 5시간 12분")
+        n = len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board"))
+        aw.now = lambda: ends + 1
+        aw.tick_fame()
+        self.idle()
+        self.assertEqual(aw.fame_time.text(), "곧 정산돼요")
+        self.assertGreater(len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board")), n)   # 주가 끝나면 다시 받음
+        n = len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board"))
+        aw.tick_fame()
+        self.idle()
+        self.assertEqual(len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board")), n)     # 한 번만
+
+
 class MailNoticeTest(ArcadeUICase):
     TEXT = "'단어 소나기' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요"
 
