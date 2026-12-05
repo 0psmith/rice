@@ -1,6 +1,7 @@
 """오락실 판 흐름(ui/arcade.py 의 ArcadeService)과 Controller.arcade_* 테스트: 판 시작·끝, 보석(서버 값과 앱 쪽 남은 수 중 작은 쪽),
 로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(앱 규칙, 다시 보내지 않음), 같이 치는 기기(0개), 주간 보상 우편함(직접 받기, 한 번만).
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 화면 없이(offscreen) 돕니다."""
+import gc
 import copy
 import time
 import unittest
@@ -305,6 +306,7 @@ class MailTest(ArcadeCase):
         total, _settings, farm = load()
         self.cloud.srv.on("POST", "/rest/v1/rpc/arcade_claim", self.cloud._arcade_claim)
         self.service("u1", farm=farm, total=total)
+        gc.collect()                                                     # 앞의 Controller 를 거둬도 정리(타이머 멈춤)가 깨지지 않음
         self.ctl.press(3)                                                # 저장할 것이 남아 있어도
         self.refresh()
         self.idle()
