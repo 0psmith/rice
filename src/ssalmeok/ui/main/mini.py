@@ -14,6 +14,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import (BOOST_ROWS, MINI_ARROW_H, MINI_CELL, MINI_CLOCK_OVERLAP, MINI_CLOCK_TOP, MINI_COLS,
                        MINI_GAP, MINI_PAD, MINI_ROW_H, MINI_ROWS, MINI_TOTAL_PAD, MINI_W, TABLE_IMG)
+from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import MINI_TINT_ALPHA, MacroBand, red
 from ssalmeok.ui.theme.images import crop_pixmap, get_movie
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
@@ -37,6 +38,7 @@ class MiniCell(QFrame):
         self.font = None
         self.sig = None                # (작물, 단계): 바뀔 때만 그림을 새로 고르려는 표시
         self.suspect = False           # 매크로 의심 중: 빨간 덧칠과 테두리
+        self.flash = AutoFlash(self)   # 자동 수확하면 수확 그림을 잠깐 보임
 
     def set_suspect(self, on):
         if bool(on) != self.suspect:
@@ -110,6 +112,7 @@ class MiniPage(QWidget):
         self.setObjectName("minipage")
         self.harvest_action = harvest_action
         self._crops = []
+        self._harvest_coins = None     # 마지막 refresh 의 코인 계산 함수 (자동 수확 그림이 끝나면 다시 그림)
         self._last = {}
         self._cells = []
         self._arrow_sig = None
@@ -331,6 +334,7 @@ class MiniPage(QWidget):
                 cell.set_colors(c["PANEL"], c["LINE"], c["HOT"], c["SUB"], cell_font)
             make_clickable(cell, lambda n=st["id"]: self.harvest_action(n))
             cell.set_suspect(self.suspect)
+            cell.flash.ended.connect(self._flash_ended)
             self.grid.addWidget(cell, i // MINI_COLS, i % MINI_COLS)
             cell.show()                  # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
             self._cells.append(cell)
@@ -377,14 +381,23 @@ class MiniPage(QWidget):
             return f"{st['id']}\nLv. {st['level']} · 수확 가능 (눌러서 +{coins:,}코인)"
         return f"{st['id']}\nLv. {st['level']} · {STAGE_NAMES[st['stage']]} {crop_pct(st)}%"
 
+    def _flash_ended(self):
+        """자동 수확 그림이 끝났으니 지금 상태 그림으로"""
+        if self._harvest_coins is not None:
+            self.refresh(self._crops, self._harvest_coins)
+
     def refresh(self, crops, harvest_coins):
         self._crops = crops
+        self._harvest_coins = harvest_coins
+        autos = auto_counts(self)
         for cell, st in zip(self._cells, crops):
             stage = st["stage"]
-            sig = (st["id"], stage)
+            cell.flash.feed(autos.get(st["id"], 0))
+            shown = 3 if cell.flash.active else stage     # 자동 수확은 바로 다시 자라므로 수확 그림을 잠깐 붙들어 둠
+            sig = (st["id"], shown)
             if cell.sig != sig:
                 cell.sig = sig
-                pm = crop_pixmap(st["id"], stage, TABLE_IMG)
-                cell.set_state(pm, "" if pm else st["id"][:1], stage >= 3)
+                pm = crop_pixmap(st["id"], shown, TABLE_IMG)
+                cell.set_state(pm, "" if pm else st["id"][:1], shown >= 3)
             set_tip(cell, self.tip_text(st, harvest_coins(st) if stage >= 3 else 0))
         self.update_arrows(crops)
