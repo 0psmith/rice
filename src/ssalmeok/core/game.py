@@ -103,6 +103,7 @@ class Game:
         self.rates = dict(DEFAULT_RATES)   # 서버 배율·뽑기 값 (core/balance/rates.py, set_rates, 저장 안 함, replace 해도 그대로)
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
         self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
+        self.auto_count = {}            # 작물 이름 -> 자동 수확한 횟수 (저장 안 함, 화면이 수확 그림을 잠깐 보이려고 늘어난 것을 봄)
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
 
@@ -363,6 +364,7 @@ class Game:
             for st in self.crops():
                 if st["stage"] >= 3:
                     self.harvest(st["id"])
+                    self.auto_count[st["id"]] = self.auto_count.get(st["id"], 0) + 1
                     harvested += 1
         return harvested
 
@@ -586,6 +588,7 @@ class Game:
                 _advance(st, left * m, steps)
             if h:
                 self._earn_coins(h * self.base_coins(st))
+                self.auto_count[st["id"]] = self.auto_count.get(st["id"], 0) + h
                 harvested += h
         return harvested
 
