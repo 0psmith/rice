@@ -544,13 +544,12 @@ class Controller(QObject):
 
     # ----- 오락실 (ui/arcade.py 의 ArcadeService 가 부름) -----
     def start_arcade(self):
-        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤 설정·주간 1등 우편함을 확인합니다. 두 번 불러도 하나."""
+        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤와 그 뒤 MAIL_CHECK_MS(30분)마다 설정·주간 보상
+        우편함을 확인합니다. 두 번 불러도 하나."""
         if self.arcade is None:
-            from PySide6.QtCore import QTimer
-
             from ssalmeok.ui import arcade
             self.arcade = arcade.ArcadeService(self)
-            QTimer.singleShot(arcade.ARCADE_FIRST_MS, self.arcade, self.arcade.refresh)
+            self.arcade.start_checks()
         return self.arcade
 
     def _arcade_cfg(self):
@@ -568,7 +567,7 @@ class Controller(QObject):
         return added
 
     def arcade_bonus(self, reward_id, gems):
-        """주간 1등 보너스를 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
+        """주간 보상(1~3등)을 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
         ok = self.game.arcade_bonus(reward_id, gems)
         if ok:
             self.emit({"money"}, save_now=True)
