@@ -76,7 +76,8 @@ class ExportWebDataTest(unittest.TestCase):
         self.assertEqual(d["server"]["url"], config.SUPABASE_URL)
         self.assertEqual(d["server"]["key"], config.SUPABASE_KEY)
         self.assertEqual(d["server"]["providers"], list(config.PROVIDERS))
-        self.assertEqual(d["policy"], {"POLICY_CHECK_MS": 60000, "POLICY_SEEN_MS": 300000, "DUE_MAX_MS": 3600000})
+        self.assertEqual(d["policy"], {"POLICY_CHECK_MS": 60000, "POLICY_SEEN_MS": 300000, "DUE_MAX_MS": 3600000,
+                                       "PET_SYNC_EVERY_MS": 300000})
         self.assertEqual(d["sync"]["REMOTE_MAX_GEMS"], 1000)
         self.assertEqual(d["sync"]["LEASE_SECS"], 120)
 

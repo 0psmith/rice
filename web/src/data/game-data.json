@@ -2425,7 +2425,8 @@
  "policy": {
   "POLICY_CHECK_MS": 60000,
   "POLICY_SEEN_MS": 300000,
-  "DUE_MAX_MS": 3600000
+  "DUE_MAX_MS": 3600000,
+  "PET_SYNC_EVERY_MS": 300000
  },
  "server": {
   "url": "https://qepvhfqbvqljtemtwfpv.supabase.co",

@@ -14,7 +14,7 @@ from ssalmeok.net import config
 from ssalmeok.net import pets as net_pets
 from ssalmeok.net import sync as net_sync
 # 화면 라이브러리(PySide6)를 불러오지 않는 파일입니다 (ui/__init__, ui/theme/__init__ 은 설명 글뿐, consts 는 core 만 import)
-from ssalmeok.ui.theme.consts import DUE_MAX_MS, POLICY_CHECK_MS, POLICY_SEEN_MS
+from ssalmeok.ui.theme.consts import DUE_MAX_MS, PET_SYNC_EVERY_MS, POLICY_CHECK_MS, POLICY_SEEN_MS
 from ssalmeok.update.version import VERSION
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -112,7 +112,8 @@ def build():
                                         "PUSH_MAX_CLICKS", "PUSH_MAX_GEMS", "ABSORBED_MAX")),
                      REMOTE_MAX_PRESSES=REMOTE_MAX_PRESSES, REMOTE_MAX_CLICKS=REMOTE_MAX_CLICKS,
                      REMOTE_MAX_GEMS=REMOTE_MAX_GEMS),
-        "policy": {"POLICY_CHECK_MS": POLICY_CHECK_MS, "POLICY_SEEN_MS": POLICY_SEEN_MS, "DUE_MAX_MS": DUE_MAX_MS},
+        "policy": {"POLICY_CHECK_MS": POLICY_CHECK_MS, "POLICY_SEEN_MS": POLICY_SEEN_MS, "DUE_MAX_MS": DUE_MAX_MS,
+                   "PET_SYNC_EVERY_MS": PET_SYNC_EVERY_MS},
         # 서버 주소와 공개용 키 (누구에게 보여도 되는 값). 환경 변수로 바꾼 값이 아니라 config 의 기본 상수
         "server": {"url": config.SUPABASE_URL, "key": config.SUPABASE_KEY, "providers": list(config.PROVIDERS)},
     }

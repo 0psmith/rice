@@ -111,3 +111,29 @@ describe('기본 난수', () => {
     for (let i = 0; i < 50; i++) expect(defaultRng.choices(['a', 'b', 'c'], [0, 1, 0])).toBe('b')
   })
 })
+
+describe('mirror (같이 치는 기기가 서버 기록으로 맞춤)', () => {
+  it('기록은 바꾸고 이 기기의 초당 횟수·최고 기록·마지막 입력은 그대로, pending 은 키 입력으로 더한다', () => {
+    const { game, clock } = makeGame()
+    game.press(3, 100.0)
+    game.press(2, 100.5)
+    game.updateCps(100.6)
+    const best = game.best
+    const last = game.lastPress
+    clock.t = 101.0
+    const server = newFarm()
+    server.coins = 77
+    game.mirror(1000, server, 4)
+    expect(game.farm.coins).toBe(77)
+    expect(game.total).toBe(1004)
+    expect(game.best).toBe(best)
+    expect(game.lastPress).toBe(last)
+    expect(game.updateCps(100.7)).toBe(5) // 최근 입력도 그대로
+  })
+
+  it('pending 이 0 이면 서버 기록 그대로', () => {
+    const { game } = makeGame()
+    game.mirror(500, newFarm())
+    expect(game.total).toBe(500)
+  })
+})

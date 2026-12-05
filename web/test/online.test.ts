@@ -1,0 +1,599 @@
+// 온라인 서비스 시험 (파이썬 ui/online.py 의 OnlineService, tests/test_online_service.py·test_multi_device.py 의 시간표 사례).
+// 진짜 서버·시계·브라우저 탭은 쓰지 않습니다 (가짜 서버 FakeServer, 가짜 시간표 FakeScheduler, 가짜 잠금·페이지).
+import { beforeEach, describe, expect, it } from 'vitest'
+import { builtinAnimals } from '../src/core/animals'
+import { ContentTables } from '../src/core/content'
+import { type Farm, isDict, newFarm } from '../src/core/farm'
+import { Game } from '../src/core/game'
+import { type Api } from '../src/net/api'
+import { type Auth, type AuthUser } from '../src/net/auth'
+import { ServerClock } from '../src/net/clock'
+import { MemoryStorage, SyncStore } from '../src/net/store'
+import { ABSORB_IDLE_EVERY_MS, LEASE_MS, PUSH_EVERY_MS, UPLOAD_EVERY_MS } from '../src/net/syncRules'
+import { VERSION } from '../src/net/version'
+import { type AskKind, type LockManagerLike, Online, type PageLike, webLock } from '../src/app/online'
+import { FakeScheduler } from './fakeScheduler'
+import { FakeServer, MIN_VERSION_HINT, type Row, fail } from './fakeServer'
+
+const T0 = Date.UTC(2027, 0, 15, 8, 0, 0)
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// ---------- 가짜들 ----------
+/** 로그인 (supabase-js 대신): 사람 하나, 켤 때 INITIAL_SESSION 을 한 번 알림 */
+class FakeAuth implements Auth {
+  user: AuthUser | null
+  private readonly cbs = new Set<(u: AuthUser | null, e: string) => void>()
+  constructor(
+    readonly srv: FakeServer,
+    uid: string | null,
+  ) {
+    this.user = uid ? { id: uid, email: null, providers: ['google'] } : null
+  }
+  /** 지금 로그인한 사람으로 부르는 통로 */
+  api(): Api {
+    const pick = () => this.srv.api(this.user?.id ?? null)
+    return {
+      rpc: (n, a) => pick().rpc(n, a),
+      select: (t, c, o) => pick().select(t, c, o),
+      update: (t, v, f, o) => pick().update(t, v, f, o),
+      upsert: (t, r, o) => pick().upsert(t, r, o),
+    }
+  }
+  set(uid: string | null): void {
+    this.user = uid ? { id: uid, email: null, providers: ['google'] } : null
+    for (const cb of this.cbs) cb(this.user, uid ? 'SIGNED_IN' : 'SIGNED_OUT')
+  }
+  async signIn(): Promise<void> {}
+  async signOut(): Promise<void> {
+    this.set(null)
+  }
+  onUser(cb: (u: AuthUser | null, e: string) => void): () => void {
+    this.cbs.add(cb)
+    const u = this.user
+    queueMicrotask(() => cb(u, 'INITIAL_SESSION'))
+    return () => this.cbs.delete(cb)
+  }
+  async currentUser(): Promise<AuthUser | null> {
+    return this.user
+  }
+  async myProfile(): Promise<Record<string, unknown> | null> {
+    const r = await this.api().rpc('my_profile')
+    return isDict(r) ? r : null
+  }
+  async createProfile(nickname: string): Promise<Record<string, unknown> | null> {
+    const r = await this.api().rpc('create_profile', { nickname })
+    return isDict(r) ? r : null
+  }
+}
+
+/** 브라우저 페이지 (visibilitychange / pagehide) */
+class FakePage implements PageLike {
+  state = 'visible'
+  private readonly cbs = new Map<string, Set<() => void>>()
+  visibility(): string {
+    return this.state
+  }
+  on(type: 'visibilitychange' | 'pagehide', cb: () => void): () => void {
+    const set = this.cbs.get(type) ?? new Set()
+    set.add(cb)
+    this.cbs.set(type, set)
+    return () => set.delete(cb)
+  }
+  fire(type: 'visibilitychange' | 'pagehide'): void {
+    for (const cb of this.cbs.get(type) ?? []) cb()
+  }
+  hide(): void {
+    this.state = 'hidden'
+    this.fire('visibilitychange')
+  }
+  show(): void {
+    this.state = 'visible'
+    this.fire('visibilitychange')
+  }
+}
+
+/** Web Locks (navigator.locks) 흉내: 같은 브라우저의 탭들이 같이 씀 */
+class FakeLocks implements LockManagerLike {
+  private readonly held = new Set<string>()
+  request<T>(name: string, options: { ifAvailable?: boolean }, cb: (lock: { name: string } | null) => Promise<T> | T): Promise<T> {
+    if (this.held.has(name)) {
+      if (options.ifAvailable) return Promise.resolve(cb(null))
+      throw new Error('시험에서는 ifAvailable 만 씀')
+    }
+    this.held.add(name)
+    return Promise.resolve(cb({ name })).finally(() => this.held.delete(name))
+  }
+}
+
+/** 동시에 몇 개의 요청이 서버로 가는지 세는 통로 (요청마다 진짜 매크로 한 바퀴 늦춤) */
+function concurrency(inner: Api): { api: Api; max: () => number } {
+  let cur = 0
+  let max = 0
+  const wrap =
+    <A extends unknown[], R>(fn: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      cur++
+      max = Math.max(max, cur)
+      try {
+        await new Promise((r) => setTimeout(r, 1))
+        return await fn(...a)
+      } finally {
+        cur--
+      }
+    }
+  return {
+    api: {
+      rpc: wrap((n: string, a?: Record<string, unknown>) => inner.rpc(n, a)),
+      select: wrap((t: string, c?: string, o?: Parameters<Api['select']>[2]) => inner.select(t, c, o)),
+      update: wrap((t: string, v: Record<string, unknown>, f: Record<string, string>, o?: { returning?: boolean }) => inner.update(t, v, f, o)),
+      upsert: wrap((t: string, r: Record<string, unknown> | Record<string, unknown>[], o?: { onConflict?: string; returning?: boolean }) =>
+        inner.upsert(t, r, o),
+      ),
+    },
+    max: () => max,
+  }
+}
+
+// ---------- 준비 ----------
+interface Tab {
+  online: Online
+  game: Game
+  store: SyncStore
+  saves: { gems: number; owed: number }[]
+  asks: [AskKind, unknown][]
+  answer: { conflict: string | null; blocked: string | null }
+}
+
+interface Ctx {
+  sched: FakeScheduler
+  srv: FakeServer
+  clock: ServerClock
+  storage: MemoryStorage
+  auth: FakeAuth
+  page: FakePage
+  locks: FakeLocks
+  tab: Tab
+  makeTab(o?: { api?: Api; farm?: Farm; total?: number; page?: FakePage }): Tab
+  save(): Row | null
+  writes(): number
+}
+
+function setup(): Ctx {
+  const sched = new FakeScheduler(T0)
+  const srv = new FakeServer({ now: () => sched.now })
+  srv.addUser('u1', '쌀먹왕')
+  const clock = new ServerClock(() => sched.now)
+  const storage = new MemoryStorage()
+  const auth = new FakeAuth(srv, 'u1')
+  const page = new FakePage()
+  const locks = new FakeLocks()
+  const tabs: Tab[] = []
+  const makeTab: Ctx['makeTab'] = (o = {}) => {
+    const tables = new ContentTables()
+    const game = new Game(o.farm ?? newFarm(), { total: o.total ?? 0, tables, animals: builtinAnimals(), clock: () => sched.now / 1000 })
+    const store = new SyncStore(storage, { uuid: () => 'web-1', now: () => sched.now })
+    const saves: Tab['saves'] = []
+    const answer: Tab['answer'] = { conflict: null, blocked: null }
+    const asks: Tab['asks'] = []
+    const online: Online = new Online({
+      api: o.api ?? auth.api(),
+      auth,
+      game,
+      store,
+      scheduler: sched,
+      clock,
+      page: o.page ?? page,
+      lock: webLock(locks),
+      log: () => {},
+      saveGame: () => {
+        saves.push({ gems: game.gems, owed: online.engine?.appliedGems() ?? 0 })
+        return store.saveRecord(game.total, game.farm)
+      },
+    })
+    online.onAsk(async (kind, info) => {
+      asks.push([kind, info])
+      if (kind === 'conflict') return answer.conflict
+      if (kind === 'blocked') return answer.blocked
+      return null
+    })
+    const tab = { online, game, store, saves, asks, answer }
+    tabs.push(tab)
+    return tab
+  }
+  sched.settle = async () => {
+    for (const t of tabs) await t.online.idle()
+  }
+  const tab = makeTab()
+  return {
+    sched,
+    srv,
+    clock,
+    storage,
+    auth,
+    page,
+    locks,
+    tab,
+    makeTab,
+    save: () => srv.users.get('u1')?.save ?? null,
+    writes: () => srv.count('update', 'saves') + srv.count('upsert', 'saves'),
+  }
+}
+
+/** 다른 기기(PC)가 쓴 서버 기록 */
+function pcRow(total: number, farm: Farm, updatedAt: number, extra: Row = {}): Row {
+  return {
+    user_id: 'u1',
+    total,
+    farm: structuredClone(farm),
+    level: 1,
+    app_version: VERSION,
+    device_id: 'pc',
+    device_name: '거실 PC',
+    updated_at: iso(updatedAt),
+    absorbed: {},
+    absorbed_gems: {},
+    season: 1,
+    ...extra,
+  }
+}
+
+async function started(t: Tab = c.tab): Promise<void> {
+  await t.online.start()
+  await t.online.idle()
+}
+
+function press(t: Tab, n: number): void {
+  const counted = t.game.press(n, null, Array.from({ length: n }, (_, i) => c.sched.now / 1000 + i * 0.2))
+  t.online.count(counted, 0)
+}
+
+/** 다른 기기(PC)가 2분 안에 쓴 기록이 서버에 있음: 웹은 같이 치는 기기가 됨 */
+async function asHelper(): Promise<void> {
+  c.srv.users.get('u1')!.save = pcRow(500, { ...newFarm(), coins: 70 }, c.sched.now - 10_000)
+  await started()
+  expect(c.tab.online.helping).toBe(true)
+}
+
+let c: Ctx
+beforeEach(() => {
+  c = setup()
+})
+
+describe('켤 때', () => {
+  it('서버 기록이 없으면 올리고 주 기기가 됨, 기기 버전을 알림', async () => {
+    await started()
+    expect(c.tab.online.status).toBe('synced')
+    expect(c.writes()).toBe(1)
+    expect(c.save()?.device_id).toBe('web-1')
+    expect(c.srv.devices).toHaveLength(1)
+    expect(c.srv.devices[0][1]).toMatchObject({ p_os: 'web', p_edition: 'web' })
+  })
+
+  it('로그인하지 않았으면 서버에 아무것도 묻지 않음', async () => {
+    c.auth.user = null
+    await started()
+    expect(c.tab.online.status).toBe('off')
+    await c.sched.advance(5 * 60_000)
+    expect(c.srv.requests).toHaveLength(0)
+  })
+
+  it('1시간마다 기기 버전을 다시 알림', async () => {
+    await started()
+    await c.sched.advance(60 * 60_000)
+    expect(c.srv.devices).toHaveLength(2)
+  })
+})
+
+describe('화면을 떠날 때', () => {
+  it('숨김과 pagehide 가 같이 와도 한 번만 올림', async () => {
+    await started()
+    const before = c.writes()
+    press(c.tab, 5)
+    c.page.hide()
+    c.page.fire('pagehide')
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(before + 1)
+    expect(c.save()?.total).toBe(c.tab.game.total)
+    c.page.show()
+    c.page.hide() // 바뀐 것이 없으면 올리지 않음
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(before + 1)
+  })
+
+  it('같이 치는 기기는 숨길 때 밀린 횟수를 보냄 (올리지 않음)', async () => {
+    await asHelper()
+    const writes = c.writes()
+    press(c.tab, 4)
+    c.page.hide()
+    c.page.fire('pagehide')
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(writes)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ presses: 4 })
+    expect(c.srv.count('rpc', 'push_presses')).toBe(1) // 켤 때는 보내지 않고(다음 5초 일에서 알림), 숨길 때 한 번
+  })
+})
+
+describe('시간표', () => {
+  it('주 기기는 60초마다 바뀐 기록만 올리고, 농장을 바꾸면 3초 뒤 올림', async () => {
+    await started()
+    const w = c.writes()
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(c.writes()).toBe(w) // 바뀐 것 없음
+    press(c.tab, 3)
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(c.writes()).toBe(w + 1)
+    c.tab.game.farm.coins += 10 // 사기 흉내
+    c.tab.online.farmChanged()
+    await c.sched.advance(3000)
+    expect(c.writes()).toBe(w + 2)
+  })
+
+  it('같이 치는 기기는 10초마다 보내고 20초마다 서버 기록으로 맞춤', async () => {
+    await asHelper()
+    press(c.tab, 3)
+    await c.sched.advance(PUSH_EVERY_MS)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ presses: 3 })
+    // PC 가 기록을 고침 (켜 있음)
+    c.srv.users.get('u1')!.save = pcRow(900, { ...newFarm(), coins: 123 }, c.sched.now)
+    await c.sched.advance(20_000)
+    expect(c.tab.game.farm.coins).toBe(123)
+    expect(c.tab.online.status).toBe('helper')
+  })
+
+  it('같이 치는 기기: count 는 밀린 몫을 바로 이 브라우저에 씀', async () => {
+    await asHelper()
+    c.tab.online.count(7, 0)
+    const st = JSON.parse(c.storage.getItem('ssalmeok:sync') ?? '{}')
+    expect(st.outbox).toMatchObject({ presses: 7 })
+  })
+
+  it('주 기기가 꺼져 2분이 지나면 같이 치던 기기가 이어 받음', async () => {
+    await asHelper()
+    c.srv.setSaveTime('u1', c.sched.now - LEASE_MS - 1000)
+    await c.sched.advance(20_000)
+    expect(c.tab.online.helping).toBe(false)
+    expect(c.tab.online.status).toBe('synced')
+    expect(c.save()?.device_id).toBe('web-1')
+    expect(c.tab.online.notice).toContain('거실 PC')
+  })
+})
+
+describe('같이 치는 기기에서 막기', () => {
+  it('guard("buy") 는 막고 묻기, 고르지 않으면 그대로 같이 치기', async () => {
+    await asHelper()
+    expect(c.tab.online.guard('buy')).toBe(false)
+    await c.tab.online.idle()
+    expect(c.tab.asks.map((a) => a[0])).toEqual(['blocked'])
+    expect(c.tab.online.helping).toBe(true)
+  })
+
+  it('"여기를 주 기기로" 고르면 이어 받음', async () => {
+    await asHelper()
+    c.tab.answer.blocked = 'take_over'
+    expect(c.tab.online.guard('buy')).toBe(false)
+    await c.tab.online.idle()
+    expect(c.tab.online.helping).toBe(false)
+    expect(c.save()?.device_id).toBe('web-1')
+    expect(c.tab.game.total).toBe(500) // 서버 기록으로
+    expect(c.tab.online.guard('buy')).toBe(true)
+  })
+
+  it('주 기기면 막지 않음', async () => {
+    await started()
+    expect(c.tab.online.guard('buy')).toBe(true)
+    expect(c.tab.asks).toHaveLength(0)
+  })
+})
+
+describe('충돌', () => {
+  it('묻고, 서버 기록을 고르면 그것으로 바꾸고 이 기기 기록은 남김', async () => {
+    c.srv.users.get('u1')!.save = pcRow(200, { ...newFarm(), coins: 9 }, c.sched.now - LEASE_MS - 60_000)
+    c.tab.game.replace(50, { ...newFarm(), coins: 3 })
+    c.tab.answer.conflict = 'server'
+    await started()
+    expect(c.tab.asks.map((a) => a[0])).toEqual(['conflict'])
+    expect(c.tab.online.status).toBe('synced')
+    expect(c.tab.game.total).toBe(200)
+    expect(c.tab.store.backups().map((b) => b.label)).toEqual(['local'])
+  })
+})
+
+describe('새 버전 (stale_web)', () => {
+  it('서버가 최소 버전으로 거절하면 멈추고, 60초가 지나도 다시 올리지 않음', async () => {
+    await started()
+    c.srv.appConfig.set('min_app_version', '99.0.0')
+    press(c.tab, 3)
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(c.tab.online.status).toBe('stale_web')
+    expect(c.tab.online.notice).toContain('새로 고쳐')
+    const tries = c.writes()
+    press(c.tab, 3)
+    c.tab.online.farmChanged()
+    await c.sched.advance(5 * UPLOAD_EVERY_MS)
+    c.page.hide()
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(tries)
+    expect(c.tab.online.status).toBe('stale_web')
+  })
+
+  it('save_version_older (확인과 쓰기 사이에 더 새 버전이 씀) 도 같음', async () => {
+    // 읽기는 예전 버전으로 보이는 통로 (확인한 뒤 더 새 버전이 쓴 것 흉내)
+    const inner = c.auth.api()
+    const api: Api = {
+      ...inner,
+      select: async (t, cols, o) =>
+        (await inner.select(t, cols, o)).map((r) => (isDict(r) && 'app_version' in r ? { ...r, app_version: VERSION } : r)),
+    }
+    const tab = c.makeTab({ api, page: new FakePage() })
+    await started(tab)
+    c.save()!.app_version = '99.0.0'
+    press(tab, 2)
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(tab.online.status).toBe('stale_web')
+    const tries = c.writes()
+    press(tab, 2)
+    await c.sched.advance(2 * UPLOAD_EVERY_MS)
+    expect(c.writes()).toBe(tries)
+  })
+
+  it('새 웹 버전을 찾으면 (정책 확인이 알림) 올리기를 멈춤', async () => {
+    await started()
+    c.tab.online.newVersion('9.9.9')
+    expect(c.tab.online.status).toBe('stale_web')
+    expect(c.tab.online.staleVersion).toBe('9.9.9')
+    const w = c.writes()
+    press(c.tab, 5)
+    await c.sched.advance(3 * UPLOAD_EVERY_MS)
+    c.page.hide()
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(w)
+  })
+
+  it('줄에서 기다리던 올리기도 새 버전을 알면 하지 않음', async () => {
+    await started()
+    const w = c.writes()
+    press(c.tab, 5)
+    void c.tab.online.flush() // 줄에 섬 (아직 차례가 오지 않음)
+    c.tab.online.newVersion('9.9.9')
+    await c.tab.online.idle()
+    expect(c.writes()).toBe(w)
+    expect(c.tab.online.syncBusy).toBe(false)
+  })
+
+  it('같이 치는 기기도 새 버전이면 보내지 않음 (밀린 몫은 남음)', async () => {
+    await asHelper()
+    c.tab.online.newVersion('9.9.9')
+    const pushes = c.srv.count('rpc', 'push_presses')
+    press(c.tab, 4)
+    await c.sched.advance(60_000)
+    c.page.hide()
+    await c.tab.online.idle()
+    expect(c.srv.count('rpc', 'push_presses')).toBe(pushes)
+    expect(c.tab.online.engine!.unsent().presses).toBe(4)
+  })
+})
+
+describe('보석 (흔들기)', () => {
+  it('주 기기: 흔들기 보석은 기록에 바로 더함', async () => {
+    await started()
+    c.tab.online.count(0, 2)
+    expect(c.tab.game.gems).toBe(2)
+    expect(c.tab.online.engine!.unsent().gems).toBe(0)
+  })
+
+  it('같이 치는 기기: 보석은 밀린 몫으로 보내고, 화면에는 기록 위에 더해 보임', async () => {
+    await asHelper()
+    const base = c.tab.game.gems
+    c.tab.online.count(0, 3)
+    expect(c.tab.game.gems).toBe(base) // 기록에는 넣지 않음
+    expect(c.tab.online.displayGems()).toBe(base + 3)
+    await c.sched.advance(PUSH_EVERY_MS)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 3 })
+    expect(c.tab.online.displayGems()).toBe(base + 3) // 보냈지만 아직 주 기기가 반영하지 않음
+  })
+
+  it('주 기기 웹이 자기 우편함 줄의 보석을 정확히 한 번 반영', async () => {
+    await started()
+    c.tab.online.engine!.count(0, 2) // 같이 치던 때 밀린 보석이 남음
+    expect(c.tab.online.displayGems()).toBe(2)
+    await c.sched.advance(UPLOAD_EVERY_MS) // tick 이 보석만 우편함으로 보냄
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 2 })
+    await c.sched.advance(ABSORB_IDLE_EVERY_MS) // 우편함 읽기 (자기 줄 포함)
+    expect(c.tab.game.gems).toBe(2)
+    expect(c.tab.online.displayGems()).toBe(2)
+    await c.sched.advance(5 * ABSORB_IDLE_EVERY_MS + UPLOAD_EVERY_MS)
+    expect(c.tab.game.gems).toBe(2) // 다시 더하지 않음
+    expect((c.save()?.farm as Farm).gems).toBe(2)
+  })
+
+  it('예전 서버: tick 이 기록에 넣은 보석은 더함 -> 저장 -> 알림 순서', async () => {
+    c.srv.oldGems = true
+    await started()
+    c.tab.online.engine!.count(0, 2) // 예전 서버라 기록 길
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect((c.save()?.farm as Farm).gems).toBe(2)
+    expect(c.tab.game.gems).toBe(2)
+    // 더한 뒤 저장할 때는 아직 알리기 전 (owed 2), 알린 뒤에는 0
+    const at = c.tab.saves.findIndex((s) => s.gems === 2)
+    expect(at).toBeGreaterThanOrEqual(0)
+    expect(c.tab.saves[at].owed).toBe(2)
+    expect(c.tab.online.engine!.appliedGems()).toBe(0)
+    await c.sched.advance(3 * UPLOAD_EVERY_MS)
+    expect(c.tab.game.gems).toBe(2)
+    expect((c.save()?.farm as Farm).gems).toBe(2)
+  })
+
+  it('예전 서버: 같이 치던 기기가 이어 받으면 밀린 보석을 한 번 넣음 (claim)', async () => {
+    c.srv.oldGems = true
+    await asHelper()
+    c.tab.online.count(0, 2)
+    await c.sched.advance(PUSH_EVERY_MS) // 예전 서버: 보석은 못 보내고 모아 둠
+    expect(c.tab.online.engine!.gemsHeld).toBe(true)
+    expect(c.tab.online.notice).toContain('보석')
+    c.srv.setSaveTime('u1', c.sched.now - LEASE_MS - 1000)
+    await c.sched.advance(20_000) // 맞추기 -> 이어 받기
+    expect(c.tab.online.helping).toBe(false)
+    expect((c.save()?.farm as Farm).gems).toBe(2)
+    expect(c.tab.game.gems).toBe(2)
+    expect(c.tab.online.engine!.appliedGems()).toBe(0)
+    const at = c.tab.saves.findIndex((s) => s.gems === 2)
+    expect(c.tab.saves[at].owed).toBe(2)
+  })
+
+  it('보석 보내기 오류는 상태에 보이고, 키 입력 올리기는 그대로 함', async () => {
+    await started()
+    c.srv.rpcs.set('push_presses', () => fail('boom', 500))
+    c.tab.online.engine!.count(0, 1)
+    press(c.tab, 4)
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(c.save()?.total).toBe(c.tab.game.total)
+    expect(c.tab.online.error).not.toBe('')
+    expect(c.tab.online.engine!.unsent().gems).toBe(1)
+  })
+})
+
+describe('한 줄로 부르기', () => {
+  it('타이머·숨김·지금 동기화가 겹쳐도 엔진 일은 한 번에 하나', async () => {
+    const counter = concurrency(c.auth.api())
+    const tab = c.makeTab({ api: counter.api, page: new FakePage() })
+    await started(tab)
+    expect(tab.online.status).toBe('synced')
+    tab.online.engine!.count(0, 1)
+    press(tab, 3)
+    tab.online.farmChanged()
+    tab.online.syncNow()
+    ;(tab.online as unknown as { flush(): Promise<void> }).flush()
+    await c.sched.advance(2 * UPLOAD_EVERY_MS)
+    await tab.online.idle()
+    expect(counter.max()).toBe(1)
+    expect(c.save()?.total).toBe(tab.game.total)
+  })
+})
+
+describe('탭 두 개', () => {
+  it('한 탭만 맞추고, 다른 탭은 안내만. 앞 탭을 닫으면 이어 받음', async () => {
+    await started()
+    expect(c.tab.online.leader).toBe(true)
+    const counter = concurrency(c.auth.api())
+    const reqs: string[] = []
+    const api: Api = {
+      rpc: (n, a) => (reqs.push(n), counter.api.rpc(n, a)),
+      select: (t, cols, o) => (reqs.push(t), counter.api.select(t, cols, o)),
+      update: (t, v, f, o) => (reqs.push(t), counter.api.update(t, v, f, o)),
+      upsert: (t, r, o) => (reqs.push(t), counter.api.upsert(t, r, o)),
+    }
+    const b = c.makeTab({ api, page: new FakePage() })
+    await started(b)
+    expect(b.online.leader).toBe(false)
+    expect(b.online.otherTab).toBe(true)
+    expect(b.online.notice).toBe('다른 탭에서 쌀먹이 열려 있어요')
+    press(b, 3)
+    await c.sched.advance(2 * UPLOAD_EVERY_MS)
+    expect(reqs.filter((r) => r !== 'my_profile')).toEqual([])
+    c.tab.online.stop()
+    await c.sched.advance(UPLOAD_EVERY_MS)
+    expect(b.online.leader).toBe(true)
+    expect(b.online.otherTab).toBe(false)
+    expect(reqs).toContain('saves')
+  })
+})

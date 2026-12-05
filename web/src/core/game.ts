@@ -595,6 +595,21 @@ export class Game {
     this.coinFrac = 0.0
   }
 
+  /** 같이 치는 기기: 서버 기록(공유 농장)으로 바꿉니다 (파이썬 Controller.apply_mirror 의 게임 쪽). 이 기기의 초당 횟수·최고 기록·
+   * 최근 입력·마지막 입력 시각은 그대로 두고(20초마다 0 으로 돌아가지 않게), pending(이 기기에서 쳤지만 아직 서버 기록에 없는 키 입력)은
+   * remoteInput 으로 더해 화면에만 보입니다 (같이 치는 기기의 기록은 올리지 않음) */
+  mirror(total: number, farm: Farm, pending = 0): void {
+    const { best, curCps, lastPress, lastPressMono } = this
+    const recent = this.recent
+    this.replace(total, farm)
+    this.best = best
+    this.curCps = curCps
+    this.lastPress = lastPress
+    this.lastPressMono = lastPressMono
+    this.recent = recent
+    if (pending > 0) this.remoteInput(pending, 0)
+  }
+
   /** 기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로 */
   reset(): void {
     this.replace(0, newFarm(this.tables.cropRows()))
