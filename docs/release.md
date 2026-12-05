@@ -18,11 +18,18 @@
    ```powershell
    uv run python scripts/check.py v2.4
    ```
-4. 커밋하고 태그를 올립니다.
+4. 커밋해 PR로 올리고, 승인을 받아 합친 뒤 master에서 태그를 올립니다(2026-12-05부터 master에는 PR로만 합침, `AGENTS.md` 2절).
    ```powershell
-   git commit -am "v2.4"
-   git tag v2.4
-   git push origin master v2.4
+   git switch -c release/v2.5.0
+   git commit -am "v2.5.0"
+   git push -u origin release/v2.5.0
+   gh pr create --fill
+   # 승인을 받은 뒤
+   gh pr merge --merge --delete-branch
+   git switch master
+   git pull --ff-only
+   git tag v2.5.0
+   git push origin v2.5.0
    ```
 5. GitHub Actions(`build`)가 다음을 합니다. 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
    - `build` job: 읽기 권한(`contents: read`)만 가진다. 다음 순서로 진행한다.
