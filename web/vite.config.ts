@@ -1,6 +1,6 @@
 // 웹 쌀먹 빌드 설정. 상대 경로(base './')로 빌드해서 어느 주소(GitHub Pages 하위 폴더 등)에 올려도 동작합니다.
 // 그림·글꼴은 저장소 맨 위의 resources/ 에 하나만 두고, 빌드할 때 dist/res/ 로 복사합니다 (웹 폴더에 따로 복사해 커밋하지 않음).
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -18,10 +18,30 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
+/** 화면이 그림 파일이 있는지 미리 알게 내장 동물 폴더의 파일 이름 목록을 모듈로 줍니다 (virtual:ssalmeok-animal-files).
+ * 브라우저는 폴더를 볼 수 없어서 (파이썬 ui/main/animals.py 는 시트 -> <id>_<상태>_32px.gif -> 다른 크기 GIF 순서로 찾음) */
+const ANIMAL_FILES = 'virtual:ssalmeok-animal-files'
+
+export function animalFiles(dir: string = join(RESOURCES, 'animals')): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  if (!existsSync(dir)) return out
+  for (const name of readdirSync(dir).sort()) {
+    const sub = join(dir, name)
+    if (statSync(sub).isDirectory()) out[name] = readdirSync(sub).filter((f) => /\.(png|gif)$/i.test(f)).sort()
+  }
+  return out
+}
+
 function resourcesPlugin(): Plugin {
   let outDir = ''
   return {
     name: 'ssalmeok-resources',
+    resolveId(id) {
+      return id === ANIMAL_FILES ? '\0' + ANIMAL_FILES : null
+    },
+    load(id) {
+      return id === '\0' + ANIMAL_FILES ? `export default ${JSON.stringify(animalFiles())}` : null
+    },
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir)
     },

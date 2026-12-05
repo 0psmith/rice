@@ -6,105 +6,19 @@ import { ContentTables } from '../src/core/content'
 import { type Farm, isDict, newFarm } from '../src/core/farm'
 import { Game } from '../src/core/game'
 import { type Api } from '../src/net/api'
-import { type Auth, type AuthUser } from '../src/net/auth'
 import { ServerClock } from '../src/net/clock'
 import { MemoryStorage, SyncStore } from '../src/net/store'
 import { ABSORB_IDLE_EVERY_MS, LEASE_MS, PUSH_EVERY_MS, UPLOAD_EVERY_MS } from '../src/net/syncRules'
 import { VERSION } from '../src/net/version'
-import { type AskKind, type LockManagerLike, Online, type PageLike, type TabLock, webLock } from '../src/app/online'
+import { type AskKind, Online, type TabLock, webLock } from '../src/app/online'
 import { FakeScheduler } from './fakeScheduler'
+import { FakeAuth, FakeLocks, FakePage } from './fakeAuth'
 import { FakeServer, MIN_VERSION_HINT, type Row, fail } from './fakeServer'
 
 const T0 = Date.UTC(2027, 0, 15, 8, 0, 0)
 const iso = (ms: number) => new Date(ms).toISOString()
 
-// ---------- 가짜들 ----------
-/** 로그인 (supabase-js 대신): 사람 하나, 켤 때 INITIAL_SESSION 을 한 번 알림 */
-class FakeAuth implements Auth {
-  user: AuthUser | null
-  private readonly cbs = new Set<(u: AuthUser | null, e: string) => void>()
-  constructor(
-    readonly srv: FakeServer,
-    uid: string | null,
-  ) {
-    this.user = uid ? { id: uid, email: null, providers: ['google'] } : null
-  }
-  /** 지금 로그인한 사람으로 부르는 통로 */
-  api(): Api {
-    const pick = () => this.srv.api(this.user?.id ?? null)
-    return {
-      rpc: (n, a) => pick().rpc(n, a),
-      select: (t, c, o) => pick().select(t, c, o),
-      update: (t, v, f, o) => pick().update(t, v, f, o),
-      upsert: (t, r, o) => pick().upsert(t, r, o),
-    }
-  }
-  set(uid: string | null): void {
-    this.user = uid ? { id: uid, email: null, providers: ['google'] } : null
-    for (const cb of this.cbs) cb(this.user, uid ? 'SIGNED_IN' : 'SIGNED_OUT')
-  }
-  async signIn(): Promise<void> {}
-  async signOut(): Promise<void> {
-    this.set(null)
-  }
-  onUser(cb: (u: AuthUser | null, e: string) => void): () => void {
-    this.cbs.add(cb)
-    const u = this.user
-    queueMicrotask(() => cb(u, 'INITIAL_SESSION'))
-    return () => this.cbs.delete(cb)
-  }
-  async currentUser(): Promise<AuthUser | null> {
-    return this.user
-  }
-  async myProfile(): Promise<Record<string, unknown> | null> {
-    const r = await this.api().rpc('my_profile')
-    return isDict(r) ? r : null
-  }
-  async createProfile(nickname: string): Promise<Record<string, unknown> | null> {
-    const r = await this.api().rpc('create_profile', { nickname })
-    return isDict(r) ? r : null
-  }
-}
-
-/** 브라우저 페이지 (visibilitychange / pagehide) */
-class FakePage implements PageLike {
-  state = 'visible'
-  private readonly cbs = new Map<string, Set<() => void>>()
-  visibility(): string {
-    return this.state
-  }
-  on(type: 'visibilitychange' | 'pagehide', cb: () => void): () => void {
-    const set = this.cbs.get(type) ?? new Set()
-    set.add(cb)
-    this.cbs.set(type, set)
-    return () => set.delete(cb)
-  }
-  fire(type: 'visibilitychange' | 'pagehide'): void {
-    for (const cb of this.cbs.get(type) ?? []) cb()
-  }
-  hide(): void {
-    this.state = 'hidden'
-    this.fire('visibilitychange')
-  }
-  show(): void {
-    this.state = 'visible'
-    this.fire('visibilitychange')
-  }
-}
-
-/** Web Locks (navigator.locks) 흉내: 같은 브라우저의 탭들이 같이 씀 */
-class FakeLocks implements LockManagerLike {
-  private readonly held = new Set<string>()
-  request<T>(name: string, options: { ifAvailable?: boolean }, cb: (lock: { name: string } | null) => Promise<T> | T): Promise<T> {
-    if (this.held.has(name)) {
-      if (options.ifAvailable) return Promise.resolve(cb(null))
-      throw new Error('시험에서는 ifAvailable 만 씀')
-    }
-    this.held.add(name)
-    return Promise.resolve(cb({ name })).finally(() => this.held.delete(name))
-  }
-}
-
+// ---------- 가짜들 (로그인·페이지·잠금은 test/fakeAuth.ts) ----------
 /** 동시에 몇 개의 요청이 서버로 가는지 세는 통로 (요청마다 진짜 매크로 한 바퀴 늦춤) */
 function concurrency(inner: Api): { api: Api; max: () => number } {
   let cur = 0

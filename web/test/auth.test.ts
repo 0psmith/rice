@@ -284,3 +284,60 @@ describe('진짜 클라이언트와 맞음', () => {
     expect(makeAuth(real, new FakeServer().api(), loc('https://a.test/'))).toBeTruthy()
   })
 })
+
+describe('진짜 supabase-js 의 켤 때 알림 (INITIAL_SESSION)', () => {
+  // 온라인 서비스는 첫 알림을 받아야 로그인 상태를 안 것으로 보고, 그 전에 흔든 보석을 들고 있다가 길을 정합니다 (app/online.ts releaseShake).
+  // 그래서 로그인 기억이 없거나 깨졌어도 첫 알림(null)이 꼭 와야 합니다. 서버에는 닿지 않습니다 (fetch 가 늘 실패).
+  // fetch: 기본은 늘 닿지 않음. 만료된 기억은 서버가 '다시 받을 수 없는 토큰'(400)이라고 답하는 경우로 봄
+  // (오프라인에서 만료된 기억이면 supabase-js 가 토큰 새로 받기를 몇 번 다시 해 보느라 첫 알림이 약 25초 늦게 옵니다. 그래도 옴)
+  function realAuth(stored: Record<string, string>, fetch?: typeof globalThis.fetch) {
+    const mem = new Map(Object.entries(stored))
+    const client = makeClient({
+      url: 'http://127.0.0.1:9',
+      storage: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v), removeItem: (k) => void mem.delete(k) },
+      fetch:
+        fetch ??
+        (async () => {
+          throw new TypeError('오프라인 (시험)')
+        }),
+      detectSessionInUrl: false,
+      autoRefreshToken: false,
+    })
+    return makeAuth(client, new FakeServer().api(), loc('https://a.test/'))
+  }
+  function first(auth: ReturnType<typeof makeAuth>): Promise<[AuthUser | null, string]> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('첫 알림이 오지 않음')), 3000)
+      const stop = auth.onUser((u, e) => {
+        clearTimeout(timer)
+        stop()
+        resolve([u, e])
+      })
+    })
+  }
+
+  it('로그인 기억이 없으면 null 로 한 번 알림', async () => {
+    expect(await first(realAuth({}))).toEqual([null, 'INITIAL_SESSION'])
+  })
+
+  it('로그인 기억이 깨졌거나 만료돼 새로 받지 못해도 첫 알림(null)은 옴', async () => {
+    const [u, e] = await first(realAuth({ 'sb-127-auth-token': '{깨진 글' }))
+    expect([u, e]).toEqual([null, 'INITIAL_SESSION'])
+    const expired = JSON.stringify({
+      access_token: 'x',
+      refresh_token: 'y',
+      token_type: 'bearer',
+      expires_in: 3600,
+      expires_at: 1,
+      user: { id: 'u1', aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' },
+    })
+    const refused = async () =>
+      new Response(JSON.stringify({ code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    // 이때 첫 알림은 SIGNED_OUT 일 수도 있음 (어느 쪽이든 '로그인 안 함'을 알게 됨)
+    const [u2] = await first(realAuth({ 'sb-127-auth-token': expired }, refused))
+    expect(u2).toBeNull()
+  })
+})

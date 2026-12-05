@@ -1,7 +1,13 @@
-// 웹 쌀먹의 시작점. 지금은 빈 화면에 이름과 버전만 보입니다 (버전은 PC 앱과 같은 숫자, game-data.json 에서 읽음).
-import data from './data/game-data.json'
+// 웹 쌀먹의 시작점. 화면 틀은 ui/app.ts 의 startApp.
+// 개발 서버(npm run dev)에서만 주소 뒤 ?demo=... 로 가짜 서버 화면을 켤 수 있습니다 (ui/demo.ts, 빌드에는 들어가지 않음).
+import { startApp } from './ui/app'
 
-const app = document.getElementById('app')
-if (app) {
-  app.textContent = `쌀먹 ${data.version}`
+const root = document.getElementById('app')
+if (root) {
+  const demo = import.meta.env.DEV ? new URLSearchParams(location.search).get('demo') : null
+  if (demo) {
+    void import('./ui/demo').then((m) => startApp(root, m.demoDeps(demo)))
+  } else {
+    startApp(root)
+  }
 }

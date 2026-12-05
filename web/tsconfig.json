@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test", "plugins", "vite.config.ts"]
+  "include": ["src", "test", "e2e", "plugins", "vite.config.ts", "playwright.config.ts"]
 }

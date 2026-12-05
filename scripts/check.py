@@ -224,6 +224,22 @@ def check_web_golden():
         fail(msg)
 
 
+def check_web_view_golden():
+    """웹 화면 점검용 정답 파일(web/test/golden_view/*.json: 동물 걷기·작물 %·레벨 진행·배율 표시·매크로 글)이 지금 파이썬 view/ 로
+    다시 만든 것과 같은지 봄 (scripts/web_view_golden.py)"""
+    print("웹 화면 정답 파일: web/test/golden_view/*.json")
+    spec = importlib.util.spec_from_file_location("web_view_golden", ROOT / "scripts" / "web_view_golden.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 화면 정답 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
 def check_web():
     """웹 버전(web/)의 타입 점검과 테스트: npm run typecheck, npm test (테스트에는 파이썬 정답 파일과 같은지 보는 것도 있음).
     처음이라 web/node_modules 가 없으면 npm ci 로 먼저 설치합니다. Node 가 없으면 건너뜁니다(실패 아님).
@@ -274,6 +290,7 @@ def main():
     check_mac_imports()
     check_web_data()
     check_web_golden()
+    check_web_view_golden()
     check_web()
     run_tests()
     if errors:
