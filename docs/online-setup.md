@@ -311,7 +311,13 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `policy_too_late` | `admin_set_rates`, content 쓰기 | 예약 시각이 30일 넘게 뒤 |
 | `policy_invalid` | `policy_seen` | 번호가 없거나 음수이거나 지금 번호보다 큼, 또는 앱 버전이 20자 넘음 |
 
-### 오락실 (`20261216000000_arcade.sql`)
+### 오락실 (`20261216000000_arcade.sql`, 두더지 잡기 `20261218000000_arcade_whack.sql`)
+
+`20261218000000_arcade_whack.sql`(2.9.0, 아직 운영 서버에 올리지 않음)은 하루 상한과 시작 제한을 게임마다로 바꾸고 두더지 잡기(`whack`)를 더합니다. 아래 표와 설명의 "모든 게임을 합친" 상한은 이 마이그레이션 전의 동작입니다.
+- `arcade_config()`의 `games`에 `whack` `{"max_cps"}`(초당 최대 클릭, 기본 8, 서버 범위 1~100, 앱 관리 창은 1~30)이 더해집니다. 이 마이그레이션이 저장된 `app_config` `arcade`도 한 번 다시 쓰므로 정책 번호가 한 번 오릅니다.
+- `daily_cap`(기본 30)은 게임마다 따로 적용됩니다. `arcade_daily`의 기본 키는 `(user_id, day, game)`입니다.
+- `arcade_start`의 한도(`arcade_busy`)는 1시간에 그 게임으로 60판입니다(이전에는 모든 게임 합쳐 20번).
+- `arcade_finish`의 `whack` 확인: `p_counts` = `{"hits", "taps", "stage"}`.
 
 자세한 규칙은 `docs/plans/2026-12-04-미니게임-오락실.md`의 "보석과 하루 상한", "주간 순위와 1등 보상", "서버". 시각·날짜는 모두 서버 기준이고, 하루는 한국 시각 0시, 주는 한국 시각 월요일 0시에 시작합니다.
 
