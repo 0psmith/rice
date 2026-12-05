@@ -691,7 +691,7 @@ describe('엔진: 시즌', () => {
   })
 })
 
-describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음', () => {
+describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음 (예전 서버: 기록 길)', () => {
   /** 예전 서버에서 같이 치던 기기: 보석 2개가 밀려 있음 (gemsHeld) */
   async function heldHelper(): Promise<SyncEngine> {
     c.srv.oldGems = true
@@ -711,13 +711,13 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음', ()
     expect(planStart(d, server, eng.role, eng.deviceId, c.clock.now())).toBe(RESUME)
     await eng.push() // 보내지 못한 보석은 그대로
     const [total, f, applied] = await eng.claim(server!)
-    // 돌려준 기록에는 없고 세 번째 값으로 알려 줌 (부르는 쪽: 서버 기록으로 바꿔 끼우고 그만큼 더함)
+    // 돌려준 기록에는 없고 세 번째 값으로 알려 줌 (부르는 쪽: 서버 기록으로 바꿔 끼우고 더하고 저장하고 ack)
     expect([total, f.gems, applied]).toEqual([200, 0, 2])
     expect((c.save()!.farm as Farm).gems).toBe(2)
-    f.gems += applied
-    expect(c.save()!.device_id).toBe(eng.deviceId)
     expect(eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
     expect(stateOf(c.storage).outbox).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    f.gems += applied
+    eng.ackAppliedGems(applied)
     // 그 뒤 켤 때 NOTHING 이어도 두 번 넣지 않음
     const [d2] = await eng.checkStart(total, f)
     expect(d2.action).toBe(NOTHING)
@@ -730,12 +730,13 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음', ()
     await expect(eng.claim(stale)).rejects.toBeInstanceOf(LeaseLostError)
     expect(eng.unsent().gems).toBe(2)
     expect(stateOf(c.storage).outbox).toMatchObject({ gems: 2 })
+    expect(stateOf(c.storage).gem_fold).toBeUndefined() // 서버가 거절: 들어가지 않았음을 앎
     expect((c.save()!.farm as Farm).gems).toBe(0)
     c.srv.offline = true
     await expect(eng.claim(c.save()!)).rejects.toBeInstanceOf(NetError)
     expect(eng.unsent().gems).toBe(2)
     c.srv.offline = false
-    const [, f, applied] = await eng.claim(c.save()!)
+    const [, f, applied] = await eng.claim(c.save()!) // 표시가 남아 있어도 서버 행이 그대로라 안 들어갔음을 알고 한 번 넣음
     expect([f.gems, applied, (c.save()!.farm as Farm).gems, eng.unsent().gems]).toEqual([0, 2, 2, 0])
   })
 
@@ -748,38 +749,47 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음', ()
     expect(eng.heldGems()).toBe(2)
     const [got, , applied] = await eng.takeOver(...B, { claim: true })
     expect([got![1].gems, applied, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([0, 2, 2, 0])
+    const live = farm({ ...got![1], gems: got![1].gems + applied })
+    eng.ackAppliedGems(applied)
     // resolve(LOCAL): 화면 기록은 그대로(null), 넣은 보석만 알려 줌
     eng.count(0, 3)
     c.srv.users.get('u1')!.save = pcRow(A, 3_600_000, c)
-    const [rec, , n] = await eng.resolve(LOCAL, ...B, c.save())
-    expect([rec, n, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([null, 3, 3, 0])
-    const [none, , zero] = await eng.resolve(LOCAL, B[0], farm({ ...B[1], gems: 3 }), c.save())
-    expect([none, zero, (c.save()!.farm as Farm).gems]).toEqual([null, 0, 3]) // 밀린 보석이 없으면 0
+    const [rec, , n] = await eng.resolve(LOCAL, got![0], live, c.save())
+    expect([rec, n, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([null, 3, 5, 0])
+    live.gems += n
+    eng.ackAppliedGems(n)
+    const [none, , zero] = await eng.resolve(LOCAL, got![0], live, c.save())
+    expect([none, zero, (c.save()!.farm as Farm).gems]).toEqual([null, 0, 5]) // 밀린 보석이 없으면 0
   })
 
-  it('주 기기 켤 때 NOTHING 이어도 밀린 보석이 있으면 UPLOAD, 올리면 넣어지고 tick 도 넣어 올림', async () => {
+  it('예전 서버: 주 기기 켤 때 NOTHING 이어도 밀린 보석이 있으면 UPLOAD, 올리면 넣어지고 tick 도 넣어 올림', async () => {
+    c.eng.gemsHeld = true // 예전 서버라는 것을 앎
     await c.eng.upload(...A)
     c.eng.count(0, 2) // 예: 같이 치다 남은 보석
     const [d] = await c.eng.checkStart(...A)
     expect([d.action, d.moved, d.record?.[1].gems ?? 0]).toEqual([UPLOAD, false, 0]) // 기록은 바꾸지 않음 (보석은 upload 가 넣음)
     expect(c.eng.heldGems()).toBe(2) // 올리기 전에는 그대로
     await c.eng.upload(...A)
-    expect([(c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([2, 0])
-    const live = farm({ ...A[1], gems: A[1].gems + c.eng.takeAppliedGems() })
-    expect(live.gems).toBe(2)
+    expect([(c.save()!.farm as Farm).gems, c.eng.heldGems(), c.eng.appliedGems()]).toEqual([2, 0, 2])
+    const live = farm({ ...A[1], gems: A[1].gems + c.eng.appliedGems() })
+    c.eng.ackAppliedGems(2)
     // tick: 기록이 같아도 밀린 보석을 넣어 올리고 넣은 수만 알려 줌
     c.eng.count(0, 1)
     const t = await c.eng.tick(A[0], live, { force: true })
     expect([t.action, t.heldGemsApplied, t.record, (c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([UPLOAD, 1, null, 3, 0])
     live.gems += t.heldGemsApplied
+    c.eng.ackAppliedGems(t.heldGemsApplied)
     expect((await c.eng.tick(A[0], live, { force: true })).action).toBe(NOTHING)
   })
 
-  it('upload 의 counted 는 보석을 빼지 않음 (보석은 upload 가 저절로 넣음)', async () => {
+  it('upload 의 counted 는 보석을 빼지 않음 (예전 서버면 보석은 upload 가 저절로 넣음)', async () => {
     c.eng.count(4, 2)
     await c.eng.upload(...A, { counted: { presses: 4, clicks: 0 } })
-    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
-    expect([(c.save()!.farm as Farm).gems, c.eng.takeAppliedGems(), c.eng.takeAppliedGems()]).toEqual([2, 2, 0])
+    expect(c.eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 2 }) // 보석 칸이 있는 서버면 기록에 넣지 않음 (우편함 길)
+    expect((c.save()!.farm as Farm).gems).toBe(0)
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    expect([(c.save()!.farm as Farm).gems, c.eng.unsent().gems, c.eng.appliedGems()]).toEqual([2, 0, 2])
   })
 })
 
@@ -812,12 +822,14 @@ describe('고침 2차: 밀린 보석은 화면 기록에 더하기만, 계정 �
         live.farm.exp += 7
       }),
     })
+    eng.gemsHeld = true // 기록 길
     await eng.upload(live.total, live.farm)
     eng.count(0, 2) // 서버가 받은 적 없는 보석
     typing = true
     const t = await eng.tick(live.total, structuredClone(live.farm), { force: true })
     expect([t.action, t.heldGemsApplied, t.record, t.moved]).toEqual([UPLOAD, 2, null, false])
-    live.farm.gems += t.heldGemsApplied // 약속: 더하기만 (기록을 바꿔 끼우지 않음)
+    live.farm.gems += t.heldGemsApplied // 약속: 더하기만 (기록을 바꿔 끼우지 않음) -> 저장 -> ack
+    eng.ackAppliedGems(t.heldGemsApplied)
     expect([live.total, live.farm.exp, live.farm.gems]).toEqual([107, 107, 2]) // 올리는 동안 친 7번이 남음
     expect([c.save()!.total, (c.save()!.farm as Farm).gems]).toEqual([100, 2]) // 서버에는 아직 7번 전 기록 + 보석
     const t2 = await eng.tick(live.total, live.farm, { force: true })
@@ -826,29 +838,31 @@ describe('고침 2차: 밀린 보석은 화면 기록에 더하기만, 계정 �
     expect((await eng.tick(live.total, live.farm, { force: true })).action).toBe(NOTHING)
   })
 
-  it('잘못 써도(넣은 보석을 화면에 더하지 않고 그 기록을 그대로 올림) 보석은 두 번 들어가거나 사라지지 않음', async () => {
+  it('넣은 보석을 화면에 더하지 않고(ack 도 없이) 그 기록을 그대로 올려도 두 번 들어가거나 사라지지 않음', async () => {
+    c.eng.gemsHeld = true
     await c.eng.upload(...A)
     c.eng.count(0, 2)
     const [d] = await c.eng.checkStart(...A)
     expect(d.action).toBe(UPLOAD)
-    await c.eng.upload(...A) // takeAppliedGems 를 부르지 않음
+    await c.eng.upload(...A) // 더하지도 ack 하지도 않음
     expect((c.save()!.farm as Farm).gems).toBe(2)
-    // 화면 기록(보석 0)을 다시 올려도 서버 보석은 2 그대로
-    await c.eng.upload(...A)
+    await c.eng.upload(...A) // 화면 기록(보석 0)을 다시 올려도 서버 보석은 2 그대로
     expect((c.save()!.farm as Farm).gems).toBe(2)
     const t = await c.eng.tick(...A, { force: true })
-    expect([t.heldGemsApplied, (c.save()!.farm as Farm).gems]).toEqual([2, 2]) // 이제 넘겨줌 (한 번만)
+    expect([t.heldGemsApplied, (c.save()!.farm as Farm).gems]).toEqual([2, 2]) // 아직 더할 것으로 알려 줌
     const live = farm({ ...A[1], gems: 2 })
-    expect([(await c.eng.tick(A[0], live, { force: true })).action, c.eng.takeAppliedGems()]).toEqual([NOTHING, 0])
+    c.eng.ackAppliedGems(2)
+    expect([(await c.eng.tick(A[0], live, { force: true })).action, c.eng.appliedGems()]).toEqual([NOTHING, 0])
     expect((c.save()!.farm as Farm).gems).toBe(2)
   })
 
   it('넣은 보석을 화면에 더하지 않은 채 서버 기록을 받으면(download·claim) 다시 넣지 않음', async () => {
+    c.eng.gemsHeld = true
     await c.eng.upload(...A)
     c.eng.count(0, 2)
-    await c.eng.upload(...A) // 서버 2, 화면에 더할 것 2 (안 받아 감)
+    await c.eng.upload(...A) // 서버 2, 화면에 더할 것 2 (안 더함)
     const got = (await c.eng.download())!
-    expect([got[1].gems, c.eng.takeAppliedGems()]).toEqual([2, 0]) // 받은 기록에 이미 있음
+    expect([got[1].gems, c.eng.appliedGems()]).toEqual([2, 0]) // 받은 기록에 이미 있음
     await c.eng.upload(...got)
     expect((c.save()!.farm as Farm).gems).toBe(2)
     c.eng.count(0, 1)
@@ -863,13 +877,222 @@ describe('고침 2차: 밀린 보석은 화면 기록에 더하기만, 계정 �
     c.uid.id = 'other' // 같은 브라우저에서 다른 계정으로 로그인
     c.srv.addUser('other', '남')
     const eng = c.make({ api: c.srv.api('other') })
+    eng.gemsHeld = true // 기록 길이어도
     expect(eng.heldGems()).toBe(2) // 아직 확인 전
     const t = await eng.tick(...B, { force: true })
     expect([t.action, t.heldGemsApplied]).toEqual([UPLOAD, 0])
     const other = c.srv.users.get('other')!.save!
     expect([other.total, (other.farm as Farm).gems]).toEqual([200, 0])
     expect(eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
+    expect(c.srv.inbox.get('other')).toBeUndefined() // 우편함 길로도 보내지 않음
     expect((c.save()!.farm as Farm).gems).toBe(0) // 계정 u1 의 기록도 그대로
+  })
+})
+
+describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓힘', () => {
+  /** 주 기기 화면 쪽이 하는 우편함 반영 흉내: 더할 보석을 돌려주고 반영 위치를 적음 */
+  async function absorbGems(eng: SyncEngine): Promise<number> {
+    const rows = await eng.fetchInbox()
+    const [dg, pos] = inboxGemDelta(rows, eng.absorbedGems())
+    eng.setPositions(undefined, pos)
+    return dg
+  }
+
+  /** 서버에 쓰기(update / upsert)가 서버에 닿기 전에 n 번 NetError 인 Api (쓰기가 들어가지 않은 채 끊김) */
+  function failWrites(api: Api, n: number): Api {
+    let left = n
+    return new Proxy(api, {
+      get(target, key, recv) {
+        const v = Reflect.get(target, key, recv)
+        if ((key === 'update' || key === 'upsert') && typeof v === 'function') {
+          return async (...args: unknown[]) => {
+            if (left > 0) {
+              left--
+              throw new NetError()
+            }
+            return v.apply(target, args)
+          }
+        }
+        return typeof v === 'function' ? v.bind(target) : v
+      },
+    })
+  }
+
+  it('보석 칸이 있는 서버: 밀린 보석은 우편함 길로 (기록에 넣지 않음), 올리기 응답을 잃고 DOWNLOAD 여도 한 번만', async () => {
+    await c.eng.upload(...A)
+    c.eng.count(5, 2) // 주 기기에 남은 보석 2 (키 입력 5 는 부르는 쪽 몫)
+    const live = structuredClone(A)
+    c.srv.dropSaveReply = 1 // 올리기 응답을 잃음
+    live[0] += 1
+    live[1].exp += 1 // 바뀐 기록이라 올림
+    await expect(c.eng.tick(...live, { force: true })).rejects.toBeInstanceOf(NetError)
+    const row = c.srv.inbox.get('u1')!.get(c.eng.deviceId)!
+    expect([row.presses, row.gems]).toEqual([0, 2]) // 보석만 보냄
+    expect([(c.save()!.farm as Farm).gems, c.eng.heldGems(), stateOf(c.storage).gem_fold]).toEqual([0, 0, undefined])
+    // 다시 켬: 서버가 바뀌었고 이 기록은 기준 그대로 -> DOWNLOAD
+    const eng = c.make()
+    const [d, server] = await eng.checkStart(...A)
+    expect(d.action).toBe(DOWNLOAD)
+    const got = (await eng.download(server))!
+    got[1].gems += eng.appliedGems()
+    got[1].gems += await absorbGems(eng) // 주 기기가 우편함을 반영
+    expect(got[1].gems).toBe(2)
+    await eng.upload(...got)
+    expect([await absorbGems(eng), (c.save()!.farm as Farm).gems]).toEqual([0, 2]) // 다시 읽어도 더하지 않음
+    // push 응답을 잃어도 같은 seq 로 다시 보내 한 번만
+    eng.count(0, 3)
+    c.srv.dropPushReply = 1
+    await expect(eng.tick(...got, { force: true })).rejects.toThrow()
+    await eng.tick(...got, { force: true })
+    expect(c.srv.inbox.get('u1')!.get(eng.deviceId)!.gems).toBe(5)
+    expect(await absorbGems(eng)).toBe(3)
+  })
+
+  it('예전 서버: 넣어 올린 응답을 잃고 DOWNLOAD -> 서버 해시가 같으면 들어간 것으로 보고 두 번 넣지 않음', async () => {
+    c.srv.oldGems = true
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.dropSaveReply = 1
+    await expect(c.eng.upload(...A)).rejects.toBeInstanceOf(NetError)
+    expect((c.save()!.farm as Farm).gems).toBe(2) // 서버에는 들어감
+    expect(stateOf(c.storage).gem_fold).toMatchObject({ gems: 2 })
+    expect(c.eng.heldGems()).toBe(2) // 결과를 모르니 아직 그대로
+    const eng = c.make() // 다시 켬 (예전 서버라는 것은 아직 모름)
+    const [d, server] = await eng.checkStart(...A)
+    expect(d.action).toBe(DOWNLOAD)
+    expect([eng.heldGems(), stateOf(c.storage).gem_fold]).toEqual([0, undefined])
+    const got = (await eng.download(server))!
+    expect([got[1].gems, eng.appliedGems()]).toEqual([2, 0])
+    await eng.upload(...got)
+    eng.gemsHeld = true
+    await eng.tick(...got, { force: true })
+    expect([(c.save()!.farm as Farm).gems, eng.droppedGems]).toEqual([2, 0])
+  })
+
+  it('예전 서버: 넣어 올린 응답을 잃은 뒤 바로 다시 올려도(tick) 먼저 정하므로 두 번 넣지 않음', async () => {
+    c.srv.oldGems = true
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.dropSaveReply = 1
+    await expect(c.eng.tick(...A, { force: true })).rejects.toBeInstanceOf(NetError)
+    const t = await c.eng.tick(...A, { force: true }) // 화면 기록은 아직 보석 0
+    expect([t.heldGemsApplied, (c.save()!.farm as Farm).gems, c.eng.heldGems(), c.eng.droppedGems]).toEqual([2, 2, 0, 0])
+  })
+
+  it('예전 서버: 응답을 잃었는데 쓰기가 들어가지 않았으면 다음 올리기에서 정확히 한 번 넣음', async () => {
+    c.srv.oldGems = true
+    const eng = c.make({ api: failWrites(c.srv.api('u1'), 0) })
+    eng.gemsHeld = true
+    await eng.upload(...A)
+    eng.count(0, 2)
+    const broken = c.make({ api: failWrites(c.srv.api('u1'), 1) })
+    broken.gemsHeld = true
+    await expect(broken.upload(...A)).rejects.toBeInstanceOf(NetError)
+    expect([(c.save()!.farm as Farm).gems, stateOf(c.storage).gem_fold]).toMatchObject([0, { gems: 2 }])
+    const again = c.make()
+    again.gemsHeld = true
+    const t = await again.tick(...A, { force: true })
+    expect([t.action, t.heldGemsApplied, (c.save()!.farm as Farm).gems, again.heldGems(), again.droppedGems]).toEqual([UPLOAD, 2, 2, 0, 0])
+    const live = farm({ ...A[1], gems: 2 })
+    again.ackAppliedGems(2)
+    expect((await again.tick(A[0], live, { force: true })).action).toBe(NOTHING)
+    expect((c.save()!.farm as Farm).gems).toBe(2)
+  })
+
+  it('예전 서버: 응답을 잃은 뒤 다른 기기가 기록을 써서 알 수 없으면 버리고 기록을 남김 (판정 14)', async () => {
+    c.srv.oldGems = true
+    const logs: string[] = []
+    const eng = c.make({ api: c.srv.api('u1') })
+    eng.gemsHeld = true
+    await eng.upload(...A)
+    eng.count(0, 2)
+    c.srv.dropSaveReply = 1
+    await expect(eng.upload(...A)).rejects.toBeInstanceOf(NetError)
+    // 그 사이 PC 가 이어 받아 다른 기록을 씀 (보석 7)
+    c.t.now += 200_000
+    c.srv.users.get('u1')!.save = pcRow([300, farm({ exp: 300, gems: 7 })], 1_000, c)
+    const again = new SyncEngine({
+      api: c.srv.api('u1'),
+      userId: () => c.uid.id,
+      store: new SyncStore(c.storage, { uuid: () => 'never', now: () => c.t.now }),
+      clock: c.clock,
+      log: (m) => logs.push(m),
+    })
+    await again.checkStart(...A)
+    expect([again.heldGems(), again.droppedGems, stateOf(c.storage).gem_fold]).toEqual([0, 2, undefined])
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain('보석 2개')
+    const got = (await again.download())!
+    again.gemsHeld = true
+    await again.upload(...got)
+    expect((c.save()!.farm as Farm).gems).toBe(7) // 다시 넣지 않음
+  })
+
+  it('예전 서버: 알 수 없는 표시가 남은 채 바로 올려도(resolve LOCAL) 먼저 정해 버림 (다른 기기가 받아 간 보석을 또 넣지 않음)', async () => {
+    c.srv.oldGems = true
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    c.srv.dropSaveReply = 1
+    await expect(c.eng.upload(...A)).rejects.toBeInstanceOf(NetError)
+    // PC 가 그 기록(보석 2 들어 있음)을 받아 이어서 씀
+    c.t.now += 200_000
+    c.srv.users.get('u1')!.save = pcRow([150, farm({ exp: 150, gems: 2 })], 1_000, c)
+    const [rec, , n] = await c.eng.resolve(LOCAL, 150, farm({ exp: 150, gems: 2 }), c.save())
+    expect([rec, n, c.eng.droppedGems, (c.save()!.farm as Farm).gems]).toEqual([null, 0, 2, 2])
+  })
+
+  it('claim·download 는 먼저 계정을 확인: 서버 행의 반영 위치를 그대로 이어 올림 (다른 계정 흔적이 지우지 않음)', async () => {
+    const pos = { absorbed: { pad: { presses: 9, clicks: 1 } }, absorbed_gems: { pad: 4 } }
+    // 이 브라우저에 다른 계정이 쓰던 같이 치기 정보가 남아 있음
+    c.storage.setItem('ssalmeok:sync', JSON.stringify({ ...stateOf(c.storage), multi_user: 'someone', absorbed: { x: { presses: 1, clicks: 0 } } }))
+    c.srv.users.get('u1')!.save = pcRow(B, 600_000, c, pos)
+    const eng = c.make()
+    await eng.claim(c.save()!)
+    expect([c.save()!.absorbed, c.save()!.absorbed_gems]).toEqual([pos.absorbed, pos.absorbed_gems])
+    // download 뒤 올리기도 같음
+    c.storage.setItem('ssalmeok:sync', JSON.stringify({ ...stateOf(c.storage), multi_user: 'someone' }))
+    c.srv.users.get('u1')!.save = pcRow(B, 600_000, c, pos)
+    const eng2 = c.make()
+    const got = (await eng2.download())!
+    await eng2.upload(...got)
+    expect([c.save()!.absorbed, c.save()!.absorbed_gems]).toEqual([pos.absorbed, pos.absorbed_gems])
+    // takeOver·resolve 도 계정 확인부터 (다른 계정의 밀린 보석을 넣지 않음)
+    c.storage.setItem('ssalmeok:sync', JSON.stringify({ ...stateOf(c.storage), multi_user: 'someone', outbox: { presses: 0, clicks: 0, gems: 6 } }))
+    const eng3 = c.make()
+    eng3.gemsHeld = true
+    const [, , n] = await eng3.takeOver(...B, { claim: true })
+    expect([n, eng3.heldGems(), (c.save()!.farm as Farm).gems]).toEqual([0, 0, 0])
+    c.storage.setItem('ssalmeok:sync', JSON.stringify({ ...stateOf(c.storage), multi_user: 'someone', outbox: { presses: 0, clicks: 0, gems: 6 } }))
+    const eng4 = c.make()
+    eng4.gemsHeld = true
+    const [, , n4] = await eng4.resolve(LOCAL, ...B, c.save())
+    expect([n4, (c.save()!.farm as Farm).gems]).toEqual([0, 0])
+  })
+
+  it('넣은 보석은 ack 전까지 남음: 더하고 저장하기 전에 꺼져도 다음에 다시 알려 주고 서버에서 빠지지 않음', async () => {
+    c.eng.gemsHeld = true
+    await c.eng.upload(...A)
+    c.eng.count(0, 2)
+    const t = await c.eng.tick(...A, { force: true })
+    expect(t.heldGemsApplied).toBe(2)
+    expect(stateOf(c.storage).gems_owed).toBe(2) // 알려 줬어도 저장된 채 남음
+    // 화면 쪽이 더하고 저장하기 전에 꺼짐 -> 다시 켬 (게임 기록은 보석 0 그대로)
+    const eng = c.make()
+    eng.gemsHeld = true
+    expect(eng.appliedGems()).toBe(2)
+    const t2 = await eng.tick(A[0], A[1], { force: true })
+    expect([t2.heldGemsApplied, (c.save()!.farm as Farm).gems]).toEqual([2, 2]) // 서버에서 빠지지 않음
+    // 이번엔 약속대로: 더함 -> 저장 -> ack
+    const live = farm({ ...A[1], gems: 2 })
+    eng.ackAppliedGems(t2.heldGemsApplied)
+    expect([eng.appliedGems(), stateOf(c.storage).gems_owed]).toEqual([0, undefined])
+    expect((await eng.tick(A[0], live, { force: true })).action).toBe(NOTHING)
+    // ack 는 남은 수까지만 뺌
+    eng.ackAppliedGems(5)
+    expect(eng.appliedGems()).toBe(0)
   })
 })
 

@@ -133,6 +133,8 @@ export class FakeServer {
   // ----- 시험용 장치 -----
   /** 이 수만큼 push_presses 를 받아 더한 뒤 응답 대신 오류(503)를 돌려줌 (응답 잃음 흉내) */
   dropPushReply = 0
+  /** 이 수만큼 saves 쓰기(update / upsert)를 해 둔 뒤 응답 대신 NetError (탭이 닫히거나 연결이 끊겨 응답을 잃음 흉내) */
+  dropSaveReply = 0
   /** 받은 push_presses 인자 */
   readonly pushes: Row[] = []
   /** report_device 로 받은 것 [사용자, 인자] */
@@ -194,7 +196,12 @@ export class FakeServer {
     if (this.offline) throw new NetError()
     if (this.latency) this.tick(this.latency / 2)
     try {
-      return structuredClone(fn())
+      const out = structuredClone(fn())
+      if (this.dropSaveReply > 0 && req.name === 'saves' && (req.kind === 'update' || req.kind === 'upsert')) {
+        this.dropSaveReply--
+        throw new NetError() // 서버에는 썼지만 응답이 오지 않음
+      }
+      return out
     } finally {
       if (this.latency) this.tick(this.latency / 2)
     }
