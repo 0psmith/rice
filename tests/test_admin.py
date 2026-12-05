@@ -834,6 +834,17 @@ class ViewArcadeTest(unittest.TestCase):
             self.assertIn(A.arcade_name("word_rain." + f), p[0])
         self.assertEqual(len(A.arcade_problems({"gem_score": 1, "daily_cap": 999})), 2)
 
+    def test_arcade_keys_per_game(self):
+        self.assertEqual([k for k in A.arcade_keys() if "." in k],
+                         ["word_rain.max_lps", "word_rain.stage_words", "whack.max_cps"])
+
+    def test_max_cps_range(self):
+        self.assertEqual(len(A.arcade_problems({"games": {"whack": {"max_cps": 31}}})), 1)
+        self.assertEqual(len(A.arcade_problems({"games": {"whack": {"max_cps": 0}}})), 1)
+        self.assertEqual(A.arcade_problems({"games": {"whack": {"max_cps": 30}}}), [])
+        self.assertEqual(len(A.arcade_problems({"games": {"word_rain": {"max_cps": 5}}})), 1)   # 그 게임 칸이 아님
+        self.assertEqual(A.arcade_unit("whack.max_cps"), "번")
+
     def test_problems_types(self):
         for bad in (True, "100", None, 150.5, float("nan")):
             self.assertEqual(len(A.arcade_problems({"gem_score": bad})), 1, bad)
@@ -904,7 +915,7 @@ class AdminArcadeTest(AdminUICase):
         win, aw = self.open_arcade()
         self.assertEqual(aw.tab, W.ARCADE)
         t = texts(aw)
-        for name in ("오락실", "점수당 보석", "하루 상한", "1등 보상", "최소 판 시간", "적용", "고급", "펼치기", A.ARCADE_NOTE):
+        for name in ("오락실", "점수당 보석", "게임마다 하루 상한", "1등 보상", "최소 판 시간", "적용", "고급", "펼치기", A.ARCADE_NOTE):
             self.assertIn(name, t)
         self.assertEqual({k: s.value() for k, s in aw.arc_spins.items()},
                          {"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "min_seconds": 10})   # 고급은 접혀 있음
@@ -1036,7 +1047,7 @@ class AdminArcadeTest(AdminUICase):
         self.add_run("p2", 3000, 60.0, game="second")
         extra = {"id": "second", "name": "둘째 게임", "desc": "", "icon": ""}
         games = core_arcade.GAMES + [extra]
-        with (mock.patch.object(core_arcade, "GAMES", games), mock.patch.object(A, "GAMES", games),
+        with (mock.patch.object(core_arcade, "GAMES", games),
               mock.patch.object(W, "GAMES", games), mock.patch.dict(core_arcade.GAME_BY_ID, {"second": extra}),
               mock.patch.dict(type(c).ARCADE_GAMES, {"second": {}})):
             win, aw = self.open_arcade()

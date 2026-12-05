@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
         """판 하나를 시작하고 secs 초 뒤에 끝냄 (서버 시계를 돌림). 끝내기 결과"""
         rid = api.start(game)
         self.cloud.time_shift += secs
-        return api.finish(rid, score, cts or BIG)
+        return api.finish(rid, score, cts or BIG, game)
 
     def sent(self, name):
         return [r.json() for r in self.cloud.srv.find("POST", f"/rest/v1/rpc/{name}")]
@@ -62,7 +62,7 @@ class RunTest(Base):
         self.assertIsInstance(rid, int)
         self.assertGreater(rid, 0)
         self.cloud.time_shift += 20
-        got = self.api.finish(rid, 1700, GOOD)                     # 1700 // 500 = 3
+        got = self.api.finish(rid, 1700, GOOD, "word_rain")                     # 1700 // 500 = 3
         self.assertEqual(got, {"gems": 3, "score": 1700, "best": 1700, "rank": 1, "cap_left": 27, "status": "done"})
 
     def test_too_short_gives_no_gems_but_ranks(self):
@@ -112,23 +112,23 @@ class RunTest(Base):
     def test_second_finish_and_foreign_run_invalid(self):
         rid = self.api.start("word_rain")
         self.cloud.time_shift += 20
-        self.assertEqual(self.api.finish(rid, 1000, GOOD)["status"], "done")
+        self.assertEqual(self.api.finish(rid, 1000, GOOD, "word_rain")["status"], "done")
         with self.assertRaises(ApiError) as cm:
-            self.api.finish(rid, 1000, GOOD)
+            self.api.finish(rid, 1000, GOOD, "word_rain")
         self.assertTrue(cm.exception.matches("arcade_run_invalid"))
         self.assertEqual(str(cm.exception), N.ARCADE_MESSAGES["arcade_run_invalid"])
         mine = self.api.start("word_rain")
         with self.assertRaises(ApiError) as cm:                     # 남의 판
-            self.arcade("b").finish(mine, 100, GOOD)
+            self.arcade("b").finish(mine, 100, GOOD, "word_rain")
         self.assertTrue(cm.exception.matches("arcade_run_invalid"))
         with self.assertRaises(ApiError):                           # 없는 판
-            self.api.finish(999, 100, GOOD)
+            self.api.finish(999, 100, GOOD, "word_rain")
 
     def test_two_hours_later_is_invalid_and_void_on_next_start(self):
         rid = self.api.start("word_rain")
         self.cloud.time_shift += 7300
         with self.assertRaises(ApiError) as cm:
-            self.api.finish(rid, 100, GOOD)
+            self.api.finish(rid, 100, GOOD, "word_rain")
         self.assertTrue(cm.exception.matches("arcade_run_invalid"))
         self.api.start("word_rain")
         self.assertEqual(self.cloud.arcade_runs[rid]["status"], "void")
@@ -156,40 +156,43 @@ class RunTest(Base):
         self.assertGreater(self.api.start("whack"), 0)              # 다른 게임은 따로 셈
 
     def test_whack_run_checked_and_capped_per_game(self):
-        """두더지 판은 가짜 서버(= 서버 private.arcade_check_whack)가 확인하고, 하루 보석은 게임 칸에 따로 쌓임.
-        앱의 clean_counts 는 아직 두더지 칸을 모르므로(다음 작업) 요청을 클라이언트로 직접 보냄."""
+        """두더지 판은 가짜 서버(= 서버 private.arcade_check_whack)가 확인하고, 하루 보석은 게임 칸에 따로 쌓임."""
         day = self.cloud.kst_date(self.cloud.server_time())
         rid = self.api.start("whack")
         self.cloud.time_shift += 60
-        got = self.api.client.rpc("arcade_finish", {"p_run_id": rid, "p_score": 1500,
-                                                    "p_counts": {"hits": 20, "taps": 25, "stage": 3}})
+        got = self.api.finish(rid, 1500, {"hits": 20, "taps": 25, "stage": 3}, "whack")
         self.assertEqual(got, {"gems": 3, "score": 1500, "best": 1500, "rank": 1, "cap_left": 27, "status": "done"})
         self.assertEqual(self.cloud.arcade_daily, {("a", day, "whack"): 3})
         rid = self.api.start("whack")
         self.cloud.time_shift += 60
-        bad = self.api.client.rpc("arcade_finish", {"p_run_id": rid, "p_score": 1500,
-                                                    "p_counts": {"hits": 30, "taps": 25, "stage": 3}})
+        bad = self.api.finish(rid, 1500, {"hits": 30, "taps": 25, "stage": 3}, "whack")
         self.assertEqual((bad["status"], bad["gems"]), ("rejected", 0))
         self.assertEqual(self.cloud.arcade_runs[rid]["reason"], "taps")
 
     def test_sends_whole_numbers_only(self):
         rid = self.api.start("word_rain")
         self.cloud.time_shift += 20
-        self.api.finish(rid, 1700.0, {"words": 20.0, "letters": 100, "stage": 2, "extra": "x"})
+        self.api.finish(rid, 1700.0, {"words": 20.0, "letters": 100, "stage": 2, "extra": "x"}, "word_rain")
         sent = self.sent("arcade_finish")[-1]
         self.assertEqual(sent, {"p_run_id": rid, "p_score": 1700, "p_counts": {"words": 20, "letters": 100, "stage": 2}})
         self.assertIs(type(sent["p_score"]), int)
         self.assertTrue(all(type(v) is int for v in sent["p_counts"].values()))
         rid = self.api.start("word_rain")
-        self.api.finish(rid, -5, None)                              # 이상한 값도 정수로 보냄 (서버가 거절)
+        self.api.finish(rid, -5, None, "word_rain")                              # 이상한 값도 정수로 보냄 (서버가 거절)
         sent = self.sent("arcade_finish")[-1]
         self.assertEqual((sent["p_score"], sent["p_counts"]), (0, {"words": 0, "letters": 0, "stage": 0}))
+
+    def test_finish_sends_game_counts(self):
+        rid = self.api.start("whack")
+        self.cloud.time_shift += 60
+        self.api.finish(rid, 1500, {"hits": 20, "taps": 25, "stage": 3, "words": 9}, "whack")
+        self.assertEqual(self.sent("arcade_finish")[-1]["p_counts"], {"hits": 20, "taps": 25, "stage": 3})
 
     def test_needs_login(self):
         guest = self.arcade("a")
         guest.auth.user_id = None
         n = len(self.cloud.srv.requests)
-        for call in (lambda: guest.start("word_rain"), lambda: guest.finish(1, 1, GOOD), lambda: guest.board("word_rain"),
+        for call in (lambda: guest.start("word_rain"), lambda: guest.finish(1, 1, GOOD, "word_rain"), lambda: guest.board("word_rain"),
                      guest.inbox, lambda: guest.claim([1]), lambda: guest.admin_top("word_rain"),
                      lambda: guest.admin_void(1), lambda: guest.admin_config({"daily_cap": 5})):
             with self.assertRaises(AuthError):
@@ -309,22 +312,28 @@ class CleanTest(unittest.TestCase):
 
     def test_finish(self):
         self.reply("arcade_finish", {"gems": "x", "score": None, "best": "y", "rank": -1, "cap_left": [], "status": "??"})
-        self.assertEqual(self.api.finish(1, 5, GOOD),
+        self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"),
                          {"gems": 0, "score": 0, "best": None, "rank": None, "cap_left": 0, "status": "rejected"})
         self.reply("arcade_finish", {"gems": -4, "score": 1.9e3, "best": 2000, "rank": "3", "cap_left": "7", "status": "done"})
-        self.assertEqual(self.api.finish(1, 5, GOOD),
+        self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"),
                          {"gems": 0, "score": 1900, "best": 2000, "rank": 3, "cap_left": 7, "status": "done"})
         for bad in (None, [], "x", 5):
             self.reply("arcade_finish", bad)
-            self.assertEqual(self.api.finish(1, 5, GOOD)["gems"], 0)
+            self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain")["gems"], 0)
         # 거절된 판(또는 모르는 상태)이면 서버가 보석을 줬다고 해도 0
         for st in ("rejected", "??", None):
             self.reply("arcade_finish", {"gems": 9, "score": 5, "status": st})
-            self.assertEqual(self.api.finish(1, 5, GOOD)["gems"], 0, st)
+            self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain")["gems"], 0, st)
+
+    def test_clean_counts_per_game(self):
+        self.assertEqual(N.clean_counts({"hits": 3, "taps": 5, "stage": 2, "words": 9}, "whack"),
+                         {"hits": 3, "taps": 5, "stage": 2})
+        self.assertEqual(N.clean_counts({"words": 1}, "word_rain"), {"words": 1, "letters": 0, "stage": 0})
+        self.assertEqual(N.clean_counts({"hits": 1}, "nope"), {})
 
     def test_score_and_counts_are_clamped_to_server_limit(self):
         self.reply("arcade_finish", {"status": "done"})
-        self.api.finish(1, 5 * 10 ** 12, {"words": 10 ** 10, "letters": 7, "stage": 1})
+        self.api.finish(1, 5 * 10 ** 12, {"words": 10 ** 10, "letters": 7, "stage": 1}, "word_rain")
         sent = self.srv.find("POST", "/rest/v1/rpc/arcade_finish")[-1].json()
         self.assertEqual(sent["p_score"], 10 ** 9)
         self.assertEqual(sent["p_counts"], {"words": 10 ** 9, "letters": 7, "stage": 1})

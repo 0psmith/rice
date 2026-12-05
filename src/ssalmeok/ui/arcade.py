@@ -184,7 +184,7 @@ class ArcadeService(QObject):
             else:
                 self._grant_server(score, seconds, fin, run["game"])
 
-        self._online().run(lambda: api.finish(run["id"], score, counts), done, "arcade")
+        self._online().run(lambda: api.finish(run["id"], score, counts, run["game"]), done, "arcade")
         return None
 
     def _short(self, seconds):

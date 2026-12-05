@@ -811,7 +811,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             if self.arc_adv:
                 for g in GAMES:
                     self.section(lay, g["name"])
-                    for field, name, desc, unit in A.GAME_ROWS:
+                    for field, name, desc, unit in A.GAME_ROWS.get(g["id"], ()):
                         self.arc_row(lay, f"{g['id']}.{field}", name, desc, unit)
             self.note(lay, A.ARCADE_NOTE)
             self.arc_problem = label("", "gold9")

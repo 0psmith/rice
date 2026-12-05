@@ -178,8 +178,7 @@ class RunTest(ArcadeCase):
         self.assertEqual(arc.left("whack"), DEFAULT_CONFIG["daily_cap"])
 
     def test_whack_server_grant_lands_in_whack_only(self):
-        """로그인한 두더지 판: 서버가 준 보석(1500 // 500 = 3)은 farm arcade.by_game["whack"]에만 쌓이고, word_rain 상한은 그대로.
-        clean_counts 가 아직 두더지 칸(hits/taps/stage)을 보내지 않으므로(다음 작업) 판을 보내는 쪽만 그대로 통과시킴."""
+        """로그인한 두더지 판: 서버가 준 보석(1500 // 500 = 3)은 farm arcade.by_game["whack"]에만 쌓이고, word_rain 상한은 그대로."""
         arc = self.service("u1")
         cap = DEFAULT_CONFIG["daily_cap"]
         gems = self.ctl.game.gems
@@ -187,9 +186,8 @@ class RunTest(ArcadeCase):
         arc.begin("whack")
         self.idle()
         self.cloud.time_shift += 60.0
-        with mock.patch("ssalmeok.net.arcade.clean_counts", side_effect=dict):
-            arc.end("whack", 1500, counts, 60.0)
-            self.idle()
+        arc.end("whack", 1500, counts, 60.0)
+        self.idle()
         [res] = self.results
         self.assertEqual((res["mode"], res["gems"], res["score"]), ("server", 3, 1500))
         self.assertEqual(self.ctl.game.gems, gems + 3)
