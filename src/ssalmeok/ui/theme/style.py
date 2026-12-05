@@ -247,7 +247,7 @@ QLabel#tiny {{ color: {c['SUB']}; {F(8)} }}
 QFrame#lvcur {{ background: {c['PANEL']}; border: none; border-radius: 6px; }}
 QFrame#lvrow {{ background: transparent; border: none; }}
 QFrame#infobox {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
-QTextEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 8px;
+QTextEdit, QPlainTextEdit {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 8px;
              selection-background-color: {c['HOT']}; selection-color: {c['ON_HOT']}; {F(10)} }}
 QFrame#banner {{ background: {c['HOT']}; border: none; }}
 QFrame#banner QLabel {{ background: transparent; color: {c['ON_HOT']}; {F(10, 'bold')} }}

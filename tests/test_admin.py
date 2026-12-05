@@ -876,8 +876,8 @@ class ViewArcadeTest(unittest.TestCase):
         self.assertIn("다음에 끝나는 판", A.ARCADE_NOTE)
         self.assertIn("1분", A.ARCADE_NOTE)
         self.assertEqual(W.ARCADE, 4)
-        self.assertEqual(W.ADMIN_TABS[-1], "오락실")
-        self.assertEqual(len(W.ADMIN_TABS), 5)
+        self.assertEqual(W.ADMIN_TABS[W.ARCADE], "오락실")
+        self.assertEqual(len(W.ADMIN_TABS), 6)
 
 
 class AdminArcadeTest(AdminUICase):
