@@ -43,6 +43,33 @@ def crop_rows(crop_name, cur):
     return out
 
 
+LEVELUP_SHORT = "코인이 부족합니다"          # 코인이 모자란 채 [레벨업]을 눌렀을 때 안내
+LEVELUP_MAX = "최고 레벨이에요"
+
+
+def crop_levelup(game, crop_name):
+    """작물 레벨 표 창의 [레벨업] 버튼 규칙 (읽기만. 값은 상점 > 레벨업 줄과 같은 game.price_for('level')).
+    돌려주는 값: state('none' 안 가진 작물 / 'max' 최고 레벨 / 'short' 코인 부족 / 'ok' 올릴 수 있음),
+    price(올리는 값, 없으면 None), show(버튼을 보일지), active(누를 수 있는지: ok·short. 코인이 모자란 것도 눌러야 안내가 뜸),
+    can(코인까지 충분해 올릴 수 있는지: ok), tip(말풍선),
+    ask(확인 글. ok 일 때), message(눌렀을 때 안내 글. short 일 때, 코인이 모자라면 확인 상자를 띄우지 않음)"""
+    st = game.crop_state(crop_name)
+    price = None if st is None else game.price_for("level", crop_name)
+    if st is None:
+        state = "none"
+    elif price is None:
+        state = "max"
+    elif game.farm["coins"] < price:
+        state = "short"
+    else:
+        state = "ok"
+    tip = {"none": "", "max": LEVELUP_MAX, "short": f"{price:,}코인으로 작물 레벨을 올려요 (코인이 부족해요)" if price else "",
+           "ok": f"{price:,}코인으로 작물 레벨을 올려요" if price else ""}[state]
+    return {"state": state, "price": price, "show": state != "none", "active": state in ("ok", "short"), "can": state == "ok", "tip": tip,
+            "ask": f"{price:,}코인이 들어요. 레벨을 올릴까요?" if state == "ok" else "",
+            "message": LEVELUP_SHORT if state == "short" else ""}
+
+
 def read_text(path):
     """글 파일 내용. 메모장 저장 방식(UTF-8 / CP949)에 상관없이 한글이 안 깨지게. 못 읽으면 빈 글자."""
     try:
