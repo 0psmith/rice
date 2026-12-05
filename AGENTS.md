@@ -156,6 +156,7 @@ net/                     온라인 (Qt 없음, 표준 라이브러리만): confi
 devtools/pets.py         LocalPetStore: resources/animals 를 직접 고침 (Qt 없음, 디버그 모드 전용)
 view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, gacha, info, cosmetics, progress, effects, sprites, monitors, online,
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자), record(설정 창 기록 탭의 평생 기록 한 줄),
+                         cards(설정 card_clear: 기본 화면 작물 칸 투명도 %, 예전 스위치 card_translucent 이어 받기),
                          content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
                          arcade(오락실 창 글자: 카드·결과·순위 줄, 보너스 안내)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
