@@ -255,28 +255,28 @@ class AccountNickUITest(OnlineUICase):
         buttons(acc, "닉네임 바꾸기")[0].click()
         APP.processEvents()
         self.assertEqual(acc.nick_edit.text(), "쌀먹왕")
-        [ok] = buttons(acc, "바꾸기")
-        self.assertFalse(ok.isEnabled())                             # 그대로면 못 누름 (말풍선만)
-        self.assertEqual(ok.toolTip(), V.NICK_SAME)
+        self.assertEqual(buttons(acc, "바꾸기"), [acc.nick_ok])
+        self.assertFalse(acc.nick_ok.isEnabled())                             # 그대로면 못 누름 (말풍선만)
+        self.assertEqual(acc.nick_ok.toolTip(), V.NICK_SAME)
         self.assertIn(V.nick_cost_text(25), texts(acc))
         self.assertIn("3/12자", texts(acc))
         self.assertTrue(buttons(acc, "취소"))
         self.shot(acc, "nick_editor")
         acc.nick_edit.setText("가" * 13)
-        self.assertFalse(ok.isEnabled())
+        self.assertFalse(acc.nick_ok.isEnabled())
         self.assertIn("닉네임은 12자까지예요 (지금 13자).", texts(acc))
         self.assertIn("13/12자", texts(acc))
         self.shot(acc, "nick_editor_too_long")
         asked = []
         acc.confirm = lambda title, text, yes, *a, **k: asked.append(text) or False
         acc.nick_edit.setText("남의이름")
-        self.assertTrue(ok.isEnabled())
-        ok.click()                                                   # 확인 상자에서 취소: 아무것도 안 함
+        self.assertTrue(acc.nick_ok.isEnabled())
+        acc.nick_ok.click()                                                   # 확인 상자에서 취소: 아무것도 안 함
         self.idle()
         self.assertEqual(asked, ["보석 10개를 써서 닉네임을 '남의이름'(으)로 바꿀까요?"])
         self.assertEqual(self.cloud.users["u1"]["profile"]["nickname"], "쌀먹왕")
         acc.confirm = lambda *a, **k: True
-        ok.click()                                                   # 겹치는 이름: 서버가 거절, 보석 그대로
+        acc.nick_ok.click()                                                   # 겹치는 이름: 서버가 거절, 보석 그대로
         self.idle()
         self.assertIn("이미 다른 사람이 쓰는 닉네임이에요.", texts(acc))
         self.assertEqual(win.ctl.game.gems, 25)
@@ -296,10 +296,10 @@ class AccountNickUITest(OnlineUICase):
         win, acc = self.open(10)
         buttons(acc, "닉네임 바꾸기")[0].click()
         acc.nick_edit.setText("새이름")
-        [ok] = buttons(acc, "바꾸기")
-        self.assertTrue(ok.isEnabled())
+        self.assertEqual(buttons(acc, "바꾸기"), [acc.nick_ok])
+        self.assertTrue(acc.nick_ok.isEnabled())
         self.set_gems(win, 9)                                        # 편집기를 연 채 보석이 줄면 바로 꺼짐 (다시 그리지 않음)
-        self.assertFalse(ok.isEnabled())
+        self.assertFalse(acc.nick_ok.isEnabled())
         self.assertIn(V.nick_gems_short(9), texts(acc))
         self.assertEqual(acc.nick_edit.text(), "새이름")
 
@@ -307,16 +307,17 @@ class AccountNickUITest(OnlineUICase):
         win = self.window()
         self.login_as("new")
         win.open_account()
-        acc = win.account_win
-        [start] = buttons(acc, "시작하기")
-        self.assertFalse(start.isEnabled())                          # 빈 칸
+        self.idle()
+        acc = win.account_win                                       # 버튼은 창을 다시 그리면 새로 생기므로 늘 acc.nick_ok 로 봄
+        self.assertEqual(buttons(acc, "시작하기"), [acc.nick_ok])
+        self.assertFalse(acc.nick_ok.isEnabled())                          # 빈 칸
         self.assertTrue(any(V.NICK_FREE_NOTE in t for t in texts(acc)))
         acc.nick_edit.setText("가" * 13)
-        self.assertFalse(start.isEnabled())
+        self.assertFalse(acc.nick_ok.isEnabled())
         self.assertIn("닉네임은 12자까지예요 (지금 13자).", texts(acc))
         self.shot(acc, "nick_first_too_long")
         acc.nick_edit.setText("새 농부")
-        self.assertTrue(start.isEnabled())
+        self.assertTrue(acc.nick_ok.isEnabled())
         self.assertEqual(acc.nick_edit.placeholderText(), "닉네임 (2~12자)")
 
 
