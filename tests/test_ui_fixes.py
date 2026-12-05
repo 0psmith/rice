@@ -337,10 +337,10 @@ class TipsTest(Case):
         self.assertFalse(tips._tip.isVisible())
 
     def test_icon_buttons_have_app_tips(self):
-        """F3: 상단 아이콘 버튼마다 이름 말풍선. QToolTip 이 아니라 앱 말풍선(스킨 색·글꼴)으로 뜸."""
+        """F3: 상단 아이콘 버튼마다 이름 말풍선. QToolTip 이 아니라 앱 말풍선(스킨 색·글꼴)으로 뜸.
+        이슈 #28: 상점·뽑기·공지 버튼은 대메뉴 하나로 묶음 (판 안의 버튼 말풍선은 test_main_menu)"""
         win = self.window()
-        want = {"shop": "상점", "gacha": "뽑기", "notice": "공지·패치노트", "settings": "설정",
-                "minimize": "최소화", "close": "닫기"}
+        want = {"menu": "대메뉴", "settings": "설정", "minimize": "최소화", "close": "닫기"}
         self.assertEqual({k for k, *_ in BUTTONS}, set(want))
         for key, name in want.items():
             btn = win.topbar.buttons[key]
@@ -659,8 +659,9 @@ class GifGlobTest(unittest.TestCase):
 
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
-    POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "공지·패치노트": "notice_win", "레벨 표": "levels_win",
-              "설정": "settings_win", "계정": "account_win", "친구·순위": "social_win"}
+    POPUPS = {"레벨 표": "levels_win", "설정": "settings_win"}
+    SUB_POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "계정": "account_win", "순위": "social_win",
+                  "공지": "notice_win"}
 
     @staticmethod
     def texts(menu):
@@ -668,13 +669,13 @@ class MenuTest(Case):
 
     def check_menu(self, win, switch_text):
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["상점", "뽑기", "오락실", "공지·패치노트", "레벨 표", "작물 레벨 표", "설정", "-",
-                                            "계정", "친구·순위", "-",           # 온라인 (로그인 전: 권한·관리 없음)
+        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "레벨 표", "작물 레벨 표", "-",   # 로그인 전: 권한·관리 없음
                                             switch_text, "최소화", "-", "종료"])
         self.assertIs(menu.parentWidget(), win)                      # 창의 스타일시트(스킨 색·글꼴)를 물려받음
         acts = {a.text(): a for a in menu.actions()}
-        for text, attr in self.POPUPS.items():
-            acts[text].trigger()
+        sub = {a.text(): a for a in acts["대메뉴"].menu().actions()}
+        for text, attr in list(self.POPUPS.items()) + list(self.SUB_POPUPS.items()):
+            (acts[text] if text in acts else sub[text]).trigger()
             APP.processEvents()
             w = getattr(win, attr)
             self.assertIsNotNone(w, text)
