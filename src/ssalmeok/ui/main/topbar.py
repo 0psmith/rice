@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from ssalmeok.core.fmt import fmt
-from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, SYNC_DOT
+from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
@@ -228,17 +228,18 @@ class TopBar(QWidget):
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(4)
             pm = get_pixmap(f"{kind}_16px", MONEY_IMG)
+            pic = None
             if pm is not None:
                 pic = QLabel()
                 pic.setPixmap(pm)
-                set_tip(pic, MONEY_NAME[kind])
+                set_tip(pic, MONEY_TIP[kind])                 # 그림: 무엇인지와 얻는 법
                 rl.addWidget(pic)
             lbl = OutlineLabel("0")
             lbl.setObjectName(kind)
             rl.addWidget(lbl)
             rl.addStretch(1)
             ml.addWidget(row)
-            self.money[kind] = {"lbl": lbl, "icon": pm is not None}
+            self.money[kind] = {"lbl": lbl, "pic": pic, "icon": pm is not None}
         lay.addWidget(pad(money_col, 0, 0, 14, 8), 0, Qt.AlignBottom)
 
         # ----- 버튼 묶음: 버튼 둘레를 받침(PANEL 색)으로 감쌈 -----

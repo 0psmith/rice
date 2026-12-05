@@ -14,6 +14,7 @@ WHEEL_STEP = 40                # 휠 한 칸에 카드 영역이 움직이는 �
 IMG_DIR = "images"
 # 작물 그림(단계 0~3)은 core.content.crop_file 이 찾습니다 (내장 작물: images/<CROP_IMG 이름>_1_seed.png 등, 새싹은 sprout.png)
 MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.png, gem_16px.png)이 없을 때 쓰는 글자
+MONEY_TIP = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}  # 상단 바 재화 그림 말풍선 (숫자 말풍선은 전체 숫자)
 MONEY_IMG = 16                                    # 재화 그림 크기
 BTN_IMG = 32                   # 상단 버튼 그림 크기 (btn_shop / btn_gacha / btn_notice / btn_settings / btn_minimize / btn_close .png)
 
