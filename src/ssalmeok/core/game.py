@@ -337,6 +337,15 @@ class Game:
             done.append("level")
         return done
 
+    def pay_gems(self, n):
+        """보석 n개를 씁니다 (닉네임 바꾸기처럼 다른 곳에서 이미 끝난 일의 값). 가진 것보다 많으면 가진 만큼만 빼고
+        0 아래로 내리지 않습니다. 실제로 뺀 수를 돌려줍니다. 살 수 있는지는 부르는 쪽이 먼저 봅니다."""
+        if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+            return 0
+        paid = min(n, max(0, self.gems))
+        self.gems -= paid
+        return paid
+
     def buy_level_boost(self, mult):
         """보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / None 살 수 없음."""
         lb = next((b for b in LEVEL_BOOSTS if b["mult"] == mult), None)

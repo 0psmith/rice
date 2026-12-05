@@ -22,14 +22,30 @@ class AccountError(OnlineError):
         super().__init__(message or friendly(ApiError(400, code, code)))
 
 
+def clean_nickname(nickname):
+    """보낼 모양의 닉네임: NFC 로 맞추고 앞뒤 공백을 뺌 (검사는 하지 않음)"""
+    return unicodedata.normalize("NFC", str(nickname or "")).strip()
+
+
+def nickname_problem(nick):
+    """clean_nickname 한 닉네임의 문제 글 (없으면 ""). 길이는 글자 수(한글·영문 모두 1자)로 셉니다.
+    서버(profiles 트리거 profiles_check_nickname, char_length 2~12)와 같은 규칙이고, 겹치는지는 서버가 봅니다."""
+    if len(nick) < NICK_MIN:
+        return f"닉네임은 {NICK_MIN}자 이상으로 정해 주세요."
+    if len(nick) > NICK_MAX:
+        return f"닉네임은 {NICK_MAX}자까지예요 (지금 {len(nick)}자)."
+    if any(unicodedata.category(c).startswith("C") for c in nick):
+        return "닉네임에 쓸 수 없는 글자가 있어요."
+    return ""
+
+
 def check_nickname(nickname):
     """앞뒤 공백을 뺀 닉네임. 2~12자가 아니거나 보이지 않는 글자(제어 문자)가 있으면 AccountError('nickname_invalid').
     겹치는지는 서버가 봅니다."""
-    nick = unicodedata.normalize("NFC", str(nickname or "")).strip()
-    if not NICK_MIN <= len(nick) <= NICK_MAX:
-        raise AccountError("nickname_invalid", f"닉네임은 {NICK_MIN}~{NICK_MAX}자로 정해 주세요.")
-    if any(unicodedata.category(c).startswith("C") for c in nick):
-        raise AccountError("nickname_invalid", "닉네임에 쓸 수 없는 글자가 있어요.")
+    nick = clean_nickname(nickname)
+    problem = nickname_problem(nick)
+    if problem:
+        raise AccountError("nickname_invalid", problem)
     return nick
 
 
@@ -127,9 +143,12 @@ class Account:
             return self.my_profile()
         self._need_login()
         try:
-            return _one(self.client.update("profiles", values, {"user_id": eq(self.auth.user_id)}))
+            prof = _one(self.client.update("profiles", values, {"user_id": eq(self.auth.user_id)}))
         except ApiError as e:
             raise _map(e) from e
+        if prof is None and "nickname" in values:     # 고친 줄이 없음 (프로필이 없음 등): 바뀐 것이 없으니 실패로
+            raise AccountError("no_profile", "닉네임을 바꾸지 못했어요. 계정 창을 다시 열어 주세요.")
+        return prof
 
     def _function(self, name, body=None, token=None):
         self._need_login()
