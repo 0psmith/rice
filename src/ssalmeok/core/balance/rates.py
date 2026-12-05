@@ -5,10 +5,11 @@ docs/plans/2026-12-04-정책-예약-적용.md). 서버 game_rates() / game_polic
 - grow: 키 입력 1번에 자라는 작물 진행 (작물 부스트 배수와 곱함)
 - coin: 수확할 때 받는 코인 (손으로 수확, 자동 수확 모두)
 - gem:  마우스 클릭 1번에 보석을 얻을 확률 (GEM_CHANCE 에 곱함, 1을 넘지 않음)
-- gacha_coin: 뽑기에서 동물이 안 나왔을 때 받는 코인 (지금 1,000타당 수입 x GACHA_COIN_RATIO x 이 배수)
+- gacha_coin: 뽑기에서 코인이 나왔을 때 받는 코인 (지금 1,000타당 수입 x GACHA_COIN_RATIO x 이 배수)
 - gacha_cost: 뽑기 1회 가격(보석). 곱한 뒤 반올림하고 1보다 작게 하지 않음 (Game.gacha_cost)
 확률 그대로 (배수가 아님):
-- gacha_animal: 뽑기에서 동물이 나올 확률 (0.01 ~ 1, 기본은 core/balance/gacha.py 의 ANIMAL_CHANCE)
+- gacha_animal: 뽑기에서 동물이 나올 확률 (0.01 ~ 1, 기본은 core/balance/gacha.py 의 ANIMAL_CHANCE).
+  나머지는 코인 : 보석 = COIN_GEM_SPLIT(7 : 1)로 나눔 (보석 확률은 따로 정하지 않음, Game.gacha_odds)
 총 키 입력 횟수(순위·매크로 기준)는 배율과 상관없습니다. 규칙은 core/game.py 의 Game 이 씁니다."""
 import math
 
