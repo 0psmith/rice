@@ -118,3 +118,25 @@ class AccountFitTest(AdminUICase):
         texts = [b.text() for b in aw.findChildren(QAbstractButton) if b.isVisible()]
         for t in ("이 계정 기록 남기기", "합칠 계정 기록 남기기", "그만두기"):
             self.assertIn(t, texts)
+
+    def test_main_device_notice_fits(self):
+        """주 기기 + 같이 치는 기기 + 백업 파일 이름이 든 안내: 띄어쓰기 없는 긴 낱말도 창 폭 안에서 줄을 바꿈 (이슈 #50)"""
+        self.cloud.add_user("u1", "스승사미", role="owner", providers=("google", "kakao"))
+        win = self.window()
+        self.login_as("u1")
+        win.open_account()
+        self.idle()
+        aw, svc = win.account_win, win.ctl.online
+        svc.notice = ("다른 기기(AL03255267)에서 하고 있어서 같이 치기로 켰어요. 여기서 친 횟수도 같은 농장에 더해져요. "
+                      "고르지 않은 기록은 저장 폴더에 data.json.sync-20261206-131327-local.bak 로 남겨 두었어요. "
+                      "설정 > 기록 > 불러오기로 다시 쓸 수 있어요.")
+        svc.helpers = ["AL03255267", "DESKTOP-VERYLONGNAME"]
+        svc.status = "synced"
+        aw.refresh()
+        self.idle()
+        texts = [lb.text().replace("​", "") for lb in aw.findChildren(QLabel) if lb.isVisible()]
+        self.assertTrue(any("같이 치는 기기: AL03255267" in t for t in texts))
+        self.assertTrue(any("data.json.sync-20261206-131327-local.bak" in t for t in texts))   # 보이는 글자는 그대로
+        if os.environ.get("SSALMEOK_SHOTS"):
+            aw.grab().save(os.path.join(os.environ["SSALMEOK_SHOTS"], "account_main_device.png"))
+        self.assertEqual(too_wide(aw), [])
