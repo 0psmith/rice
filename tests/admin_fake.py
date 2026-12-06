@@ -44,6 +44,8 @@ class AdminCloud(FakeCloud):
         s.on("POST", "/rest/v1/rpc/admin_send_mail", self._send_mail)
         s.on("POST", "/rest/v1/rpc/admin_mail_list", self._mail_list)
         self.mail_sends = []            # admin_send_mail 로 받은 요청 본문
+        s.on("POST", "/rest/v1/rpc/admin_game_log", self._game_log)
+        self.log_asks = []              # admin_game_log 로 받은 요청 본문
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -343,3 +345,27 @@ class AdminCloud(FakeCloud):
                             "claimed": sum(b["claimed_at"] is not None for b in box), "created_at": iso(m["created_at"]),
                             "expires_at": None if m["expires_at"] is None else iso(m["expires_at"]), "by": m["by"]})
             return 200, out
+
+    # ----- 플레이 기록 (supabase/migrations/20261223000000_game_log.sql 흉내, 사용자가 보내는 log_events 는 online_fake.FakeCloud) -----
+    def _game_log(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        self.log_asks.append(b)
+        name = (b.get("p_nickname") or "").strip(self.TRIM).lower()
+        found = [(uid, u["profile"]["nickname"]) for uid, u in self.users.items()
+                 if u.get("profile") and u["profile"]["nickname"].lower() == name]
+        if not found:
+            return err("game_log_unknown_nickname")
+        uid, nick = found[0]
+        limit = min(max(b.get("p_limit") or 100, 1), 200)
+        kinds = b.get("p_kinds") or []
+        with self.lock:
+            rows = sorted((g for g in self.log_rows if g["user_id"] == uid and (not kinds or g["kind"] in kinds)),
+                          key=lambda g: (-g["created_at"], -g["id"]))[:limit]
+            return 200, {"nickname": nick, "rows": [
+                {"id": g["id"], "at": iso(g["at"]), "created_at": iso(g["created_at"]), "device_id": g["device_id"],
+                 "device_name": next((d.get("p_device_name") for u, d in reversed(self.devices)
+                                     if u == uid and d.get("p_device_id") == g["device_id"]), None), "app_version": g["app_version"],
+                 "kind": g["kind"], "data": g["data"]} for g in rows]}

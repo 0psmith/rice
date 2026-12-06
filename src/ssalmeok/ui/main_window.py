@@ -132,6 +132,7 @@ class MainWindow(QWidget):
         self.start_pet_sync()
         self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤와 30분마다 설정과 주간 보상 우편함 확인 (ui/arcade.py)
         self.ctl.arcade.mail_arrived.connect(self.arcade_mail)
+        self.ctl.start_game_log()                  # 플레이 기록: 로그인해서 한 중요한 일을 서버에 남김, 못 보낸 것은 1분 뒤와 5분마다 (ui/game_log.py)
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -803,6 +804,11 @@ class MainWindow(QWidget):
 
     def closeEvent(self, e):
         self.ctl.save_now()
+        try:
+            if self.ctl.game_log is not None:
+                self.ctl.game_log.shutdown()     # 못 보낸 플레이 기록을 한 번 더 (최대 1초)
+        except Exception:
+            traceback.print_exc()
         try:
             self.online.shutdown()               # 로그인했으면 바뀐 기록을 서버에 한 번 더 (최대 몇 초)
         except Exception:
