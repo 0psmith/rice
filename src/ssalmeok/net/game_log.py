@@ -52,6 +52,9 @@ RESULT_KINDS = ("animal", "coin", "gem")        # gacha 결과 칸의 종류
 # sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작
 KINDS = ("gacha", "buy", "sell", "exchange", "mail", "arcade", "sync", "season", "import", "reset", "revert", "debug")
 DATA_MAX = 1500                 # data 를 JSON 으로 쓴 글자 수 (서버는 jsonb 글자로 2048자까지, 띄어쓰기가 더 들어가므로 여유를 둠)
+# 보내는 때 (ui/game_log.py 와 웹 web/src/app/gameLog.ts 가 같이 씀: 웹은 game-data.json 으로 읽음)
+FIRST_MS = 60 * 1000            # 켠 지 이만큼 뒤 한 번 (지난 실행에서 못 보낸 줄, 켤 때 일어난 일)
+EVERY_MS = 5 * 60 * 1000        # 그 뒤 이만큼마다 (보낼 줄이 있을 때만 서버를 부름)
 
 
 # ---------- 줄 만들기 (순수) ----------

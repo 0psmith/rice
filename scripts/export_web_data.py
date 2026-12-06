@@ -11,6 +11,7 @@ from ssalmeok.core.balance import arcade as arcade_balance
 from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, levels, macro, rates, shake
 from ssalmeok.core.game import BATCH_SPREAD_MAX, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
+from ssalmeok.net import game_log as net_game_log
 from ssalmeok.net import pets as net_pets
 from ssalmeok.net import sync as net_sync
 # 화면 라이브러리(PySide6)를 불러오지 않는 파일입니다 (ui/__init__, ui/theme/__init__ 은 설명 글뿐, consts 는 core 만 import)
@@ -124,6 +125,11 @@ def build():
         "policy": {"POLICY_CHECK_MS": POLICY_CHECK_MS, "POLICY_SEEN_MS": POLICY_SEEN_MS, "DUE_MAX_MS": DUE_MAX_MS,
                    "PET_SYNC_EVERY_MS": PET_SYNC_EVERY_MS, "POLICY_LIVE_MS": POLICY_LIVE_MS,
                    "POLICY_BELL_SPREAD_MS": POLICY_BELL_SPREAD_MS},
+        # 플레이 기록 (net/game_log.py, 이슈 #75): 줄 모양 검사 숫자·종류, 모아 둘 줄 수, 보내는 때. 정규식은 파이썬 모양 그대로
+        "game_log": dict(_consts(net_game_log, ("KINDS", "RESULT_KINDS", "BATCHES", "QUEUE_VERSION", "QUEUE_MAX", "SEND_MAX",
+                                                "FLUSH_ROUNDS", "COIN_MAX", "ANIMAL_N_MAX", "GEM_N_MAX", "COST_MAX",
+                                                "DATA_MAX", "FIRST_MS", "EVERY_MS")),
+                         ID_RE=net_game_log.ID_RE.pattern, CID_RE=net_game_log.CID_RE.pattern),
         # 서버 주소와 공개용 키 (누구에게 보여도 되는 값). 환경 변수로 바꾼 값이 아니라 config 의 기본 상수
         "server": {"url": config.SUPABASE_URL, "key": config.SUPABASE_KEY, "providers": list(config.PROVIDERS)},
     }

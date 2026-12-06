@@ -39,6 +39,7 @@
    - `20261223000000_game_log.sql`: 플레이 기록(이슈 #71, `docs/plans/2026-12-06-플레이-기록.md`). 표 `game_log`와 `log_events`(로그인한 사람이 자기 뽑기·구매·판매·우편·오락실 보석·기록이 바뀐 일을 보냄), 관리 `admin_game_log`(닉네임·종류로 최근 기록 보기)를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **2026-12-06 실제 서버에 적용함**. 이 함수가 없는 서버면 새 앱이 `log_events` 404를 받으면 줄을 파일에 모아 두고 그 실행에서는 더 보내지 않으며(게임에는 영향 없음), 관리 창 기록 탭은 오류가 납니다.
    - `20261224000000_realtime.sql`: 실시간 알림 기반(이슈 #72, `docs/adr/0006-실시간-연결.md`). `saves`·`press_inbox`를 `supabase_realtime` publication에 넣고(표 권한은 그대로), `realtime.messages`에 비공개 채널 정책 셋(`user:<내 id>` 받기·Presence, `policy` 받기)을 만들고, 정책 번호·오락실 우편·운영 우편이 생기면 알림을 보내는 트리거(`policy_head_ring`, `arcade_inbox_ring`, `mail_box_ring`)를 더합니다. **`20261222000000_mail.sql` 뒤에** 올려야 합니다(`mail_box`에 트리거를 걺). **2026-12-06 실제 서버에 적용함** (mail 뒤 순서대로). 게시할 때 대시보드 Realtime 설정의 **Allow public access**를 끌지 정합니다(ADR 0006 "보안").
    - `20261225000000_my_game_log.sql`: 내 플레이 기록 보기(이슈 #110, 뽑기 창 '이력' 탭). `my_game_log`(로그인한 사람 자기 줄만, 종류·쪽 나누기)와 색인 `game_log_user_kind_idx`를 더하고, 있던 함수·표는 바꾸지 않습니다. **`20261223000000_game_log.sql` 뒤에** 올려야 합니다. **아직 실제 서버에 올리지 않음**(다음 게시 때 `db push` 대상). 올리기 전에는 새 앱이 `my_game_log` 404를 받고 이력 탭이 조용히 이 컴퓨터 기록(`gacha_history.json`)을 보여 줍니다.
+   - `20261226000000_welcome_mail.sql`: 환영 우편(이슈 #112). 표 `private.mail_welcome`(새 계정에 넣을 우편 목록)을 만들고, 보낸 관리자 없는(`created_by` null) 전체 우편 '달팽이 선물'(물건 `animal` `snail` 1마리, 기한 없음)을 **지금 프로필이 있는 계정마다** 넣고, 새 프로필이 생기면 같은 우편을 넣는 트리거 `profiles_welcome_mail`을 더합니다. `mail_inbox`를 다시 만들어 운영 우편 줄에 `sender`(서버가 보낸 우편이면 `'SYSTEM'`, 관리자 우편이면 null) 칸만 더합니다(예전 앱은 이 칸을 버리고 보통 운영 우편으로 받음). **`20261222000000_mail.sql` 뒤에** 올려야 합니다. **아직 실제 서버에 올리지 않음**(게시할 때 `db push`). 올리는 순간 우편이 나가므로, 달팽이 펫이 서버 `pets` 표에서 숨김(`hidden`)이면 먼저 콘텐츠 관리 창 펫 탭에서 [다시 보이기]를 합니다(숨겨도 받는 데는 문제없지만 뽑기에는 나오지 않음).
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -425,7 +426,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 | 함수 | 누가 | 돌려주는 것 |
 |---|---|---|
-| `mail_inbox()` | 로그인한 사람 | `{"now", "mail": [{id, title, body, gems, coins, items, created_at, expires_at, claimed_at}] (최근 30), "arcade": [{id, game, week, rank, gems, created_at, claimed_at}] (최근 30)}`. 오락실은 끝난 주를 먼저 정산. 새 앱이 1분마다 부름 |
+| `mail_inbox()` | 로그인한 사람 | `{"now", "mail": [{id, title, body, gems, coins, items, sender, created_at, expires_at, claimed_at}] (최근 30, `sender`는 `20261226000000_welcome_mail.sql`부터: 서버가 보낸 우편이면 'SYSTEM', 아니면 null), "arcade": [{id, game, week, rank, gems, created_at, claimed_at}] (최근 30)}`. 오락실은 끝난 주를 먼저 정산. 새 앱이 1분마다 부름 |
 | `mail_claim(p_ids bigint[])` | 로그인한 사람 | 이번에 받음으로 바꾼 수 (내 것, 아직 받지 않음, 기한이 없거나 지나지 않은 것만) |
 | `admin_mail_recipients(p_nicknames text[], p_all boolean default false)` | admin/owner | `{"count", "missing"}`: 받을 계정 수와 모르는 닉네임 (쓰지 않음) |
 | `admin_send_mail(p_title text, p_body text, p_gems int, p_coins bigint, p_nicknames text[], p_all boolean, p_expires_at timestamptz default null, p_items jsonb default '[]')` | admin/owner | `{"id", "recipients"}`. 제목 1~40자, 글 500자, 보석 0~1000, 코인 0~10,000,000, 물건 `[{"kind", "id", "n"}]` 20줄(종류는 정해진 목록, id 모양만, n 1~100), 닉네임 1~100개, 기한은 없음 또는 10분 뒤~365일 안 |
@@ -438,6 +439,8 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `mail_unknown_nickname` | `admin_send_mail` | 없는 닉네임이 있음(`detail`에 ', '로). 아무에게도 보내지 않음 |
 | `mail_expiry_invalid` | `admin_send_mail` | 기한이 지금부터 10분 안쪽이거나 365일 넘음 |
 | `not_admin` | `admin_mail_*`, `admin_send_mail` | 관리자·주인이 아님 |
+
+환영 우편(`20261226000000_welcome_mail.sql`, 이슈 #112): `private.mail_welcome`에 적힌 우편(기한이 지나지 않은 것)을 새 프로필이 생길 때 트리거가 그 계정의 `mail_box`에 넣고 `recipients`를 늘립니다(이미 있으면 그대로라 한 계정이 한 번만). 지금은 '달팽이 선물' 한 통이고, 환영 우편을 바꾸려면 이 표에 줄을 더하거나 지웁니다(SQL, 관리 창 없음).
 
 ### 플레이 기록 (`20261223000000_game_log.sql`, 2026-12-06 실제 서버에 적용)
 

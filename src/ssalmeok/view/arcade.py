@@ -140,6 +140,11 @@ def _claimed_state(row):
 EXPIRED = "기한 지남"
 
 
+def sender_text(sender):
+    """보낸 이 글: '보낸 이: SYSTEM' (서버가 보낸 우편). 관리자가 보낸 우편(sender 없음)은 빈 글자"""
+    return f"보낸 이: {sender}" if sender else ""
+
+
 def reward_text(gems, coins):
     """보상 글: '보석 30 · 코인 1,000' (0 인 것은 빼고, 둘 다 0 이면 빈 글자)"""
     parts = [f"보석 {_n(gems)}" if gems else "", f"코인 {_n(coins)}" if coins else ""]
@@ -155,11 +160,12 @@ def expiry_text(at):
 def ops_mail_row(row, claimed, expired, game=None):
     """운영 우편 한 줄 (제목, 설명, 상태). 설명은 내용, 그 아래 줄에 보상과 기한 ('보석 30 · 코인 1,000 · 12월 13일 23:59까지'),
     물건이 있으면 그 아래 줄에 물건 ('스킨: 벚꽃 · 동물: 핫도그 ×2', view/mail.py). game 을 주고 아직 받지 않았으면 지금 받을 수
-    없는 물건에 까닭 ('(이미 가짐)'). 상태는 받았으면 '받음 · 12월 7일', 받지 않았는데 기한이 지났으면 '기한 지남', 아니면 ''"""
+    없는 물건에 까닭 ('(이미 가짐)'). 서버가 보낸 우편(환영 우편 등)이면 맨 아래 줄에 '보낸 이: SYSTEM'.
+    상태는 받았으면 '받음 · 12월 7일', 받지 않았는데 기한이 지났으면 '기한 지남', 아니면 ''"""
     tail = " · ".join(t for t in (reward_text(row.get("gems") or 0, row.get("coins") or 0),
                                   expiry_text(row["expires_at"]) if row.get("expires_at") is not None else "") if t)
     things = items_text(row.get("items"), None if claimed or expired else game)
-    desc = "\n".join(t for t in ((row.get("body") or "").strip(), tail, things) if t)
+    desc = "\n".join(t for t in ((row.get("body") or "").strip(), tail, things, sender_text(row.get("sender"))) if t)
     state = _claimed_state(row) if claimed else (EXPIRED if expired else "")
     return break_long(row.get("title") or ""), break_long(desc), state       # 띄어쓰기 없는 긴 제목도 줄을 바꿈
 

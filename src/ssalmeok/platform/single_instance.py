@@ -9,6 +9,7 @@ import time
 MUTEX_NAME = "Local\\ssalmeok"
 WINDOW_TITLE = "쌀먹"               # MainWindow 의 창 제목
 ERROR_ALREADY_EXISTS = 183
+ERROR_ACCESS_DENIED = 5             # 관리자 권한으로 켠 쌀먹이 만든 뮤텍스는 일반 권한 프로세스가 열지 못함
 SW_RESTORE, SW_SHOW = 9, 5
 
 _held = {}                          # 잡고 있는 뮤텍스 {이름: 핸들} (프로세스가 끝날 때까지 쥐고 있음)
@@ -28,6 +29,8 @@ def _try(name):
     k32 = _k32()
     h = k32.CreateMutexW(None, False, name)
     err = ctypes.get_last_error()
+    if not h and err == ERROR_ACCESS_DENIED:       # 이미 있는데 권한이 달라 못 엶 (관리자 권한으로 켠 쌀먹, 이슈 #108): 켜져 있는 것
+        return False
     if not h:                       # 만들지도 못함: 실행을 막지는 않음 (기록만)
         print(f"[한 번만 실행] 뮤텍스를 만들지 못함 (오류 {err})", file=sys.stderr)
         return True

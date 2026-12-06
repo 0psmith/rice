@@ -14,7 +14,8 @@
 //   없는 열을 고르면 400(42703), 쓰면 400(PGRST204) — 보석 열이 없는 예전 서버는 oldGems, 예약 열(effective_at·prev)이 없는
 //   예전 서버는 oldContent 를 켭니다. 열을 줄이려면 `select` 의 columns 에 적은 것만 돌려줍니다.
 // RPC: policy_head, game_policy, game_rates, current_season, policy_seen, push_presses(p_gems 포함, oldGems 면 p_gems 를 모름), touch_save, report_device,
-//   my_profile, create_profile, leaderboard(srv.leaders), period_leaderboard(srv.periodRows), my_periods(srv.myPresses). srv.rpcs 에 더하거나 덮어쓸 수 있고, dropPolicy() 는 정책 함수를 없앱니다(예전 서버: 404 PGRST202).
+//   my_profile, create_profile, leaderboard(srv.leaders), period_leaderboard(srv.periodRows), my_periods(srv.myPresses),
+//   log_events(플레이 기록: srv.gameLog, 마이그레이션 20261223000000_game_log.sql 의 검사·cid 한 번만·하루 상한 3000, logFail 로 서버 오류). srv.rpcs 에 더하거나 덮어쓸 수 있고, dropPolicy() 는 정책 함수를 없앱니다(예전 서버: 404 PGRST202).
 // 저장 막기 (서버 트리거, 진짜와 같은 차례: 최소 버전 -> 시즌 -> 더 새 버전): 최소 버전보다 낮음·더 새 버전을 낮은 버전이 덮음
 //   = save_version_older (hint 로 둘을 가름), 시즌이 지금과 다름 = season_changed / season_invalid.
 // saves·press_inbox 는 부른 사람의 줄만 보이고, user_id 필터는 줄의 칸이 아니라 부른 사람과 비교합니다. upsert 는 merge-duplicates
@@ -22,6 +23,8 @@
 // 서버 시각: serverTime() = now() + timeShift. latency(ms) 와 tick(ms) 을 주면 요청 앞뒤로 절반씩 tick 을 불러
 //   (시험이 가짜 시계를 앞으로 돌림) 왕복 시간이 있는 통신을 흉내 냅니다 (서버 시각은 그 한가운데에서 정함).
 import { type Api, type Filters, type SelectOptions, NetError, apiErrorFrom } from '../src/net/api'
+import { gachaProblem } from '../src/net/gameLog'
+import { parseTime } from '../src/core/time'
 
 export type Row = Record<string, unknown>
 
@@ -154,6 +157,13 @@ export class FakeServer {
   /** period_leaderboard / my_periods 를 서버 오류(500)로 답함 */
   periodFail = false
   mineFail = false
+  // ----- 플레이 기록 (log_events) -----
+  /** 사용자 -> 저장한 줄 [{cid, device_id, app_version, at, kind, data, created_at(ms)}] */
+  readonly gameLog = new Map<string, Row[]>()
+  /** log_events 를 서버 오류(500)로 답함 */
+  logFail = false
+  /** 사람당 24시간 상한 (서버 3000) */
+  logCap = 3000
 
   private lastStamp = 0
 
@@ -173,6 +183,7 @@ export class FakeServer {
     r.set('leaderboard', (a, uid) => this.leaderboard(a, uid))
     r.set('period_leaderboard', (a, uid) => this.periodLeaderboard(a, uid))
     r.set('my_periods', (_a, uid) => this.myPeriods(uid))
+    r.set('log_events', (a, uid) => this.logEvents(a, uid))
   }
 
   // ===== 순위 =====
@@ -235,6 +246,54 @@ export class FakeServer {
       const [f, t] = this.periodRange(p, 0) as [string, string]
       return { period: p, presses: this.myPresses[p] ?? 0, d_from: f, d_to: t }
     })
+  }
+
+  // ===== 플레이 기록 =====
+  /** 사용자의 저장된 플레이 기록 (저장한 순서) */
+  logRows(uid: string): Row[] {
+    return this.gameLog.get(uid) ?? []
+  }
+
+  /** 서버 log_events 와 같은 규칙: 1~20줄, 줄 모양(private.game_log_row_ok)이 하나라도 틀리면 통째로 game_log_invalid,
+   * 같은 (사용자, cid) 는 건너뜀, 24시간에 logCap 줄을 넘으면 통째로 game_log_limit. 새로 저장한 줄 수 */
+  private logEvents(a: Row, uid: string | null): number {
+    if (uid === null) fail('not_logged_in')
+    if (this.logFail) throw apiErrorFrom(500, { message: '서버 오류 흉내' })
+    const rows = a.p_rows
+    if (!Array.isArray(rows) || rows.length < 1 || rows.length > 20) fail('game_log_invalid')
+    const kinds = ['gacha', 'buy', 'sell', 'exchange', 'mail', 'arcade', 'sync', 'season', 'import', 'reset', 'revert', 'debug']
+    const isObj = (v: unknown): v is Row => v !== null && typeof v === 'object' && !Array.isArray(v)
+    const optText = (v: unknown, max: number) => v === undefined || v === null || (typeof v === 'string' && v.length <= max)
+    for (const r of rows) {
+      const ok =
+        isObj(r) &&
+        Object.keys(r).every((k) => ['cid', 'device_id', 'app_version', 'at', 'kind', 'data'].includes(k)) &&
+        typeof r.cid === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(r.cid) &&
+        optText(r.device_id, 100) &&
+        optText(r.app_version, 32) &&
+        typeof r.at === 'string' &&
+        parseTime(r.at) !== null &&
+        typeof r.kind === 'string' &&
+        kinds.includes(r.kind) &&
+        isObj(r.data) &&
+        JSON.stringify(r.data).length <= 2048 &&
+        (r.kind !== 'gacha' || gachaProblem(r.data) === null)
+      if (!ok) fail('game_log_invalid')
+    }
+    const now = this.serverTime()
+    const have = this.gameLog.get(uid) ?? []
+    const used = have.filter((x) => (x.created_at as number) > now - 86400_000).length
+    const seen = new Set(have.map((x) => x.cid))
+    const added: Row[] = []
+    for (const r of rows as Row[]) {
+      if (seen.has(r.cid)) continue
+      seen.add(r.cid)
+      added.push({ ...r, created_at: now })
+    }
+    if (used + added.length > this.logCap) fail('game_log_limit')
+    this.gameLog.set(uid, [...have, ...added])
+    return added.length
   }
 
   // ===== 사용자 =====

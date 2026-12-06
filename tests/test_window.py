@@ -21,9 +21,11 @@ from ssalmeok.net import policy as net_policy  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.ui.main_window import MainWindow  # noqa: E402
+from ssalmeok.ui import gc_guard  # noqa: E402
 from test_farm import rich_farm  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
+gc_guard.install(APP)    # 앱처럼 순환 GC 는 화면 스레드에서만 (다른 스레드의 GC 가 지난 테스트의 Qt 객체를 지우면 죽음, 이슈 #120)
 _patches = []
 
 
