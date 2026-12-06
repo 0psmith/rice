@@ -51,6 +51,9 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
   - 채널에 들어가 있는 동안 주기 조회는 늘어납니다(맞춤·우편함 2분, 정책 번호 10분). `subscribe` 상태가 `SUBSCRIBED`가 아니면(오류·시간 초과·끊김) 예전 간격 그대로이고, 다시 들어가면 한 번 읽어 메웁니다. 알림 내용은 믿지 않고 REST로 다시 읽습니다.
   - 알림은 `src/app/scheduler.ts`의 `Bell`로 모아 한 번 합니다. 토큰(로그인·새로 받기·로그아웃)은 supabase-js가 Realtime에 알아서 넣습니다. 멈추면(`Session.stop`) 채널에서 나오고 연결을 닫습니다.
   - 웹에는 우편함이 없어 `mail`은 듣지 않습니다. 시험은 가짜 통로 `test/fakeLive.ts`(`test/online.test.ts`, `test/policySync.test.ts`의 "실시간 초인종").
+- **플레이 기록**(이슈 #75, PC 설계 [플레이 기록](plans/2026-12-06-플레이-기록.md)): 로그인한 주 기기(같이 치는 기기가 아님, 맞추는 탭)에서 한 뽑기·구매·판매·중복 교환·서버 기록 받기·시즌 초기화를 서버 `log_events`로 남깁니다. 관리 창 기록 탭에는 기기 이름 '폰 (웹)'(`report_device`)으로 보입니다.
+  - 줄 만들기·검사·보내기는 `src/net/gameLog.ts`(파이썬 `net/game_log.py`와 같음, 정답 `test/golden_view/game_log.json`, 숫자는 `game-data.json`의 `game_log`), 언제 모으고 보내는지는 `src/app/gameLog.ts`의 `PlayLog`(파이썬 `ui/game_log.py`)입니다. 화면은 `Session`의 `buy`·`pull`·`sell`·`sellAll`·`exchange`를 부르고, 서버 기록 받기는 `Online.applySynced`가 남깁니다.
+  - 모으면 바로 보내고, 켠 지 1분 뒤·5분마다 남은 줄을 보냅니다. 못 보낸 줄은 localStorage `ssalmeok:game_log`에 사용자(uid)별로 둡니다(1000줄, 글자 40만 자까지. 넘으면 오래된 것부터). `log_events`가 없는 서버면 그 페이지에서는 더 보내지 않습니다. 시험은 `test/gameLog.test.ts`(가짜 서버의 `log_events`).
 - 흔들기 숫자는 `src/ssalmeok/core/balance/shake.py`에서 바꾸고 `export_web_data.py`를 다시 돌립니다.
 - 배포: 새 버전 게시(태그) 때 자동 빌드의 `web` job이 빌드한 결과를 `deploy-web` job이 GitHub Pages에 올립니다(PC 릴리스가 성공한 뒤). 절차는 [release.md](release.md), 서버 쪽은 [online-setup.md](online-setup.md).
 - 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261220000000_inbox_gems.sql`이고, 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.

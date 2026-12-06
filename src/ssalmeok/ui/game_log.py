@@ -18,11 +18,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 import ssalmeok.storage.save as store
 from ssalmeok.net import policy as net_policy
-from ssalmeok.net.game_log import QUEUE_FILE, GameLog, GameLogQueue, gacha_data, make_event
+from ssalmeok.net.game_log import EVERY_MS, FIRST_MS, QUEUE_FILE, GameLog, GameLogQueue, gacha_data, make_event
 from ssalmeok.update.version import VERSION
 
-FIRST_MS = 60 * 1000            # 켠 지 이만큼 뒤 한 번 (지난 실행에서 못 보낸 줄, 켤 때 일어난 일)
-EVERY_MS = 5 * 60 * 1000        # 그 뒤 이만큼마다 (보낼 줄이 있을 때만 서버를 부름)
 SHUTDOWN_WAIT = 1.0             # 끌 때 한 번 더 보내 보는 최대 시간(초)
 
 
