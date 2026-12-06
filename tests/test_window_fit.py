@@ -1,8 +1,10 @@
 """별도 창이 잘리지 않는지, '항상 위' 설정을 따르는지 (offscreen).
 스크롤 목록의 내용 최소 폭이 보이는 폭보다 넓으면 카드 오른쪽이 잘립니다 (줄바꿈이 꺼진 긴 글 등)."""
+import os
 import unittest
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QLabel, QScrollArea
 
 from test_admin import APP, AdminUICase
@@ -11,6 +13,15 @@ from ssalmeok.ui.widgets.popup import PopupWindow
 WINDOWS = [("open_shop", "shop_win"), ("open_gacha", "gacha_win"), ("open_settings", "settings_win"),
            ("open_account", "account_win"), ("open_social", "social_win"), ("open_roles", "roles_win"),
            ("open_admin", "admin_win"), ("open_content_admin", "content_win"), ("open_arcade", "arcade_win")]
+
+
+def setUpModule():
+    """offscreen 은 시스템 글꼴을 못 찾아 더 넓은 대체 글꼴로 잴 수 있으므로, 실제 앱 기본 글꼴(맑은 고딕)을 직접 등록
+    (이게 없으면 단독으로 돌릴 때만 실패하고 전체로 돌리면 통과하는 식으로 결과가 순서에 따라 달라짐)"""
+    for name in ("malgun.ttf", "malgunbd.ttf"):
+        path = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", name)
+        if os.path.exists(path):
+            QFontDatabase.addApplicationFont(path)
 
 
 def too_wide(w):
