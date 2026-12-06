@@ -910,7 +910,7 @@ class ViewArcadeTest(unittest.TestCase):
         self.assertIn("1분", A.ARCADE_NOTE)
         self.assertEqual(W.ARCADE, 4)
         self.assertEqual(W.ADMIN_TABS[W.ARCADE], "오락실")
-        self.assertEqual(len(W.ADMIN_TABS), 7)
+        self.assertEqual(len(W.ADMIN_TABS), 8)
 
 
 class AdminArcadeTest(AdminUICase):

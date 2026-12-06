@@ -68,6 +68,7 @@ class WindowCase(unittest.TestCase):
                   # 켠 지 5초 뒤 첫 확인: 테스트가 길어지면 앞 테스트 창의 타이머가 패치가 풀린 뒤 울려 진짜 확인을 함
                   mock.patch("ssalmeok.ui.windows.update.UPDATE_FIRST_MS", 10**9),
                   mock.patch("ssalmeok.ui.pet_sync.PET_SYNC_FIRST_MS", 10**9),     # 서버 펫 확인도 멈춤
+                  mock.patch("ssalmeok.ui.game_log.FIRST_MS", 10**9),             # 플레이 기록의 첫 확인도 멈춤
                   mock.patch("ssalmeok.platform.secret_store.SecretStore", NoSecretStore),
                   mock.patch.object(net_policy, "CLOCK", net_policy.ServerClock()),   # 서버 시각 차이는 테스트마다 새로
                   mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히

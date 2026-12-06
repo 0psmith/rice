@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 여섯:
+"""쌀먹 Qt - 관리 창 (관리자·주인만 엶). 탭 여덟:
 - 배율: 경험치 / 작물 자라는 속도 / 수확 코인 / 클릭 보석 확률 / 뽑기 코인 / 뽑기 가격을 0.1 ~ 10, 뽑기 동물 확률을 1% ~ 100% 로
   정하고 [적용]. 바로 바뀌지 않고 예약됩니다 (적용 시각: 비우면 2분 뒤, 켜 있는 모든 앱이 같은 서버 시각에 바뀜).
   창을 열 때 서버의 지금 값과 예약(game_policy)을 받아, 예약이 있으면 예약 값을 칸에 넣습니다 (다음에 바뀔 값에서 고치게).
@@ -17,6 +17,9 @@
   내용(500자까지), 보석(0~1,000)·코인(0~10,000,000, 둘 다 0 이면 글만), 기한(스위치를 켜면 시각, 끄면 없음), 미리보기 한 줄.
   [보내기] -> 받는 사람 확인(admin_mail_recipients: 모르는 닉네임이 있으면 알리고 보내지 않음) -> 받는 사람 수를 적은 확인 상자
   -> admin_send_mail -> 결과 카드. 아래에 최근 보낸 우편(제목, 받는 사람 수, 받은 수, 보낸 때, 기한, admin_mail_list).
+- 기록: 닉네임을 쓰고 종류(모두/뽑기/구매/판매/우편 받기/기록이 바뀐 일 …)를 골라 [보기] -> 그 사람의 최근 플레이 기록(admin_game_log,
+  이슈 #71): 일어난 때·기기·앱 버전과 종류별 값(뽑기 결과, 산 것과 값, 판 것, 우편 물건별로 실제로 받은 수와 못 받은 까닭, 서버 기록으로
+  바뀌기 전후 요약 등). 서버에 닿은 때가 많이 늦으면(오프라인 뒤 보낸 줄) 알려 줌. 글자는 view/game_log.py.
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
@@ -28,6 +31,7 @@ from ssalmeok.net import policy as net_policy
 from ssalmeok.net.admin import RATE_KEYS, Admin
 from ssalmeok.net.arcade import Arcade
 from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEMS_MAX
+from ssalmeok.net.game_log import GameLog
 from ssalmeok.net.mail import BODY_MAX, COINS_MAX, GEMS_MAX, TITLE_MAX, Mailbox, parse_names
 from ssalmeok.net.notice import NOTICE_MAX
 from ssalmeok.ui import pet_sync
@@ -38,10 +42,10 @@ from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
 from ssalmeok.ui.windows.sync_choice import ChoiceDialog
 from ssalmeok.update.version import VERSION
-from ssalmeok.view import admin as A, mail as M
+from ssalmeok.view import admin as A, game_log as G, mail as M
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL = 0, 1, 2, 3, 4, 5, 6   # 탭 번호 (ADMIN_TABS 순서)
+RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL, GLOG = 0, 1, 2, 3, 4, 5, 6, 7   # 탭 번호 (ADMIN_TABS 순서)
 NOTICE_EDIT_H = 180                     # 공지 입력 칸 높이
 NOTICE_PREVIEW_H = 150                  # 공지 미리보기 높이
 SPIN_W = 74                             # 배율 입력 칸 너비
@@ -210,8 +214,13 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.mail_at_state = (False, None)  # 우편 기한 고르기의 값
         self.mail_sent = None           # 최근 보낸 우편 (net.mail.clean_sent_list 모양, 못 받았으면 None)
         self.mail_widgets = None        # 그려 둔 (미리보기, 문제 글, 글자 수, [보내기], 기한 고르기)
+        self.glog_nick = ""             # 기록 탭 닉네임 칸의 글 (다시 그려도 이어 씀)
+        self.glog_kind = ""             # 기록 탭에서 고른 종류 ('' = 모두, 다시 그려도 이어 씀)
+        self.glog_query = ""            # 마지막으로 본 닉네임 (결과 glog 의 주인)
+        self.glog_query_kind = ""       # 마지막으로 본 종류
+        self.glog = None                # 플레이 기록 (net.game_log.clean_log 모양, 아직 안 봤거나 못 받았으면 None)
         self.msg = ""                   # 마지막 결과·오류 안내
-        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply' / 'mail' / 'mail_check' / 'mail_send'
+        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply' / 'mail' / 'mail_check' / 'mail_send' / 'glog'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
         self.gacha_eg = None            # 그려 둔 뽑기 코인 미리보기 글
         self.picker = None              # 그려 둔 적용 시각 고르기 (WhenPicker)
@@ -240,6 +249,10 @@ class AdminWindow(RowsMixin, PopupWindow):
         return Arcade(self.svc.client, self.svc.auth)
 
     @property
+    def glog_api(self):
+        return GameLog(self.svc.client, self.svc.auth)
+
+    @property
     def mail_api(self):
         return Mailbox(self.svc.client, self.svc.auth)
 
@@ -252,6 +265,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.arc_cfg, self.arc_base, self.arc_vals, self.arc_top = None, {}, {}, None
             self.notice, self.notice_draft = None, None
             self.mail_draft, self.mail_at_state, self.mail_sent = dict(MAIL_EMPTY), (False, None), None
+            self.glog_nick, self.glog_kind, self.glog_query, self.glog_query_kind, self.glog = "", "", "", "", None
             self.msg = ""
             self.loading.clear()
 
@@ -270,7 +284,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._check_user()
         if self.allowed():
             (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade,
-             self.load_notice, self.load_mail)[self.tab]()
+             self.load_notice, self.load_mail, self.load_glog)[self.tab]()
         self.refresh()
 
     def _run(self, key, work, done):
@@ -646,6 +660,28 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._run("notice_apply", lambda: admin.set_notice(text), done)
         self.refresh()
 
+    # ----- 플레이 기록 -----
+    def load_glog(self):
+        """탭을 열 때: 전에 본 닉네임이 있으면 다시 받음 (처음에는 닉네임을 쓰고 [보기])"""
+        if self.glog_query:
+            self.search_glog(self.glog_query, self.glog_query_kind)
+
+    def search_glog(self, name, kind=None):
+        """닉네임의 최근 기록을 받음. kind: 종류 코드 ('' 은 모두, 없으면 지금 고른 종류)"""
+        name = (name or "").strip()
+        kind = self.glog_kind if kind is None else kind
+        if not name or "glog" in self.loading:
+            return
+        api = self.glog_api
+
+        def done(res, err):
+            if err:                                 # 못 찾음·서버 오류: 안내 카드에 글이 뜨고, 전에 보던 목록은 치움
+                self.glog, self.glog_query, self.glog_query_kind = None, "", ""
+            else:
+                self.glog, self.glog_query, self.glog_query_kind = res, name, kind
+        self._run("glog", lambda: api.admin_log(name, [kind] if kind else None), done)
+        self.refresh()
+
     # ----- 우편 -----
     def load_mail(self):
         api = self.mail_api
@@ -798,7 +834,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
             (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade,
-             self.fill_notice, self.fill_mail)[self.tab](lay)
+             self.fill_notice, self.fill_mail, self.fill_glog)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
@@ -1270,3 +1306,54 @@ class AdminWindow(RowsMixin, PopupWindow):
             w.setWordWrap(True)
             ml.addWidget(w)
 
+    def fill_glog(self, lay):
+        ml, _ = self.card(lay)
+        self.text_block(ml, G.LOG_HEAD, G.LOG_DESC)
+        lay.addWidget(label(G.LOG_NICK, "tbold"))
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(6)
+        nick = QLineEdit()
+        nick.setPlaceholderText(G.LOG_NICK_HINT)
+        nick.setText(self.glog_nick)
+        nick.textChanged.connect(lambda t: setattr(self, "glog_nick", t))
+        hl.addWidget(nick, 1)
+        kinds = PickBox(7)
+        for code, name in G.KIND_CHOICES:
+            kinds.addItem(name, code)
+        kinds.setCurrentIndex(max(0, kinds.findData(self.glog_kind)))
+        kinds.currentIndexChanged.connect(lambda _i, box=kinds: setattr(self, "glog_kind", box.currentData() or ""))
+        hl.addWidget(label(G.LOG_KIND, "tbold"))
+        hl.addWidget(kinds)
+        view = button(G.LOG_VIEW, "buy", lambda _=False: self.search_glog(self.glog_nick))
+        view.setEnabled("glog" not in self.loading)
+        nick.returnPressed.connect(lambda: self.search_glog(self.glog_nick))
+        hl.addWidget(view)
+        lay.addWidget(row)
+        if "glog" in self.loading:
+            self.note(lay, G.LOG_LOADING)
+            return
+        if self.glog is None:
+            self.note(lay, G.LOG_FAILED if self.glog_query else G.LOG_START)
+            return
+        head = clear(QWidget())
+        hh = QHBoxLayout(head)
+        hh.setContentsMargins(0, 0, 0, 0)
+        hh.addWidget(label(f"{self.glog['nickname'] or self.glog_query}", "hdr"), 1)
+        hh.addWidget(button("새로 고침", "ghost", lambda _=False: self.search_glog(self.glog_query, self.glog_query_kind)), 0,
+                     Qt.AlignVCenter)
+        lay.addSpacing(6)
+        lay.addWidget(head)
+        rows = self.glog["rows"]
+        if not rows:
+            self.note(lay, G.LOG_EMPTY)
+            return
+        self.note(lay, G.summary_text(rows))
+        for r in rows:
+            title, line, tail = G.row_lines(r)
+            ml, _ = self.card(lay)
+            self.text_block(ml, title, line)
+            w = label(tail, "rdesc")
+            w.setWordWrap(True)
+            ml.addWidget(w)

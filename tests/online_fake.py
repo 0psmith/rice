@@ -142,6 +142,12 @@ class FakeCloud:
         self.ops_mail = {}          # id -> {id, title, body, gems, coins, to_all, created_at, expires_at, by}
         self.ops_box = []           # [{mail_id, user_id, claimed_at(서버 시각 또는 None)}]
         self.mail_old = False       # 참이면 mail_inbox / mail_claim 이 없는 예전 서버
+        # 플레이 기록 (supabase/migrations/20261223000000_game_log.sql 흉내, 관리자 보기는 tests/admin_fake.py)
+        self.log_rows = []          # 저장한 줄 [{id, user_id, cid, device_id, app_version, at, created_at, kind, data}]
+        self.log_calls = []        # log_events 로 받은 요청의 줄 수 (오류로 답한 것도)
+        self.log_old = False        # 참이면 log_events 가 없는 예전 서버 (404)
+        self.log_fail = None        # (상태, 본문): log_events 를 이 답으로 (서버 오류·하루 상한 흉내)
+        self.log_cap = 3000          # 사람당 24시간 상한
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -188,6 +194,7 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (200, dict(self.arcade_cfg())))
         s.on("POST", "/rest/v1/rpc/mail_inbox", self._mail_inbox)
         s.on("POST", "/rest/v1/rpc/mail_claim", self._mail_claim)
+        s.on("POST", "/rest/v1/rpc/log_events", self._log_events)
         # 서버 콘텐츠 (표 content, 버킷 content)
         self.content = {}           # (kind, id) -> 행
         self.content_objects = {}   # 버킷 경로 -> bytes
@@ -1093,6 +1100,34 @@ class FakeCloud:
             for u in dict.fromkeys(uids):
                 self.ops_box.append({"mail_id": mid, "user_id": u, "claimed_at": None})
             return mid
+
+    def _log_events(self, req):
+        """log_events: 로그인한 사람, 1~20줄, 줄 모양 검사(틀리면 통째로 game_log_invalid), (사용자, cid) 는 한 번만, 24시간 상한"""
+        from ssalmeok.net.game_log import row_problem
+        rows = (req.json() or {}).get("p_rows")
+        self.log_calls.append(len(rows) if isinstance(rows, list) else 0)
+        if self.log_old:
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.log_events"}
+        if self.log_fail is not None:
+            return self.log_fail
+        uid, bad = self._arcade_user(req)
+        if bad:
+            return bad
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 20 or any(
+                row_problem(r) is not None or set(r) - {"cid", "device_id", "app_version", "at", "kind", "data"} for r in rows):
+            return err("game_log_invalid")
+        with self.lock:
+            now = self.server_time()
+            used = sum(1 for g in self.log_rows if g["user_id"] == uid and g["created_at"] > now - 86400)
+            new = [r for r in rows if not any(g["user_id"] == uid and g["cid"] == r["cid"] for g in self.log_rows)]
+            new = list({r["cid"]: r for r in new}.values())
+            if used + len(new) > self.log_cap:
+                return err("game_log_limit")
+            for r in new:
+                at = parse_iso(r["at"])
+                self.log_rows.append(dict(r, id=len(self.log_rows) + 1, user_id=uid, created_at=now,
+                                          at=min(max(at, now - 86400), now + 86400)))
+            return 200, len(new)
 
     def _mail_missing(self):
         return 404, {"code": "PGRST202", "message": "Could not find the function public.mail_inbox"}

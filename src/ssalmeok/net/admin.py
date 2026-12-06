@@ -56,6 +56,10 @@ ADMIN_MESSAGES = {
     "mail_to_invalid": "받는 사람을 정해 주세요. 닉네임은 한 번에 100명까지예요.",
     "mail_unknown_nickname": "없는 닉네임이 있어서 보내지 않았어요.",
     "mail_expiry_invalid": "기한은 지금부터 10분 뒤부터 365일 안으로 정해 주세요.",
+    # 플레이 기록 (net/game_log.py, supabase/migrations/20261223000000_game_log.sql)
+    "game_log_unknown_nickname": "그 닉네임을 찾지 못했어요.",
+    "game_log_invalid": "기록 값이 올바르지 않아요.",
+    "game_log_limit": "플레이 기록을 하루에 보낼 수 있는 양을 넘었어요.",
 }
 
 
