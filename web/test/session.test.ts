@@ -134,9 +134,38 @@ describe('입력을 받는 때', () => {
     const st = t.s.game.crops()[0]
     st.stage = 3
     const coins = t.s.game.farm.coins
-    expect(t.s.harvest(st.id)).not.toBeNull()
-    expect(t.s.game.farm.coins).toBeGreaterThan(coins)
-    expect((t.s.store.loadRecord()?.farm as Farm).coins).toBe(t.s.game.farm.coins)
+    expect(typeof t.s.harvest(st.id)).toBe('number')
+    expect(t.s.game.farm.coins).toBe(coins) // 수확은 코인이 아니라 바구니로
+    expect(t.s.game.basketUsed()).toBe(1)
+    expect((t.s.store.loadRecord()?.farm as Farm).basket).toEqual(t.s.game.farm.basket)
+    // 팔면 코인이 되고 바로 저장
+    const value = t.s.game.basketValue()
+    expect(t.s.sell(st.id)).toBe(value)
+    expect(t.s.game.farm.coins).toBe(coins + value)
+    expect((t.s.store.loadRecord()?.farm as Farm).coins).toBe(coins + value)
+    expect(t.s.sell(st.id)).toBeNull() // 담긴 것이 없음
+  })
+
+  it('바구니: 꽉 차면 수확은 full (저장 안 함), 모두 팔기는 한 번에', async () => {
+    const t = c.makeTab()
+    await started(t)
+    const g = t.s.game
+    const [a, b] = g.crops()
+    g.farm.basket.crops[a.id] = { n: { '1': 60 }, coins: 600 }
+    g.farm.basket.crops['망고'] = { n: { '3': 40 }, coins: 4000 } // 표에 없는 작물도 팔 수 있음
+    t.s.save()
+    b.stage = 3
+    const saved = c.storage.getItem('ssalmeok:record')
+    expect(t.s.harvest(b.id)).toBe('full')
+    expect(b.stage).toBe(3) // 다 자란 채 그대로
+    expect(c.storage.getItem('ssalmeok:record')).toBe(saved)
+    const coins = g.farm.coins
+    expect(t.s.sellAll()).toBe(4600)
+    expect(g.farm.coins).toBe(coins + 4600)
+    expect(g.farm.basket.crops).toEqual({})
+    expect((t.s.store.loadRecord()?.farm as Farm).coins).toBe(coins + 4600)
+    expect(t.s.sellAll()).toBeNull() // 팔 것이 없음
+    expect(typeof t.s.harvest(b.id)).toBe('number') // 판 뒤에는 담김
   })
 
   it('로그인하지 않았으면 터치를 받지 않음', async () => {

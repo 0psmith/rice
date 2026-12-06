@@ -8,7 +8,7 @@ import pathlib
 
 from ssalmeok.core import animals, content, farm
 from ssalmeok.core.balance import arcade as arcade_balance
-from ssalmeok.core.balance import boosts, cosmetics, crops, gacha, levels, macro, rates, shake
+from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, levels, macro, rates, shake
 from ssalmeok.core.game import BATCH_SPREAD_MAX, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
 from ssalmeok.net import pets as net_pets
@@ -101,11 +101,15 @@ def build():
         "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
                  "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern,
                  "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),
-                 "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern, "ARCADE_GAME_RE": farm.ARCADE_GAME_RE.pattern},
+                 "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern, "ARCADE_GAME_RE": farm.ARCADE_GAME_RE.pattern,
+                 "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern},
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).
         # GAMES: GAME_DEFAULTS 의 게임 id 차례. by_game 이 없는 예전 기록을 채울 때 씀 (dict.fromkeys(GAME_DEFAULTS, gems))
         "arcade": {**_consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
                    "GAMES": list(arcade_balance.GAME_DEFAULTS)},
+        # 바구니 (core/balance/basket.py): 칸 수·확장 가격·그림 단계, 농장 basket 정리에 쓰는 상한
+        "basket": _consts(basket, ("BASKET_START", "BASKET_STEP", "BASKET_MAX", "BASKET_CURRENCY", "BASKET_PRICES",
+                                   "BASKET_STAGES", "BASKET_FULL", "BASKET_EMPTY", "BASKET_LEVEL_MAX", "BASKET_SANE_MAX")),
         "animals": plain([animals._clean_entry(a) for a in animals.BUILTIN]),
         # Game 규칙 안의 숫자 (core/game.py 맨 위): 시각 없이 몰려 온 키 입력을 나눠 놓는 가장 긴 시간(초)
         "game": {"BATCH_SPREAD_MAX": BATCH_SPREAD_MAX},

@@ -106,15 +106,24 @@ describe('그 밖의 글자', () => {
     const ripe = V.cropCard(game, st)
     expect(ripe.ripe).toBe(true)
     expect(ripe.info).toBe(`Lv. ${st.level} ★ · ${game.harvestCoins(st)}코인`)
-    expect(ripe.button).toBe(`수확 +${game.harvestCoins(st)}`)
+    expect(ripe.button).toBe('수확') // 값은 말풍선과 위 줄에 (수확하면 코인이 아니라 바구니로)
+    expect(ripe.tip).toBe(`수확하면 바구니에 1개 (${game.harvestCoins(st)}코인) · 최고 레벨`)
+    expect(ripe.buttonTip).toBe(`수확하면 바구니에 1개 (${game.harvestCoins(st)}코인)`)
+    expect(ripe.full).toBe(false)
+    game.farm.basket.crops['쌀'] = { n: { '1': 100 }, coins: 1000 } // 꽉 참: 버튼 말풍선이 안내로
+    const full = V.cropCard(game, st)
+    expect(full.full).toBe(true)
+    expect(full.buttonTip).toBe('바구니가 꽉 찼어요. 바구니에서 팔아 주세요')
+    expect(full.tip).toBe(ripe.tip)
   })
 
   it('summaryRows: 충돌 고르기 상자의 기록 요약 (파이썬 summary_rows)', () => {
-    const rows = V.summaryRows({ level: 7, coins: 12345, gems: 3, animals: 2, total: 9876, time: null })
+    const rows = V.summaryRows({ level: 7, coins: 12345, gems: 3, animals: 2, basket: 1234, total: 9876, time: null })
     expect(rows).toEqual([
       ['레벨', 'Lv. 7'],
       ['코인', '12.35K'],
       ['보석', '3'],
+      ['바구니', '1,234개'],
       ['동물', '2종'],
       ['총 입력', '9,876회'],
       ['저장 시각', '모름'],

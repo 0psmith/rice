@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
 import { Game } from '../src/core/game'
-import { SHOP_TAB_SECTIONS, SHOP_TABS, shopRows, skinHasArt, tabItems } from '../src/view/shopRows'
+import { SHOP_TAB_SECTIONS, SHOP_TABS, ownedEffects, ownedFonts, ownedSkins, shopRows, skinHasArt, tabItems } from '../src/view/shopRows'
 
 const g = JSON.parse(readFileSync(new URL('./golden_view/shop.json', import.meta.url), 'utf-8'))
 
@@ -18,6 +18,8 @@ interface Case {
   preview: Record<string, string> | null
   has_art: string[]
   items: unknown[][]
+  /** 설정 화면 목록 (가진 것만, id) */
+  owned: { skins: string[]; skins_art: string[]; skins_plain: string[]; effects: string[]; fonts: string[] }
 }
 
 function setup(cs: Case): { game: Game; tables: ContentTables } {
@@ -49,6 +51,13 @@ describe('상점 줄 (shop.json)', () => {
       // 표의 그림 주소로 본 배경 그림 여부도 파이썬(파일이 있는지)과 같음
       expect(tables.items('skin').filter((s) => skinHasArt(tables, s.id)).map((s) => s.id)).toEqual(cs.has_art)
       cs.items.forEach((want, tab) => expect(shopRows(game, tables, tab, cs.preview)).toEqual(want))
+      // 설정 화면 목록: 가진 것만 (파이썬 owned_skins / owned_effects / owned_fonts)
+      const ids = (xs: { id: string }[]) => xs.map((x) => x.id)
+      expect(ids(ownedSkins(game.farm, tables))).toEqual(cs.owned.skins)
+      expect(ids(ownedSkins(game.farm, tables, hasArt, true))).toEqual(cs.owned.skins_art)
+      expect(ids(ownedSkins(game.farm, tables, hasArt, false))).toEqual(cs.owned.skins_plain)
+      expect(ids(ownedEffects(game.farm, tables))).toEqual(cs.owned.effects)
+      expect(ids(ownedFonts(game.farm, tables))).toEqual(cs.owned.fonts)
     })
   }
 

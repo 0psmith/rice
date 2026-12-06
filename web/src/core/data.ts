@@ -76,6 +76,23 @@ export interface FarmConsts {
   ARCADE_DAY_RE: string
   /** 농장 arcade.by_game 의 게임 id 모양 (파이썬 farm.ARCADE_GAME_RE, fullmatch) */
   ARCADE_GAME_RE: string
+  /** 농장 basket.crops[].n 의 레벨 열쇠 모양 (파이썬 farm.BASKET_LEVEL_RE, fullmatch) */
+  BASKET_LEVEL_RE: string
+}
+
+/** 바구니 숫자 (core/balance/basket.py). BASKET_PRICES[i]: (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 코인.
+ * BASKET_STAGES: [담긴 수 / 칸 이 이 값 이상, 그림 단계] (위에서부터 봄) */
+export interface BasketConsts {
+  BASKET_START: number
+  BASKET_STEP: number
+  BASKET_MAX: number
+  BASKET_CURRENCY: string
+  BASKET_PRICES: number[]
+  BASKET_STAGES: [number, string][]
+  BASKET_FULL: string
+  BASKET_EMPTY: string
+  BASKET_LEVEL_MAX: number
+  BASKET_SANE_MAX: number
 }
 
 export interface GachaConsts {
@@ -104,4 +121,5 @@ export const FARM: FarmConsts = raw.farm
 export const GACHA: GachaConsts = raw.gacha
 /** 농장 arcade 를 정리할 때 쓰는 숫자. GAMES: 파이썬 GAME_DEFAULTS 의 게임 id 차례 (by_game 이 없는 예전 기록을 채울 때) */
 export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number; GAMES: string[] } = raw.arcade
+export const BASKET: BasketConsts = raw.basket as BasketConsts
 export const DEFAULTS: { DEFAULT_SKIN: string; DEFAULT_FONT: string } = raw.defaults

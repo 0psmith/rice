@@ -14,7 +14,18 @@
 //  - 기록은 [total, farm] 짝(SyncRecord)으로 주고받습니다 (파이썬의 (total, farm) 튜플).
 //  - 작물 표(crops)를 넘길 수 있습니다 (서버 작물과 합친 지금 표. 안 주면 앱에 들어 있는 기본 표). 파이썬은 전역 표를 씁니다.
 import { DATA } from '../core/data'
-import { type CropLike, type Dict, type Farm, cleanFarmReport, fitCounts, isDict, newArcade, seasonOf, seasonReset } from '../core/farm'
+import {
+  type CropLike,
+  type Dict,
+  type Farm,
+  cleanFarmReport,
+  fitCounts,
+  isDict,
+  newArcade,
+  newBasket,
+  seasonOf,
+  seasonReset,
+} from '../core/farm'
 import { levelOf } from '../core/levels'
 import { ApiError } from './api'
 import { toMs } from './clock'
@@ -103,6 +114,8 @@ export interface Summary {
   gems: number
   /** 가진 종류 수 */
   animals: number
+  /** 바구니에 담긴 수 (팔지 않은 값이 클 수 있어 코인만 보고 고르지 않게) */
+  basket: number
   total: number
   time: unknown
 }
@@ -198,7 +211,8 @@ async function sha256Hex(text: string): Promise<string> {
 /** 기록(total, farm)의 SHA-256 (16진수). 같은 내용이면 어느 기기·서버를 거쳐도 같은 값.
  * 평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이거나 오락실 셈(arcade)이 비었으면 넣지 않습니다
  * (그 항목을 모르는 예전 앱이 쓴 서버 기록과 같게 보이게). 게임별 셈(arcade.by_game)은 게임이 늘 때마다 모양이 달라지고
- * (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다 (파이썬 record_hash 와 같음). */
+ * (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다. 바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면
+ * 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게). 파이썬 record_hash 와 같음. */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
   const [t, f] = normalize(total, farm, crops)
   const out = f as unknown as Dict
@@ -206,6 +220,7 @@ export async function recordHash(total: unknown, farm: unknown, crops?: readonly
   const arcade = withoutByGame(f.arcade)
   if (canonicalJson(arcade) === canonicalJson(withoutByGame(newArcade()))) delete out.arcade
   else out.arcade = arcade
+  if (canonicalJson(f.basket) === canonicalJson(newBasket())) delete out.basket // 바구니도 같은 까닭: 빈 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
   return sha256Hex(canonicalJson({ total: t, farm: out }))
 }
 
@@ -214,10 +229,12 @@ function withoutByGame(arcade: object): Dict {
   return Object.fromEntries(Object.entries(arcade).filter(([k]) => k !== 'by_game'))
 }
 
-/** 고르기 화면에 보여 줄 요약 */
+/** 고르기 화면에 보여 줄 요약: 바구니에 팔지 않은 값이 클 수 있어 코인만 보고 고르지 않게 담긴 수(basket)도 같이 보여 줍니다 */
 export function summary(total: unknown, farm: unknown, when: unknown = null, crops?: readonly CropLike[]): Summary {
   const [t, f] = normalize(total, farm, crops)
-  return { level: levelOf(f.exp), coins: f.coins, gems: f.gems, animals: Object.keys(f.animals).length, total: t, time: when }
+  let basket = 0
+  for (const e of Object.values(f.basket.crops)) for (const k of Object.values(e.n)) basket += k
+  return { level: levelOf(f.exp), coins: f.coins, gems: f.gems, animals: Object.keys(f.animals).length, basket, total: t, time: when }
 }
 
 // ---------- 판단 ----------

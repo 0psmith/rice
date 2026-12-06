@@ -2080,7 +2080,8 @@
    "clicks"
   ],
   "ARCADE_DAY_RE": "\\d{4}-\\d{2}-\\d{2}",
-  "ARCADE_GAME_RE": "[a-z][a-z0-9_]{0,31}"
+  "ARCADE_GAME_RE": "[a-z][a-z0-9_]{0,31}",
+  "BASKET_LEVEL_RE": "[1-9]\\d{0,2}"
  },
  "arcade": {
   "ARCADE_GEMS_MAX": 10000,
@@ -2089,6 +2090,47 @@
    "word_rain",
    "whack"
   ]
+ },
+ "basket": {
+  "BASKET_START": 100,
+  "BASKET_STEP": 100,
+  "BASKET_MAX": 2000,
+  "BASKET_CURRENCY": "coin",
+  "BASKET_PRICES": [
+   1000,
+   1500,
+   2200,
+   3400,
+   5100,
+   7600,
+   11000,
+   17000,
+   26000,
+   38000,
+   58000,
+   86000,
+   130000,
+   190000,
+   290000,
+   440000,
+   660000,
+   990000,
+   1500000
+  ],
+  "BASKET_STAGES": [
+   [
+    0.6,
+    "two_thirds"
+   ],
+   [
+    0.3,
+    "third"
+   ]
+  ],
+  "BASKET_FULL": "full",
+  "BASKET_EMPTY": "empty",
+  "BASKET_LEVEL_MAX": 999,
+  "BASKET_SANE_MAX": 20000
  },
  "animals": [
   {

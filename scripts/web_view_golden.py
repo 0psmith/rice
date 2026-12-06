@@ -28,6 +28,12 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py (그리고 shop�
                   "multi": [{"results", "cells", "summary"}], "dex_hint": [화면 안, 작업표시줄], "toggle": [{"status", "walk", "text"}]}
                   hide: 숨긴 펫 id (그 펫에 hidden 을 붙인 목록으로 돌림)
   ranking.json   view/online.py 의 순위 글자와 net/social.py 의 정리 함수 (날짜는 'YYYY-MM-DD' 글자, 없으면 null)
+  basket.json    바구니 화면 (view/basket.py): {"consts": {FULL_NOTE, EMPTY_DETAIL}, "stages": [{"used", "cap", "stage", "image"}],
+                  "levels": [{"n", "text"}], "sold": [{"name", "coins", "text"}], "tips": [{"coins", "full", "text"}],
+                  "farms": [{"name", "farm", "rates", "hidden": [숨긴 내장 작물 id], "header", "stage", "rows", "sig"}]}
+                  farms 의 hidden: 그 작물을 서버에서 숨긴 것처럼 (내장 정보 그대로, status hidden) 표를 합쳐 돌림
+                  shop.json 의 cases 에는 설정 화면 목록 "owned": {"skins", "skins_art", "skins_plain", "effects", "fonts"} (id 목록,
+                  view/cosmetics.py 의 owned_skins(farm[, has_art, True/False]) / owned_effects / owned_fonts)도 있습니다
   nickname.json  처음 닉네임 정하기: {"consts": {NICK_MIN, NICK_MAX, NICK_PLACEHOLDER, NICK_FREE_NOTE, FIRST_TEXT},
                   "cases": [{"text", "clean", "count", "problem", "check": [닉네임, null] | [null, 오류 글]}]}
                   count = nick_count_text, problem = nick_problem(text) (처음 정하기: current·gems 없음, 빈 칸이면 null),
@@ -54,7 +60,7 @@ from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.net import account, social
-from ssalmeok.view import gacha, macro, online, progress, rates, shop, sprites
+from ssalmeok.view import basket, cosmetics, gacha, macro, online, progress, rates, shop, sprites
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "web" / "test" / "golden_view"
@@ -313,6 +319,10 @@ SHOP_CASES = [
     # 작물이 열리는 레벨 바로 밑과 딱 그 레벨 (Lv. 40 인삼): 경계 확인
     ("unlock_below", _farm(coins=10 ** 6, exp=LEVELS[38]), LEVELS[38], [], [], None),
     ("unlock_at", _farm(coins=10 ** 6, exp=LEVELS[39]), LEVELS[39], [], [], None),
+    # 바구니 확장 줄: 늘릴 수 있는 칸(1900 -> 2000)과 최대, 효과를 가진 농장(설정 목록), 기본 스킨·글꼴이 목록에 없는 기록
+    ("basket_1900", _farm(coins=10 ** 7, effects=["rain", "snow"], basket={"cap": 1900, "crops": {}}), 0, [], [], None),
+    ("basket_max", _farm(coins=10, skins=["blue"], skin="blue", fonts=["galmuri"], font="galmuri",
+                         basket={"cap": 2000, "crops": {}}), 0, [], ["galmuri"], None),
 ]
 
 
@@ -335,8 +345,15 @@ def build_shop():
         finally:
             for k, ok in keep.items():
                 FONT_BY_ID[k]["ok"] = ok
+            f = game.farm
+            owned = {"skins": [x["id"] for x in cosmetics.owned_skins(f)],
+                     "skins_art": [x["id"] for x in cosmetics.owned_skins(f, _has_art, True)],
+                     "skins_plain": [x["id"] for x in cosmetics.owned_skins(f, _has_art, False)],
+                     "effects": [x["id"] for x in cosmetics.owned_effects(f)],
+                     "fonts": [x["id"] for x in cosmetics.owned_fonts(f)]}
         cases.append({"name": name, "farm": start, "total": total, "pre": pre, "font_bad": bad, "preview": preview,
-                      "has_art": [s["id"] for s in content.items("skin") if _has_art(s["id"])], "items": items})
+                      "has_art": [s["id"] for s in content.items("skin") if _has_art(s["id"])], "items": items,
+                      "owned": owned})
     return {"tabs": shop.SHOP_TAB_SECTIONS, "cases": cases}
 
 
@@ -530,10 +547,79 @@ def build_nickname():
     }
 
 
+# ---------- 바구니 (view/basket.py) ----------
+BASKET_STAGES = [(0, 100), (29, 100), (30, 100), (59, 100), (60, 100), (99, 100), (100, 100), (150, 100), (0, 0), (5, 0),
+                 (1, 3), (2, 3), (299, 1000), (300, 1000), (599, 1000), (600, 1000), (1999, 2000), (2000, 2000)]
+BASKET_LEVELS = [{}, {"5": 1, "4": 4}, {"1": 0}, {"1": 0, "2": 3}, {"10": 2, "9": 3, "100": 1}, {"2": 1234567},
+                 {"1٣": 2, "12": 1, "3": 5}, {"999": 1, "1": 1}]
+BASKET_SOLD = [("딸기", 5989), ("쌀", 10), ("호두", 0), ("데이지", 12345678), ("고구마", 1), ("abc", 1), ("A밤", 3), ("밤A", 3),
+               ("", 3), ("\U0001f600", 7), ("힣", 2), ("가", 2)]
+BASKET_TIPS = [(915, False), (915, True), (0, False), (1234567, False), (12, True)]
+
+
+def _bk(**crops):
+    return crops
+
+
+def _entry(n, coins):
+    return {"n": n, "coins": coins}
+
+
+BASKET_FARMS = [
+    # (이름, 농장, 배율, 서버에서 숨긴 내장 작물 id)
+    ("new", _farm(), None, []),
+    ("mixed", _farm(coins=50, crops=[_crop("데이지", 3), _crop("쌀", 1, 3), _crop("호두", 2)],
+                    basket={"cap": 300, "crops": {
+                        "쌀": _entry({"1": 12, "2": 3}, 150), "데이지": _entry({"3": 4, "2": 1, "10": 2}, 1234567),
+                        "딸기": _entry({"5": 1}, 915), "망고": _entry({"4": 2}, 777), "수박": _entry({"1": 1}, 0)}}),
+     {"coin": 1.5}, []),
+    ("full", _farm(crops=[_crop("데이지", 20), _crop("쌀", 7)], basket={"cap": 100, "crops": {"쌀": _entry({"7": 100}, 9000)}}),
+     None, []),
+    ("hidden", _farm(crops=[_crop("데이지"), _crop("쌀"), _crop("밤", 2)],
+                     basket={"cap": 200, "crops": {"딸기": _entry({"2": 3}, 2298)}}),
+     None, ["strawberry", "chestnut", "pepper"]),
+]
+
+
+def build_basket():
+    gw = _web_golden()
+    farms = []
+    for name, farm, rates_, hidden in BASKET_FARMS:
+        keep = content.server_items()
+        try:
+            server = []
+            for cid in hidden:
+                b = content.bundled_item("crop", cid)
+                files = {k: v for k, v in b["files"].items() if v}
+                server.append({"kind": "crop", "id": cid, "data": copy.deepcopy(b["data"]), "files": files,
+                               "status": content.HIDDEN, "sort": 0, "rev": 1})
+            content.apply_server(server)
+            game = Game(copy.deepcopy(farm), clock=gw.Clock(), rng=gw.ScriptRng([]))
+            if rates_:
+                game.set_rates(rates_)
+            rows = basket.basket_rows(game)
+            farms.append({"name": name, "farm": copy.deepcopy(game.farm), "rates": rates_, "hidden": hidden,
+                          "header": basket.basket_header(game),
+                          "stage": basket.basket_stage(game.basket_used(), game.basket_cap()),
+                          "rows": rows, "sig": _jsonable(basket.rows_sig(rows))})
+        finally:
+            content.apply_server(keep)
+    return {
+        "consts": {"FULL_NOTE": basket.FULL_NOTE, "EMPTY_DETAIL": basket.EMPTY_DETAIL},
+        "stages": [{"used": u, "cap": c, "stage": basket.basket_stage(u, c),
+                    "image": basket.basket_image(basket.basket_stage(u, c))} for u, c in BASKET_STAGES],
+        "levels": [{"n": n, "text": basket.level_text(n)} for n in BASKET_LEVELS],
+        "sold": [{"name": n, "coins": c, "text": basket.sold_text(n, c)} for n, c in BASKET_SOLD],
+        "tips": [{"coins": c, "full": f, "text": basket.harvest_tip(c, f)} for c, f in BASKET_TIPS],
+        "farms": farms,
+    }
+
+
 def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
-               "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname()}
+               "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname(),
+               "basket": build_basket()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out

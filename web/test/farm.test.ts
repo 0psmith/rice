@@ -76,7 +76,7 @@ describe('newFarm', () => {
     const f = newFarm()
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
-      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade',
+      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -100,6 +100,7 @@ describe('newFarm', () => {
       season: 1,
       counts: { keys: 0, clicks: 0 },
       arcade: ZERO_ARCADE,
+      basket: { cap: 100, crops: {} },
     })
   })
 

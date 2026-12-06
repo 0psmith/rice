@@ -14,6 +14,7 @@ import { levelOf, nextLevelInfo } from '../core/levels'
 import { DEFAULT_RATES, RATE_KEYS, type RateKey, cleanRates } from '../core/rates'
 import { parseTime } from '../core/time'
 import { NICK_MAX, NICK_MIN, cleanNickname, nicknameProblem } from '../net/auth'
+import { harvestTip } from '../view/basketText'
 
 // ---------- 숫자 글자 ----------
 /** 세 자리마다 쉼표 (파이썬 f"{n:,}", 정수) */
@@ -157,15 +158,21 @@ export interface CropCard {
   ripe: boolean
   /** 'Lv. 20 ★ · 10.88K코인' */
   info: string
-  /** 말풍선: '수확하면 10,880 코인 · 최고 레벨' */
+  /** 말풍선: '수확하면 바구니에 1개 (10,880코인) · 최고 레벨' */
   tip: string
-  /** 다 자랐을 때 버튼 글자 '수확 +10.88K' */
+  /** 다 자랐을 때 버튼 글자 '수확' (값은 말풍선과 위 줄에: 수확하면 코인이 아니라 바구니로) */
   button: string
+  /** 수확 버튼 말풍선 (바구니가 꽉 찼으면 안내) */
+  buttonTip: string
+  /** 바구니가 꽉 참 (다 자란 작물을 담지 못함) */
+  full: boolean
 }
 
+/** 작물 카드 글자. 바구니가 꽉 찼는지는 Game 에서 봅니다 (파이썬 main_window 의 g.basket_free() <= 0) */
 export function cropCard(game: Game, st: CropState): CropCard {
   const t = game.tables
   const coins = game.harvestCoins(st)
+  const full = game.basketFree() <= 0
   const top = t.cropByName(st.id)?.data.levels.length ?? 0
   const topLv = st.level >= top
   return {
@@ -175,8 +182,10 @@ export function cropCard(game: Game, st: CropState): CropCard {
     pct: cropPct(st, t),
     ripe: st.stage >= 3,
     info: `Lv. ${st.level}${topLv ? ' ★' : ''} · ${fmt(coins)}코인`,
-    tip: `수확하면 ${commas(coins)} 코인` + (topLv ? ' · 최고 레벨' : ''),
-    button: `수확 +${fmt(coins)}`,
+    tip: harvestTip(coins, false) + (topLv ? ' · 최고 레벨' : ''),
+    button: '수확',
+    buttonTip: harvestTip(coins, full),
+    full,
   }
 }
 
@@ -197,6 +206,7 @@ export interface SummaryLike {
   coins?: number
   gems?: number
   animals?: number
+  basket?: number
   total?: number
   time?: unknown
 }
@@ -209,6 +219,7 @@ export function summaryRows(s: SummaryLike | null | undefined): [string, string]
     ['레벨', `Lv. ${v.level ?? 1}`],
     ['코인', fmt(n(v.coins))],
     ['보석', fmt(n(v.gems))],
+    ['바구니', `${commas(n(v.basket))}개`],
     ['동물', `${n(v.animals)}종`],
     ['총 입력', `${commas(n(v.total))}회`],
     ['저장 시각', whenText(v.time)],

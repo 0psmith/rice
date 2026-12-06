@@ -7,7 +7,7 @@
 //  - 글자 숫자는 아스키 숫자만 읽습니다 ("５" 같은 전각 숫자는 이상한 값).
 //  - 크기 제한이 없는 파이썬 정수 대신 일반 숫자를 씁니다 (2^53 넘는 값은 오차가 생김. 상한이 있는 칸은 문제 없음).
 // 웹은 농장에 'dev' 표시를 새로 붙이지 않습니다 (붙어 있는 표시는 지우지 않음).
-import { ARCADE, CROPS, DEFAULTS, FARM, GACHA } from './data'
+import { ARCADE, BASKET, CROPS, DEFAULTS, FARM, GACHA } from './data'
 
 /** 작물 표에서 이 모듈이 읽는 칸 (서버 작물과 합친 표도 이 모양이면 됨) */
 export interface CropLike {
@@ -38,6 +38,18 @@ export interface Arcade {
   by_game: Record<string, number>
 }
 
+/** 바구니 속 작물 하나: n {"레벨": 개수}, coins 다 팔면 받는 코인 (수확할 때 정해진 값의 합) */
+export interface BasketEntry {
+  n: Record<string, number>
+  coins: number
+}
+
+/** 바구니 (이슈 #31). cap: 칸 수, crops: 작물 이름 -> 담긴 것 (표에 없는 작물도 지우지 않음) */
+export interface Basket {
+  cap: number
+  crops: Record<string, BasketEntry>
+}
+
 export type DevMark = 'debug' | 'edited'
 
 /** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
@@ -60,6 +72,7 @@ export interface Farm {
   season: number
   counts: Counts
   arcade: Arcade
+  basket: Basket
   dev?: DevMark
 }
 
@@ -81,6 +94,8 @@ export const ID_RE = pyRegex(FARM.ID_RE)
 const ARCADE_DAY_RE = new RegExp('^' + FARM.ARCADE_DAY_RE.replace(/\\d/g, '\\p{Nd}') + '$', 'u')
 // by_game 의 게임 id 모양 ([a-z][a-z0-9_]{0,31}: 아스키뿐이라 그대로). fullmatch 라 앞뒤를 딱 붙임 (m 플래그가 없어 '$' 는 끝의 줄바꿈 앞에서 맞지 않음)
 const ARCADE_GAME_RE = new RegExp('^(?:' + FARM.ARCADE_GAME_RE + ')$')
+// 바구니 n 의 레벨 열쇠 모양 ("1" ~ "999"). 파이썬 \d 는 모든 나라 숫자(Nd)라서 같게 맞춤 (fullmatch)
+const BASKET_LEVEL_RE = new RegExp('^(?:' + FARM.BASKET_LEVEL_RE.replace(/\\d/g, '\\p{Nd}') + ')$', 'u')
 
 // 파이썬 str.strip() 이 떼는 빈칸들 (자바스크립트 trim 과 조금 다름)
 const PY_SPACE = '\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
@@ -107,7 +122,7 @@ export function dget(d: Dict, key: string, dflt?: unknown): unknown {
 }
 
 /** 'animals' 같은 id 가 키인 객체에 칸을 넣음. '__proto__' 도 그냥 평범한 칸으로 */
-function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
+export function setOwn<T>(o: Record<string, T>, key: string, value: T): void {
   Object.defineProperty(o, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
@@ -198,6 +213,10 @@ function fillByGame(gems: number): Record<string, number> {
   return out
 }
 
+export function newBasket(): Basket {
+  return { cap: BASKET.BASKET_START, crops: {} }
+}
+
 export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
   return {
     coins: 0,
@@ -218,6 +237,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     season: 1,
     counts: newCounts(),
     arcade: newArcade(),
+    basket: newBasket(),
   }
 }
 
@@ -287,6 +307,19 @@ export function fitArcade(farm: { arcade?: unknown }): Arcade {
   return arcade as unknown as Arcade
 }
 
+/** 농장 'basket' 이 없거나 모양이 이상하면 기본값으로 채웁니다 (손으로 만든 농장·예전 기록이 문제를 내지 않게).
+ * farm 을 그 자리에서 고치고 basket 을 돌려줍니다. 안의 값은 cleanFarm 이 이미 정리했다고 보고 건드리지 않습니다 (파이썬 fit_basket). */
+export function fitBasket(farm: { basket?: unknown }): Basket {
+  let b = farm.basket
+  if (!isDict(b)) {
+    b = farm.basket = newBasket()
+  }
+  const basket = b as Dict
+  if (typeof basket.cap !== 'number' || !Number.isInteger(basket.cap)) basket.cap = BASKET.BASKET_START
+  if (!isDict(basket.crops)) basket.crops = {}
+  return basket as unknown as Basket
+}
+
 // ---------- 시즌 ----------
 
 /** 농장의 시즌 번호 (없거나 이상하면 1) */
@@ -296,7 +329,7 @@ export function seasonOf(farm: unknown): number {
   return v
 }
 
-/** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치)만 처음으로 돌리고
+/** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
  * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다.
  * 총 횟수는 부른 쪽이 0으로 합니다. */
 export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS): Farm {
@@ -454,6 +487,81 @@ function readArcade(d: Dict, problems: string[]): Arcade {
   return out
 }
 
+/** 파이썬 _whole: lo 이상 hi 이하의 정수 값이면 그 수, 아니면 null (참/거짓, 소수, 글자, NaN·무한대는 null) */
+function whole(v: unknown, lo: number, hi: number): number | null {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < lo || v > hi) return null
+  return v + 0
+}
+
+/** 바구니 {"cap", "crops"}. 없으면(예전 저장 파일) 빈 바구니. dict 가 아니면 빈 바구니로 하고 problems 에 'basket'.
+ * cap: BASKET_START ~ BASKET_MAX 의 BASKET_STEP 배수인 정수만 그대로. 정수가 아니거나 BASKET_START 보다 작으면 BASKET_START,
+ * 더 크거나 배수가 아니면 아래로 맞춘 배수(최대 BASKET_MAX)로 하고(산 칸을 되도록 잃지 않게) 어느 쪽이든 problems 에 'basket.cap'.
+ * crops: dict 가 아니면 빈 것('basket.crops'). 작물 이름은 글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하 (아니면 빼고 'basket.crops').
+ * 표에 없는 이름도 남깁니다. n 은 레벨 열쇠("1"~"999") -> 1 이상의 정수 (이상한 칸만 빼고 'basket.<이름>', 0 은 조용히 뺌).
+ * n 이 dict 가 아니거나 coins 가 0 이상 COUNT_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
+ * 담긴 수가 0인 작물과 모르는 칸은 조용히 뺍니다. 담긴 수가 cap 보다 많아도 지우지 않습니다(그동안 수확만 막힘).
+ * 담긴 수 합이 BASKET_SANE_MAX 를 넘으면 망가진 기록으로 보고 내용을 비우고 'basket' (파이썬 _read_basket 그대로).
+ * (JSON 의 작물 이름은 늘 글자라 '글자가 아닌 이름' 경우는 없음) */
+function readBasket(d: Dict, problems: string[]): Basket {
+  const raw = dget(d, 'basket')
+  const out = newBasket()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('basket')
+    return out
+  }
+  const { BASKET_START, BASKET_STEP, BASKET_MAX, BASKET_SANE_MAX } = BASKET
+  const cap = whole(dget(raw, 'cap', BASKET_START), 0, COUNT_MAX)
+  if (cap === null || cap < BASKET_START) {
+    problems.push('basket.cap')
+  } else {
+    const fixed = Math.min(BASKET_MAX, BASKET_START + Math.floor((cap - BASKET_START) / BASKET_STEP) * BASKET_STEP)
+    if (fixed !== cap) problems.push('basket.cap')
+    out.cap = fixed
+  }
+  const crops = dget(raw, 'crops', {})
+  if (!isDict(crops)) {
+    problems.push('basket.crops')
+    return out
+  }
+  let total = 0
+  for (const [name, e] of Object.entries(crops)) {
+    if (isBlank(name) || [...name].length > UNKNOWN_CROP_NAME) {
+      problems.push('basket.crops')
+      continue
+    }
+    const bad = `basket.${name}`
+    const coins = isDict(e) ? whole(dget(e, 'coins'), 0, COUNT_MAX) : null
+    const rawN = isDict(e) ? dget(e, 'n') : undefined
+    if (coins === null || !isDict(rawN)) {
+      problems.push(bad)
+      continue
+    }
+    const n: Record<string, number> = {}
+    let broken = false
+    let count = 0
+    for (const [lv, k] of Object.entries(rawN)) {
+      const cnt = whole(k, 0, COUNT_MAX)
+      // 열쇠는 많아야 세 자리라 BASKET_LEVEL_MAX(999)를 넘을 수 없음 (파이썬의 int(lv) > BASKET_LEVEL_MAX 는 늘 거짓)
+      if (!BASKET_LEVEL_RE.test(lv) || cnt === null) broken = true
+      else if (cnt) {
+        setOwn(n, lv, cnt)
+        count += cnt
+      }
+    }
+    if (broken) problems.push(bad)
+    if (count) {
+      setOwn(out.crops, name, { n, coins })
+      total += count
+    }
+  }
+  if (total > BASKET_SANE_MAX) {
+    problems.push('basket')
+    out.crops = {}
+  }
+  return out
+}
+
 /** cleanFarm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
  * 항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다.
  * crops 는 지금 쓰는 작물 표 (서버 작물과 합친 것). 안 주면 앱에 들어 있는 기본 표. */
@@ -505,10 +613,12 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     season: 1,
     counts: newCounts(),
     arcade: newArcade(),
+    basket: newBasket(),
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
   farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
+  farm.basket = readBasket(d, problems) // 바구니 (예전 저장 파일에는 없음: 빈 바구니)
   const dev = dget(d, 'dev')
   if (typeof dev === 'string' && DEV_MARKS.includes(dev)) farm.dev = dev as DevMark // 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
   return { farm, problems }

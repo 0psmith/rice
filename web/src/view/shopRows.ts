@@ -4,16 +4,16 @@
 // test/golden_view/shop.json (test/shopRows.test.ts 가 비교). 그래서 줄의 칸 이름도 파이썬 그대로(can_buy 등)입니다.
 // game 은 읽기만 합니다 (사기는 Game.buy / buyLevelBoost / buySlot 을 화면이 session.act 로 부름).
 import type { ContentTables, ItemOf } from '../core/content'
-import { GACHA } from '../core/data'
+import { BASKET, DEFAULTS, GACHA } from '../core/data'
 import type { Farm } from '../core/farm'
 import { BOOSTS, type Game, LEVEL_BOOSTS } from '../core/game'
 import { levelOf } from '../core/levels'
 import { commas } from '../ui/view'
 
-/** 탭마다 보여 줄 구역 id (파이썬 SHOP_TAB_SECTIONS) */
-export const SHOP_TAB_SECTIONS = ['crop_new', 'crop_level', 'feature', 'color', 'background', 'font'] as const
+/** 탭마다 보여 줄 구역 id (파이썬 SHOP_TAB_SECTIONS: 배경 탭은 스킨만, 효과는 따로 효과 탭) */
+export const SHOP_TAB_SECTIONS = ['crop_new', 'crop_level', 'feature', 'color', 'background', 'effect', 'font'] as const
 /** 상점 탭 이름 (파이썬 ui/theme/consts.py SHOP_TABS, 같은 순서) */
-export const SHOP_TABS = ['새 작물', '레벨업', '기능', '색상', '배경', '글꼴'] as const
+export const SHOP_TABS = ['새 작물', '레벨업', '기능', '색상', '배경', '효과', '글꼴'] as const
 
 const SLOT_MAX = GACHA.SLOT_MAX
 const WALK_SLOT_MAX = GACHA.WALK_SLOT_MAX
@@ -25,7 +25,7 @@ export type RowArg = string | number | null
 export interface ShopRow {
   name: string
   desc: string
-  /** 동작: crop / level / auto / boost / lboost / slot / walk_slot / skin / equip / font / equip_font / font_missing / effect / effect_have */
+  /** 동작: crop / level / auto / basket / boost / lboost / slot / walk_slot / skin / equip / font / equip_font / font_missing / effect / effect_have */
   act: string
   arg: RowArg
   /** 있으면 버튼 대신 보이는 글 (구매 완료, 사용 중, Lv. 10에 열려요 ...) */
@@ -63,6 +63,7 @@ const ITEM_OF_ACT: Record<string, string> = {
   crop: 'crop',
   level: 'level',
   auto: 'auto',
+  basket: 'basket',
   boost: 'boost',
   lboost: 'lboost',
   slot: 'slot',
@@ -97,6 +98,35 @@ export function fontState(farm: Farm, tables: ContentTables, fid: string): 'miss
 
 export function effectOwned(farm: Farm, eid: string): boolean {
   return (farm.effects ?? []).includes(eid)
+}
+
+/** 설정 화면 목록에 가진 것이 하나도 없을 때 보이는 안내 한 줄 */
+export const OWNED_EMPTY = '아직 가진 게 없어요 · 상점에서 살 수 있어요'
+
+/** 설정 화면에 보일 스킨: 가진 것만(지금 표 순서). 기본 스킨은 늘 가진 것으로 봅니다.
+ * hasArt(스킨 id)와 withArt 를 주면 배경 그림이 있는 스킨(true) / 없는 스킨(false)만 고릅니다 (파이썬 owned_skins) */
+export function ownedSkins(
+  farm: Farm,
+  tables: ContentTables,
+  hasArt: ((sid: string) => boolean) | null = null,
+  withArt: boolean | null = null,
+): ItemOf<'skin'>[] {
+  const have = new Set([...farm.skins, DEFAULTS.DEFAULT_SKIN])
+  return tables
+    .listed('skin', have)
+    .filter((s) => have.has(s.id) && (withArt === null || !!(hasArt as (sid: string) => boolean)(s.id) === withArt))
+}
+
+/** 설정 화면에 보일 효과: 가진 것만(지금 표 순서) */
+export function ownedEffects(farm: Farm, tables: ContentTables): ItemOf<'effect'>[] {
+  return tables.listed('effect', farm.effects ?? []).filter((e) => effectOwned(farm, e.id))
+}
+
+/** 설정 화면에 보일 글꼴: 가진 것만(지금 표 순서). 기본 글꼴은 늘 가진 것으로 봅니다.
+ * 산 글꼴인데 파일이 없으면(fontState 'missing') 그래도 목록에 남겨 안내합니다 */
+export function ownedFonts(farm: Farm, tables: ContentTables): ItemOf<'font'>[] {
+  const have = new Set([...farm.fonts, DEFAULTS.DEFAULT_FONT])
+  return tables.listed('font', have).filter((f) => have.has(f.id))
 }
 
 /** 스킨 색 견본 4칸: 바탕, 받침, 강조, 글자 */
@@ -143,7 +173,16 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   }
   out.push(['header', 'feature', '기능'])
   out.push(['sub', '작물'])
-  row('자동 수확', '다 자란 작물을 알아서 수확해요 (모든 작물)', 'auto', null, { note: farm.auto ? '구매 완료' : '' })
+  row('자동 수확', '다 자란 작물을 알아서 바구니에 담아요 (모든 작물)', 'auto', null, { note: farm.auto ? '구매 완료' : '' })
+  const cap = game.basketCap() // 바구니 확장 (#31): 코인으로 칸을 늘림, 시즌이 바뀌면 처음으로
+  const canGrow = game.basketPrice() !== null
+  row(
+    '바구니 확장',
+    canGrow ? `바구니를 확장합니다.(${commas(cap)}칸→${commas(cap + BASKET.BASKET_STEP)}칸)` : `최대(${commas(BASKET.BASKET_MAX)}칸)까지 늘렸어요`,
+    'basket',
+    null,
+    { note: canGrow ? '' : '최대' },
+  )
   for (const b of BOOSTS) {
     let note = ''
     if (game.boostActive()) note = game.boost?.id === b.id ? '사용 중' : '다른 부스트 사용 중'
@@ -197,13 +236,12 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   }
   out.push(['header', 'color', '색상'])
   skinRows(false)
-  out.push(['header', 'background', '배경'])
-  out.push(['sub', '배경 스킨'])
+  out.push(['header', 'background', '배경']) // 배경 스킨만 (효과는 아래 '효과' 탭)
   skinRows(true)
-  out.push(['sub', '효과'])
+  out.push(['header', 'effect', '효과'])
   for (const e of t.listed('effect', farm.effects ?? [])) {
     if (!effectOwned(farm, e.id)) row(e.data.name, '화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)', 'effect', e.id)
-    else row(e.data.name, '설정의 배경 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
+    else row(e.data.name, '설정의 효과 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
   }
   out.push(['header', 'font', '글꼴'])
   for (const f of t.listed('font', farm.fonts)) {

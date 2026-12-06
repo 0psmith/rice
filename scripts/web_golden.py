@@ -17,7 +17,7 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   press{n, at, times?}   -> Game.press(n, now=at, times=times)      결과: 센 횟수. at 은 단조 시계 눈금의 시각 (아래 '시계').
                             times 가 있으면 키마다 누른 시각 목록 (길이 n). 없으면 Game 이 알아서 나눠 놓습니다.
   count{n}               -> Game.count_presses(n)                   결과: 자동 수확한 개수
-  harvest{name}          -> Game.harvest(name)                      결과: 얻은 코인 / null
+  harvest{name}          -> Game.harvest(name)                      결과: 바구니에 담긴 값 / "full"(바구니가 꽉 참) / null
   buy{act, arg}          -> Game.buy(act, arg)                      결과: true/false (auto 는 arg 가 null)
   level_boost{mult}      -> Game.buy_level_boost(mult)              결과: "ok" / "blocked" / null
   skin{id} / font{id}    -> Game.select_skin / select_font          결과: true(바뀜) / false(이미 그 스킨·글꼴) / null(가지지 않았거나 표에 없어 못 고름)
@@ -37,6 +37,9 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   clean{data}            -> farm.clean_farm_report(data)            결과: {"farm": 정리한 농장, "problems": [문제 이름]} (Game 은 그대로)
   load{total, data}      -> Game.replace(total, farm.clean_farm(data))    결과: null (저장 파일·서버 기록을 읽어 들이는 것과 같음)
   pay_gems{n}            -> Game.pay_gems(n)                        결과: 실제로 뺀 보석 수 (n 은 정수·글자·참거짓만, 5.0 같은 소수는 넣지 않음)
+  sell{name}             -> Game.sell(name)                         결과: 받은 코인 / null (바구니에 그 작물이 없음)
+  basket                 -> 바구니 숫자                              결과: {"used", "cap", "free", "value", "price"}
+                            (Game.basket_used / basket_cap / basket_free / basket_value / basket_price, 최대면 price null)
 
 [시계] 가짜 시계 하나가 Game 의 wall 시계와 단조 시계(mono)를 겸합니다. 0.0 에서 시작하고 wait 가 앞으로만 옮깁니다.
   부스트가 끝나는 때는 이 시계로 잽니다 (buy boost / level_boost 때 시계 + secs 까지). press 의 at 은 이 시계와 별개의
@@ -184,6 +187,13 @@ AUTO = {"op": "auto_count"}
 EXCHANGE = {"op": "exchange"}
 SLOT = {"op": "slot"}
 WALK_SLOT = {"op": "walk_slot"}
+
+
+def SELL(name):
+    return {"op": "sell", "name": name}
+
+
+BASKET = {"op": "basket"}
 
 
 def scene(farm, steps, rng=(), rates=None, total=0, hide_animals=False):
@@ -473,6 +483,97 @@ def farm_arcade():
     return scene(new_farm(), steps)
 
 
+def _basket_of(n, name="쌀", level="1", coins_each=10):
+    """작물 하나가 n개 담긴 바구니 crops 칸 (불러오기 장면용)"""
+    return {name: {"n": {level: n}, "coins": n * coins_each}}
+
+
+def basket_rules():
+    """바구니 (이슈 #31): 손으로 수확하면 코인이 아니라 바구니에 담기고(값은 수확할 때의 레벨 x 수확 코인 배율), 꽉 차면 'full' 로
+    작물은 다 자란 채 남음. 자동 수확(grow: 키 한 번씩 / remote_input: 한꺼번에 계산)도 꽉 차면 멈추고, 칸이 모자라면 (입력 번호, 작물 순서)
+    차례로 앞의 것만 담음(처음부터 다 자란 작물끼리 같은 때면 작물 순서). 팔기(작물마다 한꺼번에, 표에 없는 작물도), 칸 늘리기(가격표 끝까지,
+    최대에서 못 삼), 레벨을 올려도 이미 담긴 값은 그대로, 수확 코인 배율의 소수점 아래는 작물마다 따로 모음, 시즌 초기화로 바구니가 처음으로"""
+    farm = farm_with(coins=10 ** 6, crops=[crop("데이지", 3), crop("쌀", 1), crop("호두", 2)])
+    near_full = {"coins": 10 ** 7, "auto": False, "exp": 50000,
+                 "crops": [crop("데이지", 3), crop("쌀", 1, 2, 5.0), crop("호두", 2)],
+                 "basket": {"cap": 100, "crops": _basket_of(98)}}
+    tie = {"coins": 0, "auto": True, "crops": [crop("데이지", 1, 3), crop("쌀", 1, 3), crop("호두", 1, 3)],
+           "basket": {"cap": 100, "crops": _basket_of(99)}}
+    unknown = {"coins": 5, "crops": [crop("데이지")],
+               "basket": {"cap": 300, "crops": {"망고": {"n": {"4": 2}, "coins": 777}, "데이지": {"n": {"1": 3}, "coins": 30}}}}
+    steps = [
+        BASKET, C(30), H("데이지"), H("쌀"), H("없는작물"), BASKET,
+        C(400), H("데이지"), H("쌀"), H("호두"), BASKET,
+        B("level", "데이지"), C(450), H("데이지"), BASKET,               # 레벨을 올린 뒤 담긴 것은 새 값, 앞의 것은 그대로
+        SELL("데이지"), SELL("데이지"), SELL("없는작물"), BASKET,
+        {"op": "load", "total": 1000, "data": near_full}, BASKET,
+        C(5000), H("데이지"), H("호두"), H("쌀"), BASKET,              # 98/100: 두 개만 담기고 셋째는 'full'
+        C(10), B("auto"), C(1), C(500), AUTO, BASKET,                  # 꽉 참: 자동 수확도 멈춤 (다 자란 채)
+        SELL("쌀"), C(1), AUTO, BASKET,                                # 판 뒤 다음 입력에서 담김
+        SELL("쌀"), SELL("데이지"), SELL("호두"), BASKET,
+        REMOTE(presses=3000), AUTO, BASKET,                            # 한꺼번에(계산으로): 칸이 넉넉해 모두 담김
+        SELL("쌀"), SELL("데이지"), SELL("호두"),
+        REMOTE(presses=50), AUTO, BASKET,                              # 다 자라기 전: 담긴 것 없음
+        {"op": "load", "total": 0, "data": dict(near_full, auto=True, basket={"cap": 100, "crops": _basket_of(95)})},
+        REMOTE(presses=3000), AUTO, BASKET,                            # 남은 칸 5: (입력 번호, 작물 순서) 차례로 앞의 5개만
+        SELL("쌀"), SELL("데이지"), SELL("호두"),
+        REMOTE(presses=1000000), AUTO, BASKET,                         # 아주 많이: 꽉 찰 때까지만
+        C(3), BASKET,
+    ]
+    steps += [B("basket")] * 20 + [BASKET, B("basket"), BASKET]        # 100 -> 2000칸 (19번) 뒤로는 최대라 못 삼
+    steps += [
+        SELL("쌀"), SELL("데이지"), SELL("호두"), REMOTE(presses=200000), AUTO, BASKET,
+        {"op": "load", "total": 0, "data": tie}, BASKET, REMOTE(presses=1), BASKET,     # 셋 다 처음부터 다 자람, 남은 칸 1: 작물 순서로 데이지만
+        C(1), BASKET, {"op": "load", "total": 0, "data": tie}, C(1), BASKET,           # 키 한 번씩(grow)도 작물 순서
+        {"op": "load", "total": 0, "data": unknown}, BASKET, C(100), SELL("망고"), SELL("망고"), BASKET,
+        {"op": "load", "total": 0, "data": {"coins": 0, "auto": True, "crops": [crop("데이지", 4), crop("쌀", 3)]}},
+        RATES(coin=0.7), C(1), C(25), C(300), BASKET, H("쌀"), RATES(coin=1.3), C(500), BASKET,
+        REMOTE(presses=777), BASKET, SELL("데이지"), BASKET,
+        {"op": "season", "n": 5}, BASKET, C(100), BASKET,             # 시즌 초기화: 바구니 내용·칸 모두 처음으로
+    ]
+    return scene(farm, steps, rates=None)
+
+
+def farm_basket():
+    """농장 바구니(basket) 정리: 없음·망가짐·칸(배수가 아님, 최대보다 큼, 처음보다 작음, 정수가 아님)·작물 이름·n 의 레벨 열쇠와 개수·coins
+    범위·담긴 수 합이 BASKET_SANE_MAX 를 넘으면 비움, 표에 없는 작물 이름은 남김. 그 뒤 불러온 기록으로 규칙을 돌리고 시즌을 넘김"""
+    k = lambda n, coins=10: {"n": n, "coins": coins}        # noqa: E731
+    long40 = "가" * 40
+    emoji40 = "\U0001f600" * 40
+    cases = [{}, {"basket": None}, {"basket": "x"}, {"basket": [1]}, {"basket": {}}, {"basket": {"crops": {}}}]
+    cases += [{"basket": {"cap": c, "crops": {}}} for c in (
+        100, 150, 250, 2000, 2100, 5000, 99, 0, -100, 100.0, 1900.0, 200.5, "200", True, False, None, 10 ** 12, 10 ** 13, 1e300, [200])]
+    cases += [{"basket": {"cap": 200, "crops": c}} for c in ("x", [], None, 5)]
+    cases += [{"basket": {"cap": 200, "crops": {name: k({"1": 2})}}} for name in (
+        "", "   ", "\u3000", "\t", long40, long40 + "가", emoji40, emoji40 + "\U0001f600", "망고", "__proto__", "constructor", "toString", "7")]
+    cases += [{"basket": {"cap": 200, "crops": {"쌀": e}}} for e in (
+        5, None, [], "x", {}, {"n": {"1": 2}}, {"coins": 3}, k({"1": 2}, -1), k({"1": 2}, 1.5), k({"1": 2}, "3"), k({"1": 2}, True),
+        k({"1": 2}, None), k({"1": 2}, 10 ** 12 + 1), k({"1": 2}, 10 ** 12), k({"1": 2}, 0), k({"1": 2}, 7.0),
+        {"n": [], "coins": 1}, {"n": "x", "coins": 1}, {"n": None, "coins": 1}, k({}), k({"1": 0, "2": 0}, 50))]
+    cases += [{"basket": {"cap": 200, "crops": {"쌀": k({lv: 3})}}} for lv in (
+        "0", "01", "1000", "999", "1", "12", "٣", "1٣", "1٣٤", "１", " 1", "1 ", "1\n", "a", "", "1.0", "-1", "+1")]
+    cases += [{"basket": {"cap": 200, "crops": {"쌀": k({"2": v})}}} for v in (
+        0, -1, 1.5, "2", True, False, None, 3.0, 10 ** 12, 10 ** 12 + 1, [], {})]
+    cases += [
+        {"basket": {"cap": 200, "crops": {"쌀": k({"1": 2, "x": 1, "3": -1, "5": 4}, 70)}}},        # 이상한 칸만 빼고 남김 (문제)
+        {"basket": {"cap": 100, "crops": {"쌀": k({"1": 150}, 1500)}}},                              # 칸보다 많아도 지우지 않음
+        {"basket": {"cap": 300, "crops": {"쌀": k({"1": 20000}), "데이지": k({"2": 1})}}},           # 합 20001: 비움
+        {"basket": {"cap": 300, "crops": {"쌀": k({"1": 19999}), "데이지": k({"2": 1})}}},           # 합 20000: 그대로
+        {"basket": {"cap": 300, "crops": {"쌀": k({"1": 30000}), "": k({"1": 1})}}},                 # 이름 문제 + 너무 많음
+        {"basket": {"cap": 250, "crops": {"쌀": k({"1": 2}), "망고": k({"3": 1}, 99), "밤": 1, "  ": k({"1": 1})}}, "coins": "x"},
+        {"basket": {"cap": 200, "crops": {"쌀": k({"1": 2}), "extra": 1}, "junk": True}},             # 모르는 칸은 조용히
+    ]
+    keep = {"coins": 10, "crops": [crop("데이지")], "basket": {"cap": 500, "crops": {
+        "망고": k({"7": 2}, 900), "__proto__": k({"1": 1}, 5), "데이지": k({"1": 4, "2": 1}, 60)}}}
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        {"op": "load", "total": 0, "data": keep}, C(50), BASKET, SELL("__proto__"), BASKET,
+        {"op": "load", "total": 0, "data": {"basket": {"cap": 150}}}, BASKET, B("basket"),
+        {"op": "load", "total": 0, "data": {"coins": 10 ** 6, "basket": {"cap": 2100}}}, BASKET, B("basket"),
+        {"op": "load", "total": 0, "data": keep}, {"op": "season", "n": 3}, BASKET,
+    ]
+    return scene(new_farm(), steps)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -487,6 +588,8 @@ SCENARIOS = {
     "gacha_multi": gacha_multi,
     "gacha_empty_pool": gacha_empty_pool,
     "farm_arcade": farm_arcade,
+    "basket_rules": basket_rules,
+    "farm_basket": farm_basket,
 }
 
 
@@ -544,6 +647,11 @@ def apply(game, clock, step):
         return None
     if op == "pay_gems":
         return game.pay_gems(step["n"])
+    if op == "sell":
+        return game.sell(step["name"])
+    if op == "basket":
+        return {"used": game.basket_used(), "cap": game.basket_cap(), "free": game.basket_free(),
+                "value": game.basket_value(), "price": game.basket_price()}
     raise ValueError(f"모르는 단계: {op}")
 
 

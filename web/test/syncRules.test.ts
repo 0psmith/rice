@@ -120,8 +120,27 @@ describe('해시와 요약', () => {
     expect(normalize('x', null)[0]).toBe(0)
   })
 
+  it('바구니: 빈 기본값이면 해시에서 빼고(바구니를 모르는 예전 기록과 같게), 담긴 것·칸이 다르면 다름 (파이썬 record_hash)', async () => {
+    const f = farm()
+    const h = await recordHash(10, f)
+    const old = farm() as unknown as Record<string, unknown>
+    delete old.basket
+    expect(await recordHash(10, old)).toBe(h)
+    const filled = farm({ basket: { cap: 100, crops: { 쌀: { n: { '1': 3 }, coins: 60 } } } })
+    expect(await recordHash(10, filled)).not.toBe(h)
+    expect(await recordHash(10, farm({ basket: { cap: 200, crops: {} } }))).not.toBe(h)
+    // 레벨 열쇠의 차례와 상관없이 같은 해시 (키를 정렬)
+    const a = farm({ basket: { cap: 100, crops: { 쌀: { n: { '2': 1, '10': 4 }, coins: 81 } } } })
+    const b = farm({ basket: { cap: 100, crops: { 쌀: { n: { '10': 4, '2': 1 }, coins: 81 } } } })
+    expect(await recordHash(10, a)).toBe(await recordHash(10, b))
+    // 해시를 내도 받은 농장의 바구니는 그대로
+    expect(filled.basket.crops['쌀'].n).toEqual({ '1': 3 })
+  })
+
   it('summary', () => {
-    expect(summary(B[0], B[1], 't')).toEqual({ level: 6, coins: 9, gems: 0, animals: 1, total: 200, time: 't' })
+    expect(summary(B[0], B[1], 't')).toEqual({ level: 6, coins: 9, gems: 0, animals: 1, basket: 0, total: 200, time: 't' })
+    const f = { ...B[1], basket: { cap: 100, crops: { 쌀: { n: { '1': 3, '2': 1 }, coins: 81 } } } }
+    expect(summary(B[0], f).basket).toBe(4) // 팔지 않은 바구니도 고르기 상자에 보임
     expect(summary(null, null).total).toBe(0) // 이상한 서버 값도 깨지지 않음
   })
 

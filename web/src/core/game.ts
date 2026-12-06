@@ -10,8 +10,11 @@
 // - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 부르는 쪽이 합니다.
 // - 매크로 막기는 macro.ts 의 MacroGuard 가 맡습니다 (센 횟수만 기록에 들어감). 초당 횟수·최고 기록(recent, best)은
 //   자르기 전 실제 횟수입니다.
-// - 배율 (rates, 서버에서 받음. 저장 안 함): 경험치·작물 자람·수확 코인·보석 확률·뽑기 값. 경험치·코인의 소수점 아래는
-//   따로 모았다가(expFrac, coinFrac) 1이 될 때 더합니다. 배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다.
+// - 배율 (rates, 서버에서 받음. 저장 안 함): 경험치·작물 자람·수확 코인·보석 확률·뽑기 값. 경험치·수확 값의 소수점 아래는
+//   따로 모았다가(expFrac, 작물별 coinFrac) 1이 될 때 더합니다. 배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다.
+// - 바구니 (농장 basket, 숫자는 BASKET, 이슈 #31): 수확(손·자동·같이 치는 기기)은 코인 대신 바구니에 담깁니다(store).
+//   담기는 값은 수확할 때의 작물 레벨 값 x 수확 코인 배율로 정해져 저장되고, sell 로 그 작물을 한꺼번에 팔 때 코인이 됩니다.
+//   칸(basketCap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다. 칸은 priceFor/buy('basket') 로 코인을 내고 늘립니다.
 //
 // 파이썬과 다른 점:
 //  - 작물·스킨·글꼴·효과 표는 전역 표 대신 생성자로 받은 ContentTables, 펫 목록은 animals 를 씁니다 (서버 콘텐츠를 받으면 바꿔 끼움).
@@ -22,8 +25,20 @@
 //  - 숫자가 아닌 인자는 파이썬처럼 오류를 내지 않고 0(또는 null)으로 봅니다.
 import { type Animal, gachaPool } from './animals'
 import type { ContentTables, CropData } from './content'
-import { DATA, GACHA } from './data'
-import { type CropState, type Farm, fitArcade, fitCounts, knownCrops, newCrop, newFarm, pyInt, pyTruthy } from './farm'
+import { BASKET, DATA, GACHA } from './data'
+import {
+  type CropState,
+  type Farm,
+  fitArcade,
+  fitBasket,
+  fitCounts,
+  knownCrops,
+  newCrop,
+  newFarm,
+  pyInt,
+  pyTruthy,
+  setOwn,
+} from './farm'
 import { roundPrice } from './fmt'
 import { levelOf, nextLevelInfo } from './levels'
 import { MacroGuard } from './macro'
@@ -146,7 +161,8 @@ export class Game {
   /** 서버 배율·뽑기 값 (저장 안 함, replace 해도 그대로) */
   rates: Rates = { ...DEFAULT_RATES }
   private expFrac = 0.0
-  private coinFrac = 0.0
+  /** 작물 이름 -> 배율로 생긴 수확 값 소수점 아래 (작물마다 따로: 다른 작물 값으로 넘어가지 않게) */
+  private coinFrac = new Map<string, number>()
   /** 작물 이름 -> 자동 수확한 횟수 (저장 안 함, replace 해도 그대로). 화면이 늘어난 것을 보고 수확 그림을 잠깐 보입니다 */
   autoCount: Record<string, number> = {}
 
@@ -162,6 +178,7 @@ export class Game {
     this.lastPressMono = this.mono()
     fitCounts(this.farm, this.total) // 평생 횟수: 없으면 0, keys 는 total 이상
     fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
+    fitBasket(this.farm) // 바구니: 없으면 빈 바구니
   }
 
   // ----- 자주 쓰는 값 -----
@@ -277,18 +294,74 @@ export class Game {
     if (whole) this.exp += whole
   }
 
-  /** 수확 코인 base 에 수확 코인 배율을 곱해 더함 (소수점 아래는 모아서). 실제로 더한 코인 */
-  private earnCoins(base: number): number {
+  /** 작물 name 의 수확 값 base(표의 값 합)에 수확 코인 배율을 곱한 정수 (소수점 아래는 작물마다 모아서 1이 되면 더함) */
+  private coinValue(name: string, base: number): number {
     const r = this.rates.coin
-    if (r === 1) {
-      this.farm.coins += base
-      return base
-    }
-    this.coinFrac += base * r
-    const whole = Math.floor(this.coinFrac + 1e-9)
-    this.coinFrac = Math.max(0.0, this.coinFrac - whole)
-    this.farm.coins += whole
+    if (r === 1) return base
+    const frac = (this.coinFrac.get(name) ?? 0.0) + base * r
+    const whole = Math.floor(frac + 1e-9)
+    this.coinFrac.set(name, Math.max(0.0, frac - whole))
     return whole
+  }
+
+  // ----- 바구니 (농장 basket) -----
+  /** 바구니에 담긴 작물 수 (모든 작물·레벨 합) */
+  basketUsed(): number {
+    let n = 0
+    for (const e of Object.values(this.farm.basket.crops)) n += sum(Object.values(e.n))
+    return n
+  }
+
+  /** 바구니 칸 수 */
+  basketCap(): number {
+    return this.farm.basket.cap
+  }
+
+  /** 바구니에 더 담을 수 있는 수 (꽉 찼거나 넘쳤으면 0) */
+  basketFree(): number {
+    return Math.max(0, this.basketCap() - this.basketUsed())
+  }
+
+  /** 바구니를 다 팔면 받는 코인 (모든 작물 합) */
+  basketValue(): number {
+    return sum(Object.values(this.farm.basket.crops).map((e) => e.coins))
+  }
+
+  /** 다 자란 작물(st) k개를 바구니에 담고 담긴 값을 돌려줍니다 (코인에는 더하지 않음). 칸은 부르는 쪽이 봅니다.
+   * 값은 지금 작물 레벨의 수확 값 x 수확 코인 배율이고, 담긴 뒤에는 레벨을 올려도 바뀌지 않습니다. */
+  private store(st: CropState, k = 1): number {
+    const name = st.id
+    const crops = this.farm.basket.crops
+    let e = hasOwn(crops, name) ? crops[name] : undefined
+    if (e === undefined) {
+      e = { n: {}, coins: 0 }
+      setOwn(crops, name, e)
+    }
+    const lv = String(st.level)
+    setOwn(e.n, lv, (hasOwn(e.n, lv) ? e.n[lv] : 0) + k)
+    const value = this.coinValue(name, k * this.baseCoins(st))
+    e.coins += value
+    return value
+  }
+
+  /** 바구니의 작물 name 을 한꺼번에 팝니다 (그 작물이 지금 표에 없어도 값이 적혀 있어 팔 수 있음).
+   * 받은 코인을 돌려주고, 담긴 것이 없으면 null. */
+  sell(name: string): number | null {
+    const crops = this.farm.basket.crops
+    if (!hasOwn(crops, name)) return null
+    const e = crops[name]
+    delete crops[name]
+    this.farm.coins += e.coins
+    return e.coins
+  }
+
+  /** 바구니 칸을 BASKET_STEP 만큼 늘리는 데 드는 코인 (이미 최대면 null) */
+  basketPrice(): number | null {
+    const cap = this.basketCap()
+    const { BASKET_START, BASKET_STEP, BASKET_MAX, BASKET_PRICES } = BASKET
+    if (cap >= BASKET_MAX) return null
+    const i = Math.floor((cap - BASKET_START) / BASKET_STEP)
+    return BASKET_PRICES[Math.max(0, Math.min(i, BASKET_PRICES.length - 1))]
   }
 
   boostPrice(bid: string): number | null {
@@ -396,15 +469,15 @@ export class Game {
 
   // ----- 성장 / 수확 -----
   /** 키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (작물 부스트·자람 배율을 곱함).
-   * 자동 수확이 켜져 있으면 다 자란 작물을 수확하고, 수확한 개수를 돌려줍니다. */
+   * 자동 수확이 켜져 있으면 다 자란 작물을 작물 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
+   * 바구니가 꽉 차면 담지 못한 작물은 다 자란 채 멈춥니다 (자라지 않음, 팔고 나면 다음 키 입력에서 담김). */
   grow(presses: number): number {
     const amount = presses * this.growMult()
     for (const st of this.crops()) advance(st, amount, (this.cropRow(st.id) as CropData).steps)
     let harvested = 0
     if (this.farm.auto) {
       for (const st of this.crops()) {
-        if (st.stage >= 3) {
-          this.harvest(st.id)
+        if (st.stage >= 3 && typeof this.harvest(st.id) === 'number') {
           this.bumpAuto(st.id, 1)
           harvested += 1
         }
@@ -418,14 +491,16 @@ export class Game {
     this.autoCount[name] = (hasOwn(this.autoCount, name) ? this.autoCount[name] : 0) + n
   }
 
-  /** 다 자란 작물을 수확합니다. 얻은 코인(배율 반영)을 돌려주고, 수확할 게 없으면 null */
-  harvest(name: string): number | null {
+  /** 다 자란 작물을 수확해 바구니에 담습니다. 담긴 값(수확 코인 배율 반영, 코인에는 아직 안 더함)을 돌려주고,
+   * 수확할 게 없으면(다 자라지 않음, 표에 없는 작물) null, 바구니가 꽉 찼으면 'full' (작물은 다 자란 채 그대로). */
+  harvest(name: string): number | 'full' | null {
     const st = this.cropState(name)
     if (st === null || st.stage < 3) return null
-    const coins = this.earnCoins(this.baseCoins(st))
+    if (this.basketFree() <= 0) return 'full'
+    const value = this.store(st)
     st.stage = 0 // 수확하면 바로 다시 자라기 시작
     st.progress = 0.0
-    return coins
+    return value
   }
 
   // ----- 상점 (코인) -----
@@ -434,6 +509,7 @@ export class Game {
     const f = this.farm
     const t = this.tables
     if (act === 'auto') return f.auto ? null : AUTO_PRICE
+    if (act === 'basket') return this.basketPrice()
     if (arg === null || arg === undefined) return null
     if (act === 'crop') {
       if (this.cropState(arg) !== null || !t.sellable('crop', arg)) return null
@@ -477,6 +553,7 @@ export class Game {
     if (act === 'crop') this.farm.crops.push(newCrop(id))
     else if (act === 'level') (this.cropState(id) as CropState).level += 1
     else if (act === 'auto') this.farm.auto = true
+    else if (act === 'basket') this.farm.basket.cap += BASKET.BASKET_STEP
     else if (act === 'skin') this.farm.skins.push(id)
     else if (act === 'font') this.farm.fonts.push(id)
     else if (act === 'effect') (this.farm.effects ??= []).push(id)
@@ -518,9 +595,9 @@ export class Game {
   }
 
   /** 같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'와 보석을 이 기록에 반영합니다 (주 기기만 부름).
-   * 키 입력은 이 기기에서 한 번씩 친 것과 같게 셉니다 (자동 수확도 다 자랄 때마다). 클릭은 평생 클릭에 더하고 클릭마다
+   * 키 입력은 이 기기에서 한 번씩 친 것과 같게 셉니다 (자동 수확도 다 자랄 때마다 바구니에 담음, 꽉 차면 멈춤). 클릭은 평생 클릭에 더하고 클릭마다
    * gemChance() 확률로 보석 1개. gems 는 확률 없이 그대로 더하고 평생 클릭에는 넣지 않습니다. 한 번에 받는 양은 상한으로 자릅니다.
-   * 반영한 양 {presses, clicks, gems, harvested} (gems = 클릭으로 나온 보석 + 받은 보석) */
+   * 반영한 양 {presses, clicks, gems, harvested(실제로 바구니에 담은 수)} (gems = 클릭으로 나온 보석 + 받은 보석) */
   remoteInput(presses: unknown, clicks: unknown = 0, gems: unknown = 0): RemoteResult {
     const p = Math.max(0, Math.min(intOr0(presses), REMOTE_MAX_PRESSES))
     const c = Math.max(0, Math.min(intOr0(clicks), REMOTE_MAX_CLICKS))
@@ -541,43 +618,84 @@ export class Game {
     return { presses: p, clicks: c, gems: got, harvested }
   }
 
-  /** 키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확한 개수 */
+  /** 키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확(바구니에 담은) 개수.
+   * 작물마다 수확이 일어나는 입력 번호(첫 수확, 그 뒤 한 바퀴마다)를 셉니다. 바구니 남은 칸이 그 수보다 적으면
+   * (입력 번호, 작물 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙). */
   private growMany(n: number): number {
     if (!this.farm.auto) {
       this.grow(n) // 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
       return 0
     }
     const m = this.growMult()
-    let harvested = 0
+    // 작물마다 (st, steps, 첫 수확 입력 번호, 한 바퀴 입력 수, 수확 횟수)
+    const plans: { st: CropState; steps: readonly number[]; first: number; cycle: number; count: number }[] = []
     for (const st of this.crops()) {
       const steps = (this.cropRow(st.id) as CropData).steps
-      let left = n
-      let h = 0
+      const cycle = Math.ceil(sum(steps) / m) // 빈 밭 -> 수확 한 바퀴에 드는 입력 수
+      let first: number
       if (st.stage >= 3) {
-        // 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
-        st.stage = 0
-        st.progress = 0.0
-        h = 1
-        left -= 1
+        first = 1 // 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
+      } else {
+        const need = steps[st.stage] - st.progress + sum(steps.slice(st.stage + 1, 3))
+        first = Math.ceil(need / m) // 다 자라기까지 필요한 입력 수
       }
-      const need = steps[st.stage] - st.progress + sum(steps.slice(st.stage + 1, 3))
-      const k = Math.ceil(need / m) // 다 자라기까지 필요한 입력 수
-      if (left >= k) {
-        left -= k
-        h += 1
-        const cycle = Math.ceil(sum(steps) / m) // 그 뒤 한 바퀴(빈 밭 -> 수확)에 드는 입력 수
-        h += Math.floor(left / cycle)
-        left %= cycle
-        st.stage = 0
-        st.progress = 0.0
+      const count = first > n ? 0 : 1 + Math.floor((n - first) / cycle)
+      plans.push({ st, steps, first, cycle, count })
+    }
+    let free = this.basketFree()
+    let took = plans.map((p) => p.count)
+    const stuck = plans.map(() => false)
+    if (sum(took) > free) {
+      // 칸이 모자람: (입력 번호, 작물 순서) 차례대로 앞의 free 개만 담음 (파이썬은 heapq, 꺼내는 수는 free + 작물 수 이하라 그냥 훑음)
+      took = plans.map(() => 0)
+      const next: (number | null)[] = plans.map((p) => (p.count ? p.first : null))
+      for (;;) {
+        let i = -1
+        for (let j = 0; j < next.length; j++) {
+          const t = next[j]
+          if (t !== null && (i < 0 || t < (next[i] as number))) i = j
+        }
+        if (i < 0) break
+        const t = next[i] as number
+        if (free > 0) {
+          free -= 1
+          took[i] += 1
+          next[i] = took[i] < plans[i].count ? t + plans[i].cycle : null
+        } else {
+          stuck[i] = true // 이 입력에서 다 자랐지만 담지 못함: 끝까지 다 자란 채
+          next[i] = null
+        }
       }
-      if (left) advance(st, left * m, steps)
+    }
+    let harvested = 0
+    plans.forEach(({ st, steps, cycle }, i) => {
+      let first = plans[i].first
+      if (stuck[i]) {
+        st.stage = 3
+        st.progress = 0.0
+      } else {
+        let left = n
+        if (st.stage >= 3) {
+          // 첫 입력에서 수확: 그 뒤는 빈 밭에서 한 바퀴씩
+          st.stage = 0
+          st.progress = 0.0
+          left -= 1
+          first = cycle
+        }
+        if (left >= first) {
+          left = (left - first) % cycle
+          st.stage = 0
+          st.progress = 0.0
+        }
+        if (left) advance(st, left * m, steps)
+      }
+      const h = took[i]
       if (h) {
-        this.earnCoins(h * this.baseCoins(st))
+        this.store(st, h)
         this.bumpAuto(st.id, h)
         harvested += h
       }
-    }
+    })
     return harvested
   }
 
@@ -614,6 +732,7 @@ export class Game {
     this.farm = farm
     fitCounts(farm, total)
     fitArcade(farm)
+    fitBasket(farm)
     this.best = 0
     this.curCps = 0
     this.recent = []
@@ -621,7 +740,7 @@ export class Game {
     this.lboost = null
     this.expired = new Set()
     this.expFrac = 0.0
-    this.coinFrac = 0.0
+    this.coinFrac = new Map()
   }
 
   /** 같이 치는 기기: 서버 기록(공유 농장)으로 바꿉니다 (파이썬 Controller.apply_mirror 의 게임 쪽). 이 기기의 초당 횟수·최고 기록·

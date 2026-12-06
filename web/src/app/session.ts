@@ -236,12 +236,38 @@ export class Session {
     return ok
   }
 
-  /** 다 자란 작물을 손으로 수확. 얻은 코인 (못 하면 null) */
-  harvest(name: string): number | null {
-    let got: number | null = null
+  /** 다 자란 작물을 손으로 수확해 바구니에 담음. 담긴 값, 바구니가 꽉 찼으면 'full'(아무것도 바뀌지 않아 저장하지 않음,
+   * 화면이 짧은 안내를 띄움), 못 하면(다 자라지 않음, 막힘) null */
+  harvest(name: string): number | 'full' | null {
+    let got: number | 'full' | null = null
     this.act('harvest', () => {
       got = this.game.harvest(name)
+      return typeof got === 'number'
+    })
+    return got
+  }
+
+  /** 바구니의 작물 name 을 한꺼번에 팖 (파이썬 Controller.sell). 받은 코인, 팔 게 없거나 막혔으면 null */
+  sell(name: string): number | null {
+    let got: number | null = null
+    this.act('sell', () => {
+      got = this.game.sell(name)
       return got !== null
+    })
+    return got
+  }
+
+  /** 바구니에 담긴 작물을 모두 팖 (웹의 [모두 팔기]: 작물마다 Game.sell 을 차례로 부름, 저장·올리기는 한 번).
+   * 받은 코인 합, 팔 게 없거나 막혔으면 null */
+  sellAll(): number | null {
+    let got: number | null = null
+    this.act('sell', () => {
+      const names = Object.keys(this.game.farm.basket.crops)
+      if (!names.length) return false
+      let total = 0
+      for (const name of names) total += this.game.sell(name) ?? 0
+      got = total
+      return true
     })
     return got
   }

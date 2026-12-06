@@ -100,6 +100,10 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return null
     case 'pay_gems':
       return game.payGems(s.n)
+    case 'sell':
+      return game.sell(s.name as string)
+    case 'basket':
+      return { used: game.basketUsed(), cap: game.basketCap(), free: game.basketFree(), value: game.basketValue(), price: game.basketPrice() }
     default:
       throw new Error(`모르는 단계: ${s.op}`)
   }

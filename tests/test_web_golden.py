@@ -17,7 +17,7 @@ _spec.loader.exec_module(wg)
 
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
-         "gacha_multi", "gacha_empty_pool", "farm_arcade"]
+         "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket"]
 
 
 def load(name):
@@ -299,6 +299,42 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(g["after"][loads[0]]["farm"]["arcade"]["by_game"], filled)
         self.assertEqual(g["after"][-1]["farm"]["arcade"]["by_game"], {"whack": 7, "word_rain": 5})   # 규칙·시즌을 지나도 남음
         self.assertEqual({r for _, r in results(g, "pay_gems")}, {0, 3, 6, 10})
+
+    def test_basket_rules(self):
+        """바구니: 손 수확이 바구니로, 꽉 차면 'full', 자동 수확(키 한 번씩·한꺼번에 계산)도 꽉 차면 멈춤, 팔기, 칸 늘리기 끝까지, 시즌 초기화"""
+        from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_START
+        g = load("basket_rules")
+        harvests = [r for _, r in results(g, "harvest")]
+        self.assertIn("full", harvests)
+        self.assertTrue(any(isinstance(r, int) and r > 0 for r in harvests))
+        sold = [r for _, r in results(g, "sell")]
+        self.assertIn(None, sold)
+        self.assertIn(777, sold)                                        # 표에 없는 작물(망고)도 적힌 값으로 팜
+        remote = [r["harvested"] for _, r in results(g, "remote")]
+        self.assertIn(5, remote)                                        # 남은 칸 5: 앞의 5개만
+        self.assertIn(100, remote)                                      # 빈 바구니 100칸을 다 채우고 멈춤
+        infos = [r for _, r in results(g, "basket")]
+        self.assertTrue(any(i["free"] == 0 for i in infos))
+        self.assertTrue(any(i["cap"] == BASKET_MAX and i["price"] is None for i in infos))
+        buys = [r for s, r in results(g, "buy") if s["act"] == "basket"]
+        self.assertEqual(buys.count(True), (BASKET_MAX - BASKET_START) // 100)
+        self.assertIn(False, buys)
+        seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
+        self.assertEqual(g["after"][seasons[-1]]["farm"]["basket"], {"cap": BASKET_START, "crops": {}})
+        for a in g["after"]:                                            # 수확은 코인이 아니라 바구니: 코인은 팔 때만 늘어남
+            self.assertIn("basket", a["farm"])
+
+    def test_farm_basket_cleaning(self):
+        """바구니 정리: 칸 맞추기·문제 이름·너무 많으면 비움·모르는 작물 이름은 남음"""
+        g = load("farm_basket")
+        cleaned = [(s["data"], r) for s, r in results(g, "clean")]
+        problems = {p for _, r in cleaned for p in r["problems"]}
+        self.assertTrue({"basket", "basket.cap", "basket.crops", "basket.쌀"} <= problems)
+        caps = {r["farm"]["basket"]["cap"] for _, r in cleaned}
+        self.assertTrue({100, 200, 1900, 2000} <= caps)
+        names = {n for _, r in cleaned for n in r["farm"]["basket"]["crops"]}
+        self.assertTrue({"망고", "__proto__", "constructor"} <= names)
+        self.assertTrue(any(r["problems"] == ["basket"] and not r["farm"]["basket"]["crops"] for _, r in cleaned))
 
 
 if __name__ == "__main__":
