@@ -5,7 +5,7 @@ import os
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
@@ -13,7 +13,7 @@ from ssalmeok.storage.save import export_name, read_import
 from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import has_art, skin_colors
-from ssalmeok.ui.widgets.common import button, label, swatch_row
+from ssalmeok.ui.widgets.common import button, clear, label, swatch_row
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: 예전 자리에서 import 하는 곳이 있어 남겨 둠)
 from ssalmeok.update.version import VERSION
@@ -21,6 +21,7 @@ from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
 from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
+from ssalmeok.view import scale
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
 GACHA_DEX_TAB = GACHA_TABS.index("내 동물")     # 뽑기 창의 '내 동물' 탭 번호
@@ -38,6 +39,8 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.autostart_err = ""                    # 자동 실행을 바꾸지 못했을 때 이유 (다음에 바꿀 때까지 보임)
         self._to_top = False
         self.lifetime_lbl = None                   # 기록 탭의 평생 기록 글자 (키 입력·클릭마다 글자만 고침)
+        self.scale_btns = {}                       # 일반 탭의 화면 크기 버튼 {배율: 버튼}
+        self.restart_btn = None                    # 화면 크기를 바꿨을 때 보이는 [지금 다시 켜기]
         self.tab_btns = self.make_tabs(SETTINGS_TABS, self.select_tab)
         self.scroll = self.make_scroll(SETTINGS_LIST_H)
         self.outer.addWidget(self.scroll)
@@ -75,6 +78,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
             return
         self.take_pending()
         self.lifetime_lbl = None
+        self.scale_btns, self.restart_btn = {}, None
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -87,7 +91,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.swap(self.scroll, content, keep)
 
     def fill_general(self, lay):
-        """일반: 창(작물 칸 투명도 포함), 작업표시줄 동물이 걷는 모니터"""
+        """일반: 창(작물 칸 투명도·화면 크기 포함), 작업표시줄 동물이 걷는 모니터"""
         ctl = self.ctl
         self.section(lay, "창")
         self.switch(lay, "topmost", "항상 위에 표시", "다른 창 위에 항상 떠 있어요")
@@ -98,6 +102,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     else "자동 수확을 사면 쓸 수 있어요",
                     ctl.mini_crops_shown(), lambda on: ctl.set_switch("mini_crops", on), can)
         self.fill_card_clear(lay)
+        self.fill_ui_scale(lay)
         self.fill_autostart(lay)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
         self.fill_monitors(lay)
@@ -114,6 +119,37 @@ class SettingsWindow(RowsMixin, PopupWindow):
             desc = "배경 그림이 있는 스킨에서만 비쳐 보여요 (지금 스킨은 바뀌지 않아요)"
         self.slider(lay, "작물 칸 투명도 (기본 화면)", desc, ctl.card_clear(), CLEAR_MAX, CLEAR_STEP, clear_text,
                     strip.preview_clear, ctl.set_card_clear)
+
+    def fill_ui_scale(self, lay):
+        """화면 크기 (view/scale.py): 배율 버튼 줄. 저장한 값이 지금 실행과 다르면 안내와 [지금 다시 켜기]."""
+        ctl = self.ctl
+        ml, rl = self.card(lay)
+        self.text_block(ml, scale.TITLE, scale.ENV_DESC if scale.env_override(os.environ) else scale.DESC)
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 4, 0, 0)
+        hl.setSpacing(2)
+        cur = ctl.ui_scale()
+        self.scale_btns = {}
+        for v in scale.SCALES:
+            b = button(scale.scale_text(v), "tab", lambda _=False, v=v: self.pick_scale(v))
+            b.setCheckable(True)
+            b.setChecked(v == cur)
+            hl.addWidget(b)
+            self.scale_btns[v] = b
+        hl.addStretch(1)
+        ml.addWidget(row)
+        self.restart_btn = None
+        if ctl.scale_needs_restart():
+            self.restart_btn = self.action(lay, scale.restart_note(cur), "", scale.RESTART_BTN,
+                                           lambda _=False: self.win.restart_app(), obj="buy")
+
+    def pick_scale(self, value):
+        """배율 버튼: 저장하고(바뀌면 controller 가 settings 를 알려 다시 그림), 같은 값을 다시 눌러도 표시는 그대로"""
+        self.ctl.set_ui_scale(value)
+        cur = self.ctl.ui_scale()
+        for v, b in self.scale_btns.items():
+            b.setChecked(v == cur)
 
     def fill_online(self, lay):
         """온라인: 지금 로그인 상태를 한 줄로 보여 주고 계정 창을 엶 (ui/online.py, ui/windows/account.py)"""

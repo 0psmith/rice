@@ -7,6 +7,7 @@
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py)."""
+import os
 import time
 import traceback
 
@@ -27,7 +28,7 @@ from ssalmeok.ui.main.menu_panel import MenuPanel
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.walkers import WalkerManager
-from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W
+from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W, SCALE_HINT_MS
 from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
@@ -41,6 +42,7 @@ from ssalmeok.ui.windows.settings import SettingsWindow
 from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
+from ssalmeok.view import scale
 from ssalmeok.view.arcade import mail_badge
 from ssalmeok.view.menu import menu_entries
 from ssalmeok.view.online import can_admin, status_tip
@@ -65,6 +67,7 @@ class MainWindow(QWidget):
         self.settings = self.ctl.settings
         self.ctl.pos_source = self.pos_entry
         self.load_box = None            # 저장 파일을 되살렸거나 새로 시작했으면 켠 뒤 한 번 알려 줌
+        self.scale_box = None           # 큰 모니터 화면 크기 안내 (컴퓨터마다 한 번)
         self.normal_h = 0               # 기본 / 미니 화면 고정 높이 (모든 글꼴로 재서 가장 큰 값, 시작할 때 한 번 정함)
         self.mini_h = 0
         self._look = None               # 지금 입힌 ((스킨, 글꼴), 콘텐츠 판). 서버 콘텐츠가 바뀌면 같은 스킨이어도 다시 입힘
@@ -123,6 +126,7 @@ class MainWindow(QWidget):
             app.commitDataRequest.connect(self.save_on_quit, Qt.DirectConnection)
         if self.load_note:
             QTimer.singleShot(0, self.show_load_note)
+        QTimer.singleShot(SCALE_HINT_MS, self.maybe_scale_hint)    # 큰 모니터를 100%로 쓰면 화면 크기 안내 (한 번)
         if self.debug:                             # F12: 어느 쌀먹 창에서 눌러도 디버그 창
             self.debug_key = QShortcut(QKeySequence(Qt.Key_F12), self, self.open_debug, context=Qt.ApplicationShortcut)
         from ssalmeok.ui.windows.sync_choice import DialogAsker
@@ -528,11 +532,56 @@ class MainWindow(QWidget):
             w.refresh(True)
         self.show_popup(w, 80)
 
-    def open_settings(self):
+    def open_settings(self, tab=None):
+        """설정 창. tab 을 주면 그 탭으로 (화면 크기 안내의 [설정 열기]는 일반 탭)"""
         if self.settings_win is None:
             self.settings_win = SettingsWindow(self)
-        self.settings_win.refresh()
-        self.show_popup(self.settings_win, 60)
+        w = self.settings_win
+        if tab is not None and tab != w.tab:
+            w.select_tab(tab)
+        else:
+            w.refresh()
+        self.show_popup(w, 60)
+
+    def maybe_scale_hint(self):
+        """큰 모니터를 100%로 쓰는 것 같으면 화면 크기 설정을 한 번 알려 줍니다 (컴퓨터마다 한 번, view/scale.py).
+        기다리지 않는 안내 상자이고 [설정 열기]를 누르면 설정 창 일반 탭을 엽니다."""
+        try:
+            scr = QGuiApplication.primaryScreen()
+            width, dpr = scr.geometry().width(), scr.devicePixelRatio()
+        except Exception:
+            return
+        if not scale.should_hint(self.ctl.settings, width, dpr, os.environ):
+            return
+        self.ctl.mark_scale_hint()
+        box = QMessageBox(QMessageBox.Information, scale.HINT_TITLE, scale.HINT_TEXT, QMessageBox.NoButton, self)
+        box.setAttribute(Qt.WA_DeleteOnClose, True)
+        go = box.addButton("설정 열기", QMessageBox.AcceptRole)
+        box.addButton("닫기", QMessageBox.RejectRole)
+        go.clicked.connect(lambda: self.open_settings(0))
+        self.scale_box = box
+        box.open()
+
+    def restart_app(self):
+        """설정의 [지금 다시 켜기] (화면 크기): 부스트 남은 시간을 넘기고 저장한 뒤, 같은 프로그램을 새로 띄우고 이 프로그램은 끝냄.
+        새 프로그램은 --restart <pid> 로 이 프로세스가 끝나기(한 번만 실행 잠금을 놓기)를 기다렸다가 켜집니다 (app.py).
+        띄우지 못하면 넘길 파일을 지우고 그대로 남아 안내만 합니다."""
+        try:
+            self.ctl.write_carry()
+        except Exception:
+            pass
+        self.ctl.save_now()
+        try:
+            updater.relaunch()
+        except Exception:
+            traceback.print_exc()
+            try:
+                self.ctl.discard_carry()
+            except Exception:
+                pass
+            self.show_note("다시 켜지 못했어요. 직접 껐다가 켜 주세요.")
+            return
+        self.close()
 
     def open_levels(self):
         if self.levels_win is None:

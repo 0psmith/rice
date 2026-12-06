@@ -100,6 +100,7 @@ NOTICE_TOP_H = 130                  # 그중 위쪽 공지 상자 높이 (나머
 
 # ---------- 업데이트 ----------
 UPDATE_FIRST_MS = 5 * 1000          # 켠 뒤 첫 확인까지
+SCALE_HINT_MS = 3 * 1000           # 켠 뒤 큰 모니터 화면 크기 안내까지 (view/scale.py, 컴퓨터마다 한 번)
 UPDATE_EVERY_MS = 30 * 60 * 1000    # 그 뒤 확인 간격 30분 (GitHub API는 토큰 없이 IP당 시간당 60번까지)
 UPDATE_NOTES_H = 300                # 업데이트 창 노트 상자 높이
 
