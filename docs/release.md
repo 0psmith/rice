@@ -57,6 +57,7 @@
 ### 웹 버전 (처음 한 번)
 
 - GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿔 둡니다. 안 하면 `deploy-web`이 실패합니다.
+- `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
 - Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`를 넣고, 웹용 마이그레이션 `20261219000000_inbox_gems.sql`을 올립니다([online-setup.md](online-setup.md)의 4절, 4-1절).
 - 새 버전을 게시하면 PC와 웹이 같은 번호로 함께 나갑니다. 웹만 따로 올리는 길은 없습니다. 올라간 웹이 새 번호인지는 `https://0psmith.github.io/rice/version.json`으로 볼 수 있습니다.
 
@@ -75,7 +76,7 @@ npx supabase migration list            # 다시 확인 (모든 줄에 Remote 가
 - 먼저 올려도 되는 것: 표·함수·칸을 **더하기만** 하는 변경. 예전 앱은 새 함수를 부르지 않으므로 영향이 없습니다.
 - 순서를 따로 정해야 하는 것: 함수·칸을 지우거나 이름을 바꿈, 함수가 받는 인자나 돌려주는 모양을 바꿈, 예전 앱이 보내지 않는 칸을 필수로 만듦. 예전 앱이 아직 많으므로, 새 앱과 예전 앱이 함께 돌 수 있는 단계로 나눕니다.
 - 올리기 전에 로컬에서 `npx supabase test db`(Docker 필요, `supabase/tests/`의 pgTAP. 웹용 `18_inbox_gems.test.sql` 포함)로 점검해 두면 안전합니다.
-- 마이그레이션 번호를 바꾼 적이 있는 파일(`20261219000000_inbox_gems.sql`은 처음에 `20261217000000`)을 예전 번호로 올린 서버는 `migration repair`가 필요합니다. 순서는 [online-setup.md](online-setup.md)의 4-1절 3번입니다.
+- 마이그레이션 번호를 바꾼 적이 있는 파일(`20261219000000_inbox_gems.sql`은 처음에 `20261217000000`)을 예전 번호로 올린 서버는 `migration repair`가 필요합니다. 순서는 [online-setup.md](online-setup.md)의 4-1절 3번입니다(마지막은 `db push`가 아니라 `db push --include-all`).
 - 올린 뒤에는 `docs/online-setup.md`에 어느 파일을 실제 서버에 적용했는지 적습니다.
 
 ## 로컬에서 설치 파일 만들기

@@ -156,7 +156,7 @@ http://localhost:5173/
 
 웹 버전(폰)을 올리기 전에 서버에서 해 둘 일입니다. 순서대로 합니다.
 
-1. **마이그레이션 적용:** `supabase/migrations/20261219000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
+1. **마이그레이션 적용:** `supabase/migrations/20261219000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. **이 SQL은 여러 번 실행해도 되는 모양(idempotent)이 아닙니다.** 이미 올린 서버에 다시 실행하면 열이 이미 있다는 오류(`already exists`)로 멈춥니다. 올리기 전에 `npx supabase migration list`로 이미 올렸는지 보고, 한 번만 실행합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
 2. **pgTAP 점검:** 올리기 전에 로컬에서 점검해 둡니다(Docker 필요, 아래 "로컬에서 서버 점검하기"). 이 마이그레이션의 점검은 `supabase/tests/18_inbox_gems.test.sql`입니다.
    ```powershell
    npx supabase test db
@@ -166,17 +166,18 @@ http://localhost:5173/
    ```powershell
    npx supabase migration list
    ```
-   - `20261217000000`이 Local·Remote 둘 다 있고 `20261219000000`은 Remote가 비어 있다면 예전 번호로 올린 서버입니다. 서버 공지(`20261217000000_notice.sql`)가 아니라 **예전 inbox_gems가 그 번호를 차지**하고 있어서, `db push`가 서버 공지를 건너뜁니다. 다음 세 명령으로 바로잡습니다.
+   - `20261217000000`이 Local·Remote 둘 다 있고 `20261219000000`은 Remote가 비어 있다면 예전 번호로 올린 서버입니다. 서버 공지(`20261217000000_notice.sql`)가 아니라 **예전 inbox_gems가 그 번호를 차지**하고 있어서, `db push`가 서버 공지를 건너뜁니다. 다음 세 명령으로 바로잡습니다. 마지막은 반드시 `--include-all`을 붙입니다.
      ```powershell
      npx supabase migration repair --status reverted 20261217000000   # 기록에서 17번을 '안 올림'으로
      npx supabase migration repair --status applied 20261219000000    # inbox_gems 는 이미 들어 있으니 19번을 '올림'으로
-     npx supabase db push                                             # 이제 notice(17번)가 올라감
+     npx supabase db push --include-all                               # 이제 notice(17번)가 올라감
      ```
-     (`repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push`가 서버 공지 파일을 실제로 실행합니다. 끝나면 `migration list`로 모든 줄에 Remote가 있는지 다시 봅니다.)
+     (`repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push --include-all`이 서버 공지 파일을 실제로 실행합니다. 그냥 `db push`는 안 됩니다: repair 뒤에는 로컬의 17번(notice)과 18번이 서버에 마지막으로 올라간 19번보다 앞 번호라서, CLI가 "Found local migration files to be inserted before the last migration on remote database" 오류로 거절합니다. `--include-all`이 그렇게 뒤늦게 끼워 넣는 파일도 올립니다(18번도 서버에 없으면 같이 올라갑니다). 끝나면 `migration list`로 모든 줄에 Remote가 있는지 다시 봅니다.)
    - 예전 번호로 올린 적이 없으면(`inbox_gems`가 Remote에 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
    - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
 4. **Redirect URLs 추가:** 위 4절의 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`.
 5. **GitHub Pages 켜기(한 번만):** 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿉니다. 안 하면 새 버전 게시 때 `deploy-web` job이 실패합니다([release.md](release.md)).
+   `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
 
 올린 뒤 이 문서 1절의 적용 기록에 날짜와 함께 적어 둡니다.
 

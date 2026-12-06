@@ -269,6 +269,19 @@ def check_web_workflow():
         fail(f"{WORKFLOW_FILE} 의 release job 이 web job 을 기다리지 않아요 (needs 에 web 이 있어야 해요)")
 
 
+WEB_NODE_MIN = 24     # web/package.json 의 engines.node 와 같게
+
+
+def _node_major():
+    """`node --version`(예: v24.14.0)의 큰 숫자. 못 알아내면 None"""
+    node = shutil.which("node")
+    try:
+        r = subprocess.run([node, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        return int(r.stdout.strip().lstrip("v").split(".")[0])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def check_web():
     """웹 버전(web/)의 타입 점검과 테스트: npm run typecheck, npm test (테스트에는 파이썬 정답 파일과 같은지 보는 것도 있음).
     처음이라 web/node_modules 가 없으면 npm ci 로 먼저 설치합니다. Node 가 없으면 건너뜁니다(실패 아님).
@@ -285,6 +298,15 @@ def check_web():
             fail("Node가 없어 웹 점검을 하지 못했어요 (자동 빌드에서는 Node 가 있어야 해요)")
         else:
             print("  - Node가 없어 웹 점검은 건너뛰었어요")
+        return
+    major = _node_major()
+    if major is None or major < WEB_NODE_MIN:
+        found = "버전을 알 수 없는 Node" if major is None else f"Node {major}"
+        msg = f"웹 점검에는 Node {WEB_NODE_MIN} 이상이 필요한데 {found} 만 있어요"
+        if os.environ.get("CI"):
+            fail(msg + " (자동 빌드에서는 맞는 Node 가 있어야 해요)")
+        else:
+            print(f"  - {msg}. 웹 점검은 건너뛰었어요")
         return
     steps = [] if (web / "node_modules").is_dir() else [("ci",)]
     steps += [("run", "typecheck"), ("test",)]
