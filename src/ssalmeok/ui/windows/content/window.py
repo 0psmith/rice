@@ -147,7 +147,10 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         self.apply_live()
 
     def leave_pet_editor(self):
-        """펫 편집기를 닫고 펫 목록으로 (zip 을 푼 임시 폴더를 지움). 서버 일을 하는 중이면 그대로"""
+        """펫 편집기를 닫고 펫 목록으로 (zip 을 푼 임시 폴더를 지움). 서버 일을 하는 중이면 그대로.
+        기본 화면에서 걸어 보던 펫(걷기 미리보기)도 끕니다 (창을 닫음, 권한이 빠짐)."""
+        if self.pets is not None:
+            self.pets.end_preview()
         if self.pets is not None and self.pets.editing() and not self.pets.busy:
             self.pets.editor.reset()
             self.pets.setCurrentWidget(self.pets.list)
@@ -295,6 +298,8 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         self.tab = i
         self.style_tabs()
         self.hint.setText(A.hint_text(self.kind))
+        if self.pets is not None and not self.on_pet_tab():
+            self.pets.end_preview()                         # 펫 탭을 떠남: 걷기 미리보기 끄기
         if self.on_pet_tab() and self.allowed():
             pets = self.pet_tab()
             self.stack.setCurrentWidget(pets)

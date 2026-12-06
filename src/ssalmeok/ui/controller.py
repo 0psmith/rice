@@ -7,6 +7,7 @@
 - crops     작물 구성: 새 작물, 작물 레벨, 자동 수확
 - animals   동물: 가진 동물, 켜 둔 동물, 칸 수
 - cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
+- pet_preview 펫 걷기 미리보기를 켜거나 끔 (펫 탭, 저장할 것 없음. 기본 화면 동물 줄만 다시 맞춤)
 - settings  창 설정: 미니, 항상 위, 동물 표시, 배경 애니메이션, 모니터, 자동 업데이트 등
 - online    온라인 상태: 로그인, 닉네임·권한, 동기화 상태, 계정 창 진행 (ui/online.py 의 OnlineService 가 알림, 저장할 것 없음)
 - all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림
@@ -29,7 +30,7 @@ from contextlib import contextmanager
 from PySide6.QtCore import QObject, Signal
 
 import ssalmeok.storage.save as store
-from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
@@ -45,8 +46,9 @@ from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
 from ssalmeok.view.online import NICK_CHANGED
 
-KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "all"})
+KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "pet_preview", "all"})
 ONLINE = frozenset({"online"})
+PET_PREVIEW = frozenset({"pet_preview"})
 ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
@@ -67,6 +69,7 @@ class Controller(QObject):
         self.game = game
         self.settings = settings                # 같은 dict를 끝까지 씀 (작업표시줄 동물·업데이트 쪽도 이 dict를 봄)
         self.pv = dict.fromkeys(PREVIEW_KINDS)  # 상점에서 미리보기 중인 스킨·글꼴·효과 (저장 안 함)
+        self.pet_pv = None                      # 펫 탭에서 기본 화면에 걸어 보는 펫 id (최대 1마리, 저장 안 함)
         self.unsaved = False
         self.pos_source = None                  # () -> (설정 키, [x, y]): 저장할 때 같이 적을 창 위치 (MainWindow가 정함)
         self._last_pos = None
@@ -369,6 +372,20 @@ class Controller(QObject):
             return
         self.pv = dict.fromkeys(PREVIEW_KINDS)
         self.changed.emit(frozenset({"cosmetics"}))
+
+    def preview_pet(self, aid):
+        """펫 하나를 기본 화면 동물 줄에 걸어 보게 합니다 (가진 동물과 별개, 한 번에 1마리, 저장하지 않고 농장도 안 건드림).
+        aid 가 None 이거나 이 컴퓨터 동물 목록에 없으면 끕니다. 켜져 있으면 True. 이미 그 펫이면 다시 알리지 않습니다."""
+        if aid is not None and aid not in ANIMAL_BY_ID:
+            aid = None
+        if aid != self.pet_pv:
+            self.pet_pv = aid
+            self.changed.emit(PET_PREVIEW)
+        return aid is not None
+
+    def end_pet_preview(self):
+        """펫 걷기 미리보기를 끕니다 (창을 닫거나 로그아웃·권한이 빠졌을 때)"""
+        self.preview_pet(None)
 
     def set_skin(self, skin_id):
         """산 스킨을 적용합니다 (미리보기 중이었으면 그것도 끝)."""

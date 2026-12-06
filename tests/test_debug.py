@@ -271,3 +271,18 @@ class PetEditorTest(WindowCase):
         ed.cancel()
         self.assertFalse(self.tab.editing())
         self.assertFalse(any(os.path.exists(d) for d in tmpdirs))
+
+    def test_preview_button(self):
+        """디버그 창의 펫 탭에도 걷기 미리보기 단추가 있고, 창을 닫으면 꺼짐 (이슈 #34)"""
+        self.dw.animals_changed()                           # 임시 폴더의 animals.json 을 동물 목록에 올림
+        self.assertIn("g_shiba", self.tab.list.rows)
+        self.tab.select("g_shiba")
+        btn = self.tab.list.preview_btn
+        self.assertTrue(btn.isEnabled())
+        btn.click()
+        self.assertEqual(self.win.ctl.pet_pv, "g_shiba")
+        self.assertEqual(list(self.win.animals.sprites), ["g_shiba"])
+        self.assertEqual(self.win.ctl.game.farm["animal_on"], [])
+        self.dw.close()
+        self.assertIsNone(self.win.ctl.pet_pv)
+        self.assertEqual(list(self.win.animals.sprites), [])

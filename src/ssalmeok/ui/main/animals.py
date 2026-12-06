@@ -8,13 +8,14 @@ import os
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QMovie, QPainter, QPixmap
+from PySide6.QtGui import QColor, QMovie, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ssalmeok.core import animals as core_animals
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMAL_DIR
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.consts import ANIMAL_TICK_MS
+from ssalmeok.view.pet_preview import TAG as PET_TAG
 from ssalmeok.view.sprites import (ANIMAL_BASE, ANIMAL_DISPLAY, ANIMAL_ZOOM, SHEET_FPS, cut_plan, fit_plan, new_sprite,
                                    step_sprites)
 
@@ -193,6 +194,7 @@ class AnimalStrip(QWidget):
         self.game = game
         self.assets = assets
         self.sprites = {}
+        self.preview = None         # 펫 탭에서 걸어 보는 펫 id (sprites 에 들어 있을 때만 '미리보기' 표시를 붙임)
         self.setFixedHeight(STRIP_H)
         self._last = time.time()
         self.timer = QTimer(self)
@@ -213,8 +215,10 @@ class AnimalStrip(QWidget):
         elif not run and self.timer.isActive():
             self.timer.stop()
 
-    def sync(self, want_ids):
-        """켜 둔 동물 목록에 맞춥니다 (그림이 없는 동물은 빼고). 끄면 동물만 사라지고 줄 높이는 그대로."""
+    def sync(self, want_ids, preview=None):
+        """켜 둔 동물 목록에 맞춥니다 (그림이 없는 동물은 빼고). 끄면 동물만 사라지고 줄 높이는 그대로.
+        preview: 펫 탭에서 걸어 보는 펫 id (want_ids 에 들어 있어야 걷고, 작은 '미리보기' 표시가 붙음)"""
+        self.preview = preview
         want = [aid for aid in want_ids if self.assets.available(aid)]
         for aid in list(self.sprites):
             if aid not in want:
@@ -244,5 +248,24 @@ class AnimalStrip(QWidget):
         p = QPainter(self)
         try:
             draw_sprites(p, self.sprites, self.height())
+            sp = self.sprites.get(self.preview) if self.preview is not None else None
+            if sp is not None and sp["img"] is not None and sp["x"] is not None:
+                self._draw_tag(p, sp)
         finally:
             p.end()
+
+    def _draw_tag(self, p, sp):
+        """미리보기 동물 머리 위(줄 맨 위)에 작은 '미리보기' 표시를 겹쳐 그립니다 (동물 가운데, 줄 밖으로 나가지 않게)"""
+        font = p.font()
+        font.setPixelSize(10)
+        font.setBold(True)
+        p.setFont(font)
+        fm = p.fontMetrics()
+        w, h = fm.horizontalAdvance(PET_TAG) + 8, fm.height() + 2
+        x = int(sp["x"]) + (sp["img"].width() - w) // 2
+        x = max(0, min(self.width() - w, x))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(x, 0, w, h, 4, 4)
+        p.setPen(QColor(255, 255, 255))
+        p.drawText(x, 0, w, h, Qt.AlignCenter, PET_TAG)
