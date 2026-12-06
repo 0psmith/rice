@@ -35,9 +35,9 @@
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
    - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - `20261221000000_arcade_top_per_user.sql`: 관리 창 오락실 탭의 상위 판을 사람마다 최고 판만(이슈 #33). `admin_arcade_top(text)`를 지우고 `admin_arcade_top(text, boolean default false)`로 다시 만들므로 예전 앱의 호출(`p_game`만)은 그대로 모든 판을 받습니다. 올리기 전에는 새 앱이 404를 받고 예전 호출로 모든 판을 받아 앱에서 사람마다 첫 판만 남깁니다(10판 안에서만 고르므로 사람 수가 10보다 적을 수 있음).
-   - `20261222000000_mail.sql`: 운영 우편(이슈 #69, `docs/plans/2026-12-06-운영-우편.md`). 표 `mail`·`mail_box`와 `mail_inbox`, `mail_claim`, 관리 `admin_mail_recipients`, `admin_send_mail`, `admin_mail_list`를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 올리기 전에는 새 앱이 `mail_inbox` 404를 받고 예전처럼 오락실 우편만 보이며, 관리 창 우편 탭은 보내기에서 오류가 납니다.
-   - `20261223000000_game_log.sql`: 플레이 기록(이슈 #71, `docs/plans/2026-12-06-플레이-기록.md`). 표 `game_log`와 `log_events`(로그인한 사람이 자기 뽑기·구매·판매·우편·오락실 보석·기록이 바뀐 일을 보냄), 관리 `admin_game_log`(닉네임·종류로 최근 기록 보기)를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 올리기 전에는 새 앱이 `log_events` 404를 받으면 줄을 파일에 모아 두고 그 실행에서는 더 보내지 않으며(게임에는 영향 없음), 관리 창 기록 탭은 오류가 납니다.
-   - `20261224000000_realtime.sql`: 실시간 알림 기반(이슈 #72, `docs/adr/0006-실시간-연결.md`). `saves`·`press_inbox`를 `supabase_realtime` publication에 넣고(표 권한은 그대로), `realtime.messages`에 비공개 채널 정책 셋(`user:<내 id>` 받기·Presence, `policy` 받기)을 만들고, 정책 번호·오락실 우편·운영 우편이 생기면 알림을 보내는 트리거(`policy_head_ring`, `arcade_inbox_ring`, `mail_box_ring`)를 더합니다. **`20261222000000_mail.sql` 뒤에** 올려야 합니다(`mail_box`에 트리거를 걺). **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 1단계 앱은 아직 연결하지 않으므로, 올리지 않아도 앱 동작은 같습니다. 2단계를 게시할 때 대시보드 Realtime 설정의 **Allow public access**를 끌지 정합니다(ADR 0006 "보안").
+   - `20261222000000_mail.sql`: 운영 우편(이슈 #69, `docs/plans/2026-12-06-운영-우편.md`). 표 `mail`·`mail_box`와 `mail_inbox`, `mail_claim`, 관리 `admin_mail_recipients`, `admin_send_mail`, `admin_mail_list`를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **2026-12-06 실제 서버에 적용함**(주인 승인, `db push`로 셋을 함께). 이 함수가 없는 서버면 새 앱이 `mail_inbox` 404를 받고 예전처럼 오락실 우편만 보이며, 관리 창 우편 탭은 보내기에서 오류가 납니다.
+   - `20261223000000_game_log.sql`: 플레이 기록(이슈 #71, `docs/plans/2026-12-06-플레이-기록.md`). 표 `game_log`와 `log_events`(로그인한 사람이 자기 뽑기·구매·판매·우편·오락실 보석·기록이 바뀐 일을 보냄), 관리 `admin_game_log`(닉네임·종류로 최근 기록 보기)를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **2026-12-06 실제 서버에 적용함**. 이 함수가 없는 서버면 새 앱이 `log_events` 404를 받으면 줄을 파일에 모아 두고 그 실행에서는 더 보내지 않으며(게임에는 영향 없음), 관리 창 기록 탭은 오류가 납니다.
+   - `20261224000000_realtime.sql`: 실시간 알림 기반(이슈 #72, `docs/adr/0006-실시간-연결.md`). `saves`·`press_inbox`를 `supabase_realtime` publication에 넣고(표 권한은 그대로), `realtime.messages`에 비공개 채널 정책 셋(`user:<내 id>` 받기·Presence, `policy` 받기)을 만들고, 정책 번호·오락실 우편·운영 우편이 생기면 알림을 보내는 트리거(`policy_head_ring`, `arcade_inbox_ring`, `mail_box_ring`)를 더합니다. **`20261222000000_mail.sql` 뒤에** 올려야 합니다(`mail_box`에 트리거를 걺). **2026-12-06 실제 서버에 적용함** (mail 뒤 순서대로). 게시할 때 대시보드 Realtime 설정의 **Allow public access**를 끌지 정합니다(ADR 0006 "보안").
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -418,7 +418,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `arcade_config_invalid` | `admin_arcade_config` | 객체가 아님, 모르는 칸·게임, 숫자가 아님, 범위 밖, 정수 칸에 소수, 저장하면 4096자 넘음 |
 | `not_admin` | `admin_arcade_*` | 관리자·주인이 아님 |
 
-### 운영 우편 (`20261222000000_mail.sql`, 아직 실제 서버에 적용하지 않음)
+### 운영 우편 (`20261222000000_mail.sql`, 2026-12-06 실제 서버에 적용)
 
 설계는 `docs/plans/2026-12-06-운영-우편.md`. 표 `mail`, `mail_box`는 RPC로만 씁니다. 전체에게 보내면 보내는 순간 있던 계정마다 `mail_box` 줄을 만듭니다.
 
@@ -438,7 +438,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `mail_expiry_invalid` | `admin_send_mail` | 기한이 지금부터 10분 안쪽이거나 365일 넘음 |
 | `not_admin` | `admin_mail_*`, `admin_send_mail` | 관리자·주인이 아님 |
 
-### 플레이 기록 (`20261223000000_game_log.sql`, 아직 실제 서버에 적용하지 않음)
+### 플레이 기록 (`20261223000000_game_log.sql`, 2026-12-06 실제 서버에 적용)
 
 설계는 `docs/plans/2026-12-06-플레이-기록.md`. 표 `game_log`는 RPC로만 씁니다. 서버는 농장 기록을 보지 않으므로 '앱이 알려 준 것'의 기록입니다. 종류(`kind`)는 gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상), sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작입니다.
 
