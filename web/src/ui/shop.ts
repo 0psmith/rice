@@ -1,4 +1,5 @@
-// 상점 탭: 새 작물 / 레벨업 / 기능 / 색상 / 배경 / 글꼴 (파이썬 ui/windows/shop.py 의 폰판). 줄과 글자는 view/shopRows.ts (파이썬 view/shop.py).
+// 상점 탭: 새 작물 / 레벨업 / 기능(자동 수확·바구니 확장·부스트·칸) / 색상 / 배경 / 효과 / 글꼴 (파이썬 ui/windows/shop.py 의 폰판).
+// 줄과 글자는 view/shopRows.ts (파이썬 view/shop.py).
 //  - 사기·적용은 모두 app.act (같이 치는 기기면 묻고 막음, 하면 저장하고 곧 올림). PC 처럼 스킨·글꼴은 사면 바로 적용.
 //  - 미리보기(사기 전에 입혀 보기)는 웹에 아직 없습니다. 효과는 웹 화면에 그리지 않지만, 같은 농장이라 사 두면 PC 에서 씁니다.
 import type { Refresh } from '../app/session'

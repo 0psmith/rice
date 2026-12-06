@@ -11,7 +11,7 @@ import { MemoryStorage, SyncStore } from '../net/store'
 import { FakeAuth } from '../../test/fakeAuth'
 import { FakeServer, type Row } from '../../test/fakeServer'
 
-/** 보기 좋은 농장 (작물 여러 단계, 켜 둔 동물, 봄 스킨) */
+/** 보기 좋은 농장 (작물 여러 단계, 켜 둔 동물, 봄 스킨, 바구니에 담긴 작물) */
 function demoFarm(): Row {
   return {
     coins: 12345,
@@ -36,6 +36,15 @@ function demoFarm(): Row {
     walk_slots: 1,
     walk_on: [],
     season: 1,
+    // 바구니: 수확해 담아 둔 작물 (팔면 코인)
+    basket: {
+      cap: 300,
+      crops: {
+        데이지: { n: { '5': 40, '4': 12 }, coins: 1300 },
+        쌀: { n: { '3': 25 }, coins: 1500 },
+        호두: { n: { '2': 6 }, coins: 1434 },
+      },
+    },
   }
 }
 

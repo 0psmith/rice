@@ -499,6 +499,185 @@ body {
   border-color: var(--GOLD);
 }
 
+/* 바구니가 꽉 참: 다 자란 카드의 수확 버튼을 흐리게 (누르면 안내만) */
+.crop-card.full {
+  border-color: var(--BAD);
+}
+.crop-card.full .harvest {
+  opacity: 0.55;
+}
+
+/* ---------- 바구니 (ui/basket.ts) ---------- */
+.farm {
+  position: relative;
+}
+.basket-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 0;
+  padding: 4px 12px 4px 6px;
+  min-height: 48px;
+  border: 1px solid var(--LINE);
+  border-radius: 12px;
+  background: var(--PANEL);
+  text-align: left;
+  cursor: pointer;
+}
+.basket-bar.full {
+  border-color: var(--BAD);
+}
+.basket-bar-img {
+  width: 40px;
+  height: 40px;
+  image-rendering: pixelated;
+}
+.basket-bar-label {
+  color: var(--SUB);
+  font-size: 0.85em;
+}
+.basket-bar-value {
+  margin-left: auto;
+  color: var(--GOLD);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+.basket-bar.full .basket-bar-count {
+  color: var(--BAD);
+}
+.basket-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--BG);
+}
+.basket-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 6px;
+}
+.basket-big {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  flex: 0 0 auto;
+}
+.basket-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.basket-count {
+  font-size: 1.15em;
+}
+.basket-note {
+  margin: 0;
+  color: var(--SUB);
+  font-size: 0.85em;
+}
+.basket-note.full {
+  color: var(--BAD);
+}
+.basket-close {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--SUB);
+  font-size: 1.3em;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.basket-actions {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--LINE);
+}
+.basket-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.basket-row {
+  background: var(--PANEL);
+  border: 1px solid var(--LINE);
+  border-radius: 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.basket-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.basket-pic {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  image-rendering: pixelated;
+}
+.basket-row.locked .basket-pic {
+  opacity: 0.4;
+}
+.basket-row.locked .basket-top {
+  color: var(--SUB);
+  font-weight: 400;
+}
+.basket-mid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.basket-top {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.basket-sell {
+  color: var(--SUB);
+  font-size: 0.8em;
+}
+.basket-detail {
+  margin: 4px 0 0 46px;
+  color: var(--GOLD);
+  font-size: 0.82em;
+}
+.sell-btn {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  min-width: 75px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.sell-btn img {
+  display: block;
+  width: 75px;
+  height: 36px;
+  image-rendering: pixelated;
+}
+.sell-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* 터치 영역 (배경: 고른 스킨의 미니 시트) */
 .touch {
   flex: 0 0 auto;

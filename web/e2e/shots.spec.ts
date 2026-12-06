@@ -1,5 +1,5 @@
 // 폰 크기 화면 그림: 로그인, 닉네임, 가짜 농장(주 기기 / 같이 치는 기기 / 다른 탭이 열림), 같이 치는 중 막힌 동작 상자,
-// 상점·뽑기(10연속 결과)·순위·설정 탭.
+// 바구니 판(펼친 줄, 판매, 모두 팔기), 상점·뽑기(10연속 결과)·순위·설정 탭.
 // 가짜 서버로만 켬 (?demo=..., src/ui/demo.ts). 진짜 서버에는 닿지 않습니다: supabase 주소로 가는 요청은 막고 세어서 0인지 봅니다.
 import { type Page, expect, test } from '@playwright/test'
 
@@ -50,6 +50,39 @@ test('농장 (이 폰이 주 기기)', async ({ page }) => {
   await expect(page.locator('.touch-total')).toHaveText((before + 5).toLocaleString('en-US'))
   await page.waitForTimeout(1200) // 동물이 그려질 때까지
   await page.screenshot({ path: `${OUT}/farm-main.png` })
+  expect(real).toEqual([])
+})
+
+test('바구니 (열기 / 펼치기 / 판매 / 모두 팔기)', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  const bar = page.locator('.basket-bar')
+  await expect(bar.locator('.basket-bar-count')).toHaveText('83/300')
+  await bar.tap()
+  const sheet = page.locator('.basket-sheet')
+  await expect(sheet).toBeVisible()
+  await expect(sheet.locator('.basket-count')).toHaveText('바구니 83/300')
+  const daisy = sheet.locator('.basket-row').first()
+  await expect(daisy.locator('.basket-top')).toContainText('데이지  Lv5  ')
+  await daisy.tap({ position: { x: 60, y: 20 } })
+  await expect(daisy.locator('.basket-detail')).toHaveText('Lv5 40개, Lv4 12개 소지중')
+  await expect(sheet.locator('.basket-row.locked').first()).toBeVisible() // 아직 사지 않은 작물은 흐리게
+  await page.screenshot({ path: `${OUT}/basket.png` })
+  const coins = page.locator('.money-num').first()
+  await daisy.locator('.sell-btn').tap()
+  await expect(sheet.locator('.basket-note')).toHaveText('데이지를 팔아 1,300코인을 받았어요')
+  await expect(sheet.locator('.basket-count')).toHaveText('바구니 31/300')
+  await sheet.locator('.sell-all').tap()
+  await expect(sheet.locator('.basket-note')).toHaveText('모두 팔아 2,934코인을 받았어요')
+  await expect(sheet.locator('.basket-count')).toHaveText('바구니 0/300')
+  await expect(sheet.locator('.sell-all')).toBeDisabled()
+  await expect(coins).toHaveText('16.58K') // 12,345 + 1,300 + 2,934
+  await page.screenshot({ path: `${OUT}/basket-sold.png` })
+  await sheet.locator('.basket-close').tap()
+  await expect(sheet).toBeHidden()
+  // 다 자란 데이지를 수확하면 바구니로 (코인은 그대로)
+  await page.locator('.crop-card .harvest:visible').first().tap()
+  await expect(bar.locator('.basket-bar-count')).toHaveText('1/300')
+  await expect(coins).toHaveText('16.58K')
   expect(real).toEqual([])
 })
 

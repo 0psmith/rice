@@ -1,5 +1,6 @@
 // 설정 탭: 스킨·글꼴 고르기, 흔들기 켜기·끄기와 움직임 권한 다시 묻기, 계정(로그아웃), 버전.
-// 스킨·글꼴은 산 것 중에서 고르고(사는 것은 상점), 고르기는 app.act 를 거칩니다 (같은 농장이라 PC 에도 그대로 바뀜).
+// 스킨·글꼴은 가진 것만 보이고(파이썬 view/cosmetics.py 의 owned_skins·owned_fonts, 사는 것은 상점) 그중에서 고릅니다.
+// 고르기는 app.act 를 거칩니다 (같은 농장이라 PC 에도 그대로 바뀜). 파일을 못 받은 글꼴은 '글꼴 파일이 없어요'로 꺼 둡니다.
 // 흔들기 화면·규칙은 다른 작업(흔들기 띠)이 만들고, 여기에는 그쪽이 넣어 주는 ShakeControl 로만 이어집니다:
 //   app.settings.shake = { isOn, onShakeToggle, askPermission, statusText? }   // 넣으면 설정 탭이 다시 그려짐
 import type { Refresh } from '../app/session'
@@ -7,7 +8,7 @@ import type { App, TabDef } from './app'
 import { h } from './app'
 import { fontLook, loadFont } from './theme'
 import { setText } from './widgets'
-import { fontState, skinState, skinSwatch } from '../view/shopRows'
+import { OWNED_EMPTY, fontState, ownedFonts, ownedSkins, skinState, skinSwatch } from '../view/shopRows'
 
 /** 설정 화면의 한 줄 안내 */
 export const SHARED_NOTE = 'PC와 같이 쓰면 스킨·동물도 같이 바뀌어요'
@@ -78,12 +79,13 @@ export class SettingsTab implements TabDef {
     const t = this.app.tables
     const o = this.app.online
     setText(this.account, o.user ? `로그인한 닉네임: ${String(o.profile?.nickname ?? '')}` : '로그인하지 않았어요')
-    const skins = t.listed('skin', g.farm.skins).filter((s) => skinState(g.farm, s.id) !== 'locked')
-    const fonts = t.listed('font', g.farm.fonts).filter((f) => g.farm.fonts.includes(f.id))
+    const skins = ownedSkins(g.farm, t)
+    const fonts = ownedFonts(g.farm, t)
     const sig = JSON.stringify([g.farm.skin, g.farm.font, skins.map((s) => s.id), fonts.map((f) => [f.id, t.fontOk(f.id)]), t.generation])
     if (sig === this.sig) return
     this.sig = sig
     this.skins.textContent = ''
+    if (!skins.length) this.skins.append(h('p', { class: 'muted small', text: OWNED_EMPTY }))
     for (const s of skins) {
       const using = skinState(g.farm, s.id) === 'using'
       this.skins.append(
@@ -97,6 +99,7 @@ export class SettingsTab implements TabDef {
       )
     }
     this.fonts.textContent = ''
+    if (!fonts.length) this.fonts.append(h('p', { class: 'muted small', text: OWNED_EMPTY }))
     for (const f of fonts) {
       const state = fontState(g.farm, t, f.id)
       const name = h('span', { class: 'pick-name', text: f.data.name })
@@ -107,7 +110,7 @@ export class SettingsTab implements TabDef {
           'button',
           { class: `pick${state === 'using' ? ' on' : ''}`, type: 'button', disabled: state === 'missing', 'aria-pressed': String(state === 'using'), onclick: () => this.pick('font', f.id) },
           name,
-          h('span', { class: 'pick-state', text: state === 'using' ? '사용 중' : state === 'missing' ? '사용 불가' : '' }),
+          h('span', { class: 'pick-state', text: state === 'using' ? '사용 중' : state === 'missing' ? '글꼴 파일이 없어요' : '' }),
         ),
       )
     }

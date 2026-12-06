@@ -1,11 +1,15 @@
-// 농장 화면: 상단 바(레벨·진행 막대·코인·보석·배율·동기화 점·부스트), 작물 카드(세로 목록, 손으로 수확), 터치 영역(스킨 미니 시트 배경,
-// 켜 둔 동물이 걸어 다님). 파이썬 ui/main/topbar.py, cards.py, mini.py, animals.py 의 자리입니다. 글자는 ui/view.ts 에서.
+// 농장 화면: 상단 바(레벨·진행 막대·코인·보석·배율·동기화 점·부스트), 바구니 막대(누르면 바구니 판, ui/basket.ts),
+// 작물 카드(세로 목록, 손으로 수확하면 바구니로), 터치 영역(스킨 미니 시트 배경, 켜 둔 동물이 걸어 다님).
+// 파이썬 ui/main/topbar.py, cards.py, mini.py, animals.py 의 자리입니다. 글자는 ui/view.ts 에서.
+//  - 바구니가 꽉 차면 카드가 '꽉 참' 모양이 되고, 수확을 누르면 짧은 안내(FULL_NOTE)만 뜹니다 (파이썬 Controller.harvest 의 note).
 //  - 터치: pointerdown 하나 = 키 입력 1번 (여러 손가락이면 손가락 수만큼). 두 번 눌러 확대·길게 눌러 메뉴는 막음 (touch-action, contextmenu).
 //  - 보석은 늘 online.displayGems() (같이 치는 동안 보낸 흔들기 보석까지 보임).
 import type { CropState } from '../core/farm'
 import { fmt } from '../core/fmt'
 import type { Refresh } from '../app/session'
+import { FULL_NOTE } from '../view/basketText'
 import { type App, type TabDef, h } from './app'
+import { BasketPanel } from './basket'
 import { Backdrop } from './theme'
 import { CARD_TEXT, LOCK, boostText, commas, cropCard, fullText, levelProgress, ratesBadge, statusTip, syncDot } from './view'
 import { AnimalArt, Walkers } from './walkers'
@@ -149,6 +153,8 @@ class CropCardView {
     this.btn.hidden = !c.ripe
     this.bar.hidden = c.ripe
     setText(this.btn, c.button)
+    this.btn.title = c.buttonTip
+    this.el.classList.toggle('full', c.ripe && c.full)
     this.el.classList.toggle('stopped', app.game.suspect)
   }
 }
@@ -172,12 +178,14 @@ export class FarmTab implements TabDef {
   private readonly backdrop = new Backdrop(this.canvas)
   private readonly art: AnimalArt
   private readonly walkers: Walkers
+  private readonly basket: BasketPanel
   private animals = ''
   private raf = 0
   private last = 0
   private shown = false
 
   constructor(private readonly app: App) {
+    this.basket = new BasketPanel(app)
     this.art = new AnimalArt(() => app.game.animals)
     this.walkers = new Walkers(this.walkBox, this.art)
     this.art.onLoad = () => {
@@ -201,7 +209,7 @@ export class FarmTab implements TabDef {
       this.backdrop.sync()
       this.loop()
     })
-    this.el = h('div', { class: 'farm' }, this.list, t)
+    this.el = h('div', { class: 'farm' }, this.basket.bar, this.list, t, this.basket.sheet)
     return this.el
   }
 
@@ -246,7 +254,9 @@ export class FarmTab implements TabDef {
         for (const st of crops) {
           let card = this.cards.get(st.id)
           if (!card) {
-            card = new CropCardView(st.id, (id) => app.session.harvest(id))
+            card = new CropCardView(st.id, (id) => {
+              if (app.session.harvest(id) === 'full') app.toast(FULL_NOTE)
+            })
             this.cards.set(st.id, card)
           }
           this.list.append(card.el)
@@ -259,6 +269,7 @@ export class FarmTab implements TabDef {
       this.lock.hidden = !g.suspect
       this.touch.title = `지금까지 ${commas(g.total)}회`
     }
+    this.basket.update(kinds)
     if (all || kinds.has('look')) this.backdrop.setSheet(app.tables.fileOf('skin', g.farm.skin, 'mini'))
     if (all || kinds.has('animals')) {
       const key = `${g.farm.animal_on.join(',')}|${g.animals.length}`
