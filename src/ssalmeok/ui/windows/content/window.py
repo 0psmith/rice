@@ -52,7 +52,7 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         self._allowed = None
         self.row_widgets = {}           # 지금 탭의 id -> 줄 위젯 (테스트용)
         self.pets = None                # 펫 탭 (PetTab, 처음 펫 탭을 열 때 만듦)
-        self.tab_btns = self.make_tabs(A.WINDOW_TAB_NAMES, self.select_tab)
+        self.tab_btns = self.make_tabs(A.WINDOW_TAB_NAMES, self.select_tab, CONTENT_W)
         body = clear(QWidget())
         bl = QVBoxLayout(body)
         bl.setContentsMargins(12, 4, 12, 12)

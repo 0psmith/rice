@@ -112,6 +112,21 @@ def set_topmost(widget, on):
         widget.show()
 
 
+def tab_rows(widths, room, gap):
+    """탭 버튼 폭 목록을 room 안에 들어가게 줄로 나눔 -> [[버튼 번호, ...], ...] (한 줄에 적어도 하나)"""
+    out, line, used = [], [], 0
+    for i, w in enumerate(widths):
+        need = w if not line else used + gap + w
+        if line and need > room:
+            out.append(line)
+            line, need = [], w
+        line.append(i)
+        used = need
+    if line:
+        out.append(line)
+    return out
+
+
 class PopupWindow(QWidget):
     KINDS = frozenset()         # 이 창이 다시 그려야 하는 바뀜 종류 (ui/controller.py 의 KINDS 중). 'all'은 늘 받음
 
@@ -168,19 +183,29 @@ class PopupWindow(QWidget):
         sc.verticalScrollBar().setSingleStep(10)
         return sc
 
-    def make_tabs(self, names, on_select):
-        """탭 버튼 줄. 버튼 목록을 돌려줍니다 (고른 탭 표시는 style_tabs)."""
+    def make_tabs(self, names, on_select, width=POPUP_W):
+        """탭 버튼 줄. 버튼 목록을 돌려줍니다 (고른 탭 표시는 style_tabs).
+        버튼이 창 폭(width)을 넘으면 다음 줄로 넘겨 여러 줄로 놓습니다 (탭이 늘어 오른쪽이 잘리지 않게, 이슈 #90)."""
+        margin, gap = 10, 2
         tabs = clear(QWidget())
-        tl = QHBoxLayout(tabs)
-        tl.setContentsMargins(10, 0, 10, 4)
-        tl.setSpacing(2)
+        rows = QVBoxLayout(tabs)
+        rows.setContentsMargins(margin, 0, margin, 4)
+        rows.setSpacing(gap)
         btns = []
         for i, name in enumerate(names):
             b = button(name, "tab", lambda _=False, i=i: on_select(i))
             b.setCheckable(True)
-            tl.addWidget(b)
+            b.setParent(tabs)                       # 스타일시트를 물려받아 크기를 재려고
+            b.ensurePolished()
             btns.append(b)
-        tl.addStretch(1)
+        for line in tab_rows([b.sizeHint().width() for b in btns], width - 2 * margin, gap):
+            tl = QHBoxLayout()
+            tl.setContentsMargins(0, 0, 0, 0)
+            tl.setSpacing(gap)
+            for i in line:
+                tl.addWidget(btns[i])
+            tl.addStretch(1)
+            rows.addLayout(tl)
         self.outer.addWidget(tabs)
         return btns
 

@@ -69,6 +69,18 @@ class WindowFitTest(AdminUICase):
         self.open_all(lambda win, name, w: bad.extend((name, *b) for b in too_wide(w)))
         self.assertEqual(bad, [])
 
+    def test_tabs_inside_window(self):
+        """탭 버튼이 창 오른쪽 밖으로 나가지 않음 (탭이 많으면 두 줄로, 이슈 #90)"""
+        bad = []
+
+        def check(win, name, w):
+            for b in getattr(w, "tab_btns", None) or []:
+                right = b.mapTo(w, b.rect().topRight()).x()
+                if b.isVisible() and right > w.width():
+                    bad.append((name, b.text(), right, w.width()))
+        self.open_all(check)
+        self.assertEqual(bad, [])
+
     def test_popups_follow_topmost(self):
         """'항상 위에 표시'를 끄면 별도 창도 다른 프로그램 위에 뜨지 않고, 켜면 열려 있는 창도 바로 따름"""
         seen = []
