@@ -171,14 +171,15 @@ class Social:
         시즌을 모르는 예전 서버면 ApiError (함수 없음)"""
         return clean_season(self.client.rpc("current_season"))
 
-    def find_profiles(self, query):
-        """닉네임으로 사람 찾기 [{user_id, nickname, role}]. 빈 글이면 []"""
+    def find_profiles(self, query, include_self=False):
+        """닉네임으로 사람 찾기 [{user_id, nickname, role}]. 빈 글이면 []. 나는 기본으로 뺍니다
+        (include_self: 닉네임 자동완성이 권한·우편 받는 사람 칸에서 나도 보이게)"""
         q = str(query or "").strip()
         if not q:
             return []
         self._need_login()
         rows = self.client.rpc("find_profiles", {"query": q})
-        return [r for r in rows or [] if isinstance(r, dict) and r.get("user_id") != self.auth.user_id]
+        return [r for r in rows or [] if isinstance(r, dict) and (include_self or r.get("user_id") != self.auth.user_id)]
 
     def send_friend_request(self, user_id):
         self._need_login()

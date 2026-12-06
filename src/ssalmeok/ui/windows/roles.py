@@ -1,12 +1,14 @@
 """쌀먹 Qt - 권한 창 (주인(owner)만 엶). 닉네임으로 사람을 찾아 지금 권한을 보고, 관리자(admin)를 주거나 뺍니다
 (주인 > 관리자 > 일반). 주인 권한은 이 창에서 주거나 빼지 않습니다. 서버가 앱이 모르는 권한(예전 펫 담당 'pet_admin' 등)을
 주면 일반으로 보입니다 (view.online.known_role).
+닉네임 칸은 치는 동안 맞는 닉네임을 골라 넣을 수 있고(ui/widgets/nickname.py), 고르면 바로 그 사람을 찾습니다.
 권한 바꾸기는 서버의 set_role 이 다시 확인합니다 (주인이 아니면 not_owner, 마지막 주인을 내리면 last_owner)."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import ROLES_LIST_H
 from ssalmeok.ui.widgets.common import button, clear, label
+from ssalmeok.ui.widgets.nickname import NicknameEdit
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.view.online import known_role, role_name
@@ -73,9 +75,9 @@ class RolesWindow(RowsMixin, PopupWindow):
         hl = QHBoxLayout(box)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
-        ed = QLineEdit(self.query)
-        ed.setPlaceholderText("닉네임 앞부분")
+        ed = NicknameEdit(self.svc, self.query, "닉네임 앞부분")     # 치면 맞는 닉네임을 보여 주고, 고르면 바로 찾음
         ed.textChanged.connect(self._typed)
+        ed.picked.connect(self._picked)
         ed.returnPressed.connect(self.search)
         hl.addWidget(ed, 1)
         hl.addWidget(button("찾기", "buy", lambda _=False: self.search()))
@@ -110,6 +112,10 @@ class RolesWindow(RowsMixin, PopupWindow):
 
     def _typed(self, text):
         self.query = text
+
+    def _picked(self, name):
+        self.query = name
+        self.search()
 
     def search(self):
         q = self.query.strip()

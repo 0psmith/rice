@@ -10,10 +10,11 @@
 서버가 '의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다 (까닭 svc.flag_reason 에 맞는 글, view.online.flag_texts).
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import FARM_ANIMAL, SOCIAL_LIST_H, SOCIAL_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.nickname import NicknameEdit
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.account import warn_row
@@ -470,9 +471,10 @@ class SocialWindow(RowsMixin, PopupWindow):
         hl = QHBoxLayout(box)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
-        ed = QLineEdit(self.search_text)
-        ed.setPlaceholderText("닉네임 앞부분")
+        # 치면 맞는 닉네임을 보여 주고(나는 뺌, 이미 친구면 '친구'), 고르면 바로 찾음
+        ed = NicknameEdit(self.svc, self.search_text, "닉네임 앞부분", context=self.friend_state, include_self=False)
         ed.textChanged.connect(self._typed)
+        ed.picked.connect(self._picked)
         ed.returnPressed.connect(self.search)
         hl.addWidget(ed, 1)
         hl.addWidget(button("찾기", "buy", lambda _=False: self.search()))
@@ -537,6 +539,18 @@ class SocialWindow(RowsMixin, PopupWindow):
 
     def _typed(self, text):
         self.search_text = text
+
+    def _picked(self, name):
+        self.search_text = name
+        self.search()
+
+    def friend_state(self, row):
+        """자동완성 줄 옆에 붙일 글: 이미 친구 / 요청을 보냄 / 받은 요청이면 그것, 아니면 '' (권한이 보임)"""
+        lists = self.friends or {}
+        for key, text in (("friends", "친구"), ("outgoing", "요청 보냄"), ("incoming", "받은 요청")):
+            if any(f.get("user_id") == row.get("user_id") for f in lists.get(key, [])):
+                return text
+        return ""
 
     # ----- 농장 요약 -----
     def animal_picture(self, aid):
