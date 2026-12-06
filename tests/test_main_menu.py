@@ -158,6 +158,42 @@ class TopBarMenuTest(Case):
         win.toggle_menu()
         self.assertFalse(panel.isVisible())
 
+    def test_menu_button_stays_pressed_without_flicker(self):
+        """대메뉴 버튼을 누르고 떼는 동안 눌린 모양이 중간에 평소로 돌아가지 않음 (이슈 #107).
+        QAbstractButton 은 뗄 때 눌림을 풀고 곧바로 다시 그린 뒤 clicked 를 보내므로, 판이 열려 held 를 켜기 전에
+        평소 모양이 한 번 그려졌음. 눌림 -> 뗌(released) -> clicked -> 판 열림 -> 판 닫힘 순서로 그 순간마다 보이는 모양을 모음"""
+        win = self.window()
+        btn = win.topbar.buttons["menu"]
+        panel = win.menu_panel
+        seen = []
+
+        def note(label):
+            seen.append((label, "P" if btn.shown_pixmap() is btn.pressed else "N"))
+        btn.released.connect(lambda: note("released"))     # 이 직후 Qt 가 그 모양으로 바로 다시 그림
+        btn.clicked.connect(lambda: note("clicked"))
+        at = btn.rect().center()
+        QTest.mousePress(btn, Qt.LeftButton, Qt.NoModifier, at)
+        note("pressed")                                     # (PixelButton.pressed 는 그림 이름이라 신호가 아님)
+        QTest.mouseRelease(btn, Qt.LeftButton, Qt.NoModifier, at)
+        note("opened")
+        APP.processEvents()
+        note("settled")
+        self.assertTrue(panel.isVisible())
+        self.assertEqual([s for _, s in seen], ["P"] * 5, seen)
+        panel.close()                                       # 닫히면 평소 모양으로
+        self.assertIs(btn.shown_pixmap(), btn.normal)
+        self.assertFalse(btn.held)
+        # 다른 상단 버튼은 뗄 때 바로 평소 모양 (잡아 두지 않음)
+        other = win.topbar.buttons["settings"]
+        self.assertFalse(other.hold_on_release)
+        # 판이 안 열리면 잡아 둔 모양을 풂
+        with mock.patch.object(panel, "open_under", lambda anchor: None):
+            QTest.mousePress(btn, Qt.LeftButton, Qt.NoModifier, at)
+            QTest.mouseRelease(btn, Qt.LeftButton, Qt.NoModifier, at)
+            APP.processEvents()
+        self.assertFalse(panel.isVisible())
+        self.assertFalse(btn.held)
+
     def test_dimmed_drawing(self):
         """흐린 버튼은 같은 그림보다 옅게 그려지고, 눌러도 누른 모양으로 바뀌지 않음"""
         win = self.window()

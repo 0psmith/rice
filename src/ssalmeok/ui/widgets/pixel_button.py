@@ -26,6 +26,7 @@ class PixelButton(QAbstractButton):
         self.normal = normal
         self.pressed = pressed or normal
         self.held = False
+        self.hold_on_release = False        # 누르고 뗄 때 누른 모양을 이어 잡음 (set_hold_on_release)
         self.dimmed = False                 # 막힌 항목(준비 중 등): 흐리게 그림
         self.badge = None                   # 오른쪽 위 도트 점 색 (set_badge, 없으면 None)
         self.lift = 0                       # 그림을 위로 띄운 높이 (set_lift)
@@ -48,6 +49,17 @@ class PixelButton(QAbstractButton):
         if on != self.held:
             self.held = on
             self.update()
+
+    def set_hold_on_release(self, on):
+        """뗄 때 바로 누른 모양으로 잡아 두기. 누르면 판이 열리는 버튼(대메뉴)용: QAbstractButton 은 뗄 때 눌림을 풀고
+        그 자리에서 곧바로 다시 그린 뒤에 clicked 를 보내므로, 판이 held 를 켜기 전에 평소 모양이 한 번 그려져 깜빡입니다.
+        이 모드는 그 다시 그리기 전에 held 를 켭니다. 판이 안 열렸으면 부른 쪽이 set_held(False)로 풀어야 합니다."""
+        self.hold_on_release = bool(on)
+
+    def mouseReleaseEvent(self, e):
+        if self.hold_on_release and not self.dimmed and e.button() == Qt.LeftButton and self.isDown()                 and self.hitButton(e.position().toPoint()):
+            self.held = True                # 눌림이 풀리며 다시 그릴 때 이미 누른 모양
+        super().mouseReleaseEvent(e)
 
     def set_dimmed(self, on):
         on = bool(on)
