@@ -12,7 +12,7 @@
 - all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림
 
 같이 치기 (여러 기기, ui/online.py): 같은 계정의 다른 기기가 주 기기인 동안 이 컴퓨터는 '같이 치는 기기'입니다.
-농장을 바꾸는 동작(사기, 수확, 뽑기, 동물 칸, 스킨·글꼴 고르기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
+농장을 바꾸는 동작(사기, 수확, 뽑기, 동물 칸, 스킨·글꼴 고르기, 보석으로 닉네임 바꾸기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
 하지 않고 blocked(이유) 시그널만 보냅니다 (OnlineService 가 받아 안내 상자와 [여기를 주 기기로]를 보여 줌).
 키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다.
 키 입력은 매크로 막기(Game.press, 숫자는 core/balance/macro.py)로 자른 뒤 '센 횟수'만 보냅니다.
@@ -30,16 +30,19 @@ from PySide6.QtCore import QObject, Signal
 
 import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
+from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
+from ssalmeok.view.online import NICK_CHANGED
 
 KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "all"})
 ONLINE = frozenset({"online"})
@@ -426,6 +429,32 @@ class Controller(QObject):
         self.emit({"money", "animals"}, save_now=True)
         return self.game.gems - before
 
+    # ----- 계정 (보석) -----
+    def change_nickname(self, nickname, done=None):
+        """이미 정한 닉네임을 바꿉니다 (보석 NICK_GEMS 개, 처음 정하기는 OnlineService.create_profile 로 무료).
+        순서: 같이 치기 중이면 막음(blocked) → 보석이 모자라면 보내지 않음 → 서버에서 바꿈 → 서버가 바꿨을 때만 보석을 빼고
+        저장·알림(money). 실패하면 아무것도 빼지 않고 done(오류 글)을 부릅니다. 보석은 이 컴퓨터 기록에 있어 서버는 보석을
+        보지 않습니다 (알고 있는 빈틈). 돌려주는 값: 'blocked' / 'offline'(로그인·프로필 없음) / 'gems' / 'same' / 'sent'.
+        'sent' 일 때만 나중에 done(오류 글 또는 '')이 불립니다."""
+        if self._blocked():
+            return "blocked"
+        svc = self.online
+        if svc is None or not svc.logged_in or svc.profile is None:
+            return "offline"
+        if self.game.gems < NICK_GEMS:
+            return "gems"
+        if clean_nickname(nickname) == clean_nickname(svc.nickname):
+            return "same"
+
+        def after(err):
+            if not err:
+                self.game.pay_gems(NICK_GEMS)       # 그사이 보석을 썼으면 가진 만큼만 (0 아래로 내리지 않음)
+                self.emit({"money"}, save_now=True)
+            if done is not None:
+                done(err)
+        svc.set_nickname(nickname, after, notice=NICK_CHANGED)
+        return "sent"
+
     def toggle_animal(self, walk, aid):
         """도감 칸을 눌렀을 때. Game.toggle_animal 결과: 'on' / 'off' / 'full' / None(가지지 않은 동물) / 'blocked'(같이 치기 중)"""
         if self._blocked():
@@ -582,10 +611,10 @@ class Controller(QObject):
         from ssalmeok.core.arcade import clean_config
         return clean_config(None)
 
-    def arcade_reward(self, n, cfg=None):
-        """오락실 보석 n개를 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다. 더했으면 알리고 바로 저장.
-        cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
-        added = self.game.arcade_reward(n, cfg if cfg is not None else self._arcade_cfg())
+    def arcade_reward(self, n, game, cfg=None):
+        """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다.
+        더했으면 알리고 바로 저장. cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
+        added = self.game.arcade_reward(n, game, cfg if cfg is not None else self._arcade_cfg())
         if added:
             self.emit({"money"}, save_now=True)
         return added

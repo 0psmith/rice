@@ -176,7 +176,7 @@ class LoginTest(OnlineCase):
         self.assertTrue(svc.need_profile)
         svc.create_profile("a", got.append)                     # 서버에 보내기 전에 막음
         self.idle()
-        self.assertEqual(got[-1], "닉네임은 2~12자로 정해 주세요.")
+        self.assertEqual(got[-1], "닉네임은 2자 이상으로 정해 주세요.")
         svc.create_profile("새 농부", got.append)
         self.idle()
         self.assertEqual(got[-1], "")

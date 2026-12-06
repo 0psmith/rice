@@ -1247,13 +1247,17 @@ class OnlineService(QObject):
         self.error = ""
         self.run(lambda: self.account.create_profile(nickname), after, "create-profile")
 
-    def set_nickname(self, nickname, done=None):
+    def set_nickname(self, nickname, done=None, notice="닉네임을 바꿨어요."):
+        """이미 정한 닉네임을 서버에서 바꿉니다. done(오류 글 또는 '')은 프로필을 바꾼 뒤에 부르므로, '' 이면 서버에서 바뀐 것입니다
+        (보석은 부른 쪽이 그때 뺌: Controller.change_nickname). 서버가 바꾼 줄을 돌려주지 않으면 실패로 봅니다."""
         def after(profile, err):
-            if done:
-                done(message(err) if err is not None else "")
             if err is None and profile:
                 self.profile = profile
-                self.notice = "닉네임을 바꿨어요."
+                self.notice = notice
+            elif err is None:
+                err = AccountError("no_profile", "닉네임을 바꾸지 못했어요. 계정 창을 다시 열어 주세요.")
+            if done:
+                done(message(err) if err is not None else "")
             self.changed()
         self.run(lambda: self.account.update_profile(nickname=nickname), after, "nickname")
 

@@ -163,11 +163,13 @@ def record_hash(total, farm):
     """기록(total, farm)의 sha256. 같은 내용이면 어느 기기·서버를 거쳐도 같은 값.
     평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이면 해시에 넣지 않습니다:
     counts 를 모르는 예전 앱이 만든 해시(sync.json)·서버 기록과 같게 보여, 업데이트만 했는데 바뀐 것으로 보지 않게.
-    오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다."""
+    오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다. 게임별 셈(by_game)은 게임이 늘 때마다 모양이 달라지고
+    (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
-    if farm["arcade"] == new_arcade():           # 오락실 셈도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+    farm["arcade"] = {k: v for k, v in farm["arcade"].items() if k != "by_game"}
+    if farm["arcade"] == {k: v for k, v in new_arcade().items() if k != "by_game"}:      # 오락실 셈도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["arcade"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

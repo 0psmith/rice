@@ -253,6 +253,10 @@ class WordRainView(QWidget):
         self.edit.setFocus()
         self.field.update()
 
+    def focus_input(self):
+        """판을 시작할 때 키보드를 받을 곳 (입력 칸)"""
+        self.edit.setFocus()
+
     def stop(self):
         """판을 그만둠 (끝 알림 없이)"""
         self.running = False

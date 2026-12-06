@@ -352,27 +352,34 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `policy_too_late` | `admin_set_rates`, content 쓰기 | 예약 시각이 30일 넘게 뒤 |
 | `policy_invalid` | `policy_seen` | 번호가 없거나 음수이거나 지금 번호보다 큼, 또는 앱 버전이 20자 넘음 |
 
-### 오락실 (`20261216000000_arcade.sql`, `20261218000000_arcade_podium.sql`)
+### 오락실 (`20261216000000_arcade.sql`, `20261218000000_arcade_podium.sql`, 두더지 잡기 `20261219000000_arcade_whack.sql`)
+
+`20261219000000_arcade_whack.sql`(2.9.0, 아직 운영 서버에 올리지 않음)은 하루 상한과 시작 제한을 게임마다로 바꾸고 두더지 잡기(`whack`)를 더합니다. 아래 표와 설명은 이 마이그레이션을 적용한 뒤의 동작입니다.
+- `arcade_config()`의 `games`에 `whack` `{"max_cps"}`(초당 최대 클릭, 기본 8, 서버 범위 1~100, 앱 관리 창은 1~30)이 더해집니다. 이 마이그레이션이 저장된 `app_config` `arcade`도 한 번 다시 쓰므로 정책 번호가 한 번 오릅니다.
+- `daily_cap`(기본 30)은 게임마다 따로 적용됩니다. `arcade_daily`의 기본 키는 `(user_id, day, game)`입니다.
+- `arcade_start`의 한도(`arcade_busy`)는 1시간에 그 게임으로 60판입니다(이전에는 모든 게임 합쳐 20번).
+- `arcade_finish`의 `whack` 확인: `p_counts` = `{"hits", "taps", "stage"}`.
 
 자세한 규칙은 `docs/plans/2026-12-04-미니게임-오락실.md`의 "보석과 하루 상한", "주간 순위와 1등 보상", "서버"와 `docs/plans/2026-12-05-오락실-주간-보상-3등-명예의-전당-우편함.md`(1~3등, 우편함). 시각·날짜는 모두 서버 기준이고, 하루는 한국 시각 0시, 주는 한국 시각 월요일 0시에 시작합니다.
 
 | 함수 | 누가 | 돌려주는 것 |
 |---|---|---|
-| `arcade_config()` | 누구나(로그인 안 해도) | `{"gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3", "min_seconds", "games": {"word_rain": {"max_lps", "stage_words"}}}`. 이상한 칸은 기본값(500, 30, 50, 30, 15, 10, 10, 15). `weekly_bonus`가 1등, `_2`·`_3`이 2·3등 보상 |
-| `arcade_start(p_game text)` | 로그인한 사람 | `{"run_id", "started_at"}`. 시작 시각은 서버 시각 |
-| `arcade_finish(p_run_id bigint, p_score int, p_counts jsonb)` | 로그인한 사람 | `{"gems", "score", "best", "rank", "cap_left", "status"}`. `status`는 `done`/`rejected`. `best`·`rank`는 이번 주 이 게임의 내 최고와 등수(없으면 `null`, 순위 대상이 아니면 `rank`만 `null`) |
+| `arcade_config()` | 누구나(로그인 안 해도) | `{"gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3", "min_seconds", "games": {"word_rain": {"max_lps", "stage_words"}, "whack": {"max_cps"}}}`. 이상한 칸은 기본값(500, 30, 50, 30, 15, 10, 10, 15, 8). `daily_cap`은 게임마다 따로 적용합니다. `weekly_bonus`가 1등, `_2`·`_3`이 2·3등 보상 |
+| `arcade_start(p_game text)` | 로그인한 사람 | `{"run_id", "started_at"}`. 시작 시각은 서버 시각. 1시간에 그 게임으로 60판까지(게임마다 따로 셈) |
+| `arcade_finish(p_run_id bigint, p_score int, p_counts jsonb)` | 로그인한 사람 | `{"gems", "score", "best", "rank", "cap_left", "status"}`. `status`는 `done`/`rejected`. `cap_left`는 그 게임의 오늘 남은 수. `best`·`rank`는 이번 주 이 게임의 내 최고와 등수(없으면 `null`, 순위 대상이 아니면 `rank`만 `null`) |
 | `arcade_board(p_game text)` | 로그인한 사람 | `{"week", "top": [{rank, nickname, score, at}] (50), "me": {best, rank} 또는 null, "last": {nickname, score} 또는 null, "last_podium": [{rank, nickname, score, gems}], "ends_at"}`. `last_podium`은 지난 주 정산 때의 1~3등(지금 닉네임, 탈퇴한 사람은 뺌), `ends_at`은 이번 주가 끝나는 때(다음 월요일 0시 KST). 끝난 주를 먼저 정산 |
 | `arcade_inbox()` | 로그인한 사람 | `[{id, game, week, gems, rank}]`: 받지 않은 주간 보상. 모든 게임의 끝난 주를 먼저 정산. 2.9 전 앱이 자동으로 받는 길 |
 | `arcade_mailbox()` | 로그인한 사람 | `[{id, game, week, rank, gems, claimed_at}]`: 받은 것도 포함한 최근 30개(id 내림차순, 받지 않았으면 `claimed_at`이 `null`). 먼저 정산 |
 | `arcade_claim(p_ids bigint[])` | 로그인한 사람 | 이번에 받음으로 표시한 수 (내 것이고 아직 받지 않은 것만) |
-| `admin_arcade_config(p_config jsonb)` | admin/owner | 바뀐 설정 전체. 준 칸만 바꿈(`games`는 게임·칸마다). 정수 칸: `gem_score` 1~1000000, `daily_cap` 0~1000, `weekly_bonus`·`weekly_bonus_2`·`weekly_bonus_3` 0~10000(바꾼 뒤 1등 ≥ 2등 ≥ 3등이 아니면 `arcade_config_invalid`), `min_seconds` 0~600, `stage_words` 1~1000. `max_lps` 1~100(소수 둘째 자리까지) |
+| `admin_arcade_config(p_config jsonb)` | admin/owner | 바뀐 설정 전체. 준 칸만 바꿈(`games`는 게임·칸마다). 정수 칸: `gem_score` 1~1000000, `daily_cap` 0~1000, `weekly_bonus`·`weekly_bonus_2`·`weekly_bonus_3` 0~10000(바꾼 뒤 1등 ≥ 2등 ≥ 3등이 아니면 `arcade_config_invalid`), `min_seconds` 0~600, `stage_words` 1~1000. `max_lps`·`max_cps` 1~100(소수 둘째 자리까지) |
 | `admin_arcade_top(p_game text)` | admin/owner | `[{run_id, nickname, score, seconds, at}]`: 이번 주 순위 대상의 done 판 상위 10 |
 | `admin_arcade_void(p_run_id bigint)` | admin/owner | `true`. 그 판은 순위·정산에서 빠짐(이미 정산한 주와 준 보석은 그대로) |
 
 - `arcade_finish`
   - 흐른 시간 = 서버 시각 − `started_at`. 2시간 넘은 판은 끝낼 수 없고(`arcade_run_invalid`), 다음 `arcade_start` 때 `void`가 됩니다.
   - 점수 확인(`word_rain`, `p_counts` = `{"words", "letters", "stage"}`): `letters ≤ 흐른 초 × max_lps + 20`, `words ≤ letters`, `1 ≤ stage ≤ 1 + floor(words ÷ stage_words)`, `0 ≤ score ≤ letters × 10 × stage × 3`. 어기면 `rejected`(보석 0, 순위 없음)이고 이유(`letters`/`stage`/`score`, 횟수 모양이 틀리면 `counts`)는 서버에만 남습니다.
-  - 보석 = `min(floor(score ÷ gem_score), daily_cap − 오늘 준 수)`. `rejected`이거나 흐른 시간이 `min_seconds`보다 짧으면 0입니다. 오늘 = 끝낸 때의 한국 시각 날짜. 상한은 모든 게임을 합친 것입니다.
+  - 점수 확인(`whack`, `p_counts` = `{"hits", "taps", "stage"}`): `taps ≤ (흐른 초 + 10) × max_cps`, `hits ≤ taps`, `1 ≤ stage ≤ min(6, 1 + floor((흐른 초 + 10) ÷ 10))`, `0 ≤ score ≤ hits × 10 × stage × 9`. 어기면 `rejected`(이유 `taps`/`stage`/`score`, 횟수 모양이 틀리면 `counts`)입니다.
+  - 보석 = `min(floor(score ÷ gem_score), daily_cap − 오늘 그 게임으로 준 수)`. `rejected`이거나 흐른 시간이 `min_seconds`보다 짧으면 0입니다. 오늘 = 끝낸 때의 한국 시각 날짜. 상한은 게임마다 따로 셉니다(`arcade_daily`의 기본 키 `(user_id, day, game)`).
 - 순위: 게임·주마다 한 사람의 `done` 판 최고 점수. 전체 순위 공개(`public_rank`), 매크로 의심 아님(`stats.flagged`), 농장에 `dev` 표시 없음인 사람만. 같은 점수는 같은 `rank`, 먼저 낸 사람이 위. 판의 주는 끝낸 때의 주입니다.
 - 정산(크론 없음): `arcade_board`·`arcade_inbox`가 끝난 주 중 아직 정산하지 않은 주를 그때 한 번 정산합니다. 등수(동점이면 1·1·3)가 3 이하인 사람에게 그 등수의 보상(`weekly_bonus`, `_2`, `_3`)이 우편함에 들어갑니다(보상이 0이면 우편 없음). 그때의 1~3등은 `arcade_weeks.podium`에 남아, 뒤의 무효·의심 표시로 바뀌지 않습니다. 대상 판단은 정산하는 때의 상태입니다. 가장 늦게 정산한 주보다 앞의 주는 다시 보지 않습니다.
 - 표 `arcade_runs`, `arcade_daily`, `arcade_weeks`, `arcade_inbox`는 직접 읽거나 쓰지 못합니다(RPC로만).
@@ -383,7 +390,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 |---|---|---|
 | `not_logged_in` | 로그인 RPC | 토큰 없이 부름 |
 | `arcade_game_invalid` | `arcade_start`, `arcade_board`, `admin_arcade_top` | 모르는 게임 |
-| `arcade_busy` | `arcade_start` | 1시간 안에 20번 넘게 시작 |
+| `arcade_busy` | `arcade_start` | 1시간 안에 그 게임으로 60번 넘게 시작 |
 | `arcade_run_invalid` | `arcade_finish`, `admin_arcade_void` | 내 판이 아님, 이미 끝남, 2시간 지남, 없는 판, 판의 게임을 더는 모름 |
 | `arcade_config_invalid` | `admin_arcade_config` | 객체가 아님, 모르는 칸·게임, 숫자가 아님, 범위 밖, 정수 칸에 소수, 저장하면 4096자 넘음 |
 | `not_admin` | `admin_arcade_*` | 관리자·주인이 아님 |

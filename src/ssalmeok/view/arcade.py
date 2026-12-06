@@ -23,8 +23,8 @@ def _score(n):
 
 
 def today_text(given, cap):
-    """오늘 받은 보석 / 하루 상한."""
-    return f"오늘 받은 보석 {_n(given)} / {_n(cap)}"
+    """오늘(그 게임으로) 받은 보석 / 하루 상한."""
+    return f"오늘 보석 {_n(given)} / {_n(cap)}"
 
 
 def card_lines(game, best):

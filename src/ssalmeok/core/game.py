@@ -338,6 +338,15 @@ class Game:
             done.append("level")
         return done
 
+    def pay_gems(self, n):
+        """보석 n개를 씁니다 (닉네임 바꾸기처럼 다른 곳에서 이미 끝난 일의 값). 가진 것보다 많으면 가진 만큼만 빼고
+        0 아래로 내리지 않습니다. 실제로 뺀 수를 돌려줍니다. 살 수 있는지는 부르는 쪽이 먼저 봅니다."""
+        if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+            return 0
+        paid = min(n, max(0, self.gems))
+        self.gems -= paid
+        return paid
+
     def buy_level_boost(self, mult):
         """보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / None 살 수 없음."""
         lb = next((b for b in LEVEL_BOOSTS if b["mult"] == mult), None)
@@ -660,24 +669,25 @@ class Game:
         self.replace(0, new_farm())
 
     # ----- 오락실 (보석 셈. 저장과 화면 알림은 부르는 쪽(Controller)이 합니다) -----
-    def arcade_left(self, cfg):
-        """오늘(한국 시간, clock() 기준) 오락실로 더 벌 수 있는 보석 수. cfg 는 core.arcade.clean_config 를 거친 설정.
-        농장 arcade.day 가 오늘이거나 미래면(시계를 뒤로 돌려도 상한을 피하지 못하게) 번 수를 그대로 쓰고,
-        지난 날짜면 오늘은 아직 번 게 없는 것으로 봅니다(여기서는 농장을 고치지 않음)."""
+    def arcade_left(self, game, cfg):
+        """오늘(한국 시간, clock() 기준) 그 게임(game: 게임 id)으로 오락실에서 더 벌 수 있는 보석 수. 하루 상한은 게임마다 따로 셉니다.
+        cfg 는 core.arcade.clean_config 를 거친 설정. 농장 arcade.day 가 오늘이거나 미래면(시계를 뒤로 돌려도 상한을 피하지 못하게)
+        그 게임으로 번 수(by_game)를 그대로 쓰고, 지난 날짜면 오늘은 아직 번 게 없는 것으로 봅니다(여기서는 농장을 고치지 않음)."""
         arcade = self.farm["arcade"]
-        used = arcade["gems"] if arcade["day"] >= kst_day(self.clock()) else 0
+        used = arcade["by_game"].get(game, 0) if arcade["day"] >= kst_day(self.clock()) else 0
         return max(0, cfg["daily_cap"] - used)
 
-    def arcade_reward(self, n, cfg):
-        """오락실 보석 n개를 하루 상한 안에서 더하고, 실제로 더한 수(min(n, 오늘 남은 수))를 돌려줍니다.
-        보석과 농장 arcade(day, gems)를 바꿉니다. 저장된 날짜가 지난 날짜면 오늘로 새로 세고,
+    def arcade_reward(self, n, game, cfg):
+        """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고, 실제로 더한 수(min(n, 그 게임의 오늘 남은 수))를 돌려줍니다.
+        보석과 농장 arcade(day, gems, by_game)를 바꿉니다. 저장된 날짜가 지난 날짜면 오늘로 새로 세고,
         오늘이거나 미래면 그 기록에 더합니다(날짜를 뒤로 되돌리지 않음). 저장·알림은 하지 않습니다."""
-        add = min(max(0, int(n)), self.arcade_left(cfg))
+        add = min(max(0, int(n)), self.arcade_left(game, cfg))
         if add > 0:
             arcade = self.farm["arcade"]
             today = kst_day(self.clock())
             if arcade["day"] < today:
-                arcade["day"], arcade["gems"] = today, 0
+                arcade["day"], arcade["gems"], arcade["by_game"] = today, 0, {}
+            arcade["by_game"][game] = arcade["by_game"].get(game, 0) + add
             arcade["gems"] += add
             self.gems += add
         return add

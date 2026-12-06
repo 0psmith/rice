@@ -4,7 +4,7 @@
 - arcade_start(p_game) -> {"run_id", "started_at"}. 시작 시각은 서버 시각.
 - arcade_finish(p_run_id, p_score, p_counts) -> {"gems", "score", "best", "rank", "cap_left", "status"}.
   status 는 done / rejected (rejected 는 보석 0, 순위에 안 오름). best·rank 는 이번 주 이 게임의 내 최고와 등수
-  (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts = {"words", "letters", "stage"}.
+  (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts 는 게임마다 칸이 다름 (COUNT_KEYS: 단어 소나기 words·letters·stage, 두더지 잡기 hits·taps·stage).
 - arcade_board(p_game) -> {"week", "top": [{rank, nickname, score, at}] (50), "me": {best, rank} 또는 None,
   "last": {nickname, score} 또는 None, "last_podium": [{rank, nickname, score, gems}] (지난 주 1~3등), "ends_at"(이번 주 끝)}.
   끝난 주를 먼저 정산.
@@ -27,7 +27,7 @@ ARCADE_MESSAGES = {k: ADMIN_MESSAGES[k] for k in
 SCORE_MAX = 10 ** 9        # 서버 arcade_int 가 받는 가장 큰 값 (보내는 점수·횟수의 위쪽 한계)
 BOARD_MAX = 50              # 순위표에 보이는 줄 수 (서버와 같음)
 PODIUM_MAX = 3              # 주간 보상을 받는 등수 (1~3등)
-COUNT_KEYS = ("words", "letters", "stage")
+COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage")}   # 게임마다 보내는 횟수 칸
 STATUSES = ("done", "rejected")
 
 
@@ -143,10 +143,10 @@ def clean_top(rows):
     return out
 
 
-def clean_counts(counts):
-    """보낼 횟수 -> {"words", "letters", "stage"} 0 이상 정수 (나머지 칸은 버림, 없거나 이상하면 0)"""
+def clean_counts(counts, game):
+    """보낼 횟수 -> 그 게임의 칸(COUNT_KEYS)만 0 이상 정수로 (나머지 칸은 버림, 없거나 이상하면 0). 모르는 게임이면 {}"""
     counts = counts if isinstance(counts, dict) else {}
-    return {k: min(_whole(counts.get(k)), SCORE_MAX) for k in COUNT_KEYS}
+    return {k: min(_whole(counts.get(k)), SCORE_MAX) for k in COUNT_KEYS.get(game, ())}
 
 
 class Arcade:
@@ -192,14 +192,14 @@ class Arcade:
         return clean_config(_first(self._rpc("arcade_config", login=False)))
 
     def start(self, game):
-        """판 시작 -> 판 번호 (정수, 읽지 못하면 0). 1시간에 20번을 넘으면 arcade_busy"""
+        """판 시작 -> 판 번호 (정수, 읽지 못하면 0). 그 게임으로 1시간에 60번을 넘으면 arcade_busy"""
         return clean_run_id(self._rpc("arcade_start", {"p_game": self._game(game)}))
 
-    def finish(self, run_id, score, counts):
-        """판 끝 -> clean_finish 모양. score 는 정수로, counts 는 {"words", "letters", "stage"} 정수로 보냄"""
+    def finish(self, run_id, score, counts, game):
+        """판 끝 -> clean_finish 모양. score 는 정수로, counts 는 그 게임의 칸(COUNT_KEYS[game])만 정수로 보냄"""
         rid = self._run_id(run_id, "arcade_run_invalid")
         return clean_finish(self._rpc("arcade_finish", {"p_run_id": rid, "p_score": min(_whole(score), SCORE_MAX),
-                                                         "p_counts": clean_counts(counts)}))
+                                                         "p_counts": clean_counts(counts, game)}))
 
     def board(self, game):
         """이번 주 순위 (clean_board 모양). 끝난 주는 이때 정산됨"""

@@ -1,11 +1,14 @@
 """쌀먹 Qt - 계정 창. 로그인(Google·카카오·디스코드), 처음 로그인의 닉네임 정하기, 닉네임·순위 공개, 기록 동기화 상태,
 로그인 방법 연결·끊기, 계정 합치기, 로그아웃, 계정 삭제를 한 목록(구역별 카드)으로 보여 줍니다.
 일은 모두 ctl.online(ui/online.py 의 OnlineService)이 하고, 이 창은 changed 'online' 을 받아 다시 그립니다.
-서버가 '매크로 의심' 표시를 했으면(svc.flagged) 맨 위에 빨간 테두리 안내 줄을 보여 줍니다 (warn_row, 순위 창도 같이 씀)."""
+서버가 '매크로 의심' 표시를 했으면(svc.flagged) 맨 위에 빨간 테두리 안내 줄을 보여 줍니다 (warn_row, 순위 창도 같이 씀).
+닉네임: 처음 정하기는 무료(svc.create_profile), 바꾸기는 보석 NICK_GEMS 개(ctl.change_nickname: 서버에서 바뀐 뒤에만 뺌).
+입력 칸 옆 글자 수와 칸 아래 안내는 칠 때마다 고치고(창 전체를 다시 그리지 않음), 보석이 바뀌면(money) 버튼만 다시 켜고 끕니다."""
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
+from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.net import config
 from ssalmeok.net.account import NICK_MAX
 from ssalmeok.ui.online import LINK, LOGIN, MERGE
@@ -15,8 +18,10 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.sync_choice import summary_card
-from ssalmeok.view.online import (CONFLICT, OFFLINE, OTHER_DEVICE, OUTDATED, PRIVACY_NOTE, SYNCED,
-                                  SYNCING, flag_texts, names_text, outdated_text, provider_name, role_name, status_text)
+from ssalmeok.view.online import (CONFLICT, NICK_FREE_NOTE, NICK_PLACEHOLDER, NICK_SAME, OFFLINE, OTHER_DEVICE, OUTDATED,
+                                  PRIVACY_NOTE, SYNCED, SYNCING, flag_texts, names_text, nick_confirm_text, nick_cost_text,
+                                  nick_count_text, nick_gems_short, nick_problem, outdated_text, provider_name, role_name,
+                                  status_text)
 
 STATUS_DESC = {SYNCED: "다른 컴퓨터에서 로그인해도 같은 기록으로 이어 할 수 있어요. 바뀐 것은 1분마다 올려요.",
                SYNCING: "서버와 기록을 맞추고 있어요.",
@@ -62,15 +67,18 @@ def warn_row(ctl, title, desc=""):
 
 
 class AccountWindow(RowsMixin, PopupWindow):
-    KINDS = frozenset({"online"})
+    KINDS = frozenset({"online", "money"})      # money: 보석 수 (닉네임 바꾸기 버튼만 고침)
 
     def __init__(self, win):
         super().__init__(win, "계정", "accountwin")
         self.svc = self.ctl.online
         self.nick_edit = None           # 지금 보이는 닉네임 칸 (다시 그려도 쓰던 글과 커서를 이어 감)
         self.nick_text = ""
-        self.nick_err = ""
+        self.nick_err = ""              # 보낸 뒤 서버가 돌려준 오류 (다시 치면 지움)
         self.editing_nick = False       # 닉네임 바꾸기 중
+        self.nick_busy = False          # 닉네임 바꾸기를 서버에 보내고 기다리는 중
+        self.nick_ok = self.nick_count = self.nick_hint = self.nick_cost = None     # 지금 보이는 닉네임 편집기 부품
+        self.rename_btn = self.rename_note = None   # [닉네임 바꾸기]와 보석이 모자랄 때 카드에 보이는 글
         self.merge_pick = False         # 계정 합치기: 합칠 계정의 로그인 방법 고르는 중
         self.scroll = self.make_scroll(ACCOUNT_LIST_H)
         self.outer.addWidget(self.scroll)
@@ -81,6 +89,9 @@ class AccountWindow(RowsMixin, PopupWindow):
 
     # ----- 갱신 -----
     def on_changed(self, kinds):
+        if kinds <= {"money"}:          # 키를 칠 때마다 옴: 다시 그리지 않고 보석에 따라 버튼만
+            self.update_nick()
+            return
         self.refresh()
 
     def refresh(self):
@@ -90,7 +101,8 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.take_pending()
         focus = self.nick_edit is not None and self.nick_edit.hasFocus()
         cursor = self.nick_edit.cursorPosition() if self.nick_edit is not None else 0
-        self.nick_edit = None
+        self.nick_edit = self.nick_ok = self.nick_count = self.nick_hint = self.nick_cost = None
+        self.rename_btn = self.rename_note = None
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -98,6 +110,7 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.fill(lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
+        self.update_nick()
         if self.nick_edit is not None and focus:
             self.nick_edit.setFocus()
             self.nick_edit.setCursorPosition(cursor)
@@ -169,36 +182,80 @@ class AccountWindow(RowsMixin, PopupWindow):
         rl.addWidget(b, 0, Qt.AlignRight)
         rl.addWidget(button("취소", "ghost", lambda _=False: svc.cancel_login()), 0, Qt.AlignRight)
 
-    # ----- 처음 로그인 (프로필 없음) -----
-    def nick_box(self, ml, btn_text, on_ok, on_cancel=None):
-        """닉네임 칸 + 버튼 + 칸 아래 안내 글"""
+    # ----- 닉네임 칸 (처음 정하기 / 바꾸기) -----
+    def nick_box(self, ml, btn_text, on_ok, on_cancel=None, cost=False):
+        """닉네임 칸 + 글자 수 + 버튼 + 칸 아래 안내 글. cost: 바꾸기 편집기 (보석 값 줄을 보임).
+        칸은 앞뒤 공백 자리로 NICK_MAX 보다 조금 더 받고, 12자를 넘으면 글자 수와 안내 글로 알리고 버튼을 끕니다
+        (붙여 넣은 긴 이름이 말없이 잘리지 않게)."""
         row = clear(QWidget())
         hl = QHBoxLayout(row)
         hl.setContentsMargins(0, 4, 0, 0)
         hl.setSpacing(6)
         ed = QLineEdit(self.nick_text)
         ed.setMaxLength(NICK_MAX + 4)
-        ed.setPlaceholderText("닉네임 (2~12자)")
+        ed.setPlaceholderText(NICK_PLACEHOLDER)
         ed.textChanged.connect(self._nick_typed)
         ed.returnPressed.connect(on_ok)
         hl.addWidget(ed, 1)
-        hl.addWidget(button(btn_text, "buy", lambda _=False: on_ok()))
+        self.nick_count = label("", "rdesc", align=Qt.AlignRight | Qt.AlignVCenter)
+        self.nick_count.setMinimumWidth(48)         # 글자 수가 바뀌어도 칸 너비가 흔들리지 않게
+        hl.addWidget(self.nick_count)
+        self.nick_ok = button(btn_text, "buy", lambda _=False: on_ok())
+        hl.addWidget(self.nick_ok)
         if on_cancel is not None:
             hl.addWidget(button("취소", "ghost", lambda _=False: on_cancel()))
         ml.addWidget(row)
-        if self.nick_err:
-            err = label(self.nick_err, "gold9")
-            err.setWordWrap(True)
-            ml.addWidget(err)
+        if cost:
+            self.nick_cost = label("", "rdesc")
+            ml.addWidget(self.nick_cost)
+        self.nick_hint = label("", "gold9")
+        self.nick_hint.setWordWrap(True)
+        ml.addWidget(self.nick_hint)
         self.nick_edit = ed
 
     def _nick_typed(self, text):
         self.nick_text = text
+        self.nick_err = ""
+        self.update_nick()
 
+    def nick_state(self):
+        """지금 칸의 글로 누를 수 없는 까닭 (view/online.py 의 nick_problem: "" 누를 수 있음, None 빈 칸)"""
+        if self.editing_nick:
+            return nick_problem(self.nick_text, self.svc.nickname, self.ctl.game.gems)
+        return nick_problem(self.nick_text)
+
+    def update_nick(self):
+        """글자 수, 칸 아래 안내, [시작하기]/[바꾸기]·[닉네임 바꾸기]를 켤지를 지금 글과 보석으로 고칩니다 (다시 그리지 않음)."""
+        gems = self.ctl.game.gems
+        short = nick_gems_short(gems)
+        if self.rename_btn is not None:
+            self.rename_btn.setEnabled(not short)
+            set_tip(self.rename_btn, short or f"보석 {NICK_GEMS}개로 닉네임을 바꿔요")
+        if self.rename_note is not None:
+            if self.rename_note.text() != short:
+                self.rename_note.setText(short)
+            self.rename_note.setVisible(bool(short))
+        if self.nick_edit is None:
+            return
+        problem = self.nick_state()
+        if self.nick_count is not None:
+            self.nick_count.setText(nick_count_text(self.nick_text))
+        if self.nick_cost is not None:
+            self.nick_cost.setText(nick_cost_text(gems))
+        if self.nick_ok is not None:
+            self.nick_ok.setEnabled(problem == "" and not self.nick_busy)
+            set_tip(self.nick_ok, "보내는 중이에요" if self.nick_busy else (problem or ""))
+        if self.nick_hint is not None:
+            msg = self.nick_err or ("" if problem == NICK_SAME else problem or "")    # 고치기 전 그대로면 말풍선만
+            if self.nick_hint.text() != msg:
+                self.nick_hint.setText(msg)
+            self.nick_hint.setVisible(bool(msg))
+
+    # ----- 처음 로그인 (프로필 없음) -----
     def fill_first(self, lay):
         self.section(lay, "처음 오셨나요?")
         ml, _ = self.card(lay)
-        self.text_block(ml, "처음이에요", "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요.")
+        self.text_block(ml, "처음이에요", "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요. " + NICK_FREE_NOTE)
         self.nick_box(ml, "시작하기", self.submit_new)
         QTimer.singleShot(0, self.nick_edit, self.nick_edit.setFocus)   # 바로 입력할 수 있게 (창이 다시 그려져 없어지면 안 부름)
         ml, rl = self.card(lay)
@@ -211,10 +268,15 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.text_block(ml, "공유되는 것", PRIVACY_NOTE)
 
     def submit_new(self):
+        """[시작하기] (처음 닉네임, 무료)"""
+        if self.nick_state() != "":
+            self.update_nick()
+            return
         self.nick_err = ""
         self.svc.create_profile(self.nick_text, self._nick_result)
 
     def _nick_result(self, err):
+        self.nick_busy = False
         self.nick_err = err
         if not err:
             self.nick_text = ""
@@ -232,9 +294,13 @@ class AccountWindow(RowsMixin, PopupWindow):
         ml, rl = self.card(lay)
         self.text_block(ml, svc.nickname or "(닉네임 없음)", f"권한: {role_name(prof.get('role'))}")
         if self.editing_nick:
-            self.nick_box(ml, "저장", self.submit_rename, self.stop_rename)
+            self.nick_box(ml, "바꾸기", self.submit_rename, self.stop_rename, cost=True)
         else:
-            rl.addWidget(button("닉네임 바꾸기", "ghost", lambda _=False: self.start_rename()), 0, Qt.AlignRight)
+            self.rename_btn = button("닉네임 바꾸기", "ghost", lambda _=False: self.start_rename())
+            rl.addWidget(self.rename_btn, 0, Qt.AlignRight)
+            self.rename_note = label("", "rdesc")
+            self.rename_note.setWordWrap(True)
+            ml.addWidget(self.rename_note)
         self.toggle(lay, "전체 순위에 보이기", "끄면 전체 순위표에 나오지 않아요 (친구 순위에는 나와요)",
                     bool(prof.get("public_rank", True)), lambda on: svc.set_public_rank(on))
         self.fill_sync(lay)
@@ -262,8 +328,23 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.refresh()
 
     def submit_rename(self):
+        """[바꾸기]: 한 번 묻고 ctl.change_nickname (서버에서 바뀐 뒤에만 보석을 뺌). 결과는 _nick_result 로."""
+        if self.nick_busy or self.nick_state() != "":
+            self.update_nick()
+            return
+        if not self.confirm("닉네임 바꾸기", nick_confirm_text(self.nick_text), "바꾸기", icon=QMessageBox.Question):
+            return
         self.nick_err = ""
-        self.svc.set_nickname(self.nick_text, self._nick_result)
+        res = self.ctl.change_nickname(self.nick_text, self._nick_result)
+        if res == "sent":
+            self.nick_busy = True
+        elif res == "gems":
+            self.nick_err = nick_gems_short(self.ctl.game.gems)
+        elif res == "same":
+            self.nick_err = NICK_SAME
+        elif res == "offline":
+            self.nick_err = "로그인이 풀렸어요. 다시 로그인해 주세요."
+        self.update_nick()                          # 'blocked' 는 같이 치기 안내 상자가 따로 뜸
 
     def fill_sync(self, lay):
         svc = self.svc
@@ -412,11 +493,11 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.svc.start_merge(provider)
 
     # ----- 확인 상자 -----
-    def confirm(self, title, text, yes, no="취소"):
+    def confirm(self, title, text, yes, no="취소", icon=QMessageBox.Warning):
         box = QMessageBox(self)
         box.setWindowTitle(title)
         box.setText(text)
-        box.setIcon(QMessageBox.Warning)
+        box.setIcon(icon)
         yb = box.addButton(yes, QMessageBox.YesRole)
         nb = box.addButton(no, QMessageBox.NoRole)
         box.setDefaultButton(nb)
