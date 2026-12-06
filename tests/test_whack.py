@@ -127,14 +127,16 @@ class WhackTest(unittest.TestCase):
             put(w, 0)
             got.append(w.tap(0).points)
             w.targets.clear()
-        self.assertEqual(got, [10] * 4 + [20] * 5 + [30])
+        P = W.POINTS
+        self.assertEqual(P, 30)                 # 이슈 #122: 10 -> 30 (서버 arcade_check_whack 도 30)
+        self.assertEqual(got, [P] * 4 + [2 * P] * 5 + [3 * P])
         self.assertEqual((w.hits, w.taps, w.combo), (10, 10, 10))
-        self.assertEqual(w.score, 40 + 100 + 30)
+        self.assertEqual(w.score, 4 * P + 10 * P + 3 * P)
         w = at_stage(3)
         w.combo = 4
         put(w, 1)
         r = w.tap(1)
-        self.assertEqual((r.kind, r.points, r.hole), ("hit", 60, 1))
+        self.assertEqual((r.kind, r.points, r.hole), ("hit", P * 3 * 2, 1))
 
     def test_hit_target_not_hittable_and_shows_then_sinks(self):
         w = at_stage(1)
@@ -151,7 +153,7 @@ class WhackTest(unittest.TestCase):
         w = at_stage(4)
         put(w, 3, "gold")
         w.combo = 5                             # 이번 것이 6번째 -> x2
-        self.assertEqual(w.tap(3).points, 10 * 4 * 2 * 3)
+        self.assertEqual(w.tap(3).points, W.POINTS * 4 * 2 * 3)
 
     def test_helmet_needs_two(self):
         w = at_stage(3)
@@ -163,7 +165,7 @@ class WhackTest(unittest.TestCase):
         self.assertTrue(t.bare)
         self.assertTrue(t.hittable())
         r = w.tap(5)
-        self.assertEqual((r.kind, r.points), ("hit", 10 * 3))
+        self.assertEqual((r.kind, r.points), ("hit", W.POINTS * 3))
         self.assertEqual((w.hits, w.combo, w.taps), (1, 3, 2))
 
     def test_chick_penalty(self):
@@ -375,8 +377,8 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(check(100, {"hits": 10, "taps": 20, "stage": 0}, 60, CFG), "stage")
         self.assertEqual(check(100, {"hits": 10, "taps": 20, "stage": 6}, 30, CFG), "stage")     # 1 + 40//10 = 5
         self.assertIsNone(check(100, {"hits": 10, "taps": 20, "stage": 5}, 30, CFG))
-        self.assertEqual(check(10 * 10 * 3 * 9 + 1, ok, 30, CFG), "score")
-        self.assertIsNone(check(10 * 10 * 3 * 9, ok, 30, CFG))
+        self.assertEqual(check(10 * W.POINTS * 3 * 9 + 1, ok, 30, CFG), "score")
+        self.assertIsNone(check(10 * W.POINTS * 3 * 9, ok, 30, CFG))
         self.assertEqual(check(-1, ok, 30, CFG), "score")
         self.assertEqual(check(100, {"hits": 10, "taps": 20}, 30, CFG), "counts")
         self.assertEqual(check(100, {"hits": 10, "taps": -1, "stage": 3}, 30, CFG), "counts")

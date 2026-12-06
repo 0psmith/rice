@@ -41,9 +41,9 @@ select is(private.arcade_check_whack(100, '{"hits": 10, "taps": 25, "stage": 6}'
           '30초 판에 단계 6은 너무 높음 (1 + floor(40 / 10) = 5까지)');
 select is(private.arcade_check_whack(100, '{"hits": 10, "taps": 25, "stage": 5}', 30, '{"max_cps": 8}'), null,
           '30초 판에 단계 5는 됨');
-select is(private.arcade_check_whack(5401, '{"hits": 20, "taps": 25, "stage": 3}', 30, '{"max_cps": 8}'), 'score',
-          '점수가 잡은 수 x 10 x 단계 x 9 넘음');
-select is(private.arcade_check_whack(5400, '{"hits": 20, "taps": 25, "stage": 3}', 30, '{"max_cps": 8}'), null,
+select is(private.arcade_check_whack(16201, '{"hits": 20, "taps": 25, "stage": 3}', 30, '{"max_cps": 8}'), 'score',
+          '점수가 잡은 수 x 30 x 단계 x 9 넘음 (기본 점수 10 -> 30, 20261227000000_whack_points.sql)');
+select is(private.arcade_check_whack(16200,'{"hits": 20, "taps": 25, "stage": 3}', 30, '{"max_cps": 8}'), null,
           '점수가 딱 한도면 됨');
 select is(private.arcade_check_whack(-1, '{"hits": 0, "taps": 0, "stage": 1}', 30, '{"max_cps": 8}'), 'score', '음수 점수');
 select is(private.arcade_check_whack(null, '{"hits": 0, "taps": 0, "stage": 1}', 30, '{"max_cps": 8}'), 'score', '점수 없음');
