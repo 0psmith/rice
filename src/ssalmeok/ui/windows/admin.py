@@ -37,6 +37,7 @@ from ssalmeok.net.notice import NOTICE_MAX
 from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
+from ssalmeok.ui.widgets.nickname import attach_names
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
@@ -1173,6 +1174,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             to.setPlainText(d["to"])
             to.setFixedHeight(MAIL_TO_H)
             to.textChanged.connect(lambda e=to: self.set_mail("to", e.toPlainText()))
+            attach_names(to, self.svc)              # 치고 있는 이름만 자동완성, 고르면 그 이름을 바꾸고 ', '를 붙임
             lay.addWidget(to)
         lay.addWidget(label(A.MAIL_TITLE, "tbold"))
         title = QLineEdit()

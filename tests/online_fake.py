@@ -1182,10 +1182,11 @@ class FakeCloud:
 
     def _find(self, req):
         q = (req.json() or {}).get("query", "").lower()
-        me = self.uid_of(req)
-        return 200, [{"user_id": uid, "nickname": u["profile"]["nickname"], "role": u["profile"]["role"]}
-                     for uid, u in self.users.items()
-                     if uid != me and u["profile"] and u["profile"]["nickname"].lower().startswith(q)]
+        # 진짜 서버(find_profiles)처럼 나도 포함: 나를 빼는 것은 앱(Social.find_profiles)의 일. 최대 20명 (순서는 넣은 순서)
+        rows = [{"user_id": uid, "nickname": u["profile"]["nickname"], "role": u["profile"]["role"]}
+                for uid, u in self.users.items()
+                if u["profile"] and q and u["profile"]["nickname"].lower().startswith(q.strip())]
+        return 200, rows[:20]
 
     def _set_role(self, req):
         b = req.json() or {}

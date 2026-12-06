@@ -281,6 +281,9 @@ class SocialTest(Base):
         self.srv.on("POST", "/rest/v1/rpc/find_profiles", (200, [{"user_id": "me"}, {"user_id": "a", "nickname": "쌀"}]))
         self.assertEqual(self.soc.find_profiles(" 쌀 "), [{"user_id": "a", "nickname": "쌀"}])
         self.assertEqual(self.srv.requests[0].json(), {"query": "쌀"})
+        # 자동완성(권한·우편 받는 사람 칸)은 나도 보이게 요청함
+        self.assertEqual(self.soc.find_profiles("쌀", include_self=True),
+                         [{"user_id": "me"}, {"user_id": "a", "nickname": "쌀"}])
 
     def test_requests_and_roles(self):
         for name in ("send_friend_request", "respond_friend_request", "remove_friend", "set_role", "friend_farm"):

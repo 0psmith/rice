@@ -286,6 +286,10 @@ QSlider::sub-page:horizontal {{ background: {c['HOT']}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ background: {c['HOT']}; border: 2px solid {c['PANEL']}; width: 12px; margin: -6px 0;
                               border-radius: 8px; }}
 QFrame#shoprow[me="true"] {{ border-color: {c['HOT']}; }}
+QListWidget#nickpop {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['HOT']}; border-radius: 6px;
+                       padding: 2px; outline: 0; {F(9)} }}
+QListWidget#nickpop::item {{ padding: 5px 8px; border-radius: 4px; background: transparent; }}
+QListWidget#nickpop::item:hover, QListWidget#nickpop::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
 QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 22px; background: transparent; }}
 QMenu::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
