@@ -101,6 +101,7 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
+          retention-days: 7       # deploy-web 만 다시 실행(Re-run)해도 아티팩트가 남아 있게 (기본 1일이면 그 뒤엔 실패)
 
   build:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -290,6 +291,9 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [release]               # release 는 build, build-mac, web 이 모두 성공해야 돎
     runs-on: ubuntu-latest
+    concurrency:                   # Pages 배포는 한 번에 하나만 (앞의 배포를 도중에 끊지 않음)
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

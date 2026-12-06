@@ -46,3 +46,4 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
 1. 서버 마이그레이션 적용 + pgTAP 점검: [online-setup.md](online-setup.md)의 1절과 "웹 버전 서버 설정".
 2. Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/` 추가: [online-setup.md](online-setup.md) 4절.
 3. GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꾸기. 안 하면 `deploy-web` job이 실패합니다.
+4. `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
