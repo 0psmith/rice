@@ -17,6 +17,7 @@ import { VERSION } from '../net/version'
 import { OTHER_TAB_TEXT, TAKE_OVER, type AskInfo, type AskKind, type BlockedInfo, type ConflictInfo, helperBlockText, staleText } from '../app/online'
 import { type Refresh, Session, type SessionDeps } from '../app/session'
 import { FarmTab, TopBar } from './farm'
+import { type ShakeBand, mountShakeBand } from './shakeBand'
 import { renderLoading, renderLogin, renderNickname } from './login'
 import { applyFont, applySkinColors } from './theme'
 import { BAND_TEXT, summaryRows } from './view'
@@ -77,6 +78,8 @@ export class App {
   readonly root: HTMLElement
   /** 상단 바 아래 자리: banner 안내 띠(새 버전·같이 치기·안내·오류), event 이벤트 띠 (흔들기, Task 13) */
   readonly slots: { banner: HTMLElement; event: HTMLElement }
+  /** 흔들어! 띠 (설정 화면: shake.setEnabled / requestPermission, ui/shakeBand.ts) */
+  readonly shake: ShakeBand
   private screen: Screen | null = null
   private readonly screens: Record<Screen, HTMLElement>
   private readonly topbar: TopBar
@@ -120,6 +123,7 @@ export class App {
     session.onRefresh((kinds) => this.queue(kinds))
     session.online.onAsk((kind, info) => this.ask(kind, info))
     this.addTab(new FarmTab(this))
+    this.shake = mountShakeBand(this)
   }
 
   // ---------- 읽기 ----------

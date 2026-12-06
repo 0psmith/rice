@@ -10,7 +10,7 @@ import { ServerClock } from '../src/net/clock'
 import { MemoryStorage, SyncStore } from '../src/net/store'
 import { ABSORB_IDLE_EVERY_MS, LEASE_MS, PUSH_EVERY_MS, UPLOAD_EVERY_MS } from '../src/net/syncRules'
 import { VERSION } from '../src/net/version'
-import { type AskKind, Online, type TabLock, webLock } from '../src/app/online'
+import { type AskKind, FAST_MS, Online, type TabLock, webLock } from '../src/app/online'
 import { FakeScheduler } from './fakeScheduler'
 import { FakeAuth, FakeLocks, FakePage } from './fakeAuth'
 import { FakeServer, MIN_VERSION_HINT, type Row, fail } from './fakeServer'
@@ -506,6 +506,44 @@ describe('보석 (흔들기)', () => {
     expect(c.tab.game.gems).toBe(2)
     expect(c.tab.online.displayGems()).toBe(2)
     expect((c.save()?.farm as Farm).gems).toBe(2)
+  })
+
+  it('hurryGems (주 기기): 올린 뒤 30초를 기다리지 않고 곧 우편함을 읽어 기록에 넣음', async () => {
+    await started()
+    await c.sched.advance(10_000) // 켤 때 우편함을 읽은 지 조금 지남
+    c.tab.online.count(0, 2)
+    c.tab.online.hurryGems()
+    await c.sched.advance(3000 + 2 * FAST_MS)
+    expect(c.tab.game.gems).toBe(2)
+    expect(c.tab.online.displayGems()).toBe(2)
+  })
+
+  it('hurryGems 없이는 우편함 읽기가 늦음 (비교)', async () => {
+    await started()
+    await c.sched.advance(10_000)
+    c.tab.online.count(0, 2)
+    await c.sched.advance(3000 + 2 * FAST_MS)
+    expect(c.tab.game.gems).toBe(0)
+    expect(c.tab.online.displayGems()).toBe(2)
+  })
+
+  it('hurryGems (같이 치는 기기): 10초를 기다리지 않고 다음 5초 확인에서 보냄', async () => {
+    await asHelper()
+    c.tab.online.count(0, 1)
+    await c.sched.advance(FAST_MS)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 1 }) // 방금 보냄 (다음 보내기는 보통 10초 뒤)
+    c.tab.online.count(0, 2)
+    c.tab.online.hurryGems()
+    await c.sched.advance(FAST_MS)
+    expect(c.srv.inbox.get('u1')?.get('web-1')).toMatchObject({ gems: 3 })
+  })
+
+  it('hurryGems: 로그인하지 않았으면 아무것도 안 함', async () => {
+    c.auth.user = null
+    await started()
+    c.tab.online.hurryGems()
+    await c.sched.advance(60_000)
+    expect(c.srv.requests).toHaveLength(0)
   })
 
   it('우편함 반영 때 알림마다 보이는 보석이 맞음 (두 번 보이지 않음)', async () => {
