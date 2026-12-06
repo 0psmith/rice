@@ -41,6 +41,7 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py (그리고 shop�
 파일은 UTF-8(한글 그대로), 줄바꿈 LF, 끝에 줄바꿈 하나. 항목마다 한 줄입니다."""
 import copy
 import datetime
+import difflib
 import importlib.util
 import json
 import pathlib
@@ -566,7 +567,9 @@ def stale_message():
             bad.append(f"{path.relative_to(ROOT).as_posix()} 가 없어요")
             continue
         if have != dump(g):
-            bad.append(f"{path.relative_to(ROOT).as_posix()} 가 파이썬 view/ 와 달라요")
+            # 어디가 다른지 몇 줄 보여 줌 (자동 점검에서만 다를 때 원인을 찾게)
+            diff = list(difflib.unified_diff(have.splitlines(), dump(g).splitlines(), "커밋된 것", "다시 만든 것", n=1, lineterm=""))
+            bad.append(f"{path.relative_to(ROOT).as_posix()} 가 파이썬 view/ 와 달라요\n" + "\n".join(diff[:30]))
     extra = sorted(p.name for p in OUT_DIR.glob("*.json") if p.stem not in built) if OUT_DIR.is_dir() else []
     bad += [f"web/test/golden_view/{n} 은 만들지 않는 파일이에요" for n in extra]
     if bad:
