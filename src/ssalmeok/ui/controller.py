@@ -46,6 +46,7 @@ from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.monitors import monitor_setting
+from ssalmeok.view import scale
 from ssalmeok.view.online import NICK_CHANGED
 
 KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "pet_preview", "all"})
@@ -580,6 +581,27 @@ class Controller(QObject):
     def set_walk_monitor(self, dev, mons):
         """작업표시줄 동물이 걸을 모니터 (주 모니터는 빈 글자로 저장)"""
         self.settings["walk_monitor"] = monitor_setting(dev, mons)
+        self.emit({"settings"}, save_now=True)
+
+    def ui_scale(self):
+        """저장한 화면 크기 % (view/scale.py). 다시 켜야 적용됨"""
+        return scale.ui_scale(self.settings)
+
+    def set_ui_scale(self, value):
+        """화면 크기를 바꾸고 저장합니다 (다음에 켤 때 적용). 같은 값이면 아무것도 안 함."""
+        value = scale.clean_scale(value)
+        if value == self.ui_scale() and scale.UI_SCALE_KEY in self.settings:
+            return
+        self.settings[scale.UI_SCALE_KEY] = value
+        self.emit({"settings"}, save_now=True)
+
+    def scale_needs_restart(self):
+        """저장한 화면 크기가 지금 실행과 달라 다시 켜야 하면 True"""
+        return scale.needs_restart(self.settings, os.environ)
+
+    def mark_scale_hint(self):
+        """큰 모니터 안내를 보였다고 적고 저장합니다 (다시 보이지 않게)"""
+        self.settings[scale.HINT_KEY] = True
         self.emit({"settings"}, save_now=True)
 
     # ----- 윈도우 시작 시 자동 실행 (저장한 설정이 아니라 레지스트리 값, platform/autostart.py) -----

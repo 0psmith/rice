@@ -251,6 +251,35 @@ def load():
     return 0, {}, new_farm()
 
 
+def read_settings(save_dir=None):
+    """창 설정(settings)만 읽습니다. 파일을 고치거나 옮기지 않고 예외도 내지 않습니다 (없거나 못 읽으면 {}).
+    QApplication 을 만들기 전(화면 크기, view/scale.py)에 쓰려고 둔 것으로, load 와 같은 순서(본 파일 → .tmp → .bak)로 보고
+    앱 밖에서 바뀐 파일은 load 처럼 건너뜁니다 (그런 파일만 있으면 그 설정을 씀)."""
+    d = SAVE_DIR if save_dir is None else save_dir
+    main = os.path.join(d, "data.json")
+    try:
+        marker = os.path.exists(os.path.join(d, MARKER_NAME))
+    except Exception:
+        marker = False
+    edited = None
+    for path in (main, main + ".tmp", main + ".bak"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.loads(f.read())
+            if not isinstance(raw, dict):
+                continue
+            st = raw.get("settings", {})
+            st = st if isinstance(st, dict) else {}
+            if seal.load_mark(raw, marker) == "edited":
+                if edited is None:
+                    edited = st
+                continue
+            return st
+        except Exception:
+            continue
+    return edited if edited is not None else {}
+
+
 def _use(path, got, had_main, kept):
     """load 가 고른 파일 path 의 기록을 씁니다: 봉인 표시를 남기고, 백업에서 되살렸거나 값을 고쳤으면 안내 글을 남깁니다."""
     res, problems, raw = got
@@ -371,8 +400,10 @@ def save(total, settings, farm):
 
 
 # ---------- 내보내기 / 불러오기 ----------
-NOT_EXPORTED = ("qt_pos", "qt_mini_pos", "walk_monitor")           # 컴퓨터마다 다른 값: 내보내지 않음
-KEEP_ON_IMPORT = ("qt_pos", "qt_mini_pos", "walk_monitor", "topmost", "mini")   # 불러와도 지금 값을 유지하는 창 설정
+# 컴퓨터마다 다른 값: 내보내지 않음 (ui_scale·ui_scale_hint_seen: 화면 크기, view/scale.py)
+NOT_EXPORTED = ("qt_pos", "qt_mini_pos", "walk_monitor", "ui_scale", "ui_scale_hint_seen")
+# 불러와도 지금 값을 유지하는 창 설정
+KEEP_ON_IMPORT = ("qt_pos", "qt_mini_pos", "walk_monitor", "topmost", "mini", "ui_scale", "ui_scale_hint_seen")
 
 
 def export_name(now=None):

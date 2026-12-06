@@ -27,6 +27,7 @@ import urllib.request
 
 from ssalmeok.net import tls
 from ssalmeok.update.version import VERSION, is_newer, parse_version
+from ssalmeok.view.scale import strip_env as strip_scale_env
 
 REPO = "0psmith/rice"
 API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
@@ -44,6 +45,7 @@ SETUP_PID_ARG = "/oldpid="              # 설치 파일이 기다릴 이 프로�
 UPDATE_DIR_NAME = "ssalmeok_update"     # 설치 파일을 받아 둘 임시 폴더 (%TEMP% 아래)
 USER_AGENT = "ssalmeok-updater"
 AFTER_UPDATE_ARG = "--after-update"
+RESTART_ARG = "--restart"               # 설정에서 [지금 다시 켜기]로 다시 켰을 때 이전 pid (업데이트가 아니라 공지는 열지 않음)
 NEW_SUFFIX = ".new"                     # 받는 중 / 받은 새 exe
 OLD_SUFFIX = ".old"                     # 바꾸기 전 exe (새로 켜진 프로그램이 지움). Mac 은 <이름>.app.old 폴더
 MAC_STAGE_NAME = ".ssalmeok_update"     # Mac: 받은 zip 을 푸는 임시 폴더 (.app 옆, 같은 디스크라야 이름 바꾸기로 옮길 수 있음)
@@ -288,6 +290,7 @@ def clean_env(env=None):
         env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep)
                                       if p and not os.path.normcase(p).startswith(os.path.normcase(mei)))
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    strip_scale_env(env)                             # 쌀먹이 넣은 화면 크기는 빼서 새 프로그램이 설정을 다시 읽게 (view/scale.py)
     return env
 
 
@@ -304,6 +307,47 @@ def restart(exe_path):
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([exe_path, AFTER_UPDATE_ARG, str(os.getpid())], env=clean_env(),
                      cwd=os.path.dirname(exe_path) or None, close_fds=True, creationflags=flags)
+
+
+def relaunch_command(pid=None, argv=None, executable=None, frozen=None, platform=None):
+    """설정에서 다시 켤 때의 명령줄 (업데이트 없이 같은 프로그램을 RESTART_ARG <pid> 로).
+    - Mac .app: open -n <앱> --args --restart <pid>
+    - exe: <exe> --restart <pid>
+    - 소스 실행: <python> -m ssalmeok <받은 인자(--no-debug 등)> --restart <pid>
+    지난번 --after-update / --restart 인자는 빼고 넘깁니다. 인자는 테스트용 (생략하면 지금 프로그램 값)."""
+    pid = os.getpid() if pid is None else int(pid)
+    argv = sys.argv if argv is None else argv
+    executable = executable or sys.executable
+    frozen = can_self_update() if frozen is None else frozen
+    platform = sys.platform if platform is None else platform
+    args, skip = [], False
+    for a in argv[1:]:
+        if skip:
+            skip = False
+            continue
+        if a in (AFTER_UPDATE_ARG, RESTART_ARG):
+            skip = True
+            continue
+        args.append(a)
+    tail = [RESTART_ARG, str(pid)]
+    if frozen and platform == "darwin":
+        app = app_bundle(executable)
+        if app:
+            return [MAC_OPEN, "-n", app, "--args", *tail]
+    if frozen:
+        return [executable, *args, *tail]
+    return [executable, "-m", "ssalmeok", *args, *tail]
+
+
+def relaunch():
+    """설정의 [지금 다시 켜기]: 같은 프로그램을 새로 띄웁니다. 새 프로그램은 이 프로세스가 끝나기를 기다렸다가 켜집니다
+    (호출한 쪽은 저장하고 바로 끝나야 함). 환경 변수는 clean_env 로 (쌀먹이 넣은 화면 크기도 빼서 새 설정을 읽게). 실패하면 OSError."""
+    cmd = relaunch_command()
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    cwd = None if cmd[0] == MAC_OPEN else (os.path.dirname(cmd[0]) if can_self_update() else os.getcwd())
+    subprocess.Popen(cmd, env=clean_env(), cwd=cwd or None, close_fds=True, creationflags=flags)
 
 
 def setup_command(setup_path, pid=None):
@@ -337,13 +381,18 @@ def cleanup_setup():
         pass
 
 
-def after_update_pid(argv):
-    """명령줄에서 --after-update <pid> 를 찾습니다. 없으면 None"""
+def after_update_pid(argv, arg=AFTER_UPDATE_ARG):
+    """명령줄에서 --after-update <pid> (arg=RESTART_ARG 면 --restart <pid>) 를 찾습니다. 없으면 None"""
     try:
-        i = argv.index(AFTER_UPDATE_ARG)
+        i = argv.index(arg)
         return int(argv[i + 1])
     except (ValueError, IndexError):
         return None
+
+
+def restart_pid(argv):
+    """설정에서 다시 켜졌으면 이전 프로그램 pid (--restart <pid>), 아니면 None"""
+    return after_update_pid(argv, RESTART_ARG)
 
 
 def pid_alive(pid):
