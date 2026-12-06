@@ -57,7 +57,8 @@ class PixelButton(QAbstractButton):
         self.hold_on_release = bool(on)
 
     def mouseReleaseEvent(self, e):
-        if self.hold_on_release and not self.dimmed and e.button() == Qt.LeftButton and self.isDown()                 and self.hitButton(e.position().toPoint()):
+        if (self.hold_on_release and not self.dimmed and e.button() == Qt.LeftButton and self.isDown()
+                and self.hitButton(e.position().toPoint())):
             self.held = True                # 눌림이 풀리며 다시 그릴 때 이미 누른 모양
         super().mouseReleaseEvent(e)
 
