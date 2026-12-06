@@ -6,6 +6,9 @@ PC에서 키우던 농장을 폰 브라우저에서 보고, 상점·뽑기를 �
 
 - 주소: `https://ssalmeok.ndev.io.kr/` (GitHub Pages 커스텀 도메인. DNS `ssalmeok.ndev.io.kr` CNAME → `0psmith.github.io`, 예전 주소 `0psmith.github.io/rice/`는 이 주소로 넘어감). 로그인(Google·카카오·디스코드)하면 PC와 같은 농장이 보입니다.
 - **홈 화면에 추가:** 아이폰 Safari는 공유 → "홈 화면에 추가", 안드로이드 Chrome은 메뉴 → "홈 화면에 추가"(또는 "앱 설치"). 아이콘으로 앱처럼 켜집니다.
+  - 폰에서 처음 수확하면 탭 줄 위에 "홈 화면에 추가하면 앱처럼 바로 켜져요" 띠가 뜹니다. [닫기]를 누르면 7일 동안 안 뜨고, 설정 탭의 **앱으로 설치**에서는 늘 안내를 볼 수 있습니다. 이미 설치한 앱으로 켰으면 띠가 없고 설정에 "이미 앱으로 쓰고 있어요"가 보입니다.
+  - 안드로이드 Chrome·삼성 인터넷이 설치를 허락하면(브라우저가 정함: 화면을 한 번 이상 누르고 30초쯤 본 뒤) 버튼이 **[앱으로 설치]** 가 되어 바로 설치 창이 뜹니다. 아니면 메뉴로 추가하는 방법을 보여 줍니다.
+  - 카카오톡·인스타그램 같은 앱 안의 화면에서는 설치가 안 되므로 Safari·Chrome으로 여는 방법을 보여 줍니다(카카오톡은 [브라우저로 열기] 버튼, [주소 복사]).
 - **키우기:** 화면을 누르면 PC의 키 입력 1번으로 칩니다. 키보드 입력칸은 없습니다.
 - **바구니:** PC처럼 다 자란 작물을 수확하면(손·자동 수확) 코인이 아니라 바구니에 담기고, 팔아야 코인이 됩니다. 농장 탭 맨 위 바구니 막대(`30/100`)를 누르면 바구니가 열리고, 작물마다 [판매]와 [모두 팔기](웹에만 있음)가 있습니다. 바구니가 꽉 차면 팔 때까지 수확되지 않습니다. 칸은 상점 > 기능의 "바구니 확장"으로 늘립니다.
 - **흔들어!:** 8~12분마다 30초 동안 "흔들어!"가 뜹니다. 폰을 3번 흔들면 보석을 받고, 하루(한국 시간) 10개까지입니다. 흔들 수 없는 기기에서는 화면을 5번 눌러도 됩니다.
@@ -38,6 +41,11 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
   uv run python scripts/web_view_golden.py     # web/test/golden_view/*.json (view/ 계산 정답)
   ```
   `uv run python scripts/check.py`가 세 파일이 최신인지 확인합니다(Node가 있으면 `npm run typecheck`·`npm test`도 돌림. `SSALMEOK_SKIP_WEB=1`이면 그것만 건너뜀).
+- **앱으로 설치 안내**(이슈 #66): 규칙(기기·앱 안 브라우저·설치한 앱인지 알아보기, 첫 수확 뒤 띠, 7일 쉬기 `ssalmeok.install.v1`, 밖으로 여는 주소)은 `web/src/app/install.ts`(테스트 `test/install.test.ts`), 화면은 `web/src/ui/install.ts`, 첫 수확 알림은 `Session.onHarvest`입니다.
+  - 밖으로 여는 주소: 카카오톡 `kakaotalk://web/openExternal?url=<주소>`, 라인 `?openExternalBrowser=1`, 그 밖의 안드로이드 앱 안은 `intent://<호스트·경로>#Intent;scheme=https;package=com.android.chrome;end`. iOS의 다른 앱 안 브라우저는 바로 여는 방법이 없어 안내 글과 주소 복사만 있습니다.
+  - **서비스 워커는 쓰지 않습니다.** 지금 Chrome 설치 조건(HTTPS, manifest의 이름·192/512 아이콘·`start_url`·`display`, 사용자가 누르고 머문 시간)에 서비스 워커가 없고, 캐시가 `version.json`·새 버전 화면을 막을 위험만 생기기 때문입니다. 삼성 인터넷 등이 설치 창을 주지 않으면 메뉴 안내로 갑니다.
+  - 아이콘: `public/apple-touch-icon.png`(180), `public/icon-maskable-{192,512}.png`(Android가 둥글게 잘라도 남게 가운데 80% 안). PC 아이콘 `resources/icon.ico`의 도트를 정수 배로 키워 만듭니다: `uv run --with pillow python web/scripts/make_icons.py`.
+  - 화면 그림: `npm run shots`의 `e2e/install.spec.ts`(아이폰 Safari 띠·안내, 안드로이드 Chrome 설치 창·메뉴 안내, 카카오톡 안내, 설치한 앱). 진짜 폰 설치는 Playwright로 확인할 수 없어 사람이 확인합니다.
 - 흔들기 숫자는 `src/ssalmeok/core/balance/shake.py`에서 바꾸고 `export_web_data.py`를 다시 돌립니다.
 - 배포: 새 버전 게시(태그) 때 자동 빌드의 `web` job이 빌드한 결과를 `deploy-web` job이 GitHub Pages에 올립니다(PC 릴리스가 성공한 뒤). 절차는 [release.md](release.md), 서버 쪽은 [online-setup.md](online-setup.md).
 - 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261220000000_inbox_gems.sql`이고, 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.

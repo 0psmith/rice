@@ -168,6 +168,35 @@ describe('입력을 받는 때', () => {
     expect(typeof t.s.harvest(b.id)).toBe('number') // 판 뒤에는 담김
   })
 
+  it('수확 알림 (설치 안내 띠의 첫 수확): 손 수확·자동 수확에서만, 꽉 참·팔기에서는 안 옴', async () => {
+    const t = c.makeTab()
+    await started(t)
+    const g = t.s.game
+    let n = 0
+    const off = t.s.onHarvest(() => n++)
+    t.s.press()
+    expect(n).toBe(0)
+    const [a, b] = g.crops()
+    a.stage = 3
+    t.s.harvest(a.id)
+    expect(n).toBe(1)
+    t.s.sellAll()
+    expect(n).toBe(1)
+    g.farm.auto = true
+    b.stage = 3
+    t.s.press() // 터치로 자라며 자동 수확
+    expect(n).toBe(2)
+    g.farm.auto = false
+    g.farm.basket.crops['망고'] = { n: { '3': g.basketCap() }, coins: 1 }
+    b.stage = 3
+    expect(t.s.harvest(b.id)).toBe('full')
+    expect(n).toBe(2)
+    off()
+    g.farm.basket.crops = {}
+    t.s.harvest(b.id)
+    expect(n).toBe(2)
+  })
+
   it('로그인하지 않았으면 터치를 받지 않음', async () => {
     c = setup(null)
     const t = c.makeTab()

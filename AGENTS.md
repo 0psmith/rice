@@ -323,6 +323,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - **우편함 보석 칸:** 같이 치는 웹은 흔들기 보석을 `press_inbox.gems`(누적)로 보내고(`push_presses(p_gems)`), 주 기기는 그 수를 확률 없이 `farm.gems`에 더하며 어디까지 더했는지는 `saves.absorbed_gems`에 둡니다(`saves.absorbed` 안에 넣지 않음: 예전 PC 앱이 모르는 칸을 버려 두 번 들어감). 서버 `supabase/migrations/20261220000000_inbox_gems.sql`, 점검 `supabase/tests/19_inbox_gems.test.sql`. 이 칸을 모르는 예전 PC 앱·서버와도 같이 돌아야 합니다.
 - 자동 빌드: `web` job(ubuntu)이 `npm ci`, 타입 점검, 테스트, 빌드를 합니다. 그래서 `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뜁니다(`check_web_workflow`가 `web` job이 있는지 확인). 파이썬 쪽 웹 점검(숫자·정답 파일 최신인지)은 건너뛰지 않습니다. 로컬에서는 Node 24 이상이 있으면 `check.py`가 npm 점검도 돌리고, 없거나 24 미만이면 건너뜁니다(`CI`가 있으면 실패).
 - 시험은 가짜 서버(`web/test/fakeServer.ts`)로 합니다. 실제 서버에 쓰는 시험은 하지 않습니다.
+- **홈 화면 설치 안내**(웹에만 있음): 규칙은 `web/src/app/install.ts`(순수, 테스트 `web/test/install.test.ts`), 화면은 `web/src/ui/install.ts`(첫 수확 뒤 탭 줄 위 띠, [닫기] 7일, 설정 탭 '앱으로 설치'). 서비스 워커는 두지 않습니다(새 버전 확인을 캐시가 막지 않게, 이유는 `docs/web.md`). 아이콘은 `web/scripts/make_icons.py`로 만듭니다.
 
 ## 디버그 모드
 

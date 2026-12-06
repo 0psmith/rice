@@ -19,6 +19,7 @@ import { type Refresh, Session, type SessionDeps } from '../app/session'
 import { FarmTab, TopBar } from './farm'
 import { type ShakeBand, mountShakeBand, shakeStatus } from './shakeBand'
 import { GachaTab } from './gacha'
+import { type InstallGuide, mountInstall } from './install'
 import { RankingTab } from './ranking'
 import { SettingsTab } from './settings'
 import { ShopTab } from './shop'
@@ -80,12 +81,14 @@ interface TabState {
 export class App {
   readonly session: Session
   readonly root: HTMLElement
-  /** 상단 바 아래 자리: banner 안내 띠(새 버전·같이 치기·안내·오류), event 이벤트 띠 (흔들기, Task 13) */
-  readonly slots: { banner: HTMLElement; event: HTMLElement }
+  /** 상단 바 아래 자리: banner 안내 띠(새 버전·같이 치기·안내·오류), event 이벤트 띠 (흔들기, Task 13). bottom: 탭 줄 바로 위 (설치 안내 띠) */
+  readonly slots: { banner: HTMLElement; event: HTMLElement; bottom: HTMLElement }
   /** 흔들어! 띠 (설정 화면: shake.setEnabled / requestPermission, ui/shakeBand.ts) */
   readonly shake: ShakeBand
   /** 설정 탭 (흔들기 작업이 app.settings.shake = {...} 로 이어 붙임) */
   readonly settings: SettingsTab
+  /** 홈 화면에 앱으로 설치 안내 (아래 띠·설정 탭 '앱으로 설치', ui/install.ts) */
+  readonly install: InstallGuide
   private screen: Screen | null = null
   private readonly screens: Record<Screen, HTMLElement>
   private readonly topbar: TopBar
@@ -109,7 +112,7 @@ export class App {
     root.classList.add('ssalmeok')
     root.textContent = ''
     this.topbar = new TopBar(this)
-    this.slots = { banner: h('div', { class: 'banners' }), event: h('div', { class: 'event-slot' }) }
+    this.slots = { banner: h('div', { class: 'banners' }), event: h('div', { class: 'event-slot' }), bottom: h('div', { class: 'bottom-slot' }) }
     this.suspectBand = h('div', { class: 'suspect-band', role: 'status', text: BAND_TEXT })
     this.content = h('main', { class: 'tab-content' })
     this.nav = h('nav', { class: 'tabbar' })
@@ -123,7 +126,7 @@ export class App {
       loading: h('section', { class: 'screen screen-loading' }),
       login: h('section', { class: 'screen screen-login' }),
       nickname: h('section', { class: 'screen screen-nickname' }),
-      farm: h('section', { class: 'screen screen-farm' }, this.topbar.el, this.slots.banner, this.suspectBand, this.slots.event, this.content, this.nav, this.overlay),
+      farm: h('section', { class: 'screen screen-farm' }, this.topbar.el, this.slots.banner, this.suspectBand, this.slots.event, this.content, this.slots.bottom, this.nav, this.overlay),
     }
     root.append(this.toastEl)
     session.onRefresh((kinds) => this.queue(kinds))
@@ -135,6 +138,7 @@ export class App {
     this.settings = new SettingsTab(this)
     this.addTab(this.settings)
     this.shake = mountShakeBand(this)
+    this.install = mountInstall(this)
     // 설정 탭의 흔들기 스위치·권한 버튼을 흔들기 띠에 잇기 (켜기·모드·권한 물을 수 있는지가 바뀔 때만 다시 그림)
     const shake = this.shake
     this.settings.shake = {
