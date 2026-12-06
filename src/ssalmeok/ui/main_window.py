@@ -31,6 +31,7 @@ from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W
 from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
+from ssalmeok.ui.widgets.popup import PopupWindow, set_topmost
 from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within
 from ssalmeok.ui.windows.gacha import GachaWindow
 from ssalmeok.ui.windows.info import CropInfoWindow, LevelsWindow, NoticeWindow
@@ -353,6 +354,8 @@ class MainWindow(QWidget):
         if bool(self.windowFlags() & Qt.WindowStaysOnTopHint) != on:
             self.setWindowFlag(Qt.WindowStaysOnTopHint, on)
             self.show()                            # 플래그를 바꾸면 창이 숨겨져서 다시 보여 줌
+        for w in self.findChildren(PopupWindow):   # 열려 있는(숨긴 것 포함) 별도 창도 같은 설정을 따름
+            set_topmost(w, on)
 
     # ----- 기본 화면 <-> 미니 화면 -----
     def set_mode(self, mini):

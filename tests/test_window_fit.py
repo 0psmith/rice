@@ -1,0 +1,82 @@
+"""별도 창이 잘리지 않는지, '항상 위' 설정을 따르는지 (offscreen).
+스크롤 목록의 내용 최소 폭이 보이는 폭보다 넓으면 카드 오른쪽이 잘립니다 (줄바꿈이 꺼진 긴 글 등)."""
+import unittest
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QScrollArea
+
+from test_admin import APP, AdminUICase
+from ssalmeok.ui.widgets.popup import PopupWindow
+
+WINDOWS = [("open_shop", "shop_win"), ("open_gacha", "gacha_win"), ("open_settings", "settings_win"),
+           ("open_account", "account_win"), ("open_social", "social_win"), ("open_roles", "roles_win"),
+           ("open_admin", "admin_win"), ("open_content_admin", "content_win"), ("open_arcade", "arcade_win")]
+
+
+def too_wide(w):
+    """보이는 스크롤 목록 중 내용이 보이는 폭보다 넓은 것: [(보이는 폭, 내용 폭, 가장 넓은 글)]"""
+    out = []
+    for sc in w.findChildren(QScrollArea):
+        if not sc.isVisible() or sc.widget() is None:
+            continue
+        vw, mw = sc.viewport().width(), sc.widget().minimumSizeHint().width()
+        if mw > vw:
+            labels = [lb for lb in sc.widget().findChildren(QLabel) if lb.isVisible()]
+            widest = max(labels, key=lambda lb: lb.minimumSizeHint().width(), default=None)
+            out.append((vw, mw, widest.text()[:40] if widest else ""))
+    return out
+
+
+class WindowFitTest(AdminUICase):
+    def open_all(self, check):
+        self.cloud.add_user("u1", "열두자닉네임열두자닉네", role="owner")
+        win = self.window()
+        self.login_as("u1")
+        win.game.coins, win.game.gems = 123456789, 12345
+        for opener, attr in WINDOWS:
+            getattr(win, opener)()
+            self.idle()
+            w = getattr(win, attr)
+            tabs = len(getattr(w, "tab_btns", None) or []) or 1
+            for i in range(tabs):
+                if tabs > 1:
+                    w.select_tab(i)
+                    self.idle()
+                check(win, f"{opener}[{i}]", w)
+            w.close()
+        return win
+
+    def test_no_clipping(self):
+        bad = []
+        self.open_all(lambda win, name, w: bad.extend((name, *b) for b in too_wide(w)))
+        self.assertEqual(bad, [])
+
+    def test_popups_follow_topmost(self):
+        """'항상 위에 표시'를 끄면 별도 창도 다른 프로그램 위에 뜨지 않고, 켜면 열려 있는 창도 바로 따름"""
+        seen = []
+        win = self.open_all(lambda win, name, w: seen.append(bool(w.windowFlags() & Qt.WindowStaysOnTopHint)))
+        self.assertFalse(win.ctl.switch("topmost"))
+        self.assertTrue(seen and not any(seen))
+        win.open_shop()
+        self.idle()
+        shop = win.shop_win
+        shop.move(140, 90)
+        APP.processEvents()
+        pos = shop.pos()
+        win.ctl.set_switch("topmost", True)
+        APP.processEvents()
+        for w in win.findChildren(PopupWindow):
+            self.assertTrue(w.windowFlags() & Qt.WindowStaysOnTopHint)
+        self.assertTrue(shop.isVisible())
+        self.assertEqual(shop.pos(), pos)
+        win.open_settings()
+        self.idle()
+        self.assertTrue(win.settings_win.windowFlags() & Qt.WindowStaysOnTopHint)    # 켠 뒤 새로 연 창
+        win.ctl.set_switch("topmost", False)
+        APP.processEvents()
+        self.assertFalse(shop.windowFlags() & Qt.WindowStaysOnTopHint)
+        self.assertTrue(shop.isVisible())
+
+
+if __name__ == "__main__":
+    unittest.main()
