@@ -32,7 +32,7 @@
    git tag v2.5.0
    git push origin v2.5.0
    ```
-6. GitHub Actions(`build`)가 다음을 합니다. 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
+6. GitHub Actions(`build`)가 다음을 합니다. 앱 빌드(`build`, `build-mac`, `release`)는 **태그와 직접 실행(workflow_dispatch)에서만** 돕니다. master 푸시와 PR에서는 `check` job(Windows에서 `check.py`)과 `web` job(ubuntu, 웹 점검·빌드)만 돌아 Actions 비용을 아낍니다(2026-12-05, Mac 러너는 분당 비용이 큼). Mac 쪽을 크게 바꿨으면 태그 전에 GitHub Actions 화면에서 직접 실행으로 한 번 빌드해 봅니다(`gh workflow run build.yml`).
    - `build` job: 읽기 권한(`contents: read`)만 가진다. 다음 순서로 진행한다.
      - 확인: 태그와 버전이 같은지, 노트가 있는지, 자산 이름이 맞는지, import, 단위 테스트
      - 포터블 exe 빌드(`1_build.bat`)
@@ -43,13 +43,22 @@
      - `.app` 빌드·서명·zip(`1_build_mac.command`). secret `MAC_CERT_P12`/`MAC_CERT_PASSWORD`가 있으면 그 인증서로, 없으면 ad-hoc 서명. PR 빌드에는 secret을 넘기지 않는다.
      - 빌드한 앱을 화면 없이 15초 켜 보기(꺼지거나 로그에 오류가 있으면 실패)
      - 결과물 2개를 아티팩트로 올리기
-   - `release` job: `build`와 `build-mac`이 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.5.0`를 만들고 다음 6개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
+   - `web` job(`ubuntu-latest`, 늘 돎): `npm ci` → 타입 점검 → 테스트 → 빌드(`web/dist`). 태그면 `web/dist/version.json`이 태그와 같은지 보고 Pages 아티팩트로 올린다. 읽기 권한만 가진다. `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뛴다(웹 숫자·정답 파일이 최신인지 보는 파이썬 쪽 점검은 그대로 돎).
+   - `release` job: `build`, `build-mac`, `web`이 끝난 뒤 태그(`v*`)일 때만 돈다. 아티팩트를 받아 릴리스 `쌀먹 v2.5.0`를 만들고 다음 6개를 붙인다. 쓰기 권한(`contents: write`)은 이 job에만 있어서, PR 빌드에는 쓰기 토큰이 붙지 않는다.
      - `ssalmeok_qt.exe`, `ssalmeok_qt.exe.sha256`: 포터블
      - `ssalmeok_setup.exe`, `ssalmeok_setup.exe.sha256`: 설치 파일
      - `ssalmeok_mac.zip`, `ssalmeok_mac.zip.sha256`: Mac 앱
 
    실행 중인 앱은 켤 때나 30분마다(2.8.0 전 버전은 1시간, 2.4.1 이하는 6시간) 이 릴리스를 찾아 업데이트 창을 띄웁니다. 포터블은 exe를 받아 바꾸고, 설치판은 설치 파일을 받아 조용히 설치한 뒤 다시 켜집니다([ADR 0002](adr/0002-인스톨러.md)). Mac 앱은 zip을 받아 `.app`을 바꾼 뒤 다시 켜집니다([ADR 0003](adr/0003-macOS.md)).
-   `build-mac`이 실패하면 릴리스가 만들어지지 않습니다(Windows 자산도 함께 멈춤).
+   - `deploy-web` job(`ubuntu-latest`): `release`가 성공한 **뒤에** 태그일 때만 돌아 웹을 `https://0psmith.github.io/rice/`에 올린다. `pages: write`, `id-token: write`는 이 job에만 있다. 웹 버전은 PC 버전과 같아야 해서(서버가 PC보다 높은 버전 기록을 보면 PC가 `outdated`로 멈춤) PC 릴리스가 실패하면 웹도 올라가지 않게 순서를 이렇게 했다([ADR 0005](adr/0005-웹-버전.md)).
+
+   `build-mac`이나 `web`이 실패하면 릴리스가 만들어지지 않습니다(Windows 자산도 함께 멈춤). 릴리스는 됐는데 `deploy-web`만 실패하면 같은 태그를 지우지 않고 Actions 화면에서 그 job만 다시 실행(Re-run)합니다.
+
+### 웹 버전 (처음 한 번)
+
+- GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿔 둡니다. 안 하면 `deploy-web`이 실패합니다.
+- Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`를 넣고, 웹용 마이그레이션 `20261219000000_inbox_gems.sql`을 올립니다([online-setup.md](online-setup.md)의 4절, 4-1절).
+- 새 버전을 게시하면 PC와 웹이 같은 번호로 함께 나갑니다. 웹만 따로 올리는 길은 없습니다. 올라간 웹이 새 번호인지는 `https://0psmith.github.io/rice/version.json`으로 볼 수 있습니다.
 
 ## 서버 마이그레이션 확인
 
@@ -65,7 +74,8 @@ npx supabase migration list            # 다시 확인 (모든 줄에 Remote 가
 - `db push`는 이번 버전 것만이 아니라 **아직 안 올린 것을 모두** 올립니다. 목록에 이번 버전과 상관없는 파일이 섞여 있으면 각각이 무엇을 바꾸는지 먼저 확인합니다.
 - 먼저 올려도 되는 것: 표·함수·칸을 **더하기만** 하는 변경. 예전 앱은 새 함수를 부르지 않으므로 영향이 없습니다.
 - 순서를 따로 정해야 하는 것: 함수·칸을 지우거나 이름을 바꿈, 함수가 받는 인자나 돌려주는 모양을 바꿈, 예전 앱이 보내지 않는 칸을 필수로 만듦. 예전 앱이 아직 많으므로, 새 앱과 예전 앱이 함께 돌 수 있는 단계로 나눕니다.
-- 올리기 전에 로컬에서 `npx supabase test db`(Docker 필요)로 점검해 두면 안전합니다.
+- 올리기 전에 로컬에서 `npx supabase test db`(Docker 필요, `supabase/tests/`의 pgTAP. 웹용 `18_inbox_gems.test.sql` 포함)로 점검해 두면 안전합니다.
+- 마이그레이션 번호를 바꾼 적이 있는 파일(`20261219000000_inbox_gems.sql`은 처음에 `20261217000000`)을 예전 번호로 올린 서버는 `migration repair`가 필요합니다. 순서는 [online-setup.md](online-setup.md)의 4-1절 3번입니다.
 - 올린 뒤에는 `docs/online-setup.md`에 어느 파일을 실제 서버에 적용했는지 적습니다.
 
 ## 로컬에서 설치 파일 만들기

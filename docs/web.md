@@ -1,0 +1,48 @@
+# 웹 버전 (폰에서 하기)
+
+PC에서 키우던 농장을 폰 브라우저에서 보고, 상점·뽑기를 하고, 화면을 눌러 키웁니다. 같은 계정이면 PC와 같은 농장입니다. 설계와 이유는 [계획](plans/2026-12-05-웹-버전.md), [ADR 0005](adr/0005-웹-버전.md)에 있습니다.
+
+## 쓰는 사람
+
+- 주소: `https://0psmith.github.io/rice/`. 로그인(Google·카카오·디스코드)하면 PC와 같은 농장이 보입니다.
+- **홈 화면에 추가:** 아이폰 Safari는 공유 → "홈 화면에 추가", 안드로이드 Chrome은 메뉴 → "홈 화면에 추가"(또는 "앱 설치"). 아이콘으로 앱처럼 켜집니다.
+- **키우기:** 화면을 누르면 PC의 키 입력 1번으로 칩니다. 키보드 입력칸은 없습니다.
+- **흔들어!:** 8~12분마다 30초 동안 "흔들어!"가 뜹니다. 폰을 3번 흔들면 보석을 받고, 하루(한국 시간) 10개까지입니다. 흔들 수 없는 기기에서는 화면을 5번 눌러도 됩니다.
+  - 아이폰은 설정에서 모션 센서 허용을 눌러야 합니다(처음 한 번 안내가 뜸). 흔들기는 HTTPS 주소에서만 됩니다.
+  - 하루에 몇 개 받았는지는 **이 브라우저에만** 기록됩니다. 브라우저 데이터를 지우면 그날 한도가 다시 찹니다.
+- **PC와 같이 켤 때:** 다른 기기가 2분 안에 기록을 올렸으면 폰은 "같이 치는 기기"가 되어 누른 횟수와 흔들기 보석만 보냅니다(PC가 주 기기). 같이 치는 동안 상점·뽑기는 막히고 [여기를 주 기기로]가 뜹니다.
+  - 업데이트하지 않은 PC가 주 기기면 흔들기 보석은 그 PC가 업데이트한 뒤에 들어갑니다.
+- **스킨·글꼴·켜 둔 동물은 PC와 같이 바뀝니다**(농장 기록의 값을 그대로 씀). 부스트는 저장하지 않아 웹을 닫으면 사라집니다.
+- 새 버전이 나오면 "새 버전이 있어요 [새로 고침]"이 뜹니다. 웹 버전은 늘 PC 버전과 같습니다.
+- 못 하는 것: 계정 관리, 친구 추가, 관리자 기능, 오락실, 공지 창, 내보내기·가져오기, 로그인 없이 하기.
+
+## 만드는 사람
+
+폴더 `web/`(Vite + TypeScript, 프레임워크 없음). 숫자·표는 파이썬이 원본이고 웹은 뽑아 낸 JSON만 읽습니다.
+
+```powershell
+cd web
+npm ci                  # 설치 (Node 24 이상)
+npm run dev             # 개발 서버 http://localhost:5173/ (?demo=... 로 가짜 서버 화면)
+npm run typecheck       # 타입 점검
+npm test                # 테스트 (파이썬 정답 파일과 같은지 포함)
+npm run build           # web/dist/ 만들기 (resources/ 의 그림·글꼴은 dist/res/ 로 복사됨)
+npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwright, 자동 점검에는 안 들어감)
+```
+
+- 파이썬에서 뽑는 파일(손으로 고치지 않음, 규칙·숫자를 바꾸면 다시 돌림):
+  ```powershell
+  uv run python scripts/export_web_data.py     # web/src/data/game-data.json (숫자·표·버전·서버 주소)
+  uv run python scripts/web_golden.py          # web/test/golden/*.json (Game 규칙 정답)
+  uv run python scripts/web_view_golden.py     # web/test/golden_view/*.json (view/ 계산 정답)
+  ```
+  `uv run python scripts/check.py`가 세 파일이 최신인지 확인합니다(Node가 있으면 `npm run typecheck`·`npm test`도 돌림. `SSALMEOK_SKIP_WEB=1`이면 그것만 건너뜀).
+- 흔들기 숫자는 `src/ssalmeok/core/balance/shake.py`에서 바꾸고 `export_web_data.py`를 다시 돌립니다.
+- 배포: 새 버전 게시(태그) 때 자동 빌드의 `web` job이 빌드한 결과를 `deploy-web` job이 GitHub Pages에 올립니다(PC 릴리스가 성공한 뒤). 절차는 [release.md](release.md), 서버 쪽은 [online-setup.md](online-setup.md).
+- 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261219000000_inbox_gems.sql`이고, 점검은 `supabase/tests/18_inbox_gems.test.sql`입니다.
+
+## 처음 한 번 해야 하는 설정 (저장소 주인)
+
+1. 서버 마이그레이션 적용 + pgTAP 점검: [online-setup.md](online-setup.md)의 1절과 "웹 버전 서버 설정".
+2. Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/` 추가: [online-setup.md](online-setup.md) 4절.
+3. GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꾸기. 안 하면 `deploy-web` job이 실패합니다.

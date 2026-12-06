@@ -53,7 +53,7 @@ npx supabase db push                                    # migrations 폴더의 S
 > (2026-12-04: 이 둘과 `20261208000000_period_stats.sql`(일·주·월 순위 하루 칸), `20261209000000_min_version.sql`(최소 버전 막기), `20261210000000_tamper_guard.sql`(기록 변조 막기), `20261211000000_admin.sql`(관리자·배율·시즌·의심 풀기), `20261212000000_content.sql`(서버 콘텐츠)은 실제 서버에 적용했습니다. `20261213000000_press_rate.sql`(매크로 막기 초당 90)과 `20261214000000_policy.sql`(정책 예약 적용, 펫 담당 권한 없앰)은 아직 적용 여부를 확인해야 합니다.)
 > (2026-12-05: `20261217000000_notice.sql`(서버 공지, 관리 창 공지 탭)이 새로 생겼습니다. 올리기 전에는 관리 창 공지 탭이 "서버에 아직 공지 기능이 없어요"를 보이고, 앱은 앱에 들어 있는 공지를 보여 줍니다.)
 > (2026-12-05: `20261218000000_arcade_podium.sql`(오락실 주간 보상 1~3등, 지난 주 1~3등, 우편함)이 새로 생겼습니다. 올리기 전에 실제 서버의 오락실 설정(`app_config` 'arcade'의 `weekly_bonus`)을 확인합니다(1등 보상이 30보다 작으면 2·3등을 그 아래로 맞춤). 올리기 전에는 새 앱의 우편함이 예전 `arcade_inbox`로 받을 우편만 보여 주고, 명예의 전당의 지난 주 칸은 비어 있습니다.)
-> (2026-12-06: 웹 버전의 `20261219000000_inbox_gems.sql`(우편함 흔들기 보석 칸)은 처음에 `20261217000000`이었으나 서버 공지와 번호가 겹쳐 바꿨습니다. 예전 번호로 이미 올린 서버라면 같은 열을 다시 만들다 "already exists" 오류가 나므로, 마이그레이션 기록을 새 번호로 맞춥니다(`npx supabase migration repair`).)
+> (2026-12-06: 웹 버전의 `20261219000000_inbox_gems.sql`(우편함 흔들기 보석 칸)은 처음에 `20261217000000`이었으나 서버 공지(`20261217000000_notice.sql`)와 번호가 겹쳐 바꿨습니다. **예전 번호로 이미 올린 서버라면 "already exists" 오류보다 더 위험한 일이 생깁니다.** 서버에 `20261217000000`이 "적용됨"으로 기록돼 있어서 `npx supabase db push`가 서버 공지 파일을 **조용히 건너뜁니다.** 아래 "웹 버전 서버 설정"의 3번을 따릅니다. 예전 번호로 올린 적이 없으면 아무것도 할 필요 없습니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -142,6 +142,43 @@ http://localhost:53684/callback
 ```
 
 **Site URL**은 바꾸지 않아도 됩니다.
+
+웹 버전(폰, [web.md](web.md))도 같은 Redirect URLs 목록을 씁니다. 다음 두 줄도 추가합니다. Google·카카오·디스코드 쪽 설정은 바꾸지 않아도 됩니다.
+
+```
+https://0psmith.github.io/rice/
+http://localhost:5173/
+```
+
+첫 줄은 배포된 웹 주소(GitHub Pages), 둘째 줄은 `npm run dev`로 개발할 때 씁니다. 주소 끝의 `/`까지 정확히 같아야 합니다.
+
+## 4-1. 웹 버전 서버 설정 (웹을 처음 게시하기 전에)
+
+웹 버전(폰)을 올리기 전에 서버에서 해 둘 일입니다. 순서대로 합니다.
+
+1. **마이그레이션 적용:** `supabase/migrations/20261219000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
+2. **pgTAP 점검:** 올리기 전에 로컬에서 점검해 둡니다(Docker 필요, 아래 "로컬에서 서버 점검하기"). 이 마이그레이션의 점검은 `supabase/tests/18_inbox_gems.test.sql`입니다.
+   ```powershell
+   npx supabase test db
+   ```
+   모두 통과해야 합니다. 예전 PC 앱의 `push_presses` 호출(`p_gems` 없음)이 그대로 되는지도 이 점검이 봅니다.
+3. **예전 번호(`20261217000000_inbox_gems`)로 올린 적이 있다면:** 먼저 확인합니다.
+   ```powershell
+   npx supabase migration list
+   ```
+   - `20261217000000`이 Local·Remote 둘 다 있고 `20261219000000`은 Remote가 비어 있다면 예전 번호로 올린 서버입니다. 서버 공지(`20261217000000_notice.sql`)가 아니라 **예전 inbox_gems가 그 번호를 차지**하고 있어서, `db push`가 서버 공지를 건너뜁니다. 다음 세 명령으로 바로잡습니다.
+     ```powershell
+     npx supabase migration repair --status reverted 20261217000000   # 기록에서 17번을 '안 올림'으로
+     npx supabase migration repair --status applied 20261219000000    # inbox_gems 는 이미 들어 있으니 19번을 '올림'으로
+     npx supabase db push                                             # 이제 notice(17번)가 올라감
+     ```
+     (`repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push`가 서버 공지 파일을 실제로 실행합니다. 끝나면 `migration list`로 모든 줄에 Remote가 있는지 다시 봅니다.)
+   - 예전 번호로 올린 적이 없으면(`inbox_gems`가 Remote에 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
+   - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
+4. **Redirect URLs 추가:** 위 4절의 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`.
+5. **GitHub Pages 켜기(한 번만):** 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿉니다. 안 하면 새 버전 게시 때 `deploy-web` job이 실패합니다([release.md](release.md)).
+
+올린 뒤 이 문서 1절의 적용 기록에 날짜와 함께 적어 둡니다.
 
 ## 5. 로그인 방법 직접 연결 허용
 

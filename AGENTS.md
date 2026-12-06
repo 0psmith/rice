@@ -129,12 +129,14 @@
 1_build_mac.command              Mac .app 빌드·서명·zip (bash, 줄바꿈 LF, 실행 권한 필요)
 2_run_mac.command                Mac 소스로 실행
 src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패키지 구조")
+web/                             폰 웹 버전 (Vite + TypeScript, 아래 "웹 버전")
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
 installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
-scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일)
+scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일),
+                                 export_web_data.py·web_golden.py·web_view_golden.py (웹이 읽는 숫자·정답 파일 뽑기)
 tests/                           단위 테스트 (unittest)
-docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내)
+docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내), web.md (웹 버전 안내)
 .github/workflows/build.yml      빌드·릴리스 CI
 ```
 
@@ -297,6 +299,21 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 4. 그림과 단어 같은 파일은 `resources/arcade/<id>/`에 둡니다(`icon.png` 등).
 5. 관리 창 오락실 탭의 '고급'에 게임별 칸을 더하고, 테스트를 씁니다(`tests/test_arcade_core.py`, `test_word_rain.py` 같은 규칙 테스트, `test_arcade_service.py`, `test_arcade_ui.py`, `test_net_arcade.py`).
 
+## 웹 버전 (`web/`)
+
+폰 브라우저에서 같은 계정·같은 서버 기록(`saves`)으로 하는 쌀먹입니다(설계 `docs/plans/2026-12-05-웹-버전.md`, 결정 `docs/adr/0005-웹-버전.md`, 사용·개발 안내 `docs/web.md`). 게임 규칙·동기화를 TypeScript로 다시 쓴 것이라 규칙이 파이썬과 웹 두 군데에 있습니다. 아래를 지킵니다.
+
+- **웹 버전 = PC 버전.** 웹은 `update/version.py`의 `VERSION`을 `game-data.json`으로만 읽고, 웹 안에 버전을 따로 적지 않습니다. 서버는 `saves.app_version`이 예전 행보다 낮으면 거절하고 PC는 더 높은 서버 기록을 보면 `outdated`로 멈추므로, 웹은 **새 버전 게시(태그) 때만**, PC 릴리스가 성공한 뒤에 Pages에 올라갑니다(`build.yml`의 `deploy-web`). master·PR에서는 웹 점검·빌드만 합니다. 웹만 따로 게시하지 않습니다.
+- **숫자와 표의 원본은 파이썬**(`core/balance/*`, `core/content.py`의 내장 목록, `resources/animals/animals.json`)입니다. 웹은 뽑아 낸 JSON만 읽습니다. 다음 파일은 **손으로 고치지 않고** 스크립트로 다시 만듭니다(`scripts/check.py`가 최신인지 확인하고, 다르면 실패하며 어느 스크립트를 돌릴지 알려 줌).
+  - `web/src/data/game-data.json`: `uv run python scripts/export_web_data.py`
+  - `web/test/golden/*.json`(`Game` 규칙 정답): `uv run python scripts/web_golden.py`
+  - `web/test/golden_view/*.json`(`view/` 계산 정답): `uv run python scripts/web_view_golden.py`
+- **새 게임 기능·규칙·숫자를 바꾸면 웹 쪽도 같이 고칩니다.** 파이썬에서 `Game`·`core/`·`view/`·`core/balance/`·농장 기록 형식을 바꾸면 (1) 숫자·표면 `export_web_data.py`를 다시 돌리고, (2) 규칙이면 `web/src/core/`(또는 `net/`)에 같은 변경을 하고, (3) 정답 파일(`web_golden.py`·`web_view_golden.py`)을 다시 만들고 `cd web; npm test`를 통과시킵니다. 웹에 안 넣기로 한 기능(오락실, 관리 창 등)은 `docs/plans/2026-12-05-웹-버전.md`의 "목표 아님"에 적습니다. 농장 기록에 칸을 더하면 웹의 `farm.ts`도 같이 고쳐야 웹이 그 칸을 지우지 않습니다(웹은 모르는 칸·`dev`를 그대로 두고 `dev`를 붙이지 않음).
+- **흔들기 숫자**(간격 8~12분, 창 30초, 3번 흔들기, 하루 10개, 대신 누르기 5번)는 `core/balance/shake.py`에 둡니다. PC 앱은 쓰지 않고 웹이 `game-data.json`으로 읽습니다. 하루 몇 개 받았는지는 브라우저(localStorage)에만 기록합니다(농장 기록에 칸을 넣으면 예전 PC 앱의 `clean_farm`이 지움).
+- **우편함 보석 칸:** 같이 치는 웹은 흔들기 보석을 `press_inbox.gems`(누적)로 보내고(`push_presses(p_gems)`), 주 기기는 그 수를 확률 없이 `farm.gems`에 더하며 어디까지 더했는지는 `saves.absorbed_gems`에 둡니다(`saves.absorbed` 안에 넣지 않음: 예전 PC 앱이 모르는 칸을 버려 두 번 들어감). 서버 `supabase/migrations/20261219000000_inbox_gems.sql`, 점검 `supabase/tests/18_inbox_gems.test.sql`. 이 칸을 모르는 예전 PC 앱·서버와도 같이 돌아야 합니다.
+- 자동 빌드: `web` job(ubuntu)이 `npm ci`, 타입 점검, 테스트, 빌드를 합니다. 그래서 `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뜁니다(`check_web_workflow`가 `web` job이 있는지 확인). 파이썬 쪽 웹 점검(숫자·정답 파일 최신인지)은 건너뛰지 않습니다. 로컬에서는 Node 24 이상이 있으면 `check.py`가 npm 점검도 돌리고, 없으면 건너뜁니다.
+- 시험은 가짜 서버(`web/test/fakeServer.ts`)로 합니다. 실제 서버에 쓰는 시험은 하지 않습니다.
+
 ## 디버그 모드
 
 - 켜기: 소스 실행(`.\2_run.bat`, `uv run python -m ssalmeok`)은 늘 디버그 모드입니다(`app.debug_requested`). 사용자 화면 그대로 보려면 `.\2_run.bat nodebug`(`--no-debug`)로 켭니다. exe(`sys.frozen`)는 늘 디버그 모드가 아니고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
@@ -345,6 +362,18 @@ uv sync                                   # .venv 만들기/맞추기
 .\1_build.bat setup                       # 폴더 방식 빌드 + Inno Setup -> dist\ssalmeok_setup.exe (ISCC 필요)
 uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 층 규칙 + 단위 테스트 (CI와 같음)
 uv run python -m unittest discover tests  # 단위 테스트만
+```
+
+웹 버전(`web/`, Node 24 이상, 자세한 것은 "웹 버전"과 `docs/web.md`):
+
+```powershell
+cd web
+npm ci                  # 설치
+npm test                # 테스트 (파이썬 정답 파일과 같은지 포함)
+npm run typecheck       # 타입 점검
+npm run build           # web/dist/ 만들기
+npm run dev             # 개발 서버 http://localhost:5173/
+npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwright, 자동 점검에는 없음)
 ```
 
 Mac(터미널, 프로젝트 폴더에서):

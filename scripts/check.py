@@ -241,12 +241,44 @@ def check_web_view_golden():
         fail(msg)
 
 
+# npm 호출마다 기다리는 최대 시간(초). 넘으면 멈춘 것으로 보고 실패로 칩니다 (설치가 네트워크에서 멈추는 경우 등)
+WEB_TIMEOUTS = {"ci": 600, "run": 300, "test": 300}
+# 환경 변수로 웹 점검(npm)을 건너뜀: 자동 빌드의 `web` job 이 따로 하므로 build / build-mac / check job 은 이 값을 줌 (check_web_workflow 가 확인)
+SKIP_WEB_ENV = "SSALMEOK_SKIP_WEB"
+JOB_RE = r"^  {}:[ \t]*\n((?:(?:[ \t]{{4,}}[^\n]*|[ \t]*)\n?)*)"    # build.yml 의 job 하나 (들여쓰기 2칸 이름 + 그 아래 줄들)
+
+
+def check_web_workflow():
+    """build.yml 이 SSALMEOK_SKIP_WEB 으로 웹 점검(npm)을 건너뛰게 한 곳이 있으면, 그것을 대신하는 `web` job 이 있는지 봄.
+    (파이썬 쪽 웹 점검 check_web_data·check_web_golden·check_web_view_golden 은 건너뛰지 않으므로 그대로 모든 job 에서 돎)
+    web job 이 지워지거나 타입 점검·테스트를 안 하게 되면 웹 점검이 조용히 사라지므로 여기서 실패로 칩니다"""
+    text = (ROOT / WORKFLOW_FILE).read_text(encoding="utf-8")
+    if SKIP_WEB_ENV not in text:
+        return
+    print(f"웹 job: {WORKFLOW_FILE} 의 web job (건너뛴 웹 점검을 대신함)")
+    m = re.search(JOB_RE.format("web"), text, re.M)
+    if not m:
+        fail(f"{WORKFLOW_FILE} 에서 {SKIP_WEB_ENV} 로 웹 점검을 건너뛰는데, 대신할 web job 이 없어요")
+        return
+    for need in ("npm ci", "npm run typecheck", "npm test", "npm run build"):
+        if need not in m.group(1):
+            fail(f"{WORKFLOW_FILE} 의 web job 에 '{need}' 단계가 없어요")
+    rel = re.search(JOB_RE.format("release"), text, re.M)
+    needs = re.search(r"^[ \t]+needs:[ \t]*\[([^\]]*)\]", rel.group(1), re.M) if rel else None
+    if not needs or "web" not in [x.strip() for x in needs.group(1).split(",")]:
+        fail(f"{WORKFLOW_FILE} 의 release job 이 web job 을 기다리지 않아요 (needs 에 web 이 있어야 해요)")
+
+
 def check_web():
     """웹 버전(web/)의 타입 점검과 테스트: npm run typecheck, npm test (테스트에는 파이썬 정답 파일과 같은지 보는 것도 있음).
     처음이라 web/node_modules 가 없으면 npm ci 로 먼저 설치합니다. Node 가 없으면 건너뜁니다(실패 아님).
-    환경 변수 CI 가 있으면(GitHub 의 자동 빌드) Node 가 없을 때 실패로 칩니다."""
+    환경 변수 CI 가 있으면(GitHub 의 자동 빌드) Node 가 없을 때 실패로 칩니다.
+    환경 변수 SSALMEOK_SKIP_WEB=1 이면 통째로 건너뜁니다 (자동 빌드의 web job 이 이미 하는 job 에서 두 번 하지 않으려고)."""
     web = ROOT / "web"
     print("웹 점검: web/ (타입 점검, 테스트)")
+    if os.environ.get(SKIP_WEB_ENV):
+        print(f"  - {SKIP_WEB_ENV} 이(가) 있어 건너뛰었어요 (자동 빌드의 web job 이 따로 해요)")
+        return
     npm = shutil.which("npm")         # Windows 에서는 npm.cmd 의 전체 경로 (그대로 실행할 수 있음)
     if npm is None or shutil.which("node") is None:
         if os.environ.get("CI"):
@@ -259,9 +291,13 @@ def check_web():
     env = dict(os.environ, FORCE_COLOR="0", NO_COLOR="1")
     for args in steps:
         what = "npm " + " ".join(args)
+        limit = WEB_TIMEOUTS.get(args[0], 300)
         try:
             r = subprocess.run([npm, *args], cwd=web, env=env, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace")
+                               encoding="utf-8", errors="replace", timeout=limit)
+        except subprocess.TimeoutExpired:
+            fail(f"웹 점검: {what} 이(가) {limit}초 안에 끝나지 않아 멈췄어요")
+            return
         except OSError as e:
             fail(f"웹 점검: {what} 을(를) 실행하지 못했어요: {e!r}")
             return
@@ -309,6 +345,7 @@ def main():
     check_web_data()
     check_web_golden()
     check_web_view_golden()
+    check_web_workflow()
     check_web()
     run_tests()
     if errors:
