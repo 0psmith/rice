@@ -51,13 +51,35 @@ class MailboxWindow(RowsMixin, PopupWindow):
     def on_changed(self, kinds):
         self.refresh_list()
 
+    def view(self):
+        """지금 보일 내용: (로그인했는지, 안내, 불러왔는지, 줄들). 줄은 (key, 제목, 설명, 상태 글 또는 None(버튼), 버튼 글)"""
+        on = getattr(self.ctl, "online", None)
+        if on is None or not on.enabled or not on.logged_in:
+            return (False, bool(on is not None and on.enabled), self.loaded, ())
+        rows = []
+        for m in self.arcade.mail:
+            claimed = self.arcade.claimed(m)
+            if m["kind"] == ARCADE:
+                game = GAME_BY_ID.get(m["game"])
+                title, desc, state = mail_row(m, game["name"] if game else m["game"], claimed)
+            else:
+                title, desc, state = ops_mail_row(m, claimed, self.arcade.expired(m), self.ctl.game)
+            rows.append((m["key"], title, desc, state or None, None if state else claim_label(m)))
+        return (True, self.notice, self.loaded, tuple(rows), bool(self.arcade.unclaimed()))
+
     def refresh_list(self):
+        """보일 내용이 바뀌었을 때만 목록을 다시 만듦: 코인 같은 바뀜은 자주(클릭을 셀 때마다) 오는데, 그때마다 버튼을 새로 만들면
+        누른 버튼과 뗀 버튼이 달라 [받기]가 눌리지 않음 (이슈 #98)"""
         if modal_active():
             self.defer({"all"})
             return
         self.take_pending()
         if self.arcade.mail_user is not None:
             self.loaded = True
+        view = self.view()
+        if view == getattr(self, "_shown", None):
+            return
+        self._shown = view
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -68,36 +90,28 @@ class MailboxWindow(RowsMixin, PopupWindow):
             lb.setWordWrap(True)
             lay.addWidget(lb)
 
-        on = getattr(self.ctl, "online", None)
-        if on is None or not on.enabled or not on.logged_in:
+        if not view[0]:
             note(LOGIN_HINT)
-            if on is not None and on.enabled:
+            if view[1]:
                 lay.addWidget(button("계정 창 열기", "ghost", lambda _=False: self.win.open_account()), 0, Qt.AlignLeft)
         else:
-            self.fill(lay, note)
+            self.fill(lay, note, view)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
-    def fill(self, lay, note):
-        if self.notice:
-            note(self.notice, "lhot")
-        mail = self.arcade.mail
-        if not mail:
-            note(EMPTY if self.loaded else LOADING)
+    def fill(self, lay, note, view):
+        _, notice, loaded, rows, any_left = view
+        if notice:
+            note(notice, "lhot")
+        if not rows:
+            note(EMPTY if loaded else LOADING)
             return
-        if self.arcade.unclaimed():
+        if any_left:
             lay.addWidget(button("모두 받기", "buy", lambda _=False: self.arcade.claim()), 0, Qt.AlignRight)
-        for m in mail:
-            claimed = self.arcade.claimed(m)
-            if m["kind"] == ARCADE:
-                game = GAME_BY_ID.get(m["game"])
-                title, desc, state = mail_row(m, game["name"] if game else m["game"], claimed)
-            else:
-                title, desc, state = ops_mail_row(m, claimed, self.arcade.expired(m), self.ctl.game)
+        for key, title, desc, state, btn in rows:
             ml, rl = self.card(lay)
             self.text_block(ml, title, desc)
             if state:
                 rl.addWidget(label(state, "lsub"), 0, Qt.AlignRight)
             else:
-                rl.addWidget(button(claim_label(m), "buy", lambda _=False, k=m["key"]: self.arcade.claim([k])),
-                             0, Qt.AlignRight)
+                rl.addWidget(button(btn, "buy", lambda _=False, k=key: self.arcade.claim([k])), 0, Qt.AlignRight)

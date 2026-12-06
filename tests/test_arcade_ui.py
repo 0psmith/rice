@@ -544,6 +544,24 @@ class MailboxTest(ArcadeUICase):
         self.assertEqual(win.ctl.game.gems, gems + 15)
         self.assertEqual(len(buttons(mw, "받기")), 1)
 
+    def test_claim_while_money_changes(self):
+        """마우스를 누른 순간 클릭이 세어져 money 바뀜이 와도 [받기]가 됨 (누른 버튼을 새로 만들지 않음, 이슈 #98)"""
+        self.cloud.add_ops_mail(["u1"], title="보상", gems=7)
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        btn = buttons(mw, "받기")[0]
+        gems = win.ctl.game.gems
+        pos = btn.rect().center()
+        QTest.mousePress(btn, Qt.LeftButton, Qt.NoModifier, pos)
+        win.ctl.game.farm["coins"] += 1                 # 누른 사이 코인이 바뀜 (전체 클릭 감지·작물 자람 등)
+        win.ctl.emit({"money"})
+        self.idle()
+        self.assertIs(buttons(mw, "받기")[0], btn)       # 같은 버튼 그대로
+        QTest.mouseRelease(btn, Qt.LeftButton, Qt.NoModifier, pos)
+        self.idle()
+        self.idle()
+        self.assertEqual(win.ctl.game.gems, gems + 7)
+
     def test_logged_out(self):
         win = self.window()
         mw = self.open_mail(win)
