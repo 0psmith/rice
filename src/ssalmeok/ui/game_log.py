@@ -9,6 +9,8 @@
 - 켤 때 일어난 일(저장 파일 되돌림)은 아직 로그인 전이라 ctl.early_log 에 두었다가, 로그인한 뒤 첫 확인(flush)에서 남깁니다.
 - 끌 때(shutdown)는 남은 줄을 한 번 보내 보되 최대 SHUTDOWN_WAIT 초만 기다립니다. 못 보낸 줄은 다음에 켤 때 보냅니다.
 같은 줄을 두 번 보내도 서버가 한 번만 저장하므로(줄마다 cid) 겹쳐 보내거나 응답을 잃어도 늘지 않습니다.
+뽑기 이력(이슈 #110): 뽑을 때마다 로그인과 상관없이 저장 폴더의 gacha_history.json(self.history)에도 남기고, 뽑기 창 '이력' 탭은
+load_history / more_history 로 서버 이력(로그인했을 때) 또는 이 컴퓨터 이력을 받습니다.
 기록에 적는 것은 값(개수·가격·바뀌기 전후 요약)뿐이고, 어떤 키를 눌렀는지는 적지 않습니다."""
 import os
 import threading
@@ -18,7 +20,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 import ssalmeok.storage.save as store
 from ssalmeok.net import policy as net_policy
-from ssalmeok.net.game_log import QUEUE_FILE, GameLog, GameLogQueue, gacha_data, make_event
+from ssalmeok.net.game_log import (HISTORY_FILE, HISTORY_PAGE, QUEUE_FILE, GachaHistory, GameLog, GameLogQueue, gacha_data,
+                                   gacha_history, make_event)
 from ssalmeok.update.version import VERSION
 
 FIRST_MS = 60 * 1000            # 켠 지 이만큼 뒤 한 번 (지난 실행에서 못 보낸 줄, 켤 때 일어난 일)
@@ -36,6 +39,7 @@ class GameLogService(QObject):
         on = getattr(ctl, "online", None)
         folder = save_dir or getattr(on, "save_dir", None) or store.SAVE_DIR
         self.queue = GameLogQueue(os.path.join(folder, QUEUE_FILE))
+        self.history = GachaHistory(os.path.join(folder, HISTORY_FILE))     # 이 컴퓨터 뽑기 이력 (로그인과 상관없이)
         self.api = None                 # 서버 통신 (net.game_log.GameLog, 처음 보낼 때 만듦)
         self.busy = False               # 보내는 중 (한 번에 하나)
         self.closed = False
@@ -96,10 +100,16 @@ class GameLogService(QObject):
             return False
 
     def record_gacha(self, results):
-        """뽑기를 마친 뒤: Game.do_pulls 결과 목록을 gacha 줄로 (10개씩 batch 10, 남는 것은 1회씩). 모은 줄 수"""
+        """뽑기를 마친 뒤: Game.do_pulls 결과 목록을 gacha 줄로 (10개씩 batch 10, 남는 것은 1회씩). 모은 줄 수.
+        이 컴퓨터 이력(gacha_history.json)에는 로그인과 상관없이 늘 남깁니다."""
         n = 0
         try:
-            for d in gacha_data(results, self.ctl.game.gacha_cost()):
+            datas = gacha_data(results, self.ctl.game.gacha_cost())
+            try:
+                self.history.add(datas, net_policy.server_now())
+            except Exception:
+                traceback.print_exc()
+            for d in datas:
                 n += bool(self.record("gacha", d, send=False))
             if n:
                 self.flush()
@@ -114,6 +124,40 @@ class GameLogService(QObject):
         early, self.early = self.early, []
         for at, kind, data in early:
             self.record(kind, data, at=at, send=False)
+
+    # ---------- 뽑기 이력 (뽑기 창 '이력' 탭) ----------
+    def my_device(self):
+        """이 기기 번호 (로그인하지 않았거나 모르면 '')"""
+        on = self._online()
+        try:
+            return (on.sync.device_id or "") if on is not None and on.logged_in else ""
+        except Exception:
+            return ""
+
+    def load_history(self, done):
+        """이력 첫 쪽을 받아 done(net.game_log.gacha_history 결과) 를 화면 스레드에서 부릅니다. 로그인했으면 스레드에서 서버를 읽고
+        (못 읽으면 이 컴퓨터 이력), 로그인하지 않았으면 서버에 묻지 않고 바로 이 컴퓨터 이력으로 부릅니다."""
+        on = self._online()
+        if on is None or not on.logged_in or self.closed:
+            done(gacha_history(None, self.history))
+            return
+        api = self._api(on)
+        local = self.history
+
+        def after(res, err):
+            done(res if err is None and res is not None else gacha_history(None, local) | {"why": "offline"})
+        on.run(lambda: gacha_history(api, local), after, "gacha-history")
+
+    def more_history(self, before, done):
+        """서버 이력의 다음 쪽 (before: 앞 쪽 마지막 줄의 id). done(net.game_log.clean_my_log 결과 또는 None) 을 화면 스레드에서
+        (로그인하지 않았거나 못 읽으면 None)."""
+        on = self._online()
+        if on is None or not on.logged_in or self.closed:
+            done(None)
+            return
+        api = self._api(on)
+        on.run(lambda: api.my_log("gacha", HISTORY_PAGE, before), lambda res, err: done(res if err is None else None),
+               "gacha-history")
 
     # ---------- 보내기 ----------
     def _api(self, on):

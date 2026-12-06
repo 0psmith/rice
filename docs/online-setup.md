@@ -38,6 +38,7 @@
    - `20261222000000_mail.sql`: 운영 우편(이슈 #69, `docs/plans/2026-12-06-운영-우편.md`). 표 `mail`·`mail_box`와 `mail_inbox`, `mail_claim`, 관리 `admin_mail_recipients`, `admin_send_mail`, `admin_mail_list`를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **2026-12-06 실제 서버에 적용함**(주인 승인, `db push`로 셋을 함께). 이 함수가 없는 서버면 새 앱이 `mail_inbox` 404를 받고 예전처럼 오락실 우편만 보이며, 관리 창 우편 탭은 보내기에서 오류가 납니다.
    - `20261223000000_game_log.sql`: 플레이 기록(이슈 #71, `docs/plans/2026-12-06-플레이-기록.md`). 표 `game_log`와 `log_events`(로그인한 사람이 자기 뽑기·구매·판매·우편·오락실 보석·기록이 바뀐 일을 보냄), 관리 `admin_game_log`(닉네임·종류로 최근 기록 보기)를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **2026-12-06 실제 서버에 적용함**. 이 함수가 없는 서버면 새 앱이 `log_events` 404를 받으면 줄을 파일에 모아 두고 그 실행에서는 더 보내지 않으며(게임에는 영향 없음), 관리 창 기록 탭은 오류가 납니다.
    - `20261224000000_realtime.sql`: 실시간 알림 기반(이슈 #72, `docs/adr/0006-실시간-연결.md`). `saves`·`press_inbox`를 `supabase_realtime` publication에 넣고(표 권한은 그대로), `realtime.messages`에 비공개 채널 정책 셋(`user:<내 id>` 받기·Presence, `policy` 받기)을 만들고, 정책 번호·오락실 우편·운영 우편이 생기면 알림을 보내는 트리거(`policy_head_ring`, `arcade_inbox_ring`, `mail_box_ring`)를 더합니다. **`20261222000000_mail.sql` 뒤에** 올려야 합니다(`mail_box`에 트리거를 걺). **2026-12-06 실제 서버에 적용함** (mail 뒤 순서대로). 게시할 때 대시보드 Realtime 설정의 **Allow public access**를 끌지 정합니다(ADR 0006 "보안").
+   - `20261225000000_my_game_log.sql`: 내 플레이 기록 보기(이슈 #110, 뽑기 창 '이력' 탭). `my_game_log`(로그인한 사람 자기 줄만, 종류·쪽 나누기)와 색인 `game_log_user_kind_idx`를 더하고, 있던 함수·표는 바꾸지 않습니다. **`20261223000000_game_log.sql` 뒤에** 올려야 합니다. **아직 실제 서버에 올리지 않음**(다음 게시 때 `db push` 대상). 올리기 전에는 새 앱이 `my_game_log` 404를 받고 이력 탭이 조용히 이 컴퓨터 기록(`gacha_history.json`)을 보여 줍니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -445,11 +446,12 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | 함수 | 누가 | 돌려주는 것 |
 |---|---|---|
 | `log_events(p_rows jsonb)` | 로그인한 사람(내 것만) | 이번에 새로 저장한 줄 수. 줄 `{cid(uuid), device_id, app_version, at, kind, data}` 1~20줄. `data`는 객체이고 글자로 2048자 이하(서버는 모양을 모르고 크기만 봄). 다만 `gacha`는 `{"batch": 1 또는 10, "cost", "results"}`(길이 = `batch`의 배열, 칸은 `{"kind": "animal", "id", "n"(뽑은 뒤 가진 수), "dup"(선택)}` / `{"kind": "coin", "n"}` / `{"kind": "gem", "n"}`)를 서버도 확인함. 같은 `(user, cid)`는 한 번만 저장(다시 보내도 늘지 않음). `at`은 서버 지금 ±1일로 맞춤. 사람당 24시간에 3000줄까지 |
+| `my_game_log(p_kind text default 'gacha', p_limit int default 50, p_before bigint default null)` | 로그인한 사람(내 것만) | `{"rows": [{id, cid, at, created_at, device_id, device_name, app_version, kind, data}], "more"}` 최근 것(id 큰 것)이 위(1~200줄, `p_kind`가 null이면 모든 종류, `p_before`를 주면 그보다 작은 id만, `more`는 뒤에 줄이 더 있는지). `20261225000000_my_game_log.sql`, 뽑기 창 '이력' 탭이 씀 |
 | `admin_game_log(p_nickname text, p_kinds text[] default null, p_limit int default 100)` | admin/owner | `{"nickname", "rows": [{id, at, created_at, device_id, device_name, app_version, kind, data}]}` 최근 것이 위(1~200줄, `device_name`은 `devices` 표에서, `p_kinds`가 비면 모든 종류). 읽기만 하므로 `admin_log`에는 남기지 않음 |
 
 | 코드 | 나오는 곳 | 뜻 |
 |---|---|---|
-| `game_log_invalid` | `log_events` | 줄 모양이 틀림(통째로 거절), 0줄이거나 21줄 이상, 모르는 종류, `data`가 객체가 아니거나 2048자 초과 |
+| `game_log_invalid` | `log_events`, `my_game_log`(모르는 종류) | 줄 모양이 틀림(통째로 거절), 0줄이거나 21줄 이상, 모르는 종류, `data`가 객체가 아니거나 2048자 초과 |
 | `game_log_limit` | `log_events` | 24시간에 3000줄을 넘음(이번 호출은 저장하지 않음) |
 | `game_log_unknown_nickname` | `admin_game_log` | 없는 닉네임 |
 | `not_admin` | `admin_game_log` | 관리자·주인이 아님 |

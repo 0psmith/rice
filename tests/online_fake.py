@@ -25,7 +25,9 @@ arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내): mail_inbox / mail_claim (관리자 보내기·목록은 tests/admin_fake.py).
 상태: ops_mail {id: 우편 {id, title, body, gems, coins, items, to_all, created_at, expires_at(epoch 초 또는 None), by}},
 ops_box [{mail_id, user_id, claimed_at}]. mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
-시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만."""
+시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만.
+플레이 기록 (20261223000000_game_log.sql, 20261225000000_my_game_log.sql 흉내): log_events 와 my_game_log (자기 줄, 종류, id 내림차순,
+p_before, more). log_old / my_log_old = True 면 그 함수가 없는 예전 서버 (404), my_log_fail = (상태, 본문) 이면 my_game_log 를 그 답으로."""
 import datetime
 import hashlib
 import math
@@ -148,6 +150,9 @@ class FakeCloud:
         self.log_old = False        # 참이면 log_events 가 없는 예전 서버 (404)
         self.log_fail = None        # (상태, 본문): log_events 를 이 답으로 (서버 오류·하루 상한 흉내)
         self.log_cap = 3000          # 사람당 24시간 상한
+        self.my_log_old = False     # 참이면 my_game_log 가 없는 예전 서버 (404)
+        self.my_log_fail = None     # (상태, 본문): my_game_log 를 이 답으로
+        self.my_log_asks = []       # my_game_log 로 받은 요청 본문
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -195,6 +200,7 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/mail_inbox", self._mail_inbox)
         s.on("POST", "/rest/v1/rpc/mail_claim", self._mail_claim)
         s.on("POST", "/rest/v1/rpc/log_events", self._log_events)
+        s.on("POST", "/rest/v1/rpc/my_game_log", self._my_game_log)
         # 서버 콘텐츠 (표 content, 버킷 content)
         self.content = {}           # (kind, id) -> 행
         self.content_objects = {}   # 버킷 경로 -> bytes
@@ -1128,6 +1134,34 @@ class FakeCloud:
                 self.log_rows.append(dict(r, id=len(self.log_rows) + 1, user_id=uid, created_at=now,
                                           at=min(max(at, now - 86400), now + 86400)))
             return 200, len(new)
+
+    def _my_game_log(self, req):
+        """my_game_log: 로그인한 사람 자기 줄만, p_kind (null 이면 모두, 모르는 종류는 game_log_invalid), id 내림차순, p_limit 1~200
+        (기본 50), p_before 보다 작은 id 만, more"""
+        from ssalmeok.net.game_log import KINDS
+        b = req.json() or {}
+        self.my_log_asks.append(b)
+        if self.my_log_old:
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.my_game_log"}
+        if self.my_log_fail is not None:
+            return self.my_log_fail
+        uid, bad = self._arcade_user(req)
+        if bad:
+            return bad
+        kind = b.get("p_kind", "gacha")
+        if kind is not None and kind not in KINDS:
+            return err("game_log_invalid")
+        limit = min(max(b.get("p_limit") or 50, 1), 200)
+        before = b.get("p_before")
+        with self.lock:
+            rows = sorted((g for g in self.log_rows if g["user_id"] == uid and (kind is None or g["kind"] == kind)
+                           and (before is None or g["id"] < before)), key=lambda g: -g["id"])
+            page = rows[:limit]
+            return 200, {"more": len(rows) > limit, "rows": [
+                {"id": g["id"], "cid": g["cid"], "at": iso(g["at"]), "created_at": iso(g["created_at"]), "device_id": g["device_id"],
+                 "device_name": next((d.get("p_device_name") for u, d in reversed(self.devices)
+                                     if u == uid and d.get("p_device_id") == g["device_id"]), None),
+                 "app_version": g["app_version"], "kind": g["kind"], "data": g["data"]} for g in page]}
 
     def _mail_missing(self):
         return 404, {"code": "PGRST202", "message": "Could not find the function public.mail_inbox"}
