@@ -72,6 +72,7 @@ npx supabase migration list            # 다시 확인 (모든 줄에 Remote 가
 ```
 
 - 처음 쓰는 컴퓨터면 `npx supabase login`, `npx supabase link --project-ref <프로젝트-id>`가 먼저 필요합니다([online-setup.md](online-setup.md)).
+- **Supabase CLI v3부터**는 `migration list`·`db push`가 기본으로 로컬 DB를 봅니다. 운영 서버는 `--remote`로 고르는데, 이 네트워크처럼 IPv6가 안 되면 `DbConfigIpv6Error`가 나므로 IPv4 pooler 주소를 직접 줍니다: `--remote="postgresql://postgres.<프로젝트-id>:<비밀번호(URL 인코딩)>@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres"`. `.env`의 DB 비밀번호에 역슬래시가 있어서, bash에서 `. ./.env`로 읽으면 값이 바뀌어 인증이 실패합니다(파일 값을 그대로 읽어 URL 인코딩). 에이전트가 실행하면 `db push`가 확인을 요구하므로 주인 승인을 받은 뒤 `--yes`를 붙입니다.
 - `db push`는 이번 버전 것만이 아니라 **아직 안 올린 것을 모두** 올립니다. 목록에 이번 버전과 상관없는 파일이 섞여 있으면 각각이 무엇을 바꾸는지 먼저 확인합니다.
 - 먼저 올려도 되는 것: 표·함수·칸을 **더하기만** 하는 변경. 예전 앱은 새 함수를 부르지 않으므로 영향이 없습니다.
 - 순서를 따로 정해야 하는 것: 함수·칸을 지우거나 이름을 바꿈, 함수가 받는 인자나 돌려주는 모양을 바꿈, 예전 앱이 보내지 않는 칸을 필수로 만듦. 예전 앱이 아직 많으므로, 새 앱과 예전 앱이 함께 돌 수 있는 단계로 나눕니다.

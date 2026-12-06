@@ -1,4 +1,4 @@
-"""버전 올리기: src/ssalmeok/update/version.py, pyproject.toml, uv.lock 을 새 버전으로 맞추고, releases/<버전>.md 가 없으면 틀을 만듭니다.
+"""버전 올리기: src/ssalmeok/update/version.py, pyproject.toml, uv.lock, 웹 데이터(web/src/data/game-data.json)를 새 버전으로 맞추고, releases/<버전>.md 가 없으면 틀을 만듭니다.
 사용법 (프로젝트 폴더에서):  uv run python scripts/bump_version.py 2.5.0   (늘 세 자리: 주.부.수)
 그다음 releases/<버전>.md 에 바뀐 점을 쓰고 커밋한 뒤 태그를 올립니다 (docs/release.md)."""
 import pathlib
@@ -30,6 +30,7 @@ def main():
     replace_once(ROOT / "src" / "ssalmeok" / "update" / "version.py", r'^VERSION = "[^"]*"', f'VERSION = "{new}"')
     replace_once(ROOT / "pyproject.toml", r'^version = "[^"]*"', f'version = "{new}"')
     subprocess.run(["uv", "lock"], cwd=ROOT, check=True)          # uv.lock 의 프로젝트 버전도 맞춤
+    subprocess.run(["uv", "run", "python", "scripts/export_web_data.py"], cwd=ROOT, check=True)   # 웹 데이터의 버전도 맞춤
     note = ROOT / "releases" / f"{new}.md"
     if not note.exists():
         note.write_text("- (바뀐 점을 적어 주세요)\n", encoding="utf-8", newline="\n")
