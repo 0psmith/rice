@@ -554,14 +554,62 @@ class MailboxTest(ArcadeUICase):
         mw = self.open_mail(win)
         self.assertIn("아직 받은 우편이 없어요. 오락실 주간 순위 1~3등이면 월요일에 보상이 와요.", texts(mw))
 
-    def test_helper_cannot_claim(self):
+    def test_helper_click_shows_take_over_box(self):
+        """같이 치는 기기: [받기]·[모두 받기]는 눌리고, 누르면 [여기를 주 기기로] 상자 (받지는 않음, 이슈 #69)"""
         self.mail()
+        self.cloud.add_ops_mail(["u1"], title="점검 보상", gems=30)
         win = self.logged_in()
         self.svc.helping = True
+        self.svc.other_name = "폰"
         mw = self.open_mail(win)
-        self.assertIn("같이 치는 기기에서는 받을 수 없어요. 주 기기에서 받아 주세요.", texts(mw))
-        self.assertTrue(buttons(mw, "받기"))
-        self.assertFalse(any(b.isEnabled() for b in buttons(mw, "받기")))
+        gems = win.ctl.game.gems
+        self.assertEqual(len(buttons(mw, "받기")), 2)
+        self.assertTrue(all(b.isEnabled() for b in buttons(mw, "받기") + buttons(mw, "모두 받기")))
+        buttons(mw, "받기")[0].click()
+        self.idle()
+        buttons(mw, "모두 받기")[0].click()
+        self.idle()
+        self.assertEqual(len(self.svc.asker.blocked), 2)                  # 누를 때마다 안내 상자
+        self.assertEqual(win.ctl.game.gems, gems)
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/mail_claim"), [])
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_claim"), [])
+
+    def test_ops_and_arcade_together(self):
+        """운영 우편과 오락실 주간 보상이 한 목록에 (최근 것이 위), 운영 우편은 제목·내용·보상·기한"""
+        self.mail(rid=1, rank=2, gems=30)
+        end = self.cloud.server_time() + 7 * 86400
+        self.cloud.add_ops_mail(["u1"], title="점검 보상", body="서버 점검으로 불편을 드려 죄송해요.\n작은 선물을 보내요.",
+                                gems=30, coins=1000, expires_at=end)
+        self.cloud.add_ops_mail(["u1"], title="공지만", body="이번 주말 이벤트가 있어요.")
+        self.cloud.ops_mail[1]["items"] = [{"kind": "animal", "id": "cat", "n": 2}, {"kind": "skin", "id": "green", "n": 1},
+                                           {"kind": "basket", "id": "", "n": 1}]
+        old = self.cloud.add_ops_mail(["u1"], title="지난 보상", gems=5, expires_at=self.cloud.server_time() + 3600)
+        self.cloud.ops_mail[old]["created_at"] -= 10 * 86400                  # 오래된 우편
+        self.cloud.ops_mail[old]["expires_at"] = self.cloud.server_time() - 60
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        t = texts(mw)
+        for want in ("점검 보상", "공지만", "'단어 소나기' 2등", "지난 보상", "기한 지남"):
+            self.assertIn(want, t)
+        self.assertTrue(any("보석 30 · 코인 1,000 · " in x and "까지\n" in x for x in t), t)
+        self.assertTrue(any(x.endswith("스킨: 기본 녹색 (이미 가짐) · 바구니 확장 +100칸") for x in t), t)
+        self.assertEqual(len(buttons(mw, "받기")), 2)                       # 점검 보상, 주간 보상 (기한 지남은 버튼 없음)
+        self.assertEqual(len(buttons(mw, "확인")), 1)                       # 글만 있는 우편
+        order = [x for x in t if x in ("점검 보상", "공지만", "'단어 소나기' 2등", "지난 보상")]
+        self.assertEqual(order, ["공지만", "점검 보상", "'단어 소나기' 2등", "지난 보상"])
+        self.shot(mw, "mailbox_ops")
+        gems, coins = win.ctl.game.gems, win.ctl.game.farm["coins"]
+        buttons(mw, "모두 받기")[0].click()
+        self.idle()
+        self.idle()
+        self.assertEqual(win.ctl.game.gems, gems + 60)
+        self.assertEqual(win.ctl.game.farm["coins"], coins + 1000)
+        t = texts(mw)
+        self.assertTrue(any("'점검 보상' 우편을 받았어요: 보석 30 · 코인 1,000 · 동물: " in x for x in t), t)
+        self.assertEqual(win.ctl.game.farm["animals"].get("cat"), 2)
+        self.assertEqual(buttons(mw, "받기") + buttons(mw, "확인") + buttons(mw, "모두 받기"), [])
+        self.assertIn("기한 지남", t)
+        self.shot(mw, "mailbox_ops_claimed")
 
 
 class FameTest(ArcadeUICase):

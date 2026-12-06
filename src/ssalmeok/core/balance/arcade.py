@@ -38,4 +38,15 @@ GAME_RANGES = {
 }
 
 CLAIMED_KEEP = 20           # 농장 arcade.claimed 에 남기는 받은 보너스 번호 수 (최근 것만)
+MAIL_KEY_BASE = 10 ** 12    # 운영 우편(이슈 #69)을 arcade.claimed 에 적을 때 우편 번호에 더하는 수 (오락실 주간 보상 번호와 겹치지 않게).
+#                             새 칸을 만들지 않고 이 목록을 같이 써서 예전 앱·웹도 그대로 남김 (0 이상 정수만 보므로). docs/plans/2026-12-06-운영-우편.md
+# 운영 우편 물건(items: [{"kind", "id", "n"}]) 종류. 서버 private.mail_items_ok 와 같은 목록 (Game.grant 가 더함).
+# id 가 있는 종류: 동물·스킨·효과·글꼴·작물(콘텐츠 id, 예: rice)·작물 레벨업(작물 id)·작물 부스트(BOOST id)·레벨 부스터(배수 글자, 예: "2").
+# id 가 없는 종류('' ): 자동 수확·바구니 확장·화면 안 동물 칸·작업표시줄 동물 칸.
+MAIL_ITEM_KINDS = ("animal", "skin", "effect", "font", "crop", "level", "auto", "basket", "boost", "lboost", "slot",
+                   "walk_slot")
+MAIL_ITEM_NO_ID = ("auto", "basket", "slot", "walk_slot")
+MAIL_ITEM_ONE = ("skin", "effect", "font", "crop", "auto")      # 한 번만 의미가 있음 (n 은 1)
+MAIL_ITEMS_MAX = 20         # 우편 하나의 물건 줄 수
+MAIL_ITEM_N_MAX = 100       # 한 줄의 개수
 ARCADE_GEMS_MAX = 10000     # 농장 arcade.gems(오늘 번 보석) 읽을 때 상한. 넘으면 이상한 값으로 보고 0

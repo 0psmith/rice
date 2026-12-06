@@ -47,6 +47,15 @@ ADMIN_MESSAGES = {
     "arcade_busy": "게임을 너무 자주 시작했어요. 잠시 뒤에 다시 해 주세요.",
     "arcade_run_invalid": "이 판은 이미 끝났거나 인정되지 않아요.",
     "arcade_config_invalid": "오락실 설정 값이 올바르지 않아요.",
+    # 운영 우편 (net/mail.py, supabase/migrations/20261222000000_mail.sql). mail_title·mail_body·mail_reward 는 앱의 검사만 씀
+    "mail_invalid": "우편 값이 올바르지 않아요. 제목은 1~40자, 내용은 500자까지, 보석은 0~1,000, 코인은 0~10,000,000, 물건은 20줄까지예요.",
+    "mail_title": "제목은 1~40자로 써 주세요.",
+    "mail_body": "내용은 500자까지 쓸 수 있어요.",
+    "mail_reward": "보석은 0~1,000개, 코인은 0~10,000,000까지 정할 수 있어요.",
+    "mail_items": "보낼 물건이 맞지 않아요 (20줄까지, 줄마다 개수 1~100).",
+    "mail_to_invalid": "받는 사람을 정해 주세요. 닉네임은 한 번에 100명까지예요.",
+    "mail_unknown_nickname": "없는 닉네임이 있어서 보내지 않았어요.",
+    "mail_expiry_invalid": "기한은 지금부터 10분 뒤부터 365일 안으로 정해 주세요.",
 }
 
 

@@ -12,8 +12,11 @@
 -- 3) Broadcast 초인종 (표를 열지 않고 알림만 보냄, realtime.send):
 --    - policy_head_state 의 번호가 바뀌면 'policy' 채널에 event 'policy' {version}. 이 표는 anon·authenticated 가 읽을 수 없어
 --      postgres_changes 대신 이 방법을 씁니다 (앱은 알림을 받으면 policy_head() 로 다시 물음).
---    - arcade_inbox 에 우편(주간 보상)이 생기면 'user:<받는 사람>' 채널에 event 'mail' {kind: 'arcade'}. 이 표도 사용자가 직접
---      읽을 수 없습니다(arcade_mailbox RPC 로만). 운영 우편 표(이슈 #69)는 그 마이그레이션에서 같은 방식으로 더합니다.
+--    - 우편이 생기면 'user:<받는 사람>' 채널에 event 'mail': 오락실 주간 보상(arcade_inbox) {kind: 'arcade'},
+--      운영 우편(mail_box, 20261222000000_mail.sql) {kind: 'ops'}. 두 표 모두 사용자가 직접 읽을 수 없습니다
+--      (arcade_mailbox·mail_inbox RPC 로만). Realtime 만을 위해 mail_box 에 본인 읽기 정책을 더하지 않습니다:
+--      REST 로도 열리고(받은 시각까지 보임), 알림에는 '왔다'만 있으면 되기 때문입니다.
+--      '전체'에게 보내면 계정 수만큼 알림이 나갑니다 (한 통에 계정 수 + 켜 둔 앱 수만큼 메시지, ADR 0006 "요금제 상한").
 --    - 알림을 보내지 못해도(Realtime 이 없는 로컬 DB 등) 원래 일은 그대로 되게 오류를 삼킵니다. 앱은 주기 조회로도 받습니다.
 -- 공개(public) 채널은 쓰지 않습니다. 대시보드 Realtime 설정의 'Allow public access' 를 끄면 공개 키로 아무 채널에나 Broadcast 를
 -- 보내 메시지 한도를 쓰는 일을 막을 수 있습니다 (ADR 0006 "보안").
@@ -75,4 +78,22 @@ $$;
 create trigger arcade_inbox_ring after insert on public.arcade_inbox
   for each row execute function private.ring_arcade_mail();
 
-revoke all on function private.ring_policy(), private.ring_arcade_mail() from public, anon, authenticated;
+create function private.ring_ops_mail()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  begin
+    perform realtime.send(jsonb_build_object('kind', 'ops'), 'mail', 'user:' || new.user_id::text, true);
+  exception when others then
+    null;                               -- 알림을 못 보내도 우편은 들어가야 함
+  end;
+  return null;
+end
+$$;
+
+create trigger mail_box_ring after insert on public.mail_box
+  for each row execute function private.ring_ops_mail();
+
+revoke all on function private.ring_policy(), private.ring_arcade_mail(), private.ring_ops_mail()
+  from public, anon, authenticated;

@@ -35,6 +35,8 @@
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
    - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - `20261221000000_arcade_top_per_user.sql`: 관리 창 오락실 탭의 상위 판을 사람마다 최고 판만(이슈 #33). `admin_arcade_top(text)`를 지우고 `admin_arcade_top(text, boolean default false)`로 다시 만들므로 예전 앱의 호출(`p_game`만)은 그대로 모든 판을 받습니다. 올리기 전에는 새 앱이 404를 받고 예전 호출로 모든 판을 받아 앱에서 사람마다 첫 판만 남깁니다(10판 안에서만 고르므로 사람 수가 10보다 적을 수 있음).
+   - `20261222000000_mail.sql`: 운영 우편(이슈 #69, `docs/plans/2026-12-06-운영-우편.md`). 표 `mail`·`mail_box`와 `mail_inbox`, `mail_claim`, 관리 `admin_mail_recipients`, `admin_send_mail`, `admin_mail_list`를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 올리기 전에는 새 앱이 `mail_inbox` 404를 받고 예전처럼 오락실 우편만 보이며, 관리 창 우편 탭은 보내기에서 오류가 납니다.
+   - `20261224000000_realtime.sql`: 실시간 알림 기반(이슈 #72, `docs/adr/0006-실시간-연결.md`). `saves`·`press_inbox`를 `supabase_realtime` publication에 넣고(표 권한은 그대로), `realtime.messages`에 비공개 채널 정책 셋(`user:<내 id>` 받기·Presence, `policy` 받기)을 만들고, 정책 번호·오락실 우편·운영 우편이 생기면 알림을 보내는 트리거(`policy_head_ring`, `arcade_inbox_ring`, `mail_box_ring`)를 더합니다. **`20261222000000_mail.sql` 뒤에** 올려야 합니다(`mail_box`에 트리거를 걺). **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 1단계 앱은 아직 연결하지 않으므로, 올리지 않아도 앱 동작은 같습니다. 2단계를 게시할 때 대시보드 Realtime 설정의 **Allow public access**를 끌지 정합니다(ADR 0006 "보안").
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -414,6 +416,26 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `arcade_run_invalid` | `arcade_finish`, `admin_arcade_void` | 내 판이 아님, 이미 끝남, 2시간 지남, 없는 판, 판의 게임을 더는 모름 |
 | `arcade_config_invalid` | `admin_arcade_config` | 객체가 아님, 모르는 칸·게임, 숫자가 아님, 범위 밖, 정수 칸에 소수, 저장하면 4096자 넘음 |
 | `not_admin` | `admin_arcade_*` | 관리자·주인이 아님 |
+
+### 운영 우편 (`20261222000000_mail.sql`, 아직 실제 서버에 적용하지 않음)
+
+설계는 `docs/plans/2026-12-06-운영-우편.md`. 표 `mail`, `mail_box`는 RPC로만 씁니다. 전체에게 보내면 보내는 순간 있던 계정마다 `mail_box` 줄을 만듭니다.
+
+| 함수 | 누가 | 돌려주는 것 |
+|---|---|---|
+| `mail_inbox()` | 로그인한 사람 | `{"now", "mail": [{id, title, body, gems, coins, items, created_at, expires_at, claimed_at}] (최근 30), "arcade": [{id, game, week, rank, gems, created_at, claimed_at}] (최근 30)}`. 오락실은 끝난 주를 먼저 정산. 새 앱이 1분마다 부름 |
+| `mail_claim(p_ids bigint[])` | 로그인한 사람 | 이번에 받음으로 바꾼 수 (내 것, 아직 받지 않음, 기한이 없거나 지나지 않은 것만) |
+| `admin_mail_recipients(p_nicknames text[], p_all boolean default false)` | admin/owner | `{"count", "missing"}`: 받을 계정 수와 모르는 닉네임 (쓰지 않음) |
+| `admin_send_mail(p_title text, p_body text, p_gems int, p_coins bigint, p_nicknames text[], p_all boolean, p_expires_at timestamptz default null, p_items jsonb default '[]')` | admin/owner | `{"id", "recipients"}`. 제목 1~40자, 글 500자, 보석 0~1000, 코인 0~10,000,000, 물건 `[{"kind", "id", "n"}]` 20줄(종류는 정해진 목록, id 모양만, n 1~100), 닉네임 1~100개, 기한은 없음 또는 10분 뒤~365일 안 |
+| `admin_mail_list()` | admin/owner | `[{id, title, body, gems, coins, items, to_all, recipients, claimed, created_at, expires_at, by}]` 최근 30 |
+
+| 코드 | 나오는 곳 | 뜻 |
+|---|---|---|
+| `mail_invalid` | `admin_send_mail` | 제목·글·보석·코인·물건이 범위 밖 |
+| `mail_to_invalid` | `admin_mail_recipients`, `admin_send_mail` | 전체가 아닌데 닉네임이 0개이거나 100개 넘음 |
+| `mail_unknown_nickname` | `admin_send_mail` | 없는 닉네임이 있음(`detail`에 ', '로). 아무에게도 보내지 않음 |
+| `mail_expiry_invalid` | `admin_send_mail` | 기한이 지금부터 10분 안쪽이거나 365일 넘음 |
+| `not_admin` | `admin_mail_*`, `admin_send_mail` | 관리자·주인이 아님 |
 
 ### 서버 함수 (`POST /functions/v1/<이름>`, `Authorization: Bearer <access_token>`)
 

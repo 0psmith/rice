@@ -617,7 +617,7 @@ class MainWindow(QWidget):
         self.show_popup(self.mailbox_win, 60)
 
     def arcade_mail(self, text):
-        """새 우편(주간 보상) 안내. 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이 목록 맨 위에,
+        """새 우편(오락실 주간 보상, 운영 우편) 안내. 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이 목록 맨 위에,
         둘 다 아니면 기다리지 않는 안내 상자 (이미 떠 있으면 그 상자에 한 줄 더함)."""
         for w in (self.mailbox_win, self.arcade_win):
             if w is not None and w.isVisible():
@@ -630,7 +630,7 @@ class MainWindow(QWidget):
                 return
         except RuntimeError:                        # 닫혀서 지워진 상자
             pass
-        box = QMessageBox(QMessageBox.Information, "오락실", text, QMessageBox.Ok, self)
+        box = QMessageBox(QMessageBox.Information, "우편함", text, QMessageBox.Ok, self)
         box.setWindowModality(Qt.NonModal)
         box.setAttribute(Qt.WA_DeleteOnClose, True)
         self.arcade_box = box
@@ -726,7 +726,7 @@ class MainWindow(QWidget):
         mail = bool(svc is not None and svc.enabled and svc.logged_in and self.ctl.arcade is not None)
         if svc is not None and svc.enabled and (mail or svc.is_owner() or can_admin(svc.role)):
             menu.addSeparator()
-            if mail:                                 # 오락실 주간 보상 우편함 (로그인했을 때만)
+            if mail:                                 # 우편함: 오락실 주간 보상·운영 우편 (로그인했을 때만)
                 menu.addAction(mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
             if svc.is_owner():
                 menu.addAction("권한", lambda: self.open_roles())

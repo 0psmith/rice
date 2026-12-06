@@ -12,19 +12,28 @@
 - short    판이 min_seconds 보다 짧음 (보석 0). 서버·앱 어느 쪽이든 (rejected·helper 가 아니면) 이것으로 보임
 capped 는 하루 상한 때문에 점수만큼 받지 못했을 때 True 입니다.
 
-주간 보상 우편함(1~3등, 우클릭 "우편함" 창): refresh() 가 설정을 받은 뒤 우편함(받은 것도 포함, net.arcade.Arcade.mailbox)을
-읽어 mail 에 두고 mail_changed 를 보냅니다. **자동으로 받지 않습니다.** 받을 우편이 새로 생기면 mail_arrived(안내 글)를 한 번.
-claim(ids) 가 받기: 항목마다 Controller.arcade_bonus(농장 arcade.claimed 에 번호를 적고 보석을 더해 바로 저장) -> bonus(안내 글)
--> 저장이 된 뒤에만 서버에 '받음'(claim) -> 우편함을 다시 읽음. 중간에 꺼져도 다음 refresh 때 claimed 에 있는데 서버가 아직
-안 받은 번호는 보석 없이 '받음'만 다시 알립니다 (두 번 받지도 잃지도 않음). 같이 치는 기기는 보기만 하고 받지 못합니다."""
+우편함(우클릭 "우편함" 창): 오락실 주간 보상(1~3등)과 운영 우편(관리자가 보낸 보석·코인·글, 이슈 #69)을 한 목록으로 둡니다.
+refresh() 가 (config 면 설정도 받고) 우편함(net.mail.Mailbox.inbox: 받은 것도 포함, 최근 것이 위)을 읽어 mail 에 두고
+mail_changed 를 보냅니다. **자동으로 받지 않습니다.** 받을 우편이 새로 생기면 mail_arrived(안내 글)를 한 번.
+줄마다 "key" 는 농장 arcade.claimed 에 적는 번호입니다 (오락실은 우편 번호, 운영 우편은 MAIL_KEY_BASE + 우편 번호).
+claim(keys) 가 받기: 보상이 있는 줄마다 Controller.arcade_bonus(농장 arcade.claimed 에 번호를 적고 보석·코인을 더해 바로 저장)
+-> bonus(안내 글) -> 저장이 된 뒤에만 서버에 '받음'(종류마다 arcade_claim / mail_claim) -> 우편함을 다시 읽음. 중간에 꺼져도
+다음 refresh 때 claimed 에 있는데 서버가 아직 안 받은 번호는 보상 없이 '받음'만 다시 알립니다 (두 번 받지도 잃지도 않음).
+글만 있는 운영 우편은 농장에 적지 않고 서버에 '받음'만 알립니다. 기한이 지난 운영 우편은 받지 못합니다 (서버 시각 추정값으로 봄).
+같이 치는 기기에서 보상이 있는 우편을 받으려 하면 Controller.blocked_now 로 막아 [여기를 주 기기로] 상자가 뜹니다.
+확인 간격: 켠 지 ARCADE_FIRST_MS 뒤 한 번, 그 뒤 MAIL_CHECK_MS(1분)마다 우편함만 (로그인했을 때만), 오락실 설정은
+CONFIG_EVERY 번째마다(30분) 같이 받습니다. 1분 확인은 서버 함수 하나(mail_inbox)이고, 끝난 주가 없으면 정산 확인은 색인 몇 줄입니다."""
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ssalmeok.core.arcade import GAME_BY_ID, clean_config, gems_for
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
-from ssalmeok.view.arcade import bonus_text, mail_text
+from ssalmeok.net import policy as net_policy
+from ssalmeok.net.mail import ARCADE, COINS_MAX, GEMS_MAX, expired, has_reward
+from ssalmeok.view.arcade import bonus_text, mail_text, ops_bonus_text, post_text
 
 ARCADE_FIRST_MS = 10_000        # 앱을 켠 뒤 처음 설정·우편함을 확인할 때까지 (Controller.start_arcade)
-MAIL_CHECK_MS = 30 * 60 * 1000  # 그 뒤 설정·우편함을 다시 확인하는 간격 (켜 둔 채 월요일이 지나도 새 우편을 알게)
+MAIL_CHECK_MS = 60 * 1000       # 그 뒤 우편함을 다시 확인하는 간격 (운영 우편이 1분 안에 보이게, 이슈 #69)
+CONFIG_EVERY = 30               # 우편함 확인 이 번에 한 번 오락실 설정도 받음 (30분마다. 설정 창을 열 때도 받음)
 
 SERVER, REJECTED, OFFLINE, LOCAL, HELPER, SHORT = "server", "rejected", "offline", "local", "helper", "short"
 
@@ -43,10 +52,10 @@ class ArcadeService(QObject):
         self.cfg = clean_config(None)   # 마지막으로 받은 설정 (처음엔 기본값 DEFAULT_CONFIG)
         self.run = None                 # 지금 판 {"game", "id"(서버 판 번호, 없으면 0), "pending"(시작 답 기다림), "end"}
         self._refreshing = False
-        self._again = False
-        self.mail = []                  # 우편함 (net.arcade.clean_inbox 모양, 최근 것이 위, 받은 것 포함)
+        self._again = False             # 확인 중에 또 부름: False / "mail" / "config" (설정도)
+        self.mail = []                  # 우편함 (net.mail.clean_mailbox 의 줄 모양: 오락실·운영 우편, 최근 것이 위, 받은 것 포함)
         self.mail_user = None           # mail 을 받은 사용자 id (로그인이 바뀌면 비움)
-        self._seen = set()              # 이번 실행에서 '왔어요'를 알린 우편 번호
+        self._seen = set()              # 이번 실행에서 '왔어요'를 알린 우편 (줄의 key)
         self._claiming = False
         ctl.changed.connect(self._on_ctl_changed)
 
@@ -74,6 +83,11 @@ class ArcadeService(QObject):
         on = self._online()
         return Arcade(on.client, on.auth)
 
+    def _mailbox(self):
+        from ssalmeok.net.mail import Mailbox
+        on = self._online()
+        return Mailbox(on.client, on.auth)
+
     def left(self, game):
         """오늘 그 게임(게임 id)으로 오락실에서 더 받을 수 있는 보석 수 (이 컴퓨터의 농장 기준, 하루 상한은 게임마다)"""
         return self.ctl.game.arcade_left(game, self.cfg)
@@ -84,49 +98,59 @@ class ArcadeService(QObject):
         return cap - self.left(game), cap
 
     # ---------- 설정과 우편함 ----------
-    def refresh(self):
-        """설정을 받고(누구나), 로그인했고 같이 치는 기기가 아니면 우편함도 확인합니다. 이미 확인 중이면 끝난 뒤 한 번 더."""
+    def refresh(self, config=True):
+        """우편함을 확인합니다 (로그인했을 때만, 같이 치는 기기도 봄). config 면 오락실 설정도 받습니다(누구나).
+        이미 확인 중이면 끝난 뒤 한 번 더. 로그인하지 않았고 config 도 아니면 서버에 묻지 않습니다."""
         on = self._online()
         if on is None:
             return
+        user = self._user()
+        if not config and user is None:
+            return
         if self._refreshing:
-            self._again = True
+            self._again = "config" if config or self._again == "config" else "mail"
             return
         self._refreshing = True
-        api = self._api()
-        user = self._user()
+        api = self._api() if config else None
+        box = self._mailbox() if user is not None else None
 
         def work():
-            cfg = api.config()
-            if user is None:
+            cfg = api.config() if config else None
+            if box is None:
                 return cfg, None, None, user
             try:
-                return cfg, api.mailbox(), None, user
+                return cfg, box.inbox(), None, user
             except Exception as e:          # 우편함만 실패: 설정은 반영
                 return cfg, None, e, user
 
         on.run(work, self._refreshed, "arcade")
 
     def start_checks(self):
-        """켠 지 ARCADE_FIRST_MS 뒤 한 번, 그 뒤 MAIL_CHECK_MS 마다 refresh (Controller.start_arcade 가 부름)"""
+        """켠 지 ARCADE_FIRST_MS 뒤 한 번(설정과 우편함), 그 뒤 MAIL_CHECK_MS 마다 우편함 (Controller.start_arcade 가 부름)"""
         QTimer.singleShot(ARCADE_FIRST_MS, self, self.refresh)
+        self._ticks = 0
         self._timer = QTimer(self)
         self._timer.setInterval(MAIL_CHECK_MS)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self.tick)
         self._timer.start()
+
+    def tick(self):
+        """1분마다: 우편함, CONFIG_EVERY 번에 한 번은 설정도"""
+        self._ticks = getattr(self, "_ticks", 0) + 1
+        self.refresh(config=self._ticks % CONFIG_EVERY == 0)
 
     def _refreshed(self, res, err):
         self._refreshing = False
         if err is None and res is not None:
             cfg, rows, _mail_err, user = res
-            if cfg != self.cfg:
+            if cfg is not None and cfg != self.cfg:
                 self.cfg = cfg
                 self.changed.emit()
             if rows is not None and user == self._user():
                 self._take_mail(user, rows)
         if self._again:
-            self._again = False
-            self.refresh()
+            again, self._again = self._again, False
+            self.refresh(config=again == "config")
 
     def _user(self):
         """로그인한 사용자 id (아니면 None)"""
@@ -147,62 +171,84 @@ class ArcadeService(QObject):
 
     def claimed(self, row):
         """받은 우편인지: 서버가 받았다고 하거나 이 농장이 이미 받음 (서버에 알리기 전에 꺼진 경우)"""
-        return row.get("claimed_at") is not None or row["id"] in self.ctl.game.farm["arcade"]["claimed"]
+        return row.get("claimed_at") is not None or row["key"] in self.ctl.game.farm["arcade"]["claimed"]
+
+    def expired(self, row):
+        """받지 않은 채 기한이 지난 운영 우편인지 (서버 시각 추정값으로)"""
+        return expired(row, net_policy.server_now())
 
     def unclaimed(self):
-        """받을 수 있는 우편 (최근 것이 위)"""
-        return [m for m in self.mail if not self.claimed(m)]
+        """받을 수 있는 우편 (최근 것이 위, 기한이 지난 것은 뺌)"""
+        return [m for m in self.mail if not self.claimed(m) and not self.expired(m)]
 
     def _take_mail(self, user, rows):
         """받은 우편함을 둠. 이 농장은 받았는데 서버가 아직 모르는 번호는 '받음'만 다시 알리고, 새 우편이면 알림"""
         self._set_mail(user, rows)
         if not self._helping():
             farm_claimed = set(self.ctl.game.farm["arcade"]["claimed"])
-            lost = [m["id"] for m in rows if m.get("claimed_at") is None and m["id"] in farm_claimed]
+            lost = [m for m in rows if m.get("claimed_at") is None and m["key"] in farm_claimed and not self.expired(m)]
             if lost:
                 self._send_claim(lost, again=False)
-        new = [m for m in self.unclaimed() if m["id"] not in self._seen]
+        new = [m for m in self.unclaimed() if m["key"] not in self._seen]
         if new:
-            self._seen.update(m["id"] for m in new)
-            game = GAME_BY_ID.get(new[0]["game"]) if len(new) == 1 else None
-            self.mail_arrived.emit(mail_text(game["name"] if game else None, len(new)))
+            self._seen.update(m["key"] for m in new)
+            self.mail_arrived.emit(self._arrived_text(new))
 
-    def _send_claim(self, ids, again):
-        """저장한 뒤 서버에 '받음'. 저장하지 못하면 보내지 않음 (claimed 에 남아 보석은 다시 더하지 않고, 다음에 다시)"""
-        if self.ctl.unsaved and not self.ctl.save_now():
+    @staticmethod
+    def _arrived_text(new):
+        if all(m["kind"] == ARCADE for m in new):
+            game = GAME_BY_ID.get(new[0]["game"]) if len(new) == 1 else None
+            return mail_text(game["name"] if game else None, len(new))
+        return post_text(new[0].get("title") if len(new) == 1 else None, len(new))
+
+    def _send_claim(self, rows, again, save=True):
+        """저장한 뒤 서버에 '받음'. 저장하지 못하면 보내지 않음 (claimed 에 남아 보상은 다시 더하지 않고, 다음에 다시).
+        save 가 거짓이면(글만 있는 우편뿐) 저장하지 않고 보냄"""
+        if save and self.ctl.unsaved and not self.ctl.save_now():
             return False
         on = self._online()
         if on is None or not on.logged_in:
             return False
-        api = self._api()
+        box = self._mailbox()
+        rows = [dict(r) for r in rows]
 
-        def done(_res, _err):                           # 실패해도 다음 refresh 때 다시 (보석은 그대로)
+        def done(_res, _err):                           # 실패해도 다음 refresh 때 다시 (보상은 그대로)
             self._claiming = False
             if again:
-                self.refresh()
+                self.refresh(config=False)
         self._claiming = again
-        on.run(lambda: api.claim(ids), done, "arcade")
+        on.run(lambda: box.claim(rows), done, "arcade")
         return True
 
-    def claim(self, ids=None):
-        """우편 받기: ids(없으면 받을 것 전부, 한 번에 CLAIMED_KEEP 개까지). 보석을 더하고 저장한 뒤 서버에 '받음'을 알리고
-        우편함을 다시 읽습니다. 받기를 시작했으면 True (로그인 안 함, 같이 치는 기기, 받을 것이 없으면 False)"""
-        if not self.server_ready() or self._claiming:
+    def claim(self, keys=None):
+        """우편 받기: keys(줄의 "key", 없으면 받을 것 전부, 한 번에 CLAIMED_KEEP 개까지). 보상을 더하고 저장한 뒤 서버에 '받음'을 알리고
+        우편함을 다시 읽습니다. 받기를 시작했으면 True (로그인 안 함, 받을 것이 없으면 False).
+        같이 치는 기기에서 보상이 있는 우편을 받으려 하면 Controller.blocked_now 로 막고([여기를 주 기기로] 상자) False."""
+        if not self._logged_in() or self._claiming:
             return False
-        want = None if ids is None else set(ids)
-        rows = [m for m in reversed(self.unclaimed()) if want is None or m["id"] in want]   # 오래된 것부터
+        want = None if keys is None else set(keys)
+        rows = [m for m in reversed(self.unclaimed()) if want is None or m["key"] in want]   # 오래된 것부터
         rows = rows[:CLAIMED_KEEP]              # claimed 는 최근 CLAIMED_KEEP 개만 남으므로, 한 번에 그보다 많이 받으면 밀려난 번호를 다시 줄 수 있음
         if not rows:
             return False
+        paying = [r for r in rows if has_reward(r)]
+        if paying and (self.ctl.blocked_now() or self._helping()):
+            return False                        # 같이 치는 기기: 농장은 주 기기의 것이라 (글만 있는 우편은 확인 가능)
         cap = CONFIG_RANGES[BONUS_KEYS[0]][1]           # 서버 값이 이상해도 보상 칸의 가장 큰 값까지 (지금 설정이 아님: 정산 뒤
         #                                                 관리자가 보상을 낮춰도 몇 주 뒤 받는 우편은 적힌 만큼)
-        for r in rows:
-            gems = min(r["gems"], cap)
-            if self.ctl.arcade_bonus(r["id"], gems) and gems > 0:
-                game = GAME_BY_ID.get(r["game"])
-                self.bonus.emit(bonus_text(game["name"] if game else r["game"], gems, r["rank"]))
+        for r in paying:
+            if r["kind"] == ARCADE:
+                gems = min(r["gems"], cap)
+                if self.ctl.arcade_bonus(r["key"], gems) and gems > 0:
+                    game = GAME_BY_ID.get(r["game"])
+                    self.bonus.emit(bonus_text(game["name"] if game else r["game"], gems, r["rank"]))
+            else:
+                gems, coins = min(r["gems"], GEMS_MAX), min(r["coins"], COINS_MAX)
+                got = self.ctl.mail_bonus(r["key"], gems, coins, r.get("items") or [])
+                if got is not None:
+                    self.bonus.emit(ops_bonus_text(r["title"], gems, coins, got))
         self.mail_changed.emit()
-        return self._send_claim([r["id"] for r in rows], again=True)
+        return self._send_claim(rows, again=True, save=bool(paying))
 
     # ---------- 판 ----------
     def begin(self, game_id):
