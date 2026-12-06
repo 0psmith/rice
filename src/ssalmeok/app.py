@@ -12,7 +12,7 @@ import ctypes
 import os
 import sys
 
-from PySide6.QtCore import QTimer, qInstallMessageHandler
+from PySide6.QtCore import QEvent, QTimer, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication
 
 from ssalmeok.platform import log, single_instance
@@ -27,6 +27,18 @@ from ssalmeok.view.scale import apply_env
 SINGLE_WAIT_AFTER_UPDATE = 8.0      # 업데이트로 다시 켜질 때 이전 프로그램이 뮤텍스를 놓기를 기다리는 시간(초)
 MAC = sys.platform == "darwin"
 PERMISSION_DELAY_MS = 800           # macOS: 창이 뜬 뒤 권한 안내를 띄우기까지
+
+
+class App(QApplication):
+    """QApplication + 끝내기 요청(QEvent.Quit: macOS Dock·Cmd+Q 의 종료, 로그오프, QApplication.quit)을 기억합니다.
+    Qt 6 은 끝내기 전에 창을 모두 닫아 보고 하나라도 닫기를 무시하면 끝내기를 취소하므로, 이때는 기본 창이
+    트레이로 가지 않고 꺼지게 합니다 (MainWindow.quit_requested). 이 객체에 오는 이벤트만 보므로 가볍습니다."""
+    quit_asked = False
+
+    def event(self, e):
+        if e.type() == QEvent.Type.Quit:
+            self.quit_asked = True
+        return super().event(e)
 
 
 def debug_requested(argv, frozen=None):
@@ -69,7 +81,7 @@ def main():
         single.activate_existing()
         return
     qInstallMessageHandler(log.qt_message)
-    app = QApplication(sys.argv)
+    app = App(sys.argv)
     gc_guard.install(app)       # 순환 GC 는 화면 스레드에서만 (다른 스레드가 Qt 객체를 지우면 죽음, 이슈 #120)
     install_tips(app)           # 말풍선을 바로 띄움 (ui/widgets/tips.py)
     register_fonts()            # QApplication을 만든 뒤, 창을 만들기 전에
@@ -80,7 +92,7 @@ def main():
         win.ctl.discard_carry()                 # 보통 시작: 남은 넘김 파일은 쓸 수 없으니 지움
     win.show()
     if MAC:
-        single.listen(lambda: single.bring_to_front(win))      # 두 번째로 켜면 이 창을 앞으로
+        single.listen(win.bring_to_front)      # 두 번째로 켜면 이 창을 앞으로 (메뉴바로 숨겼어도)
         from ssalmeok.ui.windows.permission import ask_if_needed
 
         def ask():

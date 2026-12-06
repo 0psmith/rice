@@ -6,7 +6,9 @@
 상단 바의 동기화 표시, 대메뉴의 계정·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
-미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py)."""
+미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py).
+닫기(X·Alt+F4)는 설정 close_to_tray 에 따라 트레이(macOS 메뉴바)로 숨기거나 끕니다 (ui/main/tray.py, 아직 고르지 않았으면 한 번 물음).
+진짜 끄는 길(우클릭·트레이 메뉴의 종료, 업데이트·다시 켜기)은 quit_app 으로, 로그오프·Dock 종료는 quit_requested 로 늘 끕니다."""
 import os
 import time
 import traceback
@@ -18,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWi
 from ssalmeok.core import content
 from ssalmeok.core.balance.cosmetics import FONTS
 from ssalmeok.paths import resource_path
-from ssalmeok.platform import elevation
+from ssalmeok.platform import elevation, single_instance
 from ssalmeok.platform.keys import make_poller
 from ssalmeok.ui.controller import Controller
 from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
@@ -29,6 +31,7 @@ from ssalmeok.ui.main.mail_fx import MailFx
 from ssalmeok.ui.main.menu_panel import MenuPanel
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
+from ssalmeok.ui.main.tray import TrayKeeper
 from ssalmeok.ui.main.walkers import WalkerManager
 from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W, SCALE_HINT_MS
 from ssalmeok.ui.theme.images import get_movie
@@ -102,6 +105,9 @@ class MainWindow(QWidget):
         self.setFixedWidth(MINI_W if self.mini else NORMAL_W)
         self.assets = AnimalAssets()                 # 동물 그림 (시트 / GIF)
         self.walkers = WalkerManager(self.game, self.assets, self.settings, lambda: self.mini)   # 작업표시줄 동물
+        self._quitting = False                       # True 면 닫기가 트레이로 가지 않고 진짜 끔 (quit_app)
+        self.tray = TrayKeeper(self)                 # 닫기(X)를 누르면 트레이로 (ui/main/tray.py)
+        self.tray.sync()                             # 트레이로 보내기를 골라 두었으면 처음부터 아이콘
         self.build_ui()
         self.sync_animals()
         self.sync_walkers()
@@ -227,6 +233,7 @@ class MainWindow(QWidget):
             self.sync_mode()
             self.sync_topmost()
             self.backdrop.sync()
+            self.tray.sync()                        # 트레이로 보내기를 켜면 아이콘이 보임
         if full or kinds & {"settings", "animals", "pet_preview"}:
             self.sync_animals()
         if full or kinds & {"settings", "animals"}:
@@ -434,6 +441,7 @@ class MainWindow(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.tray.shown()
         self.sync_render()
 
     def hideEvent(self, e):
@@ -603,7 +611,7 @@ class MainWindow(QWidget):
                 pass
             self.show_note("다시 켜지 못했어요. 직접 껐다가 켜 주세요.")
             return
-        self.close()
+        self.quit_app()
 
     def relaunch_admin(self):
         """restart_app(admin=True) 의 뒷부분: 관리자 권한으로 띄우고 성공하면 끝냄. 취소·실패면 그대로 계속."""
@@ -820,7 +828,7 @@ class MainWindow(QWidget):
             menu.addSeparator()
             menu.addAction("디버그", lambda: self.open_debug())
         menu.addSeparator()
-        menu.addAction("종료", lambda: self.close())
+        menu.addAction("종료", lambda: self.quit_app())
         return menu
 
     def contextMenuEvent(self, e):
@@ -878,9 +886,39 @@ class MainWindow(QWidget):
             updater.restart(exe)
         except Exception:
             pass                                   # 파일은 이미 바뀌었으므로 다음에 직접 켜면 새 버전
+        self.quit_app()
+
+    def quit_app(self):
+        """진짜 끄기 (트레이로 보내기를 켜 두었어도). 우클릭·트레이 메뉴의 종료, 업데이트·다시 켜기가 부름."""
+        self._quitting = True
         self.close()
 
+    def bring_to_front(self):
+        """두 번째로 켜거나 트레이 아이콘을 누르면: 숨긴·최소화한 창을 보이고 앞으로 가져옴"""
+        self.tray.show_window()
+
+    if os.name == "nt":
+        def nativeEvent(self, event_type, message):
+            """두 번째로 켠 쌀먹이 보낸 '창 보이기' 메시지 (platform/single_instance.py). 숨긴 창은 다른 프로세스가 직접 못 띄움"""
+            if single_instance.is_activate(event_type, message):
+                QTimer.singleShot(0, self.bring_to_front)
+                return True, 0
+            return super().nativeEvent(event_type, message)
+
+    def quit_requested(self):
+        """프로그램 끝내기 요청 중인지 (로그오프·시스템 종료, macOS Dock·Cmd+Q 의 종료: app.py 의 App.quit_asked).
+        그때 닫히면 트레이로 가지 않고 끔 (닫기를 무시하면 Qt 가 끝내기를 취소함)"""
+        app = QApplication.instance()
+        try:
+            return bool(app is not None and (getattr(app, "quit_asked", False) or app.isSavingSession()))
+        except Exception:
+            return False
+
     def closeEvent(self, e):
+        if not self.tray.on_close(self._quitting or self.quit_requested()):
+            e.ignore()                           # 트레이로 숨겼거나, 묻는 상자에서 취소함
+            return
+        self.tray.shutdown()
         self.ctl.save_now()
         try:
             if self.ctl.game_log is not None:

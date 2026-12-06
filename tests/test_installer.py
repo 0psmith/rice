@@ -146,7 +146,7 @@ class _FakeWin(QObject):
     def restart_for_update(self, exe):
         self.restarted.append(exe)
 
-    def close(self):
+    def quit_app(self):
         self.closed += 1
 
 

@@ -266,7 +266,7 @@ class UpdateManager(QObject):
             if w is not None:
                 w.show_error(str(e))
             return
-        self.win.close()                              # 설치 파일이 이 프로세스가 끝나기를 기다렸다가 설치함
+        self.win.quit_app()                           # 설치 파일이 이 프로세스가 끝나기를 기다렸다가 설치함 (트레이로 가지 않고 끔)
 
 
 class UpdateWindow(PopupWindow):
