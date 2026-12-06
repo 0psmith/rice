@@ -773,12 +773,15 @@ class MainWindow(QWidget):
     def toggle_menu(self):
         """대메뉴 버튼: 판을 열고 닫습니다."""
         panel = self.menu_panel
+        btn = self.topbar.buttons["menu"]
         if panel.isVisible():
             panel.close()
             return
         hide_all()
         panel.set_entries(self.menu_entries())
-        panel.open_under(self.topbar.buttons["menu"])
+        panel.open_under(btn)
+        if not panel.isVisible() and hasattr(btn, "set_held"):
+            btn.set_held(False)                  # 판이 안 열렸으면 뗄 때 잡아 둔 누른 모양을 풂
 
     def build_menu(self):
         """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
