@@ -1,7 +1,7 @@
 -- 관리자 기능: 관리자 권한, 배율, 시즌, 매크로 의심 풀기. 실행: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(36);
 -- 최소 버전 막기(09)는 이 파일에서 시즌 시작이 다시 켜는지만 봄
 delete from public.app_config where key = 'min_app_version';
 
@@ -17,7 +17,7 @@ insert into public.profiles (user_id, nickname, role) values
   ('d2000000-0000-0000-0000-00000000000d', 'Plain', 'user');
 insert into public.saves (user_id, farm, level, total) values
   ('b2000000-0000-0000-0000-00000000000b', '{"coins": 5, "animals": {"cat": 1}}', 9, 4000),
-  ('d2000000-0000-0000-0000-00000000000d', '{"coins": 7}', 5, 200);
+  ('d2000000-0000-0000-0000-00000000000d', '{"coins": 7, "dev": "edited"}', 5, 200);
 update public.stats set flagged = true, flag_reason = 'edited' where user_id = 'd2000000-0000-0000-0000-00000000000d';
 
 -- ---------- 권한 ----------
@@ -80,6 +80,14 @@ reset role;
 select results_eq($$ select flagged, flag_reason, day_base from public.stats
                      where user_id = 'd2000000-0000-0000-0000-00000000000d' $$,
                   $$ values (false, null::text, 200::bigint) $$, '표시를 끄고 하루 기준을 지금 total 로');
+select is((select farm ? 'dev' from public.saves where user_id = 'd2000000-0000-0000-0000-00000000000d'), false,
+          '풀면 농장 기록의 dev 표시도 지움 (이슈 #131: 안 지우면 다음 올리기에서 다시 표시됨)');
+select is((select farm ->> 'coins' from public.saves where user_id = 'd2000000-0000-0000-0000-00000000000d'), '7',
+          '다른 칸은 그대로');
+-- 푼 뒤 같은 기록이 다시 올라와도(dev 없음) 표시가 켜지지 않음
+update public.saves set total = total + 1 where user_id = 'd2000000-0000-0000-0000-00000000000d';
+select is((select flagged from public.stats where user_id = 'd2000000-0000-0000-0000-00000000000d'), false,
+          '푼 뒤 올려도 다시 표시되지 않음');
 
 -- ---------- 시즌 ----------
 set local role anon;
