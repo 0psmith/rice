@@ -38,6 +38,8 @@ OPEN_TIMEOUT_S = 10.0           # 웹소켓 연결(TLS·업그레이드 포함)�
 BACKOFF_BASE_S = 1.0            # 다시 연결 대기: 1, 2, 4, ... 초 (흔들기로 절반~전부)
 BACKOFF_CAP_S = 60.0            # 다시 연결 대기 상한
 FULL_WAIT_S = 300.0             # 접속 상한(too_many_connections)이면 적어도 이만큼 쉼 (서버에 몰려들지 않게)
+STABLE_S = 30.0                 # 채널이 이만큼 멀쩡히 붙어 있었을 때만 다시 들어가기 대기를 처음부터 셈
+AUTH_STRIKES = 3                # 권한(auth)으로 이만큼 이어 거절되면 접속 상한처럼 FULL_WAIT_S 쉼
 POLL_S = 0.25                   # 받기를 기다리는 한 번의 시간 (보낼 일·멈춤을 이 간격으로 봄)
 MAX_SIZE = 2 * 1024 * 1024      # 받는 한 메시지 상한 (postgres_changes 는 서버에서 1MB 까지)
 
@@ -198,8 +200,9 @@ def backoff(attempt, rng=random.random, base=BACKOFF_BASE_S, cap=BACKOFF_CAP_S):
 
 
 def wait_for(reason, attempt, rng=random.random, base=BACKOFF_BASE_S, cap=BACKOFF_CAP_S):
-    """이유에 맞는 대기: 접속 상한이면 적어도 FULL_WAIT_S (상한도 그만큼 올림)"""
-    if reason == TOO_MANY:
+    """이유에 맞는 대기: 접속 상한이거나 권한으로 AUTH_STRIKES 번 넘게 이어 거절되면 적어도 FULL_WAIT_S (상한도 그만큼 올림).
+    권한 거절은 토큰을 새로 받거나 서버 설정이 바뀌기 전에는 다시 해도 같으므로 오래 쉼"""
+    if reason == TOO_MANY or (reason == AUTH and attempt + 1 >= AUTH_STRIKES):     # attempt 는 0부터 (세 번째 거절이면 2)
         return max(FULL_WAIT_S, backoff(attempt, rng, base, max(cap, FULL_WAIT_S)))
     return backoff(attempt, rng, base, cap)
 
@@ -258,6 +261,7 @@ class Channel:
         self.join_deadline = None
         self.retry_at = None        # 이 시각에 다시 들어감 (오류 뒤)
         self.attempts = 0
+        self.joined_at = None       # 마지막으로 들어간 시각 (STABLE_S 를 넘게 붙어 있었는지 볼 때)
         self.closing = False
 
     @property
@@ -503,7 +507,16 @@ class RealtimeClient:
             return
         self._set_channel(ch, CHANNEL_ERROR, reason)
         ch.join_deadline = None
-        ch.retry_at = self.clock() + wait_for(reason, ch.attempts, self.rng, self.backoff_base, self.backoff_cap)
+        self._schedule_retry(ch, reason)
+
+    def _schedule_retry(self, ch, reason):
+        """다시 들어갈 때를 정함. 들어가기 답은 받았어도 곧바로 닫히는 채널(권한 없음 등)이 대기를 늘 처음부터 세지 않게,
+        STABLE_S 넘게 붙어 있었을 때만 시도 수를 0으로 되돌림"""
+        now = self.clock()
+        if ch.joined_at is not None and now - ch.joined_at >= STABLE_S:
+            ch.attempts = 0
+        ch.joined_at = None
+        ch.retry_at = now + wait_for(reason, ch.attempts, self.rng, self.backoff_base, self.backoff_cap)
         ch.attempts += 1
 
     def _add_binding(self, ch, binding, callback):
@@ -672,7 +685,7 @@ class RealtimeClient:
             resp = p.get("response") if isinstance(p.get("response"), dict) else {}
             if p.get("status") == "ok":
                 ch.ids = reply_ids(resp, [b for b, _ in ch.bindings])
-                ch.attempts = 0
+                ch.joined_at = self.clock()    # 시도 수는 STABLE_S 넘게 붙어 있은 뒤에야 되돌림 (_schedule_retry)
                 ch.join_deadline = None
                 self._set_channel(ch, JOINED, None)
                 return JOINED
@@ -702,9 +715,7 @@ class RealtimeClient:
                     return TOO_MANY
                 if p.get("extension") == "postgres_changes":
                     self._set_channel(ch, CHANNEL_ERROR, reason)    # 채널은 열린 채: 다시 들어가 구독을 다시 만듦
-                    ch.retry_at = self.clock() + wait_for(reason, ch.attempts, self.rng, self.backoff_base,
-                                                          self.backoff_cap)
-                    ch.attempts += 1
+                    self._schedule_retry(ch, reason)
                 else:
                     ch.reason = reason      # 곧 phx_close 가 옴
         elif ev in ("phx_close", "phx_error"):
