@@ -1,4 +1,4 @@
-"""바구니 알림 테스트 (이슈 #56): 담길 때 카드의 '+N 🧺', 상단 바 바구니 표시, 꽉 참 강조와 '바구니 가득' 덧칠, 미니 바구니 그림.
+"""바구니 알림 테스트 (이슈 #56): 담길 때 카드의 '+N 🧺', 상단 바 바구니 표시, 꽉 참 강조와 '바구니 가득' 덧칠 (미니에는 바구니 표시가 없음, 이슈 #100).
 글자·규칙(view/basket.py)은 Qt 없이, 화면은 offscreen 창으로 확인합니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 기본 화면(보통·꽉 참)과 미니 화면(꽉 참) 그림을 저장합니다.
 실행:  uv run python -m unittest discover tests -p test_basket_notice.py"""
@@ -186,20 +186,14 @@ class NoticeWindowTest(WindowCase):
             self.assertGreaterEqual(lb.width(), lb.sizeHint().width(), lb.text())     # 글자가 잘리지 않음
         self.shot(win, "normal_big.png")
 
-    def test_mini_icon_and_no_pop_after_mini(self):
+    def test_no_mini_basket_and_no_pop_after_mini(self):
+        """미니에는 바구니 표시가 없음 (이슈 #100). 미니에서 담긴 것은 기본 화면으로 돌아와도 띄우지 않음"""
         win = self.window(mini=True, basket={"cap": 100, "crops": {"쌀": {"n": {"1": 100}, "coins": 2000}}})
         self.assertTrue(win.mini)
-        icon = win.mini_page.basket
-        self.assertTrue(icon.isVisible())
-        self.assertTrue(icon.full)
-        self.assertEqual(icon.stage, "full")
-        self.assertIn("꽉 찼어요", icon.toolTip())
-        icon.grab()
+        self.assertFalse(hasattr(win.mini_page, "basket"))
         self.shot(win, "mini_full.png")
         win.ctl.sell("쌀")
         APP.processEvents()
-        self.assertFalse(icon.full)
-        self.assertEqual(icon.stage, "empty")
         # 미니에서 담긴 것은 기본 화면으로 돌아와도 띄우지 않음
         ripe(win.game, "데이지")
         win.ctl.harvest("데이지")
@@ -234,10 +228,6 @@ class NoticeWindowTest(WindowCase):
             self.assertEqual(lbl.palette().color(lbl.foregroundRole()).name(), BASKET_FULL_RED, skin)
             self.assertTrue(self.card(win, "데이지").full_overlay.isVisible())
             self.shot(win, f"full_{skin}.png")
-            win.ctl.set_switch("mini", True)
-            APP.processEvents()
-            self.assertTrue(win.mini_page.basket.full)
-            self.shot(win, f"mini_full_{skin}.png")
             win.hide()                                     # 닫기는 테스트 끝에 (WindowCase 정리)
 
     def shot(self, win, name):

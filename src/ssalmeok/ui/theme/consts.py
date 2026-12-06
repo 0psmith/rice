@@ -17,7 +17,7 @@ MONEY_NAME = {"coin": "코인", "gem": "보석"}      # 재화 그림(coin_16px.
 MONEY_TIP = {"coin": "코인\n작물 수확 시 얻음", "gem": "보석\n마우스 클릭 시 확률로 얻음"}  # 상단 바 재화 그림 말풍선 (숫자 말풍선은 전체 숫자)
 MONEY_IMG = 16                                    # 재화 그림 크기
 BTN_IMG = 32                   # 상단 버튼 그림 크기: 16px 도트 그림(btn_<이름>.png / btn_<이름>_pressed.png)을 2배로
-BTN_GAP = 6                    # 상단 버튼 사이 간격
+BTN_GAP = 4                    # 상단 버튼 사이 간격 (우편함 버튼이 더해져 6 -> 4, 이슈 #100)
 PIXEL_SRC = 16                 # 도트 그림 버튼 원본 크기 (btn_<이름>.png)
 DIM_OPACITY = 0.35             # 막힌 그림 버튼(준비 중 등)을 그리는 불투명도
 

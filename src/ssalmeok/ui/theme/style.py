@@ -188,7 +188,6 @@ QLabel#mtotal {{ color: {c['HOT']}; {F(30, 'bold')} }}
 QLabel#mclock {{ color: {c['SUB']}; {F(14)} }}
 QLabel#mlvl {{ color: {c['TEXT']}; {F(14, 'bold')} }}
 QLabel#marrow {{ color: {c['SUB']}; {F(6)} }}
-QLabel#mboost {{ color: {c['HOT']}; {F(9, 'bold')} }}
 QWidget#clear {{ background: transparent; }}
 QToolTip {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 3px; {F(9)} }}
 QLabel {{ background: transparent; }}

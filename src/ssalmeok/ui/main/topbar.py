@@ -2,6 +2,7 @@
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
 글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임).
 매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates).
+대메뉴와 설정 버튼 사이에 우편함 버튼(로그인했을 때만, 받을 우편이 있으면 빨간 도트 점 set_mail, 새 우편이 오면 통통 튐 hop_mail).
 코인·보석 왼쪽에 바구니 표시(ui/main/basket_fx.py 의 BasketBadge: 그림 + '36/100', 담기면 튀고 꽉 차면 강조색, 누르면 바구니 창)."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QSizePo
 
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.main.basket_fx import BasketBadge
-from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_GAP, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
+from ssalmeok.ui.theme.consts import BASKET_FULL_RED, BOOST_ROWS, BOOST_SLOT_H, BTN_GAP, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
 from ssalmeok.ui.widgets.tips import hide_if_within
@@ -18,12 +19,14 @@ from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.ui.widgets.pixel_button import make_pixel_button
 from ssalmeok.view.macro import LOCK
 from ssalmeok.view.progress import exp_tip_text, level_progress
+from ssalmeok.view.arcade import mail_button
 from ssalmeok.view.rates import rates_badge
 
 # 상단 버튼: (키, 글자, 말풍선, 강조 여부). 그림은 images/btn_<키>.png(누른 모양 btn_<키>_pressed.png)가 있으면 도트 그림으로,
 # 없으면 글자 버튼. 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
 # 상점·뽑기·공지 같은 창 버튼은 대메뉴 하나로 묶었습니다 (누르면 펼침 판, 목록은 view/menu.py)
-BUTTONS = [("menu", "대메뉴", "대메뉴", True), ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False),
+# 우편함 버튼은 로그인했을 때만 보이고 받을 우편이 있으면 오른쪽 위에 빨간 도트 점 (set_mail, 이슈 #100)
+BUTTONS = [("menu", "대메뉴", "대메뉴", True), ("mail", "우편함", "우편함", False), ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False),
            ("close", "닫기", "닫기", False)]
 BOOST_TIPS = {"crop": "작물 부스트", "level": "레벨 부스터"}      # 부스트 그림 말풍선
 
@@ -95,11 +98,11 @@ class SyncDot(QWidget):
 class TopBar(QWidget):
     def __init__(self, actions, parent=None):
         """actions: {"menu": 함수(대메뉴 판 열기·닫기), "settings": 함수, "minimize": 함수, "close": 함수, "levels": 함수, "account": 함수,
-        "basket": 함수(바구니 창)}"""
+        "basket": 함수(바구니 창), "mail": 함수(우편함 창)}"""
         super().__init__(parent)
         self._last = {}
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 0)
+        lay.setContentsMargins(12, 12, 12, 0)
         lay.setSpacing(0)
 
         # ----- 왼쪽: 큰 숫자(실제 타자 수) + 아래에 작게 레벨 반영 타자 수 -----
@@ -159,6 +162,7 @@ class TopBar(QWidget):
         self.lvl_lbl.setObjectName("lvl")
         self.lvl_sub = OutlineLabel("")
         self.lvl_sub.setObjectName("sub")
+        self.lvl_sub.setMinimumWidth(1)            # 폭이 아주 모자라면(넓은 글꼴 + 로그인해 버튼이 늘었을 때) 끝이 잘림. 전체는 말풍선
         lv_row.addWidget(self.lvl_lbl)
         lv_row.addSpacing(12)
         lv_row.addStretch(1)
@@ -170,7 +174,7 @@ class TopBar(QWidget):
         self.lvl_bar.setFixedSize(LV_BAR_W, 6)
         vl.addWidget(self.lvl_bar, 0, Qt.AlignLeft)
         make_clickable(self.lv_box, actions["levels"])
-        lay.addWidget(pad(self.lv_box, 18, 0, 14, 8), 0, Qt.AlignBottom)
+        lay.addWidget(pad(self.lv_box, 14, 0, 10, 8), 0, Qt.AlignBottom)
 
         lay.addStretch(1)
 
@@ -184,7 +188,7 @@ class TopBar(QWidget):
         self.cps_lbl = OutlineLabel("")
         self.cps_lbl.setObjectName("cps")
         self.cps_lbl.setAlignment(Qt.AlignRight)
-        lay.addWidget(pad(self.cps_lbl, 0, 0, 14, 6), 0, Qt.AlignBottom)
+        lay.addWidget(pad(self.cps_lbl, 0, 0, 10, 6), 0, Qt.AlignBottom)
 
         # ----- 부스트 표시: 위 줄 작물 부스트, 아래 줄 레벨 부스터. 줄 자리는 고정, 켜진 것만 보임 -----
         boost_col = QWidget()
@@ -224,7 +228,7 @@ class TopBar(QWidget):
         self.basket = BasketBadge(2 * BOOST_SLOT_H)
         if actions.get("basket"):
             make_clickable(self.basket, actions["basket"])
-        lay.addWidget(pad(self.basket, 0, 0, 12, 8), 0, Qt.AlignBottom)
+        lay.addWidget(pad(self.basket, 0, 0, 10, 8), 0, Qt.AlignBottom)
 
         # ----- 재화: 위 코인, 아래 보석 -----
         money_col = QWidget()
@@ -251,7 +255,7 @@ class TopBar(QWidget):
             rl.addStretch(1)
             ml.addWidget(row)
             self.money[kind] = {"lbl": lbl, "pic": pic, "icon": pm is not None}
-        lay.addWidget(pad(money_col, 0, 0, 14, 8), 0, Qt.AlignBottom)
+        lay.addWidget(pad(money_col, 0, 0, 10, 8), 0, Qt.AlignBottom)
 
         # ----- 버튼 묶음: 버튼 둘레를 받침(PANEL 색)으로 감쌈 -----
         btnbox = QFrame()
@@ -262,6 +266,7 @@ class TopBar(QWidget):
         self.buttons = {}
         for key, text, tip, primary in BUTTONS:
             hl.addWidget(self.make_btn(key, text, primary, actions[key], tip))
+        self.buttons["mail"].setVisible(False)                         # 로그인하면 보임 (set_mail)
         btnbox.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)     # 폭이 모자라도 버튼 묶음은 눌리지 않음
         lay.addWidget(pad(btnbox, 0, 0, 0, 6), 0, Qt.AlignBottom)
 
@@ -276,6 +281,18 @@ class TopBar(QWidget):
         if self._last.get(key) != text:
             self._last[key] = text
             widget.setText(text)
+
+    def set_mail(self, logged_in, n):
+        """우편함 버튼: 로그인했을 때만 보이고, 받을 우편(n)이 있으면 오른쪽 위에 빨간 도트 점 (어느 스킨에서도 같은 색)"""
+        shown, dot, tip = mail_button(logged_in, n)
+        btn = self.buttons["mail"]
+        if shown == btn.isHidden():
+            if not shown:
+                hide_if_within(btn)
+            btn.setVisible(shown)
+        if hasattr(btn, "set_badge"):
+            btn.set_badge(BASKET_FULL_RED if dot else None)
+        set_tip(btn, tip)
 
     def set_suspect(self, on):
         """매크로 의심 중이면 큰 숫자 옆에 🔒"""
@@ -312,6 +329,7 @@ class TopBar(QWidget):
         lv, sub, ratio = level_progress(game.exp)
         self._text("lvl", self.lvl_lbl, f"Lv. {lv}")
         self._text("lvl_sub", self.lvl_sub, sub)
+        set_tip(self.lvl_sub, sub)
         val = int(1000 * ratio)
         if self._last.get("lvl_bar") != val:
             self._last["lvl_bar"] = val

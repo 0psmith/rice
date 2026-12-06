@@ -3,7 +3,6 @@
   담긴 수는 Game.basket_count(저장 안 함)가 늘어난 만큼이고, 움직이는 중에 또 담기면 수를 더해 처음부터 다시(여러 개가 겹치지 않음).
 - FullOverlay: 바구니가 꽉 차서 다 자란 채 멈춘 작물 카드 위에 '바구니 가득' 덧칠 (마우스는 아래 카드로: 수확 버튼은 그대로 눌려 안내가 뜸).
 - BasketBadge: 상단 바 코인·보석 옆 바구니 표시 (그림 + '36/100'). 담기면 살짝 튀고, 꽉 차면 경고색(BASKET_FULL_RED, 스킨과 상관없음). 누르면 바구니 창.
-- MiniBasket: 미니 화면 아래 줄 가운데의 작은 바구니 그림 (숫자 없음). 꽉 차면 경고색 동그라미 위에 꽉 찬 그림.
 타이머는 움직이는 동안(떠오름 BASKET_POP_MS, 튐 BASKET_BUMP_MS)만 돕니다."""
 import math
 
@@ -16,15 +15,13 @@ from ssalmeok.ui.theme.consts import BASKET_FULL_ON, BASKET_FULL_RED
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import set_tip
 from ssalmeok.ui.widgets.outline import OutlineLabel
-from ssalmeok.view.basket import (CARD_FULL_TEXT, badge_text, badge_tip, basket_image, basket_stage, is_full,
-                                  pop_text)
+from ssalmeok.view.basket import (CARD_FULL_TEXT, badge_text, badge_tip, basket_image, basket_stage, is_full, pop_text)
 
 BASKET_POP_MS = 800         # '+1 🧺' 이 떠올랐다 사라지는 시간
 BASKET_POP_RISE = 34        # 떠오르는 높이 (픽셀)
 BASKET_BUMP_MS = 280        # 상단 바 표시가 튀는 시간
 BASKET_BUMP_PX = 3          # 튀는 높이
 BADGE_IMG = 24              # 상단 바 바구니 그림 크기
-MINI_BASKET_IMG = 20        # 미니 바구니 그림 크기
 POP_IMG = 20                # 떠오르는 글자 옆 바구니 그림 크기
 DEFAULT_COLORS = {"BG": "#141a10", "PANEL": "#1d2618", "TEXT": "#e7efd9", "GOLD": "#e8c766"}
 
@@ -232,49 +229,3 @@ class BasketBadge(QWidget):
             self.anim.stop()
             self.anim.start()
 
-
-class MiniBasket(QWidget):
-    """미니 화면의 작은 바구니 그림 (숫자 없음). 담긴 정도에 따라 그림이 바뀌고, 꽉 차면 경고색 동그라미를 깝니다."""
-
-    def __init__(self, size, parent=None):
-        super().__init__(parent)
-        self.setObjectName("clear")
-        self.setFixedSize(size, size)
-        self.full = False
-        self.stage = "empty"
-        self.state = None
-        self.colors = None
-
-    def set_colors(self, colors):
-        self.colors = colors
-        self.update()
-
-    def set_state(self, used, cap):
-        if (used, cap) == self.state:
-            return
-        self.state = (used, cap)
-        stage, full = basket_stage(used, cap), is_full(used, cap)
-        if (stage, full) != (self.stage, self.full):
-            self.stage, self.full = stage, full
-            self.update()
-        set_tip(self, badge_tip(used, cap))
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        try:
-            p.setRenderHint(QPainter.Antialiasing)
-            if self.full:
-                c = QColor(BASKET_FULL_RED)
-                c.setAlphaF(0.85)
-                p.setPen(Qt.NoPen)
-                p.setBrush(c)
-                p.drawEllipse(QRectF(0, 0, self.width(), self.height()))
-            img = min(self.width(), MINI_BASKET_IMG)
-            pm = basket_pixmap(self.stage, img)
-            if pm is not None:
-                p.drawPixmap((self.width() - pm.width()) // 2, (self.height() - pm.height()) // 2, pm)
-            else:
-                p.setPen(QColor(BASKET_FULL_RED) if self.full else _color(self.colors, "TEXT"))
-                p.drawText(self.rect(), Qt.AlignCenter, "🧺")
-        finally:
-            p.end()

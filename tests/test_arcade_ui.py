@@ -685,10 +685,13 @@ class FameTest(ArcadeUICase):
 
 
 class MailNoticeTest(ArcadeUICase):
-    TEXT = "'단어 소나기' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요"
+    """새 우편 안내: 오락실·우편함 창이 보이면 그 창이, 아니면 기본 화면 우편함 버튼 말풍선 (안내 상자 없음, 이슈 #101.
+    말풍선 자체는 tests/test_mail_button.py)"""
+    TEXT = "'단어 소나기' 주간 보상이 왔어요"
 
     def test_notice_in_arcade_window(self):
         win = self.window()
+        self.login_as("u1")
         aw = self.open(win)
         with mock.patch.object(QMessageBox, "exec") as box_exec, mock.patch.object(QMessageBox, "open") as box_open:
             win.ctl.arcade.mail_arrived.emit(self.TEXT)
@@ -696,28 +699,28 @@ class MailNoticeTest(ArcadeUICase):
             box_exec.assert_not_called()
             box_open.assert_not_called()
         self.assertIn(self.TEXT, texts(aw))
-        self.assertIsNone(win.arcade_box)
+        self.assertFalse(win.mail_fx.bubble.isVisible())
         buttons(aw, "우편함 열기")[0].click()
         self.idle()
         self.assertTrue(win.mailbox_win.isVisible())
 
-    def test_window_closed_shows_box(self):
+    def test_window_closed_no_box(self):
+        """창이 닫혀 있어도 안내 상자는 띄우지 않음 (로그인 전이면 버튼이 없어 말풍선도 없음)"""
         win = self.window()
         win.ctl.start_arcade().mail_arrived.emit(self.TEXT)
         APP.processEvents()
-        box = win.arcade_box
-        self.assertIsNotNone(box)
-        self.assertTrue(box.isVisible())
-        self.assertIn("우편함", box.text())
-        box.close()
+        self.assertFalse(hasattr(win, "arcade_box"))
+        self.assertEqual([w for w in APP.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()], [])
+        self.assertFalse(win.mail_fx.bubble.isVisible())
 
-    def test_mailbox_open_no_box(self):
+    def test_mailbox_open_no_bubble(self):
         win = self.window()
+        self.login_as("u1")
         win.open_mailbox()
         self.idle()
         win.ctl.arcade.mail_arrived.emit(self.TEXT)
         APP.processEvents()
-        self.assertIsNone(win.arcade_box)
+        self.assertFalse(win.mail_fx.bubble.isVisible())
 
 
 class WhackTest(ArcadeUICase):

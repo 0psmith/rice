@@ -366,7 +366,8 @@ class TipsTest(Case):
         이슈 #28: 상점·뽑기·공지 버튼은 대메뉴 하나로 묶음 (판 안의 버튼 말풍선은 test_main_menu)"""
         win = self.window()
         want = {"menu": "대메뉴", "settings": "설정", "minimize": "최소화", "close": "닫기"}
-        self.assertEqual({k for k, *_ in BUTTONS}, set(want))
+        self.assertEqual({k for k, *_ in BUTTONS}, set(want) | {"mail"})     # 우편함은 로그인했을 때만 (test_mail_button)
+        self.assertEqual(win.topbar.buttons["mail"].toolTip(), "우편함")
         for key, name in want.items():
             btn = win.topbar.buttons[key]
             self.assertEqual(btn.toolTip(), name)
