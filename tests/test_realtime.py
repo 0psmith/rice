@@ -184,6 +184,8 @@ class PureTest(unittest.TestCase):
         self.assertEqual(rt.backoff(50, rng=lambda: 1.0), rt.BACKOFF_CAP_S)
         self.assertGreaterEqual(rt.backoff(50, rng=lambda: 0.0), rt.BACKOFF_CAP_S / 2)
         self.assertGreaterEqual(rt.wait_for(rt.TOO_MANY, 0, rng=lambda: 0.0), rt.FULL_WAIT_S)
+        self.assertLess(rt.wait_for(rt.AUTH, rt.AUTH_STRIKES - 2, rng=lambda: 1.0), rt.FULL_WAIT_S)
+        self.assertGreaterEqual(rt.wait_for(rt.AUTH, rt.AUTH_STRIKES - 1, rng=lambda: 0.0), rt.FULL_WAIT_S)
 
 
 class ClientTest(unittest.TestCase):
@@ -331,6 +333,34 @@ class ClientTest(unittest.TestCase):
                                                "extension": "system", "channel": "user:u1"})
         s.push("realtime:user:u1", "phx_close", {})
         self.assertTrue(wait_until(lambda: len(s.events("phx_join")) >= 2 and ch.joined))
+
+    def test_closed_right_after_join_backs_off(self):
+        """들어가기는 받아 준 뒤 곧바로 권한 오류로 닫히는 채널: 대기를 늘 처음부터 세지 않고 늘리다가 길게 쉼 (이슈 #80)"""
+        s = self.server()
+        c = self.client(s)
+        ch = c.subscribe_changes("policy", "saves", None, lambda _: None)
+        c.start()
+        for n in range(1, rt.AUTH_STRIKES + 1):
+            self.assertTrue(wait_until(lambda: ch.joined))
+            s.push("realtime:policy", "system", {"status": "error", "extension": "system",
+                                                 "message": "Unauthorized: You do not have permissions to read from this Channel topic"})
+            s.push("realtime:policy", "phx_close", {})
+            self.assertTrue(wait_until(lambda: ch.status == rt.CHANNEL_ERROR and ch.attempts == n))
+        self.assertEqual(ch.reason, rt.AUTH)
+        self.assertGreaterEqual(ch.retry_at - c.clock(), rt.FULL_WAIT_S - 5)   # 세 번째 거절 뒤에는 5분 쉼
+
+    def test_stable_channel_resets_attempts(self):
+        s = self.server()
+        now = [1000.0]
+        c = self.client(s, clock=lambda: now[0])
+        ch = c.subscribe_changes("user:u1", "saves", None, lambda _: None)
+        ch.attempts = 2
+        ch.joined_at = now[0] - rt.STABLE_S - 1           # 오래 멀쩡히 붙어 있었음
+        c._schedule_retry(ch, rt.SERVER)
+        self.assertEqual(ch.attempts, 1)
+        ch.joined_at = now[0] - 1                         # 들어가자마자 닫힘
+        c._schedule_retry(ch, rt.SERVER)
+        self.assertEqual(ch.attempts, 2)
 
     def test_close_is_quick(self):
         s = self.server()
