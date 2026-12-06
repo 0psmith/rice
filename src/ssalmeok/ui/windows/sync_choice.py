@@ -12,6 +12,7 @@ from ssalmeok.net.sync import LOCAL, SERVER
 from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
 from ssalmeok.ui.widgets.popup import modal, topmost_of
 from ssalmeok.view.online import summary_rows
+from ssalmeok.view.wrap import soft_wrap
 
 DIALOG_W = 460
 
@@ -121,8 +122,8 @@ class ConflictDialog(ChoiceDialog):
         rl.addWidget(summary_card("이 컴퓨터 기록", local), 1)
         rl.addWidget(summary_card("서버 기록", server), 1)
         self.body_lay.addWidget(row)
-        note = label(f"고르지 않은 기록도 지우지 않고 저장 폴더({save_dir})에 백업 파일로 남겨 둬요. "
-                     "설정 > 기록 > 불러오기로 다시 쓸 수 있어요.", "rdesc")
+        note = label(soft_wrap(f"고르지 않은 기록도 지우지 않고 저장 폴더({save_dir})에 백업 파일로 남겨 둬요. "
+                               "설정 > 기록 > 불러오기로 다시 쓸 수 있어요."), "rdesc")
         note.setWordWrap(True)
         self.body_lay.addWidget(note)
         self.add_button("나중에", None)

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QSlider, QVBoxLayout, QWidget
 from ssalmeok.ui.theme.consts import SLIDER_W, SWITCH_H, SWITCH_W
 from ssalmeok.ui.theme.style import font_css, font_spec, skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label
+from ssalmeok.view.wrap import soft_wrap
 
 
 class Switch(QWidget):
@@ -100,12 +101,13 @@ class RowsMixin:
         return ml, rl
 
     def text_block(self, ml, name, desc, name_font=None):
-        nm = label(name, "rname")
+        nm = label(soft_wrap(name), "rname")
+        nm.setWordWrap(True)                    # 기기 이름 등이 붙은 긴 제목도 카드 폭 안에서 줄을 바꿈
         if name_font:
             nm.setStyleSheet(font_css(font_spec(name_font, 12, "bold")))
         ml.addWidget(nm)
         if desc:
-            d = label(desc, "rdesc")
+            d = label(soft_wrap(desc), "rdesc")      # 파일 이름처럼 띄어쓰기 없는 긴 낱말도 줄을 바꿀 수 있게
             d.setWordWrap(True)
             ml.addWidget(d)
 
