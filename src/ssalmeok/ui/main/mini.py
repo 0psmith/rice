@@ -5,7 +5,7 @@ Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / update_mini_arrow
 배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼, 부스트 남은 시간)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리).
 매크로 의심 중에는 맨 위에 작은 빨간 띠(ui/main/macro.py 의 MacroBand)를 띄우고 작물 칸을 빨갛게 덧칠합니다 (set_suspect).
 아래 줄 가운데에 숫자 없는 작은 바구니 그림(ui/main/basket_fx.py 의 MiniBasket, 이슈 #56): 담긴 정도에 따라 그림이 바뀌고
-꽉 차면 강조색 동그라미 위에 꽉 찬 그림. 누르면 바구니 창."""
+꽉 차면 경고색 동그라미 위에 꽉 찬 그림. 누르면 바구니 창."""
 import os
 import time
 

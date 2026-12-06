@@ -12,6 +12,7 @@ from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from ssalmeok.core.farm import new_crop, new_farm  # noqa: E402
+from ssalmeok.ui.theme.consts import BASKET_FULL_RED  # noqa: E402
 from ssalmeok.ui.widgets import tips  # noqa: E402
 from ssalmeok.view import basket as V  # noqa: E402
 
@@ -131,6 +132,7 @@ class NoticeWindowTest(WindowCase):
         self.assertTrue(badge.full)
         self.assertEqual(badge.lbl.objectName(), "basketfull")
         self.assertIn("꽉 찼어요", badge.toolTip())
+        self.assertEqual(badge.lbl.palette().color(badge.lbl.foregroundRole()).name(), BASKET_FULL_RED)   # 스킨과 상관없는 경고색
         daisy, rice = self.card(win, "데이지"), self.card(win, "쌀")
         self.assertTrue(daisy.full_overlay.isVisible())    # 다 자란 채 멈춤
         self.assertTrue(rice.full_overlay.isHidden())      # 자라는 중이면 덧칠 없음
@@ -217,6 +219,26 @@ class NoticeWindowTest(WindowCase):
         card = self.card(win, "데이지")
         card.pop.anim.setCurrentTime(int(card.pop.anim.duration() * 0.3))
         self.shot(win, "normal.png")
+
+    def test_full_on_skins(self):
+        """꽉 찬 모습을 여러 스킨(기본 녹색, 배경 그림 봄 들판, 바다 파랑)에서: 경고색이 같고, 그림으로 확인"""
+        for skin in ("green", "spring", "blue"):
+            full = {"cap": 100, "crops": {"쌀": {"n": {"1": 100}, "coins": 2000}}}
+            crops = [new_crop("데이지"), new_crop("쌀")]
+            win = self.window(crops=crops, basket=full, skin=skin, skins=["green", skin])
+            self.assertEqual(win.ctl.look_ids()[0], skin)
+            ripe(win.game, "데이지")
+            win.refresh_all()
+            APP.processEvents()
+            lbl = win.topbar.basket.lbl
+            self.assertEqual(lbl.palette().color(lbl.foregroundRole()).name(), BASKET_FULL_RED, skin)
+            self.assertTrue(self.card(win, "데이지").full_overlay.isVisible())
+            self.shot(win, f"full_{skin}.png")
+            win.ctl.set_switch("mini", True)
+            APP.processEvents()
+            self.assertTrue(win.mini_page.basket.full)
+            self.shot(win, f"mini_full_{skin}.png")
+            win.hide()                                     # 닫기는 테스트 끝에 (WindowCase 정리)
 
     def shot(self, win, name):
         folder = os.environ.get("SSALMEOK_SHOTS")

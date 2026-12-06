@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.paths import resource_path
+from ssalmeok.ui.theme.consts import BASKET_FULL_RED
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.view.cards import card_alpha
 
@@ -198,7 +199,7 @@ QLabel#gold9 {{ color: {c['GOLD']}; {F(9)} }}
 QLabel#coin {{ color: {c['GOLD']}; {F(12, 'bold')} }}
 QLabel#gem {{ color: {c['HOT']}; {F(12, 'bold')} }}
 QLabel#basket {{ color: {c['TEXT']}; {F(11, 'bold')} }}
-QLabel#basketfull {{ color: {c['HOT']}; {F(11, 'bold')} }}
+QLabel#basketfull {{ color: {BASKET_FULL_RED}; {F(11, 'bold')} }}
 QLabel#boost {{ color: {c['HOT']}; {F(10, 'bold')} }}
 QLabel#cps {{ color: {c['SUB']}; {F(10)} }}
 QLabel#cname {{ color: {c['TEXT']}; {F(12, 'bold')} }}
