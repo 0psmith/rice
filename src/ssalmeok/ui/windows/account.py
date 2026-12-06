@@ -104,9 +104,6 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.nick_edit = self.nick_ok = self.nick_count = self.nick_hint = self.nick_cost = None
         self.rename_btn = self.rename_note = None
         content = QWidget()
-        sub, line = (skin_colors(self.ctl.look_ids()[0])[k] for k in ("SUB", "LINE"))
-        content.setStyleSheet(f"QPushButton#buy:disabled {{ background: {line}; color: {sub}; }} "     # 꺼진 버튼이 보이게
-                              f"QPushButton#ghost:disabled {{ color: {sub}; }}")
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
