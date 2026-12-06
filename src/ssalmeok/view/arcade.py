@@ -84,15 +84,33 @@ def bonus_text(game_name, gems, rank=1):
 
 # ----- 우편함 -----
 def mail_text(game_name, n):
-    """받을 우편이 새로 왔을 때 안내. 하나면 게임 이름으로, 여럿이면 개수로 (game_name 은 None 이어도 됨)"""
+    """받을 우편이 새로 왔을 때 안내 (상단 우편함 버튼 말풍선의 첫 줄, 오락실 창 안내 카드).
+    하나면 게임 이름으로, 여럿이면 개수로 (game_name 은 None 이어도 됨)"""
     if n == 1 and game_name:
-        return f"'{game_name}' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요"
-    return f"주간 보상 우편이 {_n(n)}개 왔어요. 우클릭 → 우편함에서 받아요"
+        return f"'{game_name}' 주간 보상이 왔어요"
+    return f"주간 보상 우편이 {_n(n)}개 왔어요"
+
+
+MAIL_BUBBLE_HINT = "눌러서 우편함 열기"      # 상단 우편함 버튼 말풍선 둘째 줄 (이슈 #101)
+MAIL_BUBBLE_MS = 5000                         # 말풍선이 떠 있는 시간 (마우스를 올려 두면 그동안은 그대로)
+
+
+def mail_bubble(text):
+    """새 우편 말풍선 (첫 줄, 둘째 줄). text: ArcadeService.mail_arrived 의 안내 글 (mail_text / post_text)"""
+    return text, MAIL_BUBBLE_HINT
 
 
 def mail_badge(n):
     """우클릭 메뉴 글자: 받을 우편이 있으면 개수"""
     return f"우편함 ({_n(n)})" if n > 0 else "우편함"
+
+
+def mail_button(logged_in, n):
+    """기본 화면 상단 우편함 버튼 (이슈 #100): (보일지, 빨간 점을 붙일지, 말풍선).
+    우편함은 로그인해야 쓰므로 로그인했을 때만 보이고(우클릭 메뉴 '우편함'과 같음), 받을 우편(n)이 있으면 점."""
+    if not logged_in:
+        return False, False, "우편함"
+    return True, n > 0, mail_badge(n)
 
 
 def _md(d):
@@ -161,8 +179,8 @@ def ops_bonus_text(title, gems, coins, results=()):
 def post_text(title, n):
     """운영 우편이 섞인 새 우편이 왔을 때 안내. 운영 우편 하나면 제목으로, 아니면 개수로 (title 은 None 이어도 됨)"""
     if n == 1 and title:
-        return break_long(f"'{title}' 우편이 왔어요. 우클릭 → 우편함에서 받아요")
-    return f"우편이 {_n(n)}개 왔어요. 우클릭 → 우편함에서 받아요"
+        return break_long(f"'{title}' 우편이 왔어요")
+    return f"우편이 {_n(n)}개 왔어요"
 
 
 # ----- 명예의 전당 -----

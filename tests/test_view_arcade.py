@@ -81,9 +81,15 @@ class ArcadeTextTest(unittest.TestCase):
 
 class MailTextTest(unittest.TestCase):
     def test_mail_text(self):
-        self.assertEqual(arcade.mail_text("단어 소나기", 1),
-                         "'단어 소나기' 주간 보상이 왔어요. 우클릭 → 우편함에서 받아요")
-        self.assertEqual(arcade.mail_text(None, 3), "주간 보상 우편이 3개 왔어요. 우클릭 → 우편함에서 받아요")
+        self.assertEqual(arcade.mail_text("단어 소나기", 1), "'단어 소나기' 주간 보상이 왔어요")
+        self.assertEqual(arcade.mail_text(None, 3), "주간 보상 우편이 3개 왔어요")
+        self.assertEqual(arcade.post_text("점검 보상", 1), "'점검 보상' 우편이 왔어요")
+        self.assertEqual(arcade.post_text(None, 2), "우편이 2개 왔어요")
+
+    def test_bubble(self):
+        """상단 우편함 버튼 말풍선 (이슈 #101): 첫 줄은 새 우편 안내, 둘째 줄은 누르면 열린다는 안내"""
+        self.assertEqual(arcade.mail_bubble("우편이 2개 왔어요"), ("우편이 2개 왔어요", "눌러서 우편함 열기"))
+        self.assertGreater(arcade.MAIL_BUBBLE_MS, 1000)
 
     def test_badge(self):
         self.assertEqual(arcade.mail_badge(0), "우편함")

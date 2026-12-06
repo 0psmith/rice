@@ -24,6 +24,7 @@ from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.macro import MacroBand
+from ssalmeok.ui.main.mail_fx import MailFx
 from ssalmeok.ui.main.menu_panel import MenuPanel
 from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
@@ -43,7 +44,7 @@ from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
 from ssalmeok.view import scale
-from ssalmeok.view.arcade import mail_badge
+from ssalmeok.view.arcade import mail_badge, mail_bubble
 from ssalmeok.view.menu import menu_entries
 from ssalmeok.view.online import can_admin, status_tip
 
@@ -84,7 +85,6 @@ class MainWindow(QWidget):
         self._nick_asked = False            # 닉네임 정하기 창을 이미 띄웠는지 (같은 로그인에서 한 번만)
         self.content_win = None             # 콘텐츠 관리 창 (관리자·주인, ui/windows/content)
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
-        self.arcade_box = None              # 오락실·우편함 창이 닫혀 있을 때 띄운 새 우편 안내 상자
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
@@ -136,6 +136,7 @@ class MainWindow(QWidget):
         self.start_pet_sync()
         self.ctl.start_arcade()                    # 오락실: 켠 지 10초 뒤와 30분마다 설정과 주간 보상 우편함 확인 (ui/arcade.py)
         self.ctl.arcade.mail_arrived.connect(self.arcade_mail)
+        self.ctl.arcade.mail_changed.connect(self.sync_mail)    # 상단 우편함 버튼의 빨간 점 (받기·새 우편·로그아웃)
         self.ctl.start_game_log()                  # 플레이 기록: 로그인해서 한 중요한 일을 서버에 남김, 못 보낸 것은 1분 뒤와 5분마다 (ui/game_log.py)
 
     def every(self, ms, fn):
@@ -154,6 +155,7 @@ class MainWindow(QWidget):
             "menu": self.toggle_menu, "settings": self.open_settings,
             "minimize": self.showMinimized, "close": self.close,
             "levels": self.open_levels, "account": self.open_account, "basket": self.open_basket,
+            "mail": self.open_mailbox,
         }
         self.normal_page = QWidget()               # 기본 화면
         nl = QVBoxLayout(self.normal_page)
@@ -161,6 +163,7 @@ class MainWindow(QWidget):
         nl.setSpacing(0)
         self.topbar = TopBar(actions)
         nl.addWidget(self.topbar)
+        self.mail_fx = MailFx(self.normal_page, self.topbar.buttons["mail"], self.open_mailbox)    # 새 우편: 버튼 튀기 + 말풍선
         self.menu_panel = MenuPanel(self, self.run_menu)     # 대메뉴 펼침 판 (대메뉴 버튼을 누르면 버튼 아래에 뜸)
         self.strip = CardStrip()                    # 작물 카드 영역 (휠 / 아래 막대로 좌우로 넘김)
         nl.addWidget(pad(self.strip, 12, 10, 12, 0))
@@ -169,7 +172,7 @@ class MainWindow(QWidget):
         self.animals = AnimalStrip(self.game, self.assets)    # 화면 안 동물 줄 (동물이 없어도 자리는 그대로)
         nl.addWidget(pad(self.animals, 12, 0, 12, 6))
         lay.addWidget(self.normal_page)
-        self.mini_page = MiniPage(actions["levels"], self.ctl.harvest, actions["basket"])    # 미니 화면
+        self.mini_page = MiniPage(actions["levels"], self.ctl.harvest)    # 미니 화면
         lay.addWidget(self.mini_page)
         self.normal_page.setVisible(not self.mini)
         self.mini_page.setVisible(self.mini)
@@ -203,6 +206,7 @@ class MainWindow(QWidget):
         self.menu_panel.set_colors(c["BG"], c["LINE"])
         self.mini_page.set_look(c, font)
         self.band.set_font_id(font)
+        self.mail_fx.set_font_id(font)
         self.strip.set_look(c["PANEL"], font)
         self.strip.set_basket_look(c, font)
         for w in self.popups():
@@ -339,6 +343,7 @@ class MainWindow(QWidget):
             QTimer.singleShot(0, self.open_account)
         elif not need_nick:
             self._nick_asked = False
+        self.sync_mail()
         key = (st["logged_in"], st["role"])
         if key != self._online_key:
             self._online_key = key
@@ -348,6 +353,15 @@ class MainWindow(QWidget):
                     check()
                 except Exception:
                     traceback.print_exc()
+
+    def sync_mail(self):
+        """상단 우편함 버튼: 로그인했을 때만 보이고, 받을 우편이 있으면 빨간 점 (우클릭 메뉴 '우편함 (N)'과 같은 기준)"""
+        svc, arc = self.online, self.ctl.arcade
+        logged_in = bool(svc is not None and svc.enabled and svc.logged_in and arc is not None)
+        n = len(arc.unclaimed()) if logged_in else 0
+        self.topbar.set_mail(logged_in, n)
+        if n == 0:
+            self.mail_fx.dismiss()                  # 다 받았거나 로그아웃: 말풍선도 치움
 
     def start_pet_sync(self):
         """서버 펫 받기 (ui/pet_sync.py, 따로 만드는 모듈). 아직 없으면 건너뜁니다."""
@@ -384,6 +398,7 @@ class MainWindow(QWidget):
         if mini == self.mini:
             return
         self.menu_panel.close()                  # 대메뉴 판은 기본 화면 버튼에 붙어 있음
+        self.mail_fx.dismiss()                   # 새 우편 말풍선도 (미니에서는 띄우지 않고 빨간 점만)
         key, pos = self.pos_entry()
         self.settings[key] = list(pos)           # 지금 화면의 창 위치를 먼저 적어 둠
         self.mini = mini
@@ -667,24 +682,15 @@ class MainWindow(QWidget):
         self.show_popup(self.mailbox_win, 60)
 
     def arcade_mail(self, text):
-        """새 우편(오락실 주간 보상, 운영 우편) 안내. 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이 목록 맨 위에,
-        둘 다 아니면 기다리지 않는 안내 상자 (이미 떠 있으면 그 상자에 한 줄 더함)."""
+        """새 우편(오락실 주간 보상, 운영 우편) 안내 (이슈 #101). 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이
+        목록 맨 위에 보여 줍니다. 둘 다 아니면 기본 화면의 우편함 버튼이 통통 튀고 아래로 말풍선 (ui/main/mail_fx.py, 누르면 우편함).
+        미니 화면이거나 버튼이 없으면(로그인 전) 말풍선 없이 빨간 점만 (sync_mail)."""
         for w in (self.mailbox_win, self.arcade_win):
             if w is not None and w.isVisible():
                 return
-        box = self.arcade_box
-        try:
-            if box is not None and box.isVisible():
-                box.setText(f"{box.text()}\n{text}")
-                box.raise_()
-                return
-        except RuntimeError:                        # 닫혀서 지워진 상자
-            pass
-        box = QMessageBox(QMessageBox.Information, "우편함", text, QMessageBox.Ok, self)
-        box.setWindowModality(Qt.NonModal)
-        box.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.arcade_box = box
-        box.show()
+        if self.mini or self.topbar.buttons["mail"].isHidden():
+            return
+        self.mail_fx.announce(*mail_bubble(text))
 
     def open_debug(self):
         """디버그 창 (디버그 모드에서만). ui/debug 는 여기서 처음 import 합니다 (exe 빌드에서는 빠져 있음)."""

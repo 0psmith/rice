@@ -1,14 +1,21 @@
 """쌀먹 Qt - 도트 그림 버튼. images/btn_<이름>.png(평소)와 btn_<이름>_pressed.png(누른 모양, 16px 원본)를
 버튼 크기로 키워 도트가 흐려지지 않게(가장 가까운 점으로) 그립니다. 원본을 그릴 때 키우므로 화면 배율(150% 등)에서도
-실제 화면 점 수에 맞춰 한 번만 키웁니다. 막힌 항목(set_dimmed)은 흐리게(DIM_OPACITY) 그리고 누른 모양도 바꾸지 않습니다. 누르고 있는 동안이나 held 로 잡아 둔 동안(예: 대메뉴 판이 열려 있음)은 누른 모양.
+실제 화면 점 수에 맞춰 한 번만 키웁니다. set_badge 로 오른쪽 위에 작은 도트 점(받을 우편 등)을 붙입니다. 막힌 항목(set_dimmed)은 흐리게(DIM_OPACITY) 그리고 누른 모양도 바꾸지 않습니다. 누르고 있는 동안이나 held 로 잡아 둔 동안(예: 대메뉴 판이 열려 있음)은 누른 모양.
 그림 파일이 없으면 make_pixel_button 이 글자 버튼을 대신 만듭니다."""
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QPushButton
 
 from ssalmeok.ui.theme.consts import DIM_OPACITY, PIXEL_SRC
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import set_tip
+
+BADGE_EDGE = "#3c2622"          # 도트 점 테두리 (버튼 그림 테두리와 같은 짙은 갈색)
+BADGE_DOTS = (".ooo.",          # 오른쪽 위 도트 점 모양 (원본 한 칸 = 화면 2px): o 테두리, x 안
+              "oxxxo",
+              "oxxxo",
+              "oxxxo",
+              ".ooo.")
 
 
 class PixelButton(QAbstractButton):
@@ -20,6 +27,8 @@ class PixelButton(QAbstractButton):
         self.pressed = pressed or normal
         self.held = False
         self.dimmed = False                 # 막힌 항목(준비 중 등): 흐리게 그림
+        self.badge = None                   # 오른쪽 위 도트 점 색 (set_badge, 없으면 None)
+        self.lift = 0                       # 그림을 위로 띄운 높이 (set_lift)
         if size is None:
             w, h = normal.width(), normal.height()
         elif isinstance(size, QSize):
@@ -61,9 +70,34 @@ class PixelButton(QAbstractButton):
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)   # 화면 배율이 있어도 도트 그대로
             if self.dimmed:
                 p.setOpacity(DIM_OPACITY)
-            p.drawPixmap(self.rect(), self.shown_pixmap())
+            p.drawPixmap(self.rect().translated(0, -self.lift), self.shown_pixmap())
+            if self.badge is not None:
+                self._paint_badge(p)
         finally:
             p.end()
+
+    def set_lift(self, px):
+        """그림만 px 만큼 위로 띄워 그림 (통통 튀는 움직임, ui/main/mail_fx.py). 위쪽이 비어 있는 그림이어야 잘리지 않음"""
+        px = int(px)
+        if px != self.lift:
+            self.lift = px
+            self.update()
+
+    def set_badge(self, color):
+        """오른쪽 위 작은 도트 점 (예: 받을 우편이 있음). color: 색 글자, None 이면 없앰"""
+        if color != self.badge:
+            self.badge = color
+            self.update()
+
+    def _paint_badge(self, p):
+        """원본 16칸 기준 5x5 도트 동그라미(테두리 BADGE_EDGE, 안 color)를 오른쪽 위에. 어느 스킨 위에서도 보이게 짙은 테두리"""
+        u = max(1, self.side // PIXEL_SRC)
+        x0 = self.width() - 5 * u
+        p.setOpacity(1.0)
+        for y, row in enumerate(BADGE_DOTS):
+            for x, ch in enumerate(row):
+                if ch != ".":
+                    p.fillRect(x0 + x * u, y * u, u, u, QColor(BADGE_EDGE if ch == "o" else self.badge))
 
 
 def make_pixel_button(icon, size, text, command, tip=None, obj="plain"):

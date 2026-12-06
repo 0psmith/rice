@@ -84,7 +84,8 @@ class TopBarMenuTest(Case):
     def test_top_buttons(self):
         win = self.window()
         tb = win.topbar
-        self.assertEqual(list(tb.buttons), ["menu", "settings", "minimize", "close"])
+        self.assertEqual(list(tb.buttons), ["menu", "mail", "settings", "minimize", "close"])   # 우편함: 로그인했을 때만 보임 (이슈 #100)
+        self.assertTrue(tb.buttons["mail"].isHidden())
         for key, btn in tb.buttons.items():
             self.assertIsInstance(btn, PixelButton, key)            # 새 도트 그림 (평소 / 누른 모양)
             self.assertEqual((btn.width(), btn.height()), (BTN_IMG, BTN_IMG))
