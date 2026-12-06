@@ -255,13 +255,14 @@ export class Session {
     return ok
   }
 
-  /** 로그아웃: 바뀐 기록을 먼저 올려 보고 로그인 정보를 지운 뒤 페이지를 새로 읽습니다 (판정 17) */
-  async logout(): Promise<void> {
+  /** 로그아웃: 바뀐 기록을 먼저 올려 보고 로그인 정보를 지운 뒤 페이지를 새로 읽습니다 (판정 17).
+   * dropNew: 닉네임을 정하기 전이면 방금 만들어진 빈 계정을 서버에서 지우고 나감 (닉네임 화면의 [다른 계정으로 로그인]) */
+  async logout(dropNew = false): Promise<void> {
     if (this.leaving) return
     this.loggingOut = true
     this.save()
     try {
-      await this.online.logout()
+      await (dropNew ? this.online.leaveNewAccount() : this.online.logout())
       await this.online.idle()
     } finally {
       this.leave('')

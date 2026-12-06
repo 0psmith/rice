@@ -1,4 +1,5 @@
-// 폰 크기 화면 그림: 로그인, 닉네임, 가짜 농장(주 기기 / 같이 치는 기기 / 다른 탭이 열림), 같이 치는 중 막힌 동작 상자.
+// 폰 크기 화면 그림: 로그인, 닉네임, 가짜 농장(주 기기 / 같이 치는 기기 / 다른 탭이 열림), 같이 치는 중 막힌 동작 상자,
+// 상점·뽑기(10연속 결과)·순위·설정 탭.
 // 가짜 서버로만 켬 (?demo=..., src/ui/demo.ts). 진짜 서버에는 닿지 않습니다: supabase 주소로 가는 요청은 막고 세어서 0인지 봅니다.
 import { type Page, expect, test } from '@playwright/test'
 
@@ -61,5 +62,77 @@ test('다른 탭이 열려 있으면 보기만', async ({ page }) => {
   await page.mouse.click(200, 700)
   await expect(page.locator('.touch-total')).toHaveText(before ?? '')
   await page.screenshot({ path: `${OUT}/farm-other-tab.png` })
+  expect(real).toEqual([])
+})
+
+async function tab(page: Page, label: string): Promise<void> {
+  await page.locator('.tabbar .tab', { hasText: label }).tap()
+}
+
+test('상점 탭', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  await expect(page.locator('.crop-card').first()).toBeVisible()
+  await tab(page, '상점')
+  await expect(page.locator('.shop-row').first()).toBeVisible()
+  await page.screenshot({ path: `${OUT}/shop.png` })
+  await page.locator('.shop-tabs .seg', { hasText: '배경' }).tap()
+  await expect(page.locator('.shop-row').first()).toBeVisible()
+  await page.screenshot({ path: `${OUT}/shop-skins.png` })
+  await page.locator('.shop-tabs .seg', { hasText: '글꼴' }).tap()
+  await page.waitForTimeout(500) // 글꼴 파일을 읽을 때까지
+  await page.screenshot({ path: `${OUT}/shop-fonts.png` })
+  expect(real).toEqual([])
+})
+
+test('뽑기 탭 (10연속 결과)', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  await expect(page.locator('.crop-card').first()).toBeVisible()
+  await tab(page, '뽑기')
+  await expect(page.locator('.gacha-odds')).toContainText('동물')
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: `${OUT}/gacha.png` })
+  const gems = Number((await page.locator('.gacha-top .money span').first().textContent())?.replace(/,/g, ''))
+  await page.locator('.gacha-buttons .btn').nth(1).tap()
+  await expect(page.locator('.pull-grid .pull-cell')).toHaveCount(10)
+  await expect(page.locator('.gacha-top .money span').first()).not.toHaveText(String(gems))
+  await page.waitForTimeout(800) // 동물 그림
+  await page.screenshot({ path: `${OUT}/gacha-10pull.png` })
+  await page.locator('.dex').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${OUT}/gacha-dex.png` })
+  expect(real).toEqual([])
+})
+
+test('순위 탭', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  await expect(page.locator('.crop-card').first()).toBeVisible()
+  await tab(page, '순위')
+  await expect(page.locator('.rank-row')).toHaveCount(8)
+  await expect(page.locator('.rank-row.me')).toHaveCount(1)
+  await page.screenshot({ path: `${OUT}/ranking.png` })
+  await page.locator('.segs .seg', { hasText: '이번 주' }).tap()
+  await expect(page.locator('.rank-info')).toContainText('내 기록')
+  await expect(page.locator('.rank-row')).toHaveCount(8)
+  await page.screenshot({ path: `${OUT}/ranking-week.png` })
+  await page.locator('.segs .seg', { hasText: '친구' }).tap()
+  await page.locator('.segs .seg', { hasText: '오늘' }).tap()
+  await expect(page.locator('.rank-row')).toHaveCount(3)
+  await page.screenshot({ path: `${OUT}/ranking-friends-day.png` })
+  expect(real).toEqual([])
+})
+
+test('설정 탭', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  await expect(page.locator('.crop-card').first()).toBeVisible()
+  await tab(page, '설정')
+  await expect(page.locator('.pick-list').first().locator('.pick')).toHaveCount(3)
+  await expect(page.locator('.shared-note')).toHaveText('PC와 같이 쓰면 스킨·동물도 같이 바뀌어요')
+  await page.waitForTimeout(500) // 글꼴 파일을 읽을 때까지
+  await page.screenshot({ path: `${OUT}/settings.png` })
+  await page.locator('.page.settings').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await page.screenshot({ path: `${OUT}/settings-bottom.png` })
+  await page.locator('.page.settings').evaluate((el) => el.scrollTo(0, 0))
+  await page.locator('.pick', { hasText: '바다 파랑' }).tap()
+  await expect(page.locator('.pick.on', { hasText: '바다 파랑' })).toBeVisible()
+  await page.screenshot({ path: `${OUT}/settings-blue.png` })
   expect(real).toEqual([])
 })

@@ -136,6 +136,11 @@ export interface FontLook {
 
 const registered = new Map<string, Promise<boolean>>() // 글꼴 파일 주소 -> 등록했는지
 
+/** CSS 따옴표 글자 안에 넣을 수 있게 \ 와 " 를 이스케이프 (서버 글꼴 이름·주소는 관리자가 정한 글이라 그대로 넣지 않음) */
+export function cssString(s: string): string {
+  return `"${s.replace(/[\\"]/g, (c) => `\\${c}`).replace(/[\n\r\f]/g, ' ')}"`
+}
+
 function cssName(id: string): string {
   return `ssalmeok-font-${id.replace(/[^a-z0-9_]/gi, '_')}`
 }
@@ -146,7 +151,7 @@ export function fontLook(tables: ContentTables, id: string): FontLook {
   const data: FontData | undefined = f?.data
   if (!f || !data) return { family: BASE_FONTS, scale: 1, bold: false, pixel: false }
   const file = f.files.font ?? null
-  const head = file ? `"${cssName(f.id)}", ` : data.family ? `"${data.family}", ` : ''
+  const head = file ? `${cssString(cssName(f.id))}, ` : data.family ? `${cssString(data.family)}, ` : ''
   return { family: head + BASE_FONTS, scale: data.scale || 1, bold: !!data.bold, pixel: data.pixel !== null }
 }
 
@@ -160,7 +165,7 @@ export function loadFont(tables: ContentTables, id: string): Promise<boolean> {
   if (p === undefined) {
     const fonts = (globalThis.document as Document | undefined)?.fonts
     if (!fonts || typeof FontFace === 'undefined') return Promise.resolve(false)
-    const face = new FontFace(cssName(id), `url("${url}")`)
+    const face = new FontFace(cssName(id), `url(${cssString(url)})`)
     p = face.load().then(
       (loaded) => {
         fonts.add(loaded)

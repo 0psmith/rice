@@ -8,7 +8,7 @@
 import type { ContentTables } from '../core/content'
 import { DATA, SERVER } from '../core/data'
 import type { CropState } from '../core/farm'
-import { fmt, roundHalfEven } from '../core/fmt'
+import { fmt, pyFixed, pyRound } from '../core/fmt'
 import type { BoostKind, Game } from '../core/game'
 import { levelOf, nextLevelInfo } from '../core/levels'
 import { DEFAULT_RATES, RATE_KEYS, type RateKey, cleanRates } from '../core/rates'
@@ -82,21 +82,14 @@ const PERCENT_KEYS: readonly RateKey[] = ['gacha_animal']
 /** 작을수록 좋은 칸 (가격) */
 const CHEAPER_KEYS: readonly RateKey[] = ['gacha_cost']
 
-/** 파이썬 f"{x:.2f}": 딱 반이면 짝수 쪽 (JS toFixed 는 큰 쪽) */
-function fixed2(x: number): string {
-  const s = x * 100
-  if (s - Math.floor(s) === 0.5) return (roundHalfEven(s) / 100).toFixed(2)
-  return x.toFixed(2)
-}
-
-/** 배율 숫자를 짧게: 2 -> '2', 1.5 -> '1.5', 0.25 -> '0.25' */
+/** 배율 숫자를 짧게: 2 -> '2', 1.5 -> '1.5', 0.25 -> '0.25' (파이썬 f"{v:.2f}" 에서 끝의 0 을 뗌) */
 export function rateText(v: number): string {
-  return fixed2(v).replace(/0+$/, '').replace(/\.$/, '')
+  return pyFixed(v, 2).replace(/0+$/, '').replace(/\.$/, '')
 }
 
-/** 칸 하나의 값 글자: 배수는 '×2', 확률은 '40%' */
+/** 칸 하나의 값 글자: 배수는 '×2', 확률은 '40%' (파이썬 round(v * 100, 2)) */
 export function valueText(key: RateKey, v: number): string {
-  if (PERCENT_KEYS.includes(key)) return `${rateText(Number((v * 100).toFixed(2)))}%`
+  if (PERCENT_KEYS.includes(key)) return `${rateText(pyRound(v * 100, 2))}%`
   return `×${rateText(v)}`
 }
 

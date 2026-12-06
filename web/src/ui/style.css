@@ -693,3 +693,423 @@ body {
 .toast.on {
   opacity: 1;
 }
+
+/* ---------- 상점·뽑기·순위·설정 탭 공통 ---------- */
+.page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.page.scroll {
+  padding: 10px;
+  gap: 10px;
+}
+.page-head {
+  flex: 0 0 auto;
+  padding: 8px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--LINE);
+}
+.center {
+  text-align: center;
+  padding: 18px 8px;
+}
+.segs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segs::-webkit-scrollbar {
+  display: none;
+}
+.seg {
+  flex: 0 0 auto;
+  border: 1px solid var(--LINE);
+  background: var(--PANEL);
+  color: var(--SUB);
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: 34px;
+  white-space: nowrap;
+  font-size: 0.88em;
+}
+.segs.fit {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+}
+.segs.fit .seg {
+  padding: 6px 2px;
+  font-size: 0.82em;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.seg.on {
+  background: var(--HOT);
+  border-color: var(--HOT);
+  color: var(--ON_HOT);
+  font-weight: 700;
+}
+.have {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  font-size: 0.9em;
+}
+.list-sub {
+  margin: 10px 2px 2px;
+  font-size: 0.85em;
+  color: var(--GOLD);
+}
+.swatch {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--LINE);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.swatch i {
+  display: block;
+  width: 11px;
+  height: 28px;
+}
+
+/* ---------- 상점 ---------- */
+.shop-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.shop-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--PANEL);
+  border: 1px solid var(--LINE);
+  border-radius: 12px;
+  padding: 8px 10px;
+  transition: background 0.2s;
+}
+.shop-row.flash {
+  background: color-mix(in srgb, var(--HOT) 30%, var(--PANEL));
+}
+.shop-pic {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  image-rendering: pixelated;
+}
+.shop-mid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shop-desc {
+  color: var(--SUB);
+  font-size: 0.8em;
+  line-height: 1.4;
+}
+.shop-right {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 42%;
+  text-align: right;
+}
+.shop-note {
+  color: var(--SUB);
+  font-size: 0.78em;
+}
+.money.price {
+  color: var(--GOLD);
+}
+.money.lack {
+  color: var(--BAD);
+  font-size: 0.8em;
+}
+
+/* ---------- 뽑기 ---------- */
+.gacha-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gacha-odds {
+  text-align: center;
+  font-size: 0.88em;
+}
+.gacha-buttons {
+  display: flex;
+  gap: 8px;
+}
+.gacha-buttons .btn {
+  flex: 1 1 0;
+}
+.gacha-result:empty {
+  display: none;
+}
+.pull-one {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--LINE);
+  border-radius: 12px;
+  padding: 10px;
+}
+.pull-one.new,
+.pull-cell.new {
+  border-color: var(--GOLD);
+}
+.pull-one p {
+  margin: 2px 0 0;
+}
+.pull-sum {
+  text-align: center;
+}
+.pull-sum p {
+  margin: 2px 0 0;
+}
+.pull-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+}
+.pull-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  border: 1px solid var(--LINE);
+  border-radius: 10px;
+  padding: 4px 2px;
+  min-width: 0;
+}
+.pull-icon {
+  image-rendering: pixelated;
+  margin: 11px;
+}
+.pull-name,
+.dex-name {
+  font-size: 0.72em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pull-sub {
+  font-size: 0.7em;
+  color: var(--GOLD);
+}
+.pull-cell.animal:not(.new) .pull-sub {
+  color: var(--SUB);
+}
+.thumb {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+}
+.thumb-art {
+  display: block;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.thumb.unknown {
+  align-items: center;
+  color: var(--SUB);
+  font-size: 1.4em;
+}
+.dex-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+.dex {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.dex-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  border: 1px solid var(--LINE);
+  background: var(--BG);
+  border-radius: 10px;
+  padding: 5px 2px;
+  min-width: 0;
+}
+.dex-cell.none {
+  opacity: 0.45;
+}
+.dex-cell.on {
+  border-color: var(--HOT);
+  background: color-mix(in srgb, var(--HOT) 18%, var(--BG));
+}
+.dex-n {
+  font-size: 0.7em;
+  color: var(--SUB);
+  min-height: 1em;
+}
+
+/* ---------- 순위 ---------- */
+.rank-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rank-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px 4px;
+}
+.rank-head:empty {
+  display: none;
+}
+.rank-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rank-list {
+  padding: 6px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--PANEL);
+  border: 1px solid var(--LINE);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.rank-row.me {
+  border-color: var(--HOT);
+}
+.rank-n {
+  width: 28px;
+  text-align: right;
+  color: var(--HOT);
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.rank-mid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rank-mid strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rank-val {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--GOLD);
+}
+
+/* ---------- 설정 ---------- */
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--LINE);
+  background: var(--BG);
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-height: 44px;
+  text-align: left;
+}
+.pick.on {
+  border-color: var(--HOT);
+}
+.pick-name {
+  flex: 1 1 auto;
+}
+.pick-state {
+  color: var(--HOT);
+  font-size: 0.8em;
+}
+.shake-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.switch {
+  flex: 0 0 auto;
+  width: 50px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--LINE);
+  background: var(--BG);
+  padding: 0;
+  position: relative;
+}
+.switch .knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--SUB);
+  transition: left 0.15s;
+}
+.switch.on {
+  background: var(--HOT);
+  border-color: var(--HOT);
+}
+.switch.on .knob {
+  left: 23px;
+  background: var(--ON_HOT);
+}
+.shared-note {
+  color: var(--TEXT) !important;
+}

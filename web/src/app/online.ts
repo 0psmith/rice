@@ -570,6 +570,19 @@ export class Online {
     }
   }
 
+  /** 닉네임 정하기 화면의 [다른 계정으로 로그인]: 방금 만들어진 빈 계정(프로필 없음)을 서버에서 지우고(PC 의 '빈 계정 지우기',
+   * cleanup_new) 로그아웃합니다. 이미 쓰던 계정(not_new)이거나 서버에 닿지 않으면 지우지 않고 로그아웃만 합니다 (빈 계정은 해가 없음) */
+  async leaveNewAccount(): Promise<void> {
+    if (this.user !== null && this.needProfile) {
+      try {
+        await this.auth.cleanupNew()
+      } catch (e) {
+        this.log(`[온라인] 빈 계정을 지우지 못함: ${message(e)}`)
+      }
+    }
+    await this.logout()
+  }
+
   private onUser(user: AuthUser | null): void {
     if (this.stopped) return
     this.userKnown = true

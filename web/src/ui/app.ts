@@ -14,10 +14,14 @@ import type { Game } from '../core/game'
 import { makeAuth } from '../net/auth'
 import { makeApi, makeClient } from '../net/client'
 import { VERSION } from '../net/version'
-import { OTHER_TAB_TEXT, TAKE_OVER, type AskInfo, type AskKind, type BlockedInfo, type ConflictInfo, helperBlockText, staleText } from '../app/online'
+import { OTHER_TAB_TEXT, TAKE_OVER, message, type AskInfo, type AskKind, type BlockedInfo, type ConflictInfo, helperBlockText, staleText } from '../app/online'
 import { type Refresh, Session, type SessionDeps } from '../app/session'
 import { FarmTab, TopBar } from './farm'
-import { renderLoading, renderLogin, renderNickname } from './login'
+import { GachaTab } from './gacha'
+import { RankingTab } from './ranking'
+import { SettingsTab } from './settings'
+import { ShopTab } from './shop'
+import { renderLoading, renderLogin, renderNickname, updateNickname } from './login'
 import { applyFont, applySkinColors } from './theme'
 import { BAND_TEXT, summaryRows } from './view'
 import './style.css'
@@ -77,6 +81,8 @@ export class App {
   readonly root: HTMLElement
   /** 상단 바 아래 자리: banner 안내 띠(새 버전·같이 치기·안내·오류), event 이벤트 띠 (흔들기, Task 13) */
   readonly slots: { banner: HTMLElement; event: HTMLElement }
+  /** 설정 탭 (흔들기 작업이 app.settings.shake = {...} 로 이어 붙임) */
+  readonly settings: SettingsTab
   private screen: Screen | null = null
   private readonly screens: Record<Screen, HTMLElement>
   private readonly topbar: TopBar
@@ -120,6 +126,11 @@ export class App {
     session.onRefresh((kinds) => this.queue(kinds))
     session.online.onAsk((kind, info) => this.ask(kind, info))
     this.addTab(new FarmTab(this))
+    this.addTab(new ShopTab(this))
+    this.addTab(new GachaTab(this))
+    this.addTab(new RankingTab(this))
+    this.settings = new SettingsTab(this)
+    this.addTab(this.settings)
   }
 
   // ---------- 읽기 ----------
@@ -209,6 +220,8 @@ export class App {
       renderLogin(this.screens.login, this)
     } else if (screen === 'nickname' && all) {
       renderNickname(this.screens.nickname, this)
+    } else if (screen === 'nickname' && kinds.has('online')) {
+      updateNickname(this.screens.nickname, this) // 입력한 닉네임은 두고 온라인 오류 글만 고침
     }
   }
 
@@ -225,7 +238,9 @@ export class App {
     const o = this.online
     const box = this.slots.banner
     box.textContent = ''
-    if (o.status === 'stale_web') {
+    // 새 버전 띠가 맨 위, 그 아래에 같이 치기·오류·안내 띠 (새 버전이어도 다른 띠를 가리지 않음)
+    const stale = o.status === 'stale_web'
+    if (stale) {
       box.append(
         h(
           'div',
@@ -234,7 +249,6 @@ export class App {
           h('button', { class: 'btn primary small', type: 'button', text: '새로 고침', onclick: () => location.reload() }),
         ),
       )
-      return
     }
     if (o.helping) {
       box.append(
@@ -248,7 +262,7 @@ export class App {
     }
     const notes: [string, string, () => void][] = []
     if (o.error) notes.push(['bad', o.error, () => (o.error = '')])
-    if (o.notice && o.notice !== OTHER_TAB_TEXT) notes.push(['info', o.notice, () => (o.notice = '')])
+    if (o.notice && o.notice !== OTHER_TAB_TEXT && !stale) notes.push(['info', o.notice, () => (o.notice = '')])
     for (const [cls, text, clear] of notes) {
       box.append(
         h(
@@ -360,8 +374,25 @@ export class App {
     return this.session.act(action, fn)
   }
 
-  logout(): Promise<void> {
-    return this.session.logout()
+  /** 로그아웃 (저장 → 로그아웃 → 다시 불러오기). dropNew: 닉네임을 정하기 전이면 방금 만든 빈 계정도 지움 */
+  logout(dropNew = false): Promise<void> {
+    return this.session.logout(dropNew)
+  }
+
+  /** 켜기(session.start)가 실패함: 오류를 화면에 보이고 새로 고치게 안내 */
+  startFailed(e: unknown): void {
+    const text = `쌀먹을 켜지 못했어요. 새로 고쳐 주세요. (${message(e)})`
+    console.error(e)
+    this.online.error = text
+    if (this.screen === 'loading') {
+      this.screens.loading.querySelector('.center-box')?.append(
+        h('p', { class: 'error', role: 'alert', text }),
+        h('button', { class: 'btn primary', type: 'button', text: '새로 고침', onclick: () => location.reload() }),
+      )
+    } else {
+      this.toast(text)
+    }
+    this.refresh('online')
   }
 
   /** 앱 버전 (PC 와 같은 숫자) */
@@ -380,7 +411,10 @@ export function startApp(root: HTMLElement, deps?: SessionDeps): App {
   }
   const session = new Session(d)
   const app = new App(root, session)
-  void session.start().then(() => app.refresh('online'))
+  session.start().then(
+    () => app.refresh('online'),
+    (e: unknown) => app.startFailed(e),
+  )
   app.refresh('all')
   return app
 }

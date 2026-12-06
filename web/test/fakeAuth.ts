@@ -3,7 +3,7 @@
 import { isDict } from '../src/core/farm'
 import type { LockManagerLike, PageLike } from '../src/app/online'
 import type { Api } from '../src/net/api'
-import type { Auth, AuthUser } from '../src/net/auth'
+import { AccountError, type Auth, type AuthUser } from '../src/net/auth'
 import type { FakeServer } from './fakeServer'
 
 /** 로그인 (supabase-js 대신): 사람 하나, 켤 때 INITIAL_SESSION 을 한 번 알림 */
@@ -50,6 +50,16 @@ export class FakeAuth implements Auth {
   async createProfile(nickname: string): Promise<Record<string, unknown> | null> {
     const r = await this.api().rpc('create_profile', { nickname })
     return isDict(r) ? r : null
+  }
+  /** 지운 빈 계정 (account-cleanup-new 흉내: 프로필이 없는 사용자만 지움, 아니면 not_new) */
+  readonly cleaned: string[] = []
+  async cleanupNew(): Promise<void> {
+    const uid = this.user?.id
+    if (!uid) throw new AccountError('not_authenticated')
+    const u = this.srv.users.get(uid)
+    if (u?.profile) throw new AccountError('not_new')
+    this.srv.users.delete(uid)
+    this.cleaned.push(uid)
   }
 }
 
