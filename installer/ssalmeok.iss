@@ -24,6 +24,9 @@
 #define AppMutexName "Local\ssalmeok"
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
 #define RunValueName "ssalmeok"
+; 앱이 SetCurrentProcessExplicitAppUserModelID 로 쓰는 값(app.APP_USER_MODEL_ID)과 같아야 함.
+; 바로가기에 없으면 Windows가 바로가기와 켜진 창을 다른 앱으로 보아 작업 표시줄에 아이콘이 둘 생김 (#111)
+#define AppUserModelID "쌀먹.Qt"
 #define RepoUrl "https://github.com/0psmith/rice"
 
 [Setup]
@@ -74,9 +77,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; AppUserModelID: "{#AppUserModelID}"
 ; 앱이 띄운 업데이트에서는 다시 만들지 않음 (사용자가 지운 바로가기가 되살아나지 않게)
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon; Check: not IsAppUpdate
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; AppUserModelID: "{#AppUserModelID}"; Tasks: desktopicon; Check: not IsAppUpdate
 
 [Registry]
 ; 설치할 때 고른 경우에만 씀. 앱이 띄운 업데이트에서는 쓰지 않음 (설치 뒤 설정 창에서 끈 것을 되돌리지 않게)
