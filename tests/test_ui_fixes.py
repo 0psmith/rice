@@ -779,3 +779,14 @@ class SliderSnapTest(unittest.TestCase):
         self.assertEqual(got, [50, 55, 100])
         self.assertTrue(all(v % 5 == 0 for v in got))
         self.assertEqual(sl.value(), 100)
+
+
+class TabRowsTest(unittest.TestCase):
+    """탭 줄 나누기 (ui/widgets/popup.py tab_rows, 이슈 #90)"""
+
+    def test_wraps_when_too_wide(self):
+        from ssalmeok.ui.widgets.popup import tab_rows
+        self.assertEqual(tab_rows([50, 50, 50], 200, 2), [[0, 1, 2]])
+        self.assertEqual(tab_rows([80, 80, 80], 200, 2), [[0, 1], [2]])
+        self.assertEqual(tab_rows([300, 50], 200, 2), [[0], [1]])          # 한 줄에 적어도 하나
+        self.assertEqual(tab_rows([], 200, 2), [])
