@@ -574,5 +574,28 @@ class AdminMailCompleteTest(AdminUICase):
         self.assertEqual(aw.mail_values()[0], ["관리왕", "받는이하나"])
 
 
+class AdminGlogCompleteTest(AdminUICase):
+    def test_glog_nickname_complete_and_view(self):
+        """관리 > 기록 탭 닉네임 칸: 고르면 바로 그 사람 기록을 봄 (이슈 #92)"""
+        self.cloud.add_user("u2", "기록이하나")
+        win, aw = self.open_admin()
+        self.tab(aw, ADMIN_TABS.index("기록"))
+        ed = aw.findChildren(NicknameEdit)[0]
+        ed.setFocus()
+        pump(20)
+        typekeys(ed, "기록")
+        end = time.monotonic() + 3
+        while not ed.names.is_open() and time.monotonic() < end:
+            pump(10)
+        self.idle()
+        pop = ed.names.popup
+        self.assertEqual([pop.item(i).text() for i in range(pop.count())], ["기록이하나"])
+        QTest.keyClick(ed, Qt.Key_Down)
+        QTest.keyClick(ed, Qt.Key_Return)
+        self.idle()
+        self.assertEqual(aw.glog_nick, "기록이하나")
+        self.assertEqual([a.get("p_nickname") for a in self.cloud.log_asks], ["기록이하나"])
+
+
 if __name__ == "__main__":
     unittest.main()
