@@ -63,3 +63,30 @@ test('다른 탭이 열려 있으면 보기만', async ({ page }) => {
   await page.screenshot({ path: `${OUT}/farm-other-tab.png` })
   expect(real).toEqual([])
 })
+
+test('흔들어! 띠 (열림 / 진행 / 받음)', async ({ page }) => {
+  // 다음 이벤트까지 남은 시간을 0 으로 적어 두면 켜자마자 띠가 열림 (ShakeSchedule 저장 모양)
+  await page.addInitScript(() => {
+    const day = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+    localStorage.setItem('ssalmeok.shake.v1', JSON.stringify({ day, claimed: 0, wait: 0 }))
+  })
+  const { real } = await open(page, 'main')
+  const gem = page.locator('.topbar .money').nth(1)
+  await expect(page.locator('.crop-card')).toHaveCount(5)
+  const band = page.locator('.shake-band')
+  await expect(band).toBeVisible()
+  await expect(band).toContainText('흔들어!')
+  await expect(band).toContainText('띠를 5번 눌러요!') // 헤드리스 크롬은 센서 값이 없어 누르기로
+  const before = (await gem.textContent()) ?? ''
+  await page.screenshot({ path: `${OUT}/shake-open.png` })
+  for (let i = 0; i < 2; i++) await band.tap()
+  await expect(band.locator('.shake-bar i')).toHaveAttribute('style', /width: 40%/)
+  await page.screenshot({ path: `${OUT}/shake-progress.png` })
+  for (let i = 0; i < 3; i++) await band.tap()
+  await expect(band).toContainText('💎 +1')
+  await expect(gem).not.toHaveText(before) // displayGems 로 바로 보임
+  await page.waitForTimeout(600) // 튀어나오는 움직임이 끝나게
+  await page.screenshot({ path: `${OUT}/shake-reward.png` })
+  await expect(band).toBeHidden({ timeout: 5000 })
+  expect(real).toEqual([])
+})

@@ -25,6 +25,9 @@ const KST_OFFSET_MS = 9 * 3_600_000
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 /** 남은 시간을 이만큼(ms) 이상 줄었을 때만 저장소에 다시 씀 (tick 이 자주 불려도 저장은 가끔) */
 const SAVE_STEP_MS = 1000
+/** tick 한 번에 셀 수 있는 가장 긴 시간 (ms). 절전에서 깨어나거나 타이머가 늦게 불려 큰 값이 와도 창이 보이지도 않고
+ * 지나가지 않게 자름 (창은 늘 끝까지 보임) */
+export const TICK_MAX_MS = 5000
 
 /** 벽시계 ms(epoch) -> 한국 시간 날짜 'YYYY-MM-DD' (파이썬 core/arcade kst_day 와 같은 글자 모양, 한국 시간 자정에 바뀜) */
 export function kstDay(epochMs: number): string {
@@ -64,10 +67,11 @@ export class ShakeSchedule {
     this.save()
   }
 
-  /** 보이는 시간 visibleMs(ms)가 흘렀다고 알림. 화면이 숨겨진 시간은 넘기지 않음. 부른 뒤 창이 열려 있으면 'open'. */
+  /** 보이는 시간 visibleMs(ms)가 흘렀다고 알림. 화면이 숨겨진 시간은 넘기지 않음. 부른 뒤 창이 열려 있으면 'open'.
+   * 한 번에 TICK_MAX_MS 까지만 셈 (그보다 큰 값은 잘림). */
   tick(visibleMs: number): 'idle' | 'open' {
     this.rollDay()
-    let rest = Number.isFinite(visibleMs) && visibleMs > 0 ? visibleMs : 0
+    let rest = Number.isFinite(visibleMs) && visibleMs > 0 ? Math.min(visibleMs, TICK_MAX_MS) : 0
     if (!this.isOpen) {
       if (rest < this.wait) {
         this.wait -= rest
@@ -91,6 +95,11 @@ export class ShakeSchedule {
   /** 지금 창이 열려 있나 */
   open(): boolean {
     return this.isOpen
+  }
+
+  /** 열린 창이 닫히기까지 남은 보이는 시간 (ms). 닫혀 있으면 0 */
+  windowLeft(): number {
+    return this.isOpen ? Math.max(0, this.left) : 0
   }
 
   /** 받기까지 얼마나 왔나, 0~1 (흔들기와 누르기 중 더 많이 온 쪽). 열려 있지 않으면 0. 1이면 claim 할 수 있음 */
@@ -136,7 +145,8 @@ export class ShakeSchedule {
 
   /** SHAKE_GAP_MIN..SHAKE_GAP_MAX 초 사이 무작위 간격 (ms) */
   private drawGap(): number {
-    const r = Math.min(Math.max(this.rng(), 0), 0.999999999)
+    const x = this.rng()
+    const r = Number.isFinite(x) ? Math.min(Math.max(x, 0), 0.999999999) : 0.5 // 난수가 NaN 등이면 가운데
     return Math.floor(GAP_MIN_MS + r * (GAP_MAX_MS - GAP_MIN_MS))
   }
 

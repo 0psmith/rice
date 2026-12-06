@@ -334,6 +334,8 @@ export class Online {
   private lastPush: number | null = null
   private lastMirror: number | null = null
   private lastAbsorb: number | null = null
+  /** hurryGems: 다음 올리기가 끝나면 우편함을 곧 읽음 (주 기기) */
+  private absorbAfterUpload = false
   private mirrorHash: string | null = null
   private mirrorRow: SyncRow | null = null
   private flushing: Promise<void> | null = null
@@ -861,6 +863,19 @@ export class Online {
     return false
   }
 
+  /** 흔들기 보석을 count 로 넘긴 직후: 그 보석이 기록에 빨리 들어가 쓸 수 있게 합니다 (화면에는 displayGems 로 이미 보임).
+   * 같이 치는 기기면 다음 5초 확인에서 바로 우편함으로 보내고, 주 기기면 3초 뒤 올리기(보석만 우편함으로 보냄)가 끝난 뒤
+   * 다음 5초 확인에서 바로 자기 우편함 줄을 읽어 기록에 넣습니다 (보통 30초 간격을 기다리지 않음) */
+  hurryGems(): void {
+    if (this.stopped || this.stale || !this.leader || this.user === null) return
+    if (this.helping) {
+      this.lastPush = null
+      return
+    }
+    this.absorbAfterUpload = true
+    this.farmChanged()
+  }
+
   /** 주 기기에서 농장을 바꿈 (산 것 등): 1분을 기다리지 않고 곧 올립니다 */
   farmChanged(): void {
     if (this.stopped || this.stale || !this.leader || this.user === null || !this.started || this.helping) return
@@ -1378,6 +1393,10 @@ export class Online {
       return
     }
     if (err !== null) return this.syncFailed(err)
+    if (this.absorbAfterUpload) {
+      this.absorbAfterUpload = false
+      this.lastAbsorb = null // 흔들기 보석을 방금 보냄: 다음 5초 확인에서 바로 우편함을 읽음 (hurryGems)
+    }
     if (d === null) {
       // 올릴 것이 없음
       if (this.syncStatus !== 'synced') {
