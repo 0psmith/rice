@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(37);
 delete from public.app_config where key = 'min_app_version';
--- 새 프로필에 넣는 환영 우편(20261226000000_welcome_mail.sql)은 24_welcome_mail 에서 봄: 여기서는 끔
+-- 새 프로필에 넣는 환영 우편(20261226000000_welcome_mail.sql)은 25_welcome_mail 에서 봄: 여기서는 끔
 delete from private.mail_welcome;
 
 insert into auth.users (id, aud, role, email, created_at, updated_at) values
