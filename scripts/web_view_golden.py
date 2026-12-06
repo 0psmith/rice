@@ -319,10 +319,12 @@ def build_shop():
     gw = _web_golden()
     cases = []
     for name, farm, total, pre, bad, preview in SHOP_CASES:
-        keep = {k: FONT_BY_ID[k]["ok"] for k in bad}
+        # 글꼴 ok 는 Qt 가 파일을 등록해 본 뒤에야 True 가 되므로(ui/theme/style.register_fonts) 앞서 무엇을 import·실행했는지에 따라
+        # 달라짐. 정답 파일이 실행 순서에 따라 바뀌지 않게 bad 만 False, 나머지는 모두 True 로 정해 두고 끝나면 되돌림
+        keep = {k: f["ok"] for k, f in FONT_BY_ID.items()}
         try:
-            for k in bad:
-                FONT_BY_ID[k]["ok"] = False
+            for k, f in FONT_BY_ID.items():
+                f["ok"] = k not in bad
             clock = gw.Clock()
             game = Game(copy.deepcopy(farm), clock=clock, rng=gw.ScriptRng([]), total=total)
             start = copy.deepcopy(game.farm)
