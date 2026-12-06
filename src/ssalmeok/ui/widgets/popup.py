@@ -91,11 +91,35 @@ def modal_active():
     return _modal_depth > 0 or QApplication.activeModalWidget() is not None
 
 
+def topmost_of(win):
+    """기본 창의 '항상 위에 표시' 설정(topmost). 별도 창·상자도 이것을 따릅니다 (켜 두지 않았으면 다른 프로그램 위에 뜨지 않음)."""
+    ctl = getattr(win, "ctl", None)
+    try:
+        return bool(ctl is not None and ctl.switch("topmost"))
+    except Exception:
+        return False
+
+
+def set_topmost(widget, on):
+    """창의 '항상 위' 플래그를 on 으로. 플래그를 바꾸면 Qt 가 창을 숨기므로 보이던 창은 같은 자리에 다시 보여 줍니다."""
+    on = bool(on)
+    if bool(widget.windowFlags() & Qt.WindowStaysOnTopHint) == on:
+        return
+    shown, pos = widget.isVisible(), widget.pos()
+    widget.setWindowFlag(Qt.WindowStaysOnTopHint, on)
+    if shown:
+        widget.move(pos)
+        widget.show()
+
+
 class PopupWindow(QWidget):
     KINDS = frozenset()         # 이 창이 다시 그려야 하는 바뀜 종류 (ui/controller.py 의 KINDS 중). 'all'은 늘 받음
 
     def __init__(self, win, title, obj):
-        super().__init__(win, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        flags = Qt.Window | Qt.FramelessWindowHint
+        if topmost_of(win):                     # '항상 위에 표시'를 켰을 때만 다른 프로그램 위에 뜸 (기본 창 위에는 늘 뜸)
+            flags |= Qt.WindowStaysOnTopHint
+        super().__init__(win, flags)
         self.win = win
         self.game = win.game
         self.ctl = getattr(win, "ctl", None)

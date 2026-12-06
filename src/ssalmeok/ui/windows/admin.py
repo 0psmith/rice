@@ -658,6 +658,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             ml.addWidget(label(A.server_rate_text(self.rates.get(key), key, nxt.get(key)), "gold9"))
             if key == "gacha_coin":
                 self.gacha_eg = label("", "lsub")
+                self.gacha_eg.setWordWrap(True)          # 길면 줄을 바꿈 (안 바꾸면 카드 전체가 넓어져 오른쪽이 잘림)
                 ml.addWidget(self.gacha_eg)
             box = clear(QWidget())
             hl = QHBoxLayout(box)
