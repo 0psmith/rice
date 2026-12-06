@@ -46,6 +46,11 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
   - **서비스 워커는 쓰지 않습니다.** 지금 Chrome 설치 조건(HTTPS, manifest의 이름·192/512 아이콘·`start_url`·`display`, 사용자가 누르고 머문 시간)에 서비스 워커가 없고, 캐시가 `version.json`·새 버전 화면을 막을 위험만 생기기 때문입니다. 삼성 인터넷 등이 설치 창을 주지 않으면 메뉴 안내로 갑니다.
   - 아이콘: `public/apple-touch-icon.png`(180), `public/icon-maskable-{192,512}.png`(Android가 둥글게 잘라도 남게 가운데 80% 안). PC 아이콘 `resources/icon.ico`의 도트를 정수 배로 키워 만듭니다: `uv run --with pillow python web/scripts/make_icons.py`.
   - 화면 그림: `npm run shots`의 `e2e/install.spec.ts`(아이폰 Safari 띠·안내, 안드로이드 Chrome 설치 창·메뉴 안내, 카카오톡 안내, 설치한 앱). 진짜 폰 설치는 Playwright로 확인할 수 없어 사람이 확인합니다.
+- **실시간 초인종**(이슈 #72, [ADR 0006](adr/0006-실시간-연결.md)): `src/net/live.ts`가 supabase-js 채널(`policy`, 비공개 `user:<내 id>` + Presence 키 = 기기 id)을 얇게 감싼 `LiveTransport`이고, `src/ui/app.ts`의 `startApp`이 만들어 `Session`을 거쳐 `Online`(`src/app/online.ts`)과 `PolicySync`(`src/app/policySync.ts`)에 넘깁니다.
+  - 같이 치는 웹은 `saves` 바뀜 → 곧 서버 기록으로 맞춤, 주 기기 웹은 `press_inbox` 바뀜 → 곧 우편함 읽기(주 기기는 `saves`를 듣지 않음). `policy` 알림 → 0~8초 뒤 정책 번호 확인.
+  - 채널에 들어가 있는 동안 주기 조회는 늘어납니다(맞춤·우편함 2분, 정책 번호 10분). `subscribe` 상태가 `SUBSCRIBED`가 아니면(오류·시간 초과·끊김) 예전 간격 그대로이고, 다시 들어가면 한 번 읽어 메웁니다. 알림 내용은 믿지 않고 REST로 다시 읽습니다.
+  - 알림은 `src/app/scheduler.ts`의 `Bell`로 모아 한 번 합니다. 토큰(로그인·새로 받기·로그아웃)은 supabase-js가 Realtime에 알아서 넣습니다. 멈추면(`Session.stop`) 채널에서 나오고 연결을 닫습니다.
+  - 웹에는 우편함이 없어 `mail`은 듣지 않습니다. 시험은 가짜 통로 `test/fakeLive.ts`(`test/online.test.ts`, `test/policySync.test.ts`의 "실시간 초인종").
 - 흔들기 숫자는 `src/ssalmeok/core/balance/shake.py`에서 바꾸고 `export_web_data.py`를 다시 돌립니다.
 - 배포: 새 버전 게시(태그) 때 자동 빌드의 `web` job이 빌드한 결과를 `deploy-web` job이 GitHub Pages에 올립니다(PC 릴리스가 성공한 뒤). 절차는 [release.md](release.md), 서버 쪽은 [online-setup.md](online-setup.md).
 - 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261220000000_inbox_gems.sql`이고, 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.

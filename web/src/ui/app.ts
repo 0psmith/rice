@@ -13,6 +13,7 @@
 import type { Game } from '../core/game'
 import { makeAuth } from '../net/auth'
 import { makeApi, makeClient } from '../net/client'
+import { supabaseLive } from '../net/live'
 import { VERSION } from '../net/version'
 import { OTHER_TAB_TEXT, TAKE_OVER, message, type AskInfo, type AskKind, type BlockedInfo, type ConflictInfo, helperBlockText, staleText } from '../app/online'
 import { type Refresh, Session, type SessionDeps } from '../app/session'
@@ -435,7 +436,7 @@ export function startApp(root: HTMLElement, deps?: SessionDeps): App {
   if (!d) {
     const client = makeClient()
     const api = makeApi(client)
-    d = { api, auth: makeAuth(client, api) }
+    d = { api, auth: makeAuth(client, api), live: supabaseLive(client) }
   }
   const session = new Session(d)
   const app = new App(root, session)

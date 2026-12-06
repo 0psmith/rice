@@ -8,6 +8,9 @@
 //  - 예전 서버(policy_head·game_policy 가 없음, 404 / PGRST202): PET_SYNC_EVERY_MS(5분)마다 전체를 받고 배율은 game_rates 로.
 // 예약 적용 (서버를 부르지 않음): 배율 예약(next.at)과 콘텐츠의 가장 이른 미래 effective_at 중 이른 때에 타이머를 걸고(길어도 DUE_MAX_MS 마다
 //    다시 계산), 그때 받아 둔 값으로 다시 합칩니다. 어느 값을 쓸지는 늘 서버 시각 추정(CLOCK)으로 정합니다.
+// 실시간 초인종 (ADR 0006, 파이썬 ui/pet_sync.py 와 같음, 통로는 net/live.ts): 'policy' 채널의 알림(정책 번호가 바뀜)을 받으면
+//    0~POLICY_BELL_SPREAD_MS 뒤 정책 번호를 묻습니다 (알림의 번호가 이미 다 받은 번호면 묻지 않음). 채널에 (다시) 들어가면 한 번 묻고,
+//    들어가 있는 동안 1분 확인은 서버에 POLICY_LIVE_MS(10분)에 한 번만 묻습니다 (새 웹 버전 확인은 그대로 1분). 끊기면 1분마다.
 // 받았다고 알리기: 로그인했으면(online.reportPolicy 가 null 이 아님) 새 번호를 적용한 뒤와 POLICY_SEEN_MS(5분)마다. 서버 번호가 더 크면 바로 다시 받음.
 //
 // 파이썬과 다른 점:
@@ -26,10 +29,11 @@ import { CLOCK, type ServerClock } from '../net/clock'
 import { type Season, cleanSeason, currentSeason, fetchContentRows, fetchPetRows } from '../net/feeds'
 import { type LoadedPolicy, type NextRates, type PolicyHead, cleanNext, head, loadPolicy, nextDue, ratesAt } from '../net/policy'
 import { type StorageLike, browserStorage } from '../net/store'
+import { type LiveHandle, type LiveTransport } from '../net/live'
 import { checkNewer as checkNewerVersion } from '../net/version'
-import { Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
+import { Bell, Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
 
-const { POLICY_CHECK_MS, POLICY_SEEN_MS, DUE_MAX_MS, PET_SYNC_EVERY_MS } = DATA.policy
+const { POLICY_CHECK_MS, POLICY_SEEN_MS, DUE_MAX_MS, PET_SYNC_EVERY_MS, POLICY_LIVE_MS, POLICY_BELL_SPREAD_MS } = DATA.policy
 
 /** 상태 글자 (파이썬 pet_sync 와 같음) */
 export const CHECKING = '확인 중'
@@ -81,6 +85,10 @@ export interface PolicySyncOptions {
   /** 새 웹 버전 찾기 (기본 net/version.ts checkNewer) */
   checkNewer?: () => Promise<string | null>
   log?: (message: string) => void
+  /** 실시간 초인종 통로 (net/live.ts, 없으면 1분 확인만) */
+  live?: LiveTransport | null
+  /** 알림 뒤 흔들기 (시험용, 기본 Math.random) */
+  rng?: () => number
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -127,6 +135,13 @@ export class PolicySync {
   private readonly timer: Repeat
   private readonly seenTimer: Repeat
   private readonly due: Once
+  private readonly live: LiveTransport | null
+  private liveCh: LiveHandle | null = null
+  /** 'policy' 채널에 들어가 있음 */
+  liveJoined = false
+  /** 마지막으로 서버에 물은(확인을 시작한) 때 (이 기기 시계 ms) */
+  private lastAsk: number | null = null
+  private readonly bell: Bell
 
   constructor(options: PolicySyncOptions) {
     this.api = options.api
@@ -141,6 +156,8 @@ export class PolicySync {
     this.timer = new Repeat(this.scheduler, () => void this.tick())
     this.seenTimer = new Repeat(this.scheduler, () => void this.reportSeen())
     this.due = new Once(this.scheduler, () => this.applySchedule())
+    this.live = options.live ?? null
+    this.bell = new Bell(this.scheduler, () => (void this.check(false), true), 0, POLICY_BELL_SPREAD_MS, options.rng)
   }
 
   /** 바뀐 것을 알려 줄 곳을 더합니다. 돌려준 함수로 그만 받음 */
@@ -178,6 +195,7 @@ export class PolicySync {
     this.timer.start(POLICY_CHECK_MS)
     this.seenTimer.start(POLICY_SEEN_MS)
     this.arm()
+    this.openLive()
     void this.checkNow()
     void this.checkVersion()
     return this
@@ -187,6 +205,31 @@ export class PolicySync {
     this.timer.stop()
     this.seenTimer.stop()
     this.due.stop()
+    this.bell.stop()
+    this.liveCh?.leave()
+    this.liveCh = null
+    this.liveJoined = false
+  }
+
+  /** 'policy' 채널 (로그인과 상관없이) */
+  private openLive(): void {
+    if (this.live === null || this.liveCh !== null) return
+    this.liveCh = this.live.open(
+      { name: 'policy', events: ['policy'] },
+      {
+        status: (st) => {
+          const was = this.liveJoined
+          this.liveJoined = st === 'joined'
+          if (this.liveJoined && !was && this.version !== null) this.bell.ring() // (다시) 들어감: 끊긴 사이 바뀌었을 수 있음
+        },
+        broadcast: (event, payload) => {
+          if (event !== 'policy') return
+          const v = isDict(payload) ? payload.version : undefined
+          if (typeof v === 'number' && this.version !== null && v === this.version) return // 이미 다 받은 번호
+          this.bell.ring()
+        },
+      },
+    )
   }
 
   /** 지금 배율 (예약 시각이 지났으면 예약 값). 게임을 만들 때 넣음 */
@@ -260,6 +303,9 @@ export class PolicySync {
       if (this.lastFull !== null && this.clock.local() - this.lastFull < PET_SYNC_EVERY_MS - 1000) return Promise.resolve(false)
       return this.check(true)
     }
+    if (this.liveJoined && this.lastAsk !== null && this.clock.local() - this.lastAsk < POLICY_LIVE_MS - 1000) {
+      return Promise.resolve(false) // 알림이 살아 있음: 서버에는 10분에 한 번만
+    }
     return this.check(false)
   }
 
@@ -276,6 +322,7 @@ export class PolicySync {
       return Promise.resolve(false)
     }
     this.busy = true
+    this.lastAsk = this.clock.local()
     if (full) this.lastFull = this.clock.local()
     this.setStatus(CHECKING)
     return this.tracker.track(

@@ -5,7 +5,7 @@ net/realtime.py 의 RealtimeClient 하나를 갖고, 클라이언트 스레드�
 - channel_status(이름, status, reason): 채널마다 joined / error / left. joined 가 되면 받는 쪽은 한 번 REST 로 다시 읽음.
 - change(이름, Change): postgres_changes 알림 (바뀌었다는 것만 믿고, 내용은 REST 로 다시 읽음).
 - broadcast(이름, event, payload), presence(이름, "state"|"diff", payload): 나중 기능(대전 등)용.
-아직 어디서도 만들지 않습니다 (2단계에서 OnlineService·PetSync 가 씀)."""
+앱에서는 ui/live.py 의 LiveLink(OnlineService.live)가 하나 만들어 채널을 열고 닫습니다 (2단계)."""
 import sys
 import time
 
@@ -37,10 +37,13 @@ class RealtimeBridge(QObject):
         self.client.on_state = self._on_state
         self.state = None
         self.reason = None
+        self.silent = False             # silence() 뒤로는 클라이언트 스레드가 아무 시그널도 보내지 않음
         self.state_changed.connect(self._remember)
 
     # ----- 클라이언트 스레드에서 불림: 시그널로만 넘김 -----
     def _emit(self, signal, *args):
+        if self.silent:                 # 닫는 중: 받는 쪽이 곧 사라질 수 있음 (늦게 끝난 연결 시도 등)
+            return
         try:
             signal.emit(*args)
         except RuntimeError:            # 프로그램이 끝나며 이 객체가 먼저 사라짐
@@ -67,10 +70,12 @@ class RealtimeBridge(QObject):
     def _remember(self, state, reason):
         self.state, self.reason = state, reason
 
-    def watch(self, name, table, filter=None, event="*", select=None, private=False):
-        """표 바뀜 알림을 채널 name 에 더함. 알림은 change(name, Change) 시그널로 옴"""
+    def watch(self, name, table, filter=None, event="*", select=None, private=False, broadcast=None, presence=None):
+        """표 바뀜 알림을 채널 name 에 더함. 알림은 change(name, Change) 시그널로 옴.
+        broadcast / presence 는 새 채널일 때 같이 켬 (같은 채널에서 Broadcast·Presence 도 받음)"""
         return self.client.subscribe_changes(name, table, filter, lambda c: self._emit(self.change, name, c),
-                                             event=event, select=select, private=private, **self._callbacks(name))
+                                             event=event, select=select, private=private, broadcast=broadcast,
+                                             presence=presence, **self._callbacks(name))
 
     def open_channel(self, name, broadcast=None, presence=None, private=False):
         """Broadcast/Presence 채널 (나중 기능용). 알림은 broadcast / presence 시그널로 옴"""
@@ -79,6 +84,17 @@ class RealtimeBridge(QObject):
 
     def set_token(self, token):
         self.client.set_token(token)
+
+    def silence(self):
+        """화면 스레드에서: 이제부터 시그널을 보내지 않고, 이 객체 시그널에 붙은 받는 쪽을 모두 뗍니다.
+        닫기(close)는 다른 스레드에서 오래 걸릴 수 있어(닿지 않는 주소에 연결 중), 그 사이 받는 쪽(LiveLink 등)이
+        지워져도 클라이언트 스레드가 그쪽으로 시그널을 보내지 않게 먼저 부릅니다."""
+        self.silent = True
+        for sig in (self.state_changed, self.channel_status, self.change, self.broadcast, self.presence):
+            try:
+                sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
 
     def close(self, timeout=2.0):
         self.client.close(timeout)

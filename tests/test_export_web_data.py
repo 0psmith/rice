@@ -86,8 +86,10 @@ class ExportWebDataTest(unittest.TestCase):
         self.assertEqual(d["server"]["key"], config.SUPABASE_KEY)
         self.assertEqual(d["server"]["providers"], list(config.PROVIDERS))
         self.assertEqual(d["policy"], {"POLICY_CHECK_MS": 60000, "POLICY_SEEN_MS": 300000, "DUE_MAX_MS": 3600000,
-                                       "PET_SYNC_EVERY_MS": 300000})
+                                       "PET_SYNC_EVERY_MS": 300000, "POLICY_LIVE_MS": 600000,
+                                       "POLICY_BELL_SPREAD_MS": 8000})
         self.assertEqual(d["sync"]["REMOTE_MAX_GEMS"], 1000)
+        self.assertEqual((d["sync"]["MIRROR_LIVE_EVERY"], d["sync"]["ABSORB_LIVE_EVERY"]), (120, 120))   # 실시간 알림 중
         self.assertEqual(d["sync"]["LEASE_SECS"], 120)
 
     def test_cosmetics_have_relative_files_only(self):

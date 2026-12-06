@@ -59,7 +59,7 @@ class OnlineCase(WindowCase):
         self.addCleanup(self.cloud.close)
         os.makedirs(self.dir, exist_ok=True)
 
-    def make(self, total=0, farm=None, token=None, client=None, asker=None):
+    def make(self, total=0, farm=None, token=None, client=None, asker=None, **kw):
         game = Game(farm or new_farm(), clock=time.time, mono=time.monotonic)
         game.total = total
         self.ctl = Controller(game, {"qt_pos": [1, 2], "topmost": True})
@@ -68,7 +68,7 @@ class OnlineCase(WindowCase):
         self.store = MemStore(token)
         self.opened = []
         self.svc = self.ctl.start_online(self.dir, client=client or self.cloud.client(), store=self.store,
-                                         open_url=self.opened.append, ports=free_ports(3), device_name="이 PC")
+                                         open_url=self.opened.append, ports=free_ports(3), device_name="이 PC", **kw)
         self.svc.enabled = True
         self.asker = asker or FakeAsker()
         self.svc.asker = self.asker
@@ -885,7 +885,7 @@ class MergeTest(OnlineCase):
 class Device:
     """같은 계정으로 켠 기기 하나 (Controller + OnlineService, 기기마다 동기화 폴더가 따로)"""
 
-    def __init__(self, case, name, total=0, farm=None, sync_dir=None):
+    def __init__(self, case, name, total=0, farm=None, sync_dir=None, **kw):
         self.name = name
         self.dir = sync_dir or os.path.join(case.dir, "dev-" + name)
         os.makedirs(self.dir, exist_ok=True)
@@ -893,7 +893,7 @@ class Device:
         game.total = total
         self.ctl = Controller(game, {})
         self.svc = self.ctl.start_online(self.dir, client=case.cloud.client(), store=MemStore("ref-u1"),
-                                         open_url=lambda u: None, ports=free_ports(3), device_name=name)
+                                         open_url=lambda u: None, ports=free_ports(3), device_name=name, **kw)
         self.svc.enabled = True
         self.asker = FakeAsker()
         self.svc.asker = self.asker

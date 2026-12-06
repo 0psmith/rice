@@ -10,12 +10,13 @@ import { type PolicyHead } from '../src/net/policy'
 import { ServerClock } from '../src/net/clock'
 import { MemoryStorage } from '../src/net/store'
 import { PolicySync, type PolicyListener } from '../src/app/policySync'
+import { FakeLive } from './fakeLive'
 import { FakeScheduler } from './fakeScheduler'
 import { FakeServer } from './fakeServer'
 
 const T0 = Date.UTC(2027, 0, 15, 8, 0, 0)
 const MIN = 60_000
-const { POLICY_CHECK_MS, POLICY_SEEN_MS, DUE_MAX_MS } = DATA.policy
+const { POLICY_CHECK_MS, POLICY_SEEN_MS, DUE_MAX_MS, POLICY_LIVE_MS, POLICY_BELL_SPREAD_MS } = DATA.policy
 
 function skinData(name = '네온', price = 500): SkinData {
   const g = bundled('skin')[0].data as SkinData
@@ -52,7 +53,7 @@ interface Ctx {
   game: Game
   listener: Listener
   newer: { v: string | null; calls: number }
-  make(): PolicySync
+  make(live?: FakeLive): PolicySync
   ps: PolicySync
 }
 
@@ -66,8 +67,10 @@ function setup(): Ctx {
   const game = new Game(newFarm(), { tables, animals: builtinAnimals(), clock: () => sched.now / 1000 })
   const listener = new Listener(srv)
   const newer = { v: null as string | null, calls: 0 }
-  const make = () =>
+  const make = (live?: FakeLive) =>
     new PolicySync({
+      live: live ?? null,
+      rng: () => 1,
       api: srv.api(),
       tables,
       game: () => game,
@@ -267,5 +270,61 @@ describe('받아 둔 값', () => {
     expect(game.animals.some((a) => a.id === 'dragon')).toBe(true)
     expect(ps.animals.some((a) => a.id === 'dragon')).toBe(true)
     expect(tables.get('skin', 'neon')).toMatchObject({ server: true })
+  })
+})
+
+describe('실시간 초인종 (ADR 0006)', () => {
+  function liveSync(): FakeLive {
+    const live = new FakeLive()
+    c.ps = c.make(live)
+    c.sched.settle = () => c.ps.idle()
+    return live
+  }
+
+  it('로그인 없이 policy 채널에 들어가고, 알림이 오면 흔들기 뒤 번호를 물음', async () => {
+    const live = liveSync()
+    c.ps.start()
+    await c.ps.idle()
+    const ch = live.channel('policy')!
+    expect(ch.spec).toMatchObject({ name: 'policy', events: ['policy'] })
+    expect(ch.spec.tables ?? []).toEqual([])
+    live.status('policy', 'joined')
+    await c.sched.advance(POLICY_BELL_SPREAD_MS) // 들어가며 한 번 물음
+    const heads = c.srv.count('rpc', 'policy_head')
+    live.broadcast('policy', 'policy', { version: c.ps.version }) // 이미 다 받은 번호: 묻지 않음
+    await c.sched.advance(POLICY_BELL_SPREAD_MS)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads)
+    c.srv.putPet('dragon') // 번호가 오름
+    live.broadcast('policy', 'policy', { version: c.srv.policyVersion })
+    await c.sched.advance(POLICY_BELL_SPREAD_MS - 1)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads) // 흔들기: 아직
+    await c.sched.advance(1)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads + 1)
+    expect(c.game.animals.some((a) => a.id === 'dragon')).toBe(true)
+    expect(c.ps.version).toBe(c.srv.policyVersion)
+  })
+
+  it('들어가 있는 동안은 10분에 한 번만 묻고, 끊기면 1분마다', async () => {
+    const live = liveSync()
+    c.ps.start()
+    await c.ps.idle()
+    live.status('policy', 'joined')
+    await c.sched.advance(POLICY_BELL_SPREAD_MS)
+    const heads = c.srv.count('rpc', 'policy_head')
+    await c.sched.advance(5 * POLICY_CHECK_MS)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads)
+    await c.sched.advance(POLICY_LIVE_MS)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads + 1)
+    live.status('policy', 'off')
+    await c.sched.advance(2 * POLICY_CHECK_MS)
+    expect(c.srv.count('rpc', 'policy_head')).toBe(heads + 3)
+  })
+
+  it('멈추면 채널에서 나옴', async () => {
+    const live = liveSync()
+    c.ps.start()
+    await c.ps.idle()
+    c.ps.stop()
+    expect(live.channel('policy')).toBeUndefined()
   })
 })

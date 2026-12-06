@@ -44,6 +44,9 @@ export const MIRROR_EVERY_MS = SYNC.MIRROR_EVERY * 1000
 export const ABSORB_EVERY_MS = SYNC.ABSORB_EVERY * 1000
 export const ABSORB_IDLE_EVERY_MS = SYNC.ABSORB_IDLE_EVERY * 1000
 export const TOUCH_EVERY_MS = SYNC.TOUCH_EVERY * 1000
+/** 실시간 알림(ADR 0006)이 살아 있을 때: 같이 치는 기기의 mirror·주 기기의 우편함 읽기 간격 (알림이 오면 바로) */
+export const MIRROR_LIVE_EVERY_MS = SYNC.MIRROR_LIVE_EVERY * 1000
+export const ABSORB_LIVE_EVERY_MS = SYNC.ABSORB_LIVE_EVERY * 1000
 /** 한 번에 보내는 키 입력·클릭 상한 (서버 push_presses 와 같음) */
 export const PUSH_MAX_PRESSES = SYNC.PUSH_MAX_PRESSES
 export const PUSH_MAX_CLICKS = SYNC.PUSH_MAX_CLICKS

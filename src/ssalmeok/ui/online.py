@@ -32,6 +32,13 @@
   정상 기록으로 되돌렸으면 켤 때 기록 그대로일 때만 (그 뒤 계속 쳤으면 평소대로 판단, 충돌이면 묻기). 바뀐 파일의 기록을 그대로 쓰는 중이면(Controller.edited_in_use) 그 기록은 다시 가져올 수
   있는 백업으로도 남기지 않습니다. 판단을 한 번 마치면(서버 기록을 받거나 맞추거나 올림, 같이 치기, 더 새 버전) 또는 로그아웃하면
   prefer_server 를 끕니다 (Controller.drop_prefer_server).
+- 실시간 초인종 (ADR 0006, ui/live.py 의 LiveLink 를 self.live 로 가짐): 켤 때 연결해 정책 채널에 들어가고, 프로필을 받으면
+  'user:<내 id>' 채널에 들어갑니다. 같이 치는 기기는 saves 바뀜 → 곧 mirror, 주 기기는 press_inbox 바뀜 → 곧 absorb
+  (같은 알림이 몰리면 모아서 한 번, 동기화 중이면 끝난 뒤). 알림이 살아 있는 동안에는 주기 조회만 늘립니다
+  (mirror·absorb 2분: net.sync 의 MIRROR_LIVE_EVERY·ABSORB_LIVE_EVERY). 끊기면 원래 간격 그대로입니다.
+  Presence 로 주 기기가 빠진 것을 알면 바로 한 번 읽고 그 뒤는 원래 간격으로(이어 받기 기준은 updated_at 120초 그대로),
+  다른 기기가 주 기기로 나타나면 바로 touch 로 확인합니다. 쓰기(올리기·보내기·touch)는 모두 REST 그대로입니다.
+  client 를 바꿔 끼우면(테스트) 실시간은 realtime(만드는 함수)을 줄 때만 씁니다.
 로그인 정보(토큰, 코드)는 어디에도 적지 않습니다. 설계: docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md"""
 import threading
 import time
@@ -47,6 +54,7 @@ from ssalmeok.net.account import Account, AccountError
 from ssalmeok.net.auth import Auth, IdentityTakenError, LoginError
 from ssalmeok.net.client import AuthError, Client, NetError, OnlineError, eq
 from ssalmeok.net.social import Social
+from ssalmeok.ui import live
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
                                   helper_block_text)
@@ -80,13 +88,16 @@ class OnlineService(QObject):
     finished = Signal(object, object, object)       # (화면 스레드에서 부를 함수, 결과, 오류)
 
     def __init__(self, ctl, save_dir, client=None, store=None, open_url=None, device_name=None, clock=time.time,
-                 ports=None, parent=None):
+                 ports=None, parent=None, realtime=None):
         """ctl: Controller. save_dir: 저장 폴더 (sync.json, 백업, Windows 의 로그인 기억 파일).
-        client / store / open_url / clock / ports 는 테스트에서 바꿔 끼웁니다 (store 를 주지 않으면 운영체제 보안 저장소)."""
+        client / store / open_url / clock / ports 는 테스트에서 바꿔 끼웁니다 (store 를 주지 않으면 운영체제 보안 저장소).
+        realtime: 실시간 연결을 만드는 함수 factory(token) (ui/live.py). None 이면 client 를 주지 않았을 때만 진짜 연결,
+        False 면 쓰지 않음."""
         super().__init__(parent if parent is not None else ctl)
         self.ctl = ctl
         self.save_dir = save_dir
         self.enabled = config.enabled()
+        injected = client is not None
         self.client = client or Client()
         if store is None:
             from ssalmeok.platform.secret_store import SecretStore
@@ -143,6 +154,14 @@ class OnlineService(QObject):
         self._edited_backup = None      # 앱 밖에서 바뀐 저장 파일 때문에 서버 기록을 받기 전에 남긴 이 컴퓨터 기록 (경로)
         self._forced = False            # 이번 켤 때 판단이 바뀐 저장 파일 때문에 서버 기록을 묻지 않고 받음
         self.finished.connect(self._finished)
+        if realtime is None:
+            realtime = None if injected else live.default_factory(self.client)
+        self.live = live.LiveLink(self, realtime or None)     # 실시간 초인종 (start 에서 연결)
+        self.live.rang.connect(self._on_rang)
+        self.live.live_changed.connect(self._on_live)
+        self._bell_mirror = live.Bell(self._ring_mirror, parent=self)
+        self._bell_absorb = live.Bell(self._ring_absorb, parent=self)
+        self._bell_touch = live.Bell(self._ring_touch, parent=self)
         self.timer = QTimer(self)
         self.timer.setInterval(SYNC_EVERY_MS)
         self.timer.timeout.connect(self.tick)
@@ -190,7 +209,7 @@ class OnlineService(QObject):
                 "need_profile": self.need_profile, "status": self.status, "other_name": self.other_name,
                 "server_version": self.server_version, "login_kind": self.login_kind,
                 "helping": self.helping, "helpers": list(self.helpers), "flagged": self.flagged,
-                "flag_reason": self.flag_reason}
+                "flag_reason": self.flag_reason, "live": self.live.user_live}
 
     # ---------- 같이 치기: 화면 쪽 입구 ----------
     def block_reason(self):
@@ -258,6 +277,73 @@ class OnlineService(QObject):
 
     def changed(self):
         self.ctl.online_changed()
+        self.live.update()                  # 로그인·역할에 맞춰 사용자 채널을 열고 닫음
+
+    # ---------- 실시간 초인종 (ui/live.py) ----------
+    def _on_rang(self, kind, data):
+        if self.closed:
+            return
+        if kind == "saves":
+            self._bell_mirror.ring()
+        elif kind == "inbox":
+            self._bell_absorb.ring()
+        elif kind == "presence":
+            if data == "main_gone":
+                self._bell_mirror.ring()            # 주 기기가 빠짐: 바로 한 번 읽고, 그 뒤는 원래 간격으로 (fast_tick)
+            elif data == "other_main":
+                self._bell_touch.ring()             # 다른 기기가 주 기기라고 함: 이어 받겼는지 바로 확인
+
+    def _on_live(self, kind, on):
+        if self.closed:
+            return
+        if kind == live.USER:
+            if on:                                  # 들어감: 끊긴 사이 놓친 것을 한 번 읽어 메움
+                if self.helping:
+                    self._bell_mirror.ring()
+                else:
+                    self._bell_absorb.ring()
+            self.ctl.online_changed()               # 상단 바 말풍선 (실시간 연결됨)
+
+    def _main_ready(self):
+        """주 기기로 우편함 읽기·touch 를 할 때인지"""
+        return (not self.closed and not self.helping and self.started and self.logged_in and self.profile is not None
+                and self.status in (SYNCED, OFFLINE) and not self.asking)
+
+    def _ring_mirror(self):
+        """saves 알림·주 기기 빠짐: 같이 치는 기기면 곧 mirror. 동기화 중이면 False (조금 뒤 다시)"""
+        if (self.closed or not self.helping or not self.started or not self.logged_in or self.asking
+                or self.status == OUTDATED):
+            return True
+        if self.sync_busy:
+            return False
+        self.mirror()
+        return True
+
+    def _ring_absorb(self):
+        """press_inbox 알림: 주 기기면 곧 absorb"""
+        if not self._main_ready():
+            return True
+        if self.sync_busy:
+            return False
+        self.absorb()
+        return True
+
+    def _ring_touch(self):
+        if not self._main_ready():
+            return True
+        if self.sync_busy:
+            return False
+        self.touch()
+        return True
+
+    def _mirror_every(self):
+        """같이 치는 기기가 서버 기록을 읽는 간격: saves 알림이 살아 있으면 길게 (주 기기가 Presence 에서 빠졌으면 원래대로)"""
+        return S.MIRROR_LIVE_EVERY if self.live.saves_live and not self.live.main_gone else S.MIRROR_EVERY
+
+    def _absorb_every(self):
+        if self.live.inbox_live:
+            return S.ABSORB_LIVE_EVERY
+        return S.ABSORB_EVERY if self.helpers else S.ABSORB_IDLE_EVERY
 
     def wait_idle(self, timeout=5.0):
         """테스트용: 스레드 일이 모두 끝나고 결과를 화면 스레드에서 처리할 때까지 기다립니다. 끝났으면 True."""
@@ -279,6 +365,7 @@ class OnlineService(QObject):
             return
         self.timer.start()
         self.fast.start()
+        self.live.start()                   # 실시간 연결 (닿지 않으면 조용히 주기 조회 그대로)
         self.restore()
 
     def restore(self):
@@ -609,6 +696,7 @@ class OnlineService(QObject):
         """5초마다: 밀린 횟수를 파일에 쓰고, 역할에 맞는 같이 치기 일을 하나 합니다 (각 일의 간격은 net.sync 의 *_EVERY)."""
         if not self.enabled or self.closed:
             return
+        self.live.refresh_token()       # REST 가 토큰을 새로 받았으면 실시간 채널에도 (서버가 만료로 끊지 않게)
         if self._sync is not None:
             self.sync.persist()
         if self.sync_busy or self.asking or not self.logged_in or self.profile is None or not self.started:
@@ -618,12 +706,12 @@ class OnlineService(QObject):
             p, c = self.sync.unsent()
             if S.due(self._last_push, now, S.PUSH_EVERY if (p or c) else S.PRESENCE_EVERY):
                 self.push_now()
-            elif self.status != OUTDATED and S.due(self._last_mirror, now, S.MIRROR_EVERY):
+            elif self.status != OUTDATED and S.due(self._last_mirror, now, self._mirror_every()):
                 self.mirror()
             return
         if self.status not in (SYNCED, OFFLINE):
             return
-        if S.due(self._last_absorb, now, S.ABSORB_EVERY if self.helpers else S.ABSORB_IDLE_EVERY):
+        if S.due(self._last_absorb, now, self._absorb_every()):
             self.absorb()
             return
         seen = [t for t in (self.sync.last_upload, self.sync.last_touch) if t is not None]
@@ -1006,6 +1094,9 @@ class OnlineService(QObject):
         self.timer.stop()
         self.soon.stop()
         self.fast.stop()
+        for bell in (self._bell_mirror, self._bell_absorb, self._bell_touch):
+            bell.stop()
+        self.live.close()                       # 실시간 연결 닫기 (길어도 live.CLOSE_WAIT_S)
         self._cancel_pending()
         if self._sync is not None:
             try:
