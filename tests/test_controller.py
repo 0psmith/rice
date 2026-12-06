@@ -17,6 +17,7 @@ from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
+from ssalmeok.ui.theme.consts import SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
 from ssalmeok.ui.windows.gacha import DexBox, PopPicture  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
@@ -285,7 +286,7 @@ class RefreshTest(WindowCase):
         win = self.window(gems=50)
         win.open_settings()
         sw = win.settings_win
-        sw.select_tab(4)
+        sw.select_tab(SETTINGS_TABS.index("동물"))
         win.open_shop()
         g = win.shop_win
         g.select_tab(SHOP_TAB_SECTIONS.index("feature"))
@@ -307,7 +308,7 @@ class RefreshTest(WindowCase):
         win = self.window(animals={A0: 1})
         win.open_settings()
         sw = win.settings_win
-        sw.select_tab(4)
+        sw.select_tab(SETTINGS_TABS.index("동물"))
         self.assertTrue(any("켜 둔 동물 0/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.open_gacha(0)
         win.gacha_win.select_tab(1)
@@ -325,11 +326,11 @@ class RefreshTest(WindowCase):
         win = self.window(coins=10**6)
         win.open_shop()
         shop = win.shop_win
-        shop.select_tab(3)
+        shop.select_tab(SHOP_TAB_SECTIONS.index("color"))
         shop.press_buy("skin", "pink")
         APP.processEvents()
         self.assertEqual(shop._rows[("skin", "pink")].property("flash"), "true")
-        shop.select_tab(4)
+        shop.select_tab(SHOP_TAB_SECTIONS.index("effect"))
         shop.press_buy("effect", "snow")
         APP.processEvents()
         self.assertEqual(shop._rows[("effect", "snow")].property("flash"), "true")

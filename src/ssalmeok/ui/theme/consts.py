@@ -64,7 +64,7 @@ WALK_WINDOW_EVERY = 20          # 이 횟수(50ms 단위)마다 창 위치·모�
 WALK_FULLSCREEN_EVERY = 6       # 이 횟수마다 전체 화면 프로그램 확인 (6 = 0.3초)
 
 # ---------- 상점 창 ----------
-SHOP_TABS = ["새 작물", "레벨업", "기능", "색상", "배경", "글꼴"]          # 상점 탭 이름 (화면에 보이는 글자). 탭마다의 구역 id 는 view.shop.SHOP_TAB_SECTIONS (같은 순서)
+SHOP_TABS = ["새 작물", "레벨업", "기능", "색상", "배경", "효과", "글꼴"]          # 상점 탭 이름 (화면에 보이는 글자). 탭마다의 구역 id 는 view.shop.SHOP_TAB_SECTIONS (같은 순서)
 SHOP_W, SHOP_LIST_H = 480, 420      # 상점 목록 너비 / 높이 (고정, 넘치면 마우스 휠로 스크롤)
 SHOP_IMG = 32                       # 상점 줄의 작물 그림 크기
 SHOP_FLASH_MS = 350                 # 산 줄이 반짝이는 시간
@@ -139,7 +139,7 @@ BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
 # 내장 효과 그림: effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png). EFFECT_DIR 는 core/content.py
-SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭
+SETTINGS_TABS = ["일반", "색상", "배경", "효과", "글꼴", "동물", "기록"]     # 설정 창 탭
 
 # ---- 별도 창 ----
 DRAG_START = 4                 # 이만큼(픽셀) 넘게 움직여야 창 끌기로 봄 (그보다 적으면 클릭)
