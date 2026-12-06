@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWi
 from ssalmeok.core import content
 from ssalmeok.core.balance.cosmetics import FONTS
 from ssalmeok.paths import resource_path
-from ssalmeok.platform import single_instance
+from ssalmeok.platform import elevation, single_instance
 from ssalmeok.platform.keys import make_poller
 from ssalmeok.ui.controller import Controller
 from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
@@ -47,6 +47,7 @@ from ssalmeok.ui.windows.settings import SettingsWindow
 from ssalmeok.ui.windows.shop import ShopWindow
 from ssalmeok.ui.windows.update import UpdateManager
 from ssalmeok.update import updater
+from ssalmeok.view import elevation as elevation_text
 from ssalmeok.view import scale
 from ssalmeok.view.arcade import mail_badge, mail_bubble
 from ssalmeok.view.menu import menu_entries
@@ -586,15 +587,20 @@ class MainWindow(QWidget):
         self.scale_box = box
         box.open()
 
-    def restart_app(self):
+    def restart_app(self, admin=False):
         """설정의 [지금 다시 켜기] (화면 크기): 부스트 남은 시간을 넘기고 저장한 뒤, 같은 프로그램을 새로 띄우고 이 프로그램은 끝냄.
         새 프로그램은 --restart <pid> 로 이 프로세스가 끝나기(한 번만 실행 잠금을 놓기)를 기다렸다가 켜집니다 (app.py).
-        띄우지 못하면 넘길 파일을 지우고 그대로 남아 안내만 합니다."""
+        띄우지 못하면 넘길 파일을 지우고 그대로 남아 안내만 합니다.
+        admin=True 는 [관리자 권한으로 다시 켜기](이슈 #108): 같은 명령줄을 UAC(runas)로 띄웁니다. UAC 에서 [아니요]를 누르면
+        넘길 파일만 지우고 이 프로그램은 그대로 계속 실행합니다 (짧은 안내만)."""
         try:
             self.ctl.write_carry()
         except Exception:
             pass
         self.ctl.save_now()
+        if admin:
+            self.relaunch_admin()
+            return
         try:
             updater.relaunch()
         except Exception:
@@ -606,6 +612,19 @@ class MainWindow(QWidget):
             self.show_note("다시 켜지 못했어요. 직접 껐다가 켜 주세요.")
             return
         self.quit_app()
+
+    def relaunch_admin(self):
+        """restart_app(admin=True) 의 뒷부분: 관리자 권한으로 띄우고 성공하면 끝냄. 취소·실패면 그대로 계속."""
+        cmd = updater.relaunch_command()
+        result = elevation.relaunch_as_admin(cmd, updater.relaunch_cwd(cmd), updater.clean_env())
+        if result == elevation.OK:
+            self.close()
+            return
+        try:
+            self.ctl.discard_carry()
+        except Exception:
+            pass
+        self.show_note(elevation_text.CANCELLED_NOTE if result == elevation.CANCELLED else elevation_text.FAILED_NOTE)
 
     def open_levels(self):
         if self.levels_win is None:

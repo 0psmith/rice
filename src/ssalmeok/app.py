@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from ssalmeok.platform import log, single_instance
 from ssalmeok.storage.save import SAVE_DIR, read_settings
+from ssalmeok.ui import gc_guard
 from ssalmeok.ui.main_window import MainWindow
 from ssalmeok.ui.theme.style import register_fonts
 from ssalmeok.ui.widgets.tips import install as install_tips
@@ -54,13 +55,17 @@ def single_module():
         return single
     return single_instance
 
+# 작업 표시줄이 이 프로그램을 알아보는 이름. 설치판 바로가기(installer/ssalmeok.iss 의 AppUserModelID)와 같아야 함.
+# 바꾸면 이미 작업 표시줄에 고정한 아이콘과 켜진 창이 따로 보임
+APP_USER_MODEL_ID = "쌀먹.Qt"
+
 
 def main():
     if os.name != "nt" and not MAC:
         raise SystemExit("이 프로그램은 Windows와 macOS에서만 실행됩니다.")
     if os.name == "nt":
         try:        # 작업표시줄이 python.exe 가 아닌 이 프로그램 고유의 아이콘을 쓰게 함
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("쌀먹.Qt")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
         except Exception:
             pass
     updated_from = updater.after_update_pid(sys.argv)
@@ -77,6 +82,7 @@ def main():
         return
     qInstallMessageHandler(log.qt_message)
     app = App(sys.argv)
+    gc_guard.install(app)       # 순환 GC 는 화면 스레드에서만 (다른 스레드가 Qt 객체를 지우면 죽음, 이슈 #120)
     install_tips(app)           # 말풍선을 바로 띄움 (ui/widgets/tips.py)
     register_fonts()            # QApplication을 만든 뒤, 창을 만들기 전에
     win = MainWindow(debug=debug_requested(sys.argv))

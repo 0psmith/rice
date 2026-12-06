@@ -592,6 +592,18 @@ class MailboxTest(ArcadeUICase):
         self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/mail_claim"), [])
         self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_claim"), [])
 
+    def test_system_mail_sender(self):
+        """서버가 보낸 환영 우편(이슈 #112)은 설명 맨 아래에 '보낸 이: SYSTEM', 관리자 우편에는 없음"""
+        self.cloud.add_ops_mail(["u1"], title="점검 보상", gems=30)
+        self.cloud.add_ops_mail(["u1"], title="달팽이 선물", body="쌀먹에 오신 것을 환영해요!\n새 기본 동물 달팽이를 한 마리 보내 드려요.",
+                                items=[{"kind": "animal", "id": "snail", "n": 1}], system=True)
+        win = self.logged_in()
+        mw = self.open_mail(win)
+        t = texts(mw)
+        self.assertTrue(any(x.endswith("\n보낸 이: SYSTEM") for x in t), t)
+        self.assertEqual(sum("보낸 이" in x for x in t), 1)
+        self.shot(mw, "mailbox_system")
+
     def test_ops_and_arcade_together(self):
         """운영 우편과 오락실 주간 보상이 한 목록에 (최근 것이 위), 운영 우편은 제목·내용·보상·기한"""
         self.mail(rid=1, rank=2, gems=30)

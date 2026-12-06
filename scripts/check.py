@@ -4,6 +4,7 @@
 화면 없이 돌도록 QT_QPA_PLATFORM=offscreen 을 넣습니다. ssalmeok 패키지는 uv sync 가 설치해 두므로 그대로 import 합니다."""
 import ast
 import faulthandler
+import gc
 import importlib
 import importlib.util
 import os
@@ -345,6 +346,12 @@ class _NowResult(unittest.TextTestResult):
     def addFailure(self, test, err):
         super().addFailure(test, err)
         self._now("FAIL", test, err)
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        if not gc.isenabled():              # Qt 테스트가 자동 GC 를 껐으면(ui/gc_guard.py) 테스트 사이에 화면 스레드에서 모음
+            from ssalmeok.ui.gc_guard import collect_if_due
+            collect_if_due()
 
 
 def run_tests():

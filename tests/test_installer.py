@@ -314,6 +314,16 @@ class InstallerScriptTest(unittest.TestCase):
         self.assertRegex(self.text, rf'(?m)^Source: "{re.escape(updater.INSTALLED_MARKER)}"; DestDir: "{{app}}"')
         self.assertTrue((ISS.parent / updater.INSTALLED_MARKER).is_file())
 
+    def test_shortcuts_have_app_id(self):
+        """바로가기의 AppUserModelID 가 앱이 쓰는 값과 같음 (다르면 고정한 아이콘과 켜진 창이 따로 보임, #111)"""
+        from ssalmeok import app
+        self.assertEqual(self.define("AppUserModelID"), app.APP_USER_MODEL_ID)
+        icons = re.search(r"(?ms)^\[Icons\]\s*$(.*?)^\[", self.text).group(1)
+        lines = [line for line in icons.splitlines() if line.startswith("Name:")]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertIn('AppUserModelID: "{#AppUserModelID}"', line)
+
     def test_per_user_and_relaunch(self):
         self.assertRegex(self.text, r"(?m)^PrivilegesRequired=lowest$")
         self.assertIn(r"DefaultDirName={localappdata}\Programs\{#AppName}", self.text)
