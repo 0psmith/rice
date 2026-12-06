@@ -15,3 +15,15 @@ def soft_wrap(text):
     if not text:
         return text
     return _WORD.sub(lambda m: _BREAK_AFTER.sub(lambda b: b.group(1) + ZWSP, m.group(0)), text)
+
+
+def break_long(text, every=8):
+    """관리자가 쓴 제목·글처럼 띄어쓰기 없이 긴 한글 낱말도 줄을 바꿀 수 있게, 띄어쓰기 없는 긴 낱말에 every 글자마다
+    폭 없는 띄어쓰기를 넣은 글 (soft_wrap 을 먼저 함. 짧은 낱말과 None·빈 글은 그대로)"""
+    if not text:
+        return text
+
+    def cut(m):
+        parts = m.group(0).split(ZWSP)
+        return ZWSP.join(ZWSP.join(p[i:i + every] for i in range(0, len(p), every)) for p in parts)
+    return _WORD.sub(cut, soft_wrap(text))

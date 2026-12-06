@@ -22,6 +22,9 @@ arcade_config / arcade_start / arcade_finish / arcade_board / arcade_inbox / arc
 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
 arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜, 게임): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
 arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
+운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내): mail_inbox / mail_claim (관리자 보내기·목록은 tests/admin_fake.py).
+상태: ops_mail {id: 우편 {id, title, body, gems, coins, items, to_all, created_at, expires_at(epoch 초 또는 None), by}},
+ops_box [{mail_id, user_id, claimed_at}]. mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
 시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만."""
 import datetime
 import hashlib
@@ -135,6 +138,10 @@ class FakeCloud:
         self.arcade_weeks = {}      # (game, date) -> {"top_score", "winner", "bonus", "podium": [{rank, user_id, score, gems}]}
         self.arcade_mail = []       # 1~3등 보상 우편함 [{id, user_id, game, week, gems, rank, claimed_at(서버 시각 또는 None)}]
         self.arcade_old = False     # 참이면 arcade_mailbox 가 없는 예전 서버
+        # 운영 우편
+        self.ops_mail = {}          # id -> {id, title, body, gems, coins, to_all, created_at, expires_at, by}
+        self.ops_box = []           # [{mail_id, user_id, claimed_at(서버 시각 또는 None)}]
+        self.mail_old = False       # 참이면 mail_inbox / mail_claim 이 없는 예전 서버
         s = self.srv
         s.on("POST", "/auth/v1/token", self._token)
         s.on("GET", "/auth/v1/user", self._user)
@@ -179,6 +186,8 @@ class FakeCloud:
         for name in ("start", "finish", "board", "inbox", "mailbox", "claim"):
             s.on("POST", f"/rest/v1/rpc/arcade_{name}", getattr(self, f"_arcade_{name}"))
         s.on("POST", "/rest/v1/rpc/arcade_config", lambda r: (200, dict(self.arcade_cfg())))
+        s.on("POST", "/rest/v1/rpc/mail_inbox", self._mail_inbox)
+        s.on("POST", "/rest/v1/rpc/mail_claim", self._mail_claim)
         # 서버 콘텐츠 (표 content, 버킷 content)
         self.content = {}           # (kind, id) -> 행
         self.content_objects = {}   # 버킷 경로 -> bytes
@@ -1070,6 +1079,63 @@ class FakeCloud:
             for m in self.arcade_mail:
                 if m["user_id"] == uid and m["id"] in ids and m["claimed_at"] is None:
                     m["claimed_at"] = self.server_time()
+                    n += 1
+            return 200, n
+
+    # ----- 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내) -----
+    def add_ops_mail(self, uids, title="점검 보상", body="", gems=0, coins=0, expires_at=None, to_all=False, by=None, items=None):
+        """운영 우편 하나를 uids 에게 넣음 (관리자 보내기 없이). 우편 번호"""
+        with self.lock:
+            mid = max(self.ops_mail, default=0) + 1
+            self.ops_mail[mid] = {"id": mid, "title": title, "body": body, "gems": gems, "coins": coins, "to_all": to_all,
+                                  "created_at": self.server_time() + mid * 0.001, "expires_at": expires_at, "by": by,
+                                  "items": list(items or [])}
+            for u in dict.fromkeys(uids):
+                self.ops_box.append({"mail_id": mid, "user_id": u, "claimed_at": None})
+            return mid
+
+    def _mail_missing(self):
+        return 404, {"code": "PGRST202", "message": "Could not find the function public.mail_inbox"}
+
+    def _mail_inbox(self, req):
+        if self.mail_old:
+            return self._mail_missing()
+        uid, bad = self._arcade_user(req)
+        if bad:
+            return bad
+        with self.lock:
+            for g in sorted(self.ARCADE_GAMES):
+                self.arcade_settle(g)
+            box = sorted((b for b in self.ops_box if b["user_id"] == uid), key=lambda b: -b["mail_id"])[:30]
+            mail = []
+            for b in box:
+                m = self.ops_mail[b["mail_id"]]
+                mail.append({"id": m["id"], "title": m["title"], "body": m["body"], "gems": m["gems"], "coins": m["coins"],
+                             "items": m["items"],
+                             "created_at": iso(m["created_at"]),
+                             "expires_at": None if m["expires_at"] is None else iso(m["expires_at"]),
+                             "claimed_at": None if b["claimed_at"] is None else iso(b["claimed_at"])})
+            arc = sorted((m for m in self.arcade_mail if m["user_id"] == uid), key=lambda m: -m["id"])[:30]
+            return 200, {"now": iso(self.server_time()), "mail": mail,
+                         "arcade": [{"id": m["id"], "game": m["game"], "week": m["week"].isoformat(), "rank": m["rank"],
+                                     "gems": m["gems"], "created_at": m.get("created_at"),
+                                     "claimed_at": None if m["claimed_at"] is None else iso(m["claimed_at"])}
+                                    for m in arc]}
+
+    def _mail_claim(self, req):
+        if self.mail_old:
+            return self._mail_missing()
+        uid, bad = self._arcade_user(req)
+        if bad:
+            return bad
+        ids = (req.json() or {}).get("p_ids") or []
+        with self.lock:
+            now, n = self.server_time(), 0
+            for b in self.ops_box:
+                m = self.ops_mail[b["mail_id"]]
+                if (b["user_id"] == uid and b["mail_id"] in ids and b["claimed_at"] is None
+                        and (m["expires_at"] is None or m["expires_at"] > now)):
+                    b["claimed_at"] = now
                     n += 1
             return 200, n
 

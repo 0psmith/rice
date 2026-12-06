@@ -13,7 +13,7 @@
 - all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림
 
 같이 치기 (여러 기기, ui/online.py): 같은 계정의 다른 기기가 주 기기인 동안 이 컴퓨터는 '같이 치는 기기'입니다.
-농장을 바꾸는 동작(사기, 수확, 바구니 판매, 뽑기, 동물 칸, 스킨·글꼴 고르기, 보석으로 닉네임 바꾸기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
+농장을 바꾸는 동작(사기, 수확, 바구니 판매, 뽑기, 동물 칸, 스킨·글꼴 고르기, 보석으로 닉네임 바꾸기, 우편 보상 받기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
 하지 않고 blocked(이유) 시그널만 보냅니다 (OnlineService 가 받아 안내 상자와 [여기를 주 기기로]를 보여 줌).
 키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다.
 키 입력은 매크로 막기(Game.press, 숫자는 core/balance/macro.py)로 자른 뒤 '센 횟수'만 보냅니다.
@@ -221,6 +221,11 @@ class Controller(QObject):
             self.blocked.emit(reason)
             return True
         return False
+
+    def blocked_now(self):
+        """농장을 바꾸는 동작을 창·서비스가 직접 할 때 먼저 부름: 막혀 있으면(같이 치는 기기) blocked 를 알리고 True
+        (OnlineService 가 [여기를 주 기기로] 상자를 띄움). 예: 우편함 [받기] (ui/arcade.py 의 ArcadeService.claim)"""
+        return self._blocked()
 
     def _helping(self):
         return self.online is not None and bool(getattr(self.online, "helping", False))
@@ -634,8 +639,8 @@ class Controller(QObject):
 
     # ----- 오락실 (ui/arcade.py 의 ArcadeService 가 부름) -----
     def start_arcade(self):
-        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤와 그 뒤 MAIL_CHECK_MS(30분)마다 설정·주간 보상
-        우편함을 확인합니다. 두 번 불러도 하나."""
+        """오락실 판 흐름(ctl.arcade)을 만들고, 켠 지 ARCADE_FIRST_MS(10초) 뒤와 그 뒤 MAIL_CHECK_MS(1분)마다
+        우편함을 확인합니다(설정은 30분마다). 두 번 불러도 하나."""
         if self.arcade is None:
             from ssalmeok.ui import arcade
             self.arcade = arcade.ArcadeService(self)
@@ -656,12 +661,23 @@ class Controller(QObject):
             self.emit({"money"}, save_now=True)
         return added
 
-    def arcade_bonus(self, reward_id, gems):
-        """주간 보상(1~3등)을 한 번만 더합니다(Game.arcade_bonus). 더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
-        ok = self.game.arcade_bonus(reward_id, gems)
-        if ok:
-            self.emit({"money"}, save_now=True)
-        return ok
+    def arcade_bonus(self, reward_id, gems, coins=0):
+        """우편 보상(오락실 주간 1~3등 보석, 운영 우편의 보석·코인)을 한 번만 더합니다(Game.arcade_bonus).
+        더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""
+        return self.mail_bonus(reward_id, gems, coins) is not None
+
+    # 우편 물건 종류 -> 바뀌는 화면 종류
+    GRANT_KINDS = {"animal": "animals", "slot": "animals", "walk_slot": "animals", "skin": "cosmetics",
+                   "effect": "cosmetics", "font": "cosmetics", "crop": "crops", "level": "crops", "auto": "crops"}
+
+    def mail_bonus(self, reward_id, gems, coins=0, items=()):
+        """우편 보상(보석·코인·물건)을 한 번만 더함 (Game.mail_bonus). 더했으면 알리고 바로 저장하고 물건 결과 목록,
+        이미 받은 번호면 None."""
+        res = self.game.mail_bonus(reward_id, gems, coins, items)
+        if res is not None:
+            kinds = {"money"} | {self.GRANT_KINDS[r["kind"]] for r in res if r["got"] and r["kind"] in self.GRANT_KINDS}
+            self.emit(kinds, save_now=True)
+        return res
 
     # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
     def write_carry(self):

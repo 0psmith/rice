@@ -7,18 +7,18 @@ from collections import deque
 
 from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
 from ssalmeok.core.arcade import kst_day
-from ssalmeok.core.balance.arcade import CLAIMED_KEEP
+from ssalmeok.core.balance.arcade import CLAIMED_KEEP, MAIL_ITEM_KINDS, MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
 from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_PRICES, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.boosts import (BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS, RETIRED_BOOSTS,
                                           RETIRED_LEVEL_BOOSTS)
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
-from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME
+from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME, CROPS
 from ssalmeok.core.balance.gacha import (COIN_GEM_SPLIT, DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, GACHA_GEMS, SLOT_MAX,
                                          SLOT_PRICES, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
-from ssalmeok.core.content import sellable
+from ssalmeok.core.content import ID_RE as _ID_RE, sellable
 from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
@@ -31,6 +31,16 @@ BATCH_SPREAD_MAX = 10.0              # 시각 없이 한 번에 많이 온 키 �
 # 업데이트로 넘겨받은 부스트를 확인하는 표: 지금 파는 것 + 없앤 것 (없앤 5배도 남은 시간까지는 이어 켬)
 _CARRY_BOOST_BY_ID = {**{b["id"]: b for b in RETIRED_BOOSTS}, **BOOST_BY_ID}
 _CARRY_LEVEL_BOOSTS = LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS
+
+
+def crop_name(crop_id):
+    """작물 콘텐츠 id(예: rice) -> 농장 저장 키인 작물 이름 (지금 표에 없으면 None). 우편 물건은 id 로 적음."""
+    return next((c["name"] for c in CROPS if c.get("id") == crop_id), None) if crop_id else None
+
+
+def level_boost_of(key):
+    """우편 물건의 레벨 부스터 id (배수 글자, 예: "2") -> LEVEL_BOOSTS 항목 (팔지 않는 배수면 None)"""
+    return next((lb for lb in LEVEL_BOOSTS if str(lb["mult"]) == key), None)
 
 
 def _left_secs(left, elapsed, cap):
@@ -488,6 +498,11 @@ class Game:
         if act == "crop" and level_of(self.exp) < CROP_BY_NAME[arg]["unlock"]:
             return False
         self.farm["coins"] -= price
+        self._give(act, arg)
+        return True
+
+    def _give(self, act, arg=None):
+        """산 것(또는 우편으로 받은 것)을 농장에 넣음. 값 확인과 차감은 부른 쪽이 함 (buy, grant)."""
         if act == "crop":
             self.farm["crops"].append(new_crop(arg))
         elif act == "level":
@@ -504,7 +519,98 @@ class Game:
             self.farm.setdefault("effects", []).append(arg)
         elif act == "boost":
             self.start_boost(arg)
-        return True
+        elif act == "slot":
+            self.farm["animal_slots"] += 1
+        elif act == "walk_slot":
+            self.farm["walk_slots"] += 1
+
+    # ----- 우편으로 받는 물건 (운영 우편, 이슈 #69) -----
+    def grant_block(self, kind, id=""):
+        """그 물건을 지금 한 개 더 받을 수 없는 까닭 (받을 수 있으면 None). 상점 규칙과 같되 값·레벨 조건·숨김은 보지 않음:
+        'owned' 이미 가짐, 'max' 최대, 'busy' 다른 부스트(부스터) 사용 중, 'no_crop' 그 작물이 없음(레벨업),
+        'unknown' 이 앱이 모르는 것(작물 표에 없는 작물, 없앤 부스트, 모르는 종류)."""
+        f = self.farm
+        if kind == "animal":
+            return None if isinstance(id, str) and _ID_RE.match(id) else "unknown"
+        if kind in ("skin", "effect", "font"):
+            if not (isinstance(id, str) and _ID_RE.match(id)):
+                return "unknown"
+            owned = f["skins"] if kind == "skin" else f["fonts"] if kind == "font" else f.get("effects", [])
+            return "owned" if id in owned else None
+        if kind in ("crop", "level"):
+            name = crop_name(id)
+            if name is None:
+                return "unknown"
+            if kind == "crop":
+                return "owned" if any(st.get("id") == name for st in f["crops"]) else None
+            st = self.crop_state(name)
+            if st is None:
+                return "no_crop"
+            return "max" if st["level"] >= len(CROP_BY_NAME[name]["levels"]) else None
+        if kind == "auto":
+            return "owned" if f["auto"] else None
+        if kind == "basket":
+            return "max" if self.basket_price() is None else None
+        if kind == "slot":
+            return "max" if self.slot_price() is None else None
+        if kind == "walk_slot":
+            return "max" if self.walk_slot_price() is None else None
+        if kind == "boost":
+            if id not in BOOST_BY_ID:
+                return "unknown"
+            return "busy" if self.boost_active() and self.boost["id"] != id else None
+        if kind == "lboost":
+            lb = level_boost_of(id)
+            if lb is None:
+                return "unknown"
+            return "busy" if self.lboost_active() and self.lboost["mult"] != lb["mult"] else None
+        return "unknown"
+
+    def grant(self, items):
+        """우편 물건 목록([{"kind", "id", "n"}])을 값 없이 농장에 넣음. 줄마다 {"kind", "id", "n", "got": 실제로 넣은 수,
+        "why": 다 넣지 못한 까닭(grant_block) 또는 None} 목록을 돌려줌. 상점에서 사는 것과 같은 길(_give, start_level_boost)이고:
+        - 동물: 뽑기처럼 마릿수 +1 씩 (이미 가졌으면 중복이 되고, 중복은 뽑기 창의 교환 규칙 그대로). 이 앱이 모르는 동물(아직 못
+          받은 서버 펫)도 기록에 넣음 (농장은 모르는 id 를 지우지 않으므로 펫을 받으면 보임).
+        - 스킨·효과·글꼴: 없으면 넣음 (숨긴 것·아직 못 받은 서버 콘텐츠도 id 로 넣음), 이미 가졌으면 'owned'.
+        - 작물: 레벨 조건 없이 엶 (이미 가졌으면 'owned', 이 앱 표에 없는 작물이면 'unknown': 작물은 이름으로 저장하므로).
+        - 레벨업·바구니·동물 칸: n 번까지 하나씩, 최대에 닿으면 남은 것은 'max'. 자동 수확: 한 번.
+        - 작물 부스트: 꺼져 있으면 켜고, 같은 부스트가 켜져 있으면 그 시간만큼 늘림 (n 번), 다른 부스트가 켜져 있으면 'busy'.
+          레벨 부스터: 상점과 같이 같은 배수면 늘리고 다른 배수가 켜져 있으면 'busy'. 부스트는 저장하지 않음 (산 것과 같음).
+        이상한 줄(모르는 종류, n 이 1~100 정수가 아님)은 got 0, why 'unknown'. 저장·알림은 하지 않음."""
+        out = []
+        for it in items or []:
+            kind = it.get("kind") if isinstance(it, dict) else None
+            id = it.get("id") if isinstance(it, dict) else None
+            n = it.get("n") if isinstance(it, dict) else None
+            res = {"kind": kind, "id": id, "n": n, "got": 0, "why": None}
+            out.append(res)
+            if (kind not in MAIL_ITEM_KINDS or not isinstance(id, str) or isinstance(n, bool) or not isinstance(n, int)
+                    or not 1 <= n <= MAIL_ITEM_N_MAX):
+                res["why"] = "unknown"
+                continue
+            for _ in range(1 if kind in MAIL_ITEM_ONE else n):
+                why = self.grant_block(kind, id)
+                if why:
+                    res["why"] = why
+                    break
+                self._grant_one(kind, id)
+                res["got"] += 1
+        return out
+
+    def _grant_one(self, kind, id):
+        if kind == "animal":
+            self.farm["animals"][id] = self.farm["animals"].get(id, 0) + 1
+        elif kind in ("crop", "level"):
+            self._give(kind, crop_name(id))
+        elif kind == "boost":
+            if self.boost_active():
+                self.boost["until"] += BOOST_BY_ID[id]["secs"]
+            else:
+                self.start_boost(id)
+        elif kind == "lboost":
+            self.start_level_boost(level_boost_of(id))
+        else:
+            self._give(kind, id or None)
 
     # ----- 키 입력 / 클릭 / 초기화 / 스킨·글꼴 선택 -----
     def press(self, n, now=None, times=None):
@@ -778,19 +884,27 @@ class Game:
             self.gems += add
         return add
 
-    def arcade_bonus(self, reward_id, gems):
-        """주간 1등 보너스 보석 gems 개를 한 번만 더합니다(하루 상한과 따로). 번호(reward_id)를 이미 받았으면 False(더하지 않음).
-        받은 번호는 최근 CLAIMED_KEEP 개만 남깁니다. 번호나 보석 수가 이상해도 False. 저장·알림은 하지 않습니다."""
+    def arcade_bonus(self, reward_id, gems, coins=0):
+        """오락실 주간 1~3등 보석(또는 보석·코인만 있는 우편)을 한 번만 더함 (mail_bonus 를 물건 없이). 더했으면 True."""
+        return self.mail_bonus(reward_id, gems, coins) is not None
+
+    def mail_bonus(self, reward_id, gems, coins=0, items=()):
+        """우편 보상(오락실 주간 1~3등 보석, 운영 우편의 보석·코인·물건)을 한 번만 더합니다(하루 상한과 따로).
+        번호(reward_id: 오락실은 우편 번호, 운영 우편은 MAIL_KEY_BASE + 우편 번호)를 이미 받았으면 None(더하지 않음).
+        받은 번호는 농장 arcade.claimed 에 최근 CLAIMED_KEEP 개만 남깁니다. 번호나 보석·코인 수가 이상해도 None.
+        더했으면 물건 결과 목록(grant, 물건이 없으면 빈 목록). 저장·알림은 하지 않습니다."""
         if (isinstance(reward_id, bool) or not isinstance(reward_id, int) or reward_id < 0
-                or isinstance(gems, bool) or not isinstance(gems, int) or gems < 0):
-            return False
+                or isinstance(gems, bool) or not isinstance(gems, int) or gems < 0
+                or isinstance(coins, bool) or not isinstance(coins, int) or coins < 0):
+            return None
         claimed = self.farm["arcade"]["claimed"]
         if reward_id in claimed:
-            return False
+            return None
         claimed.append(reward_id)
         del claimed[:-CLAIMED_KEEP]
         self.gems += gems
-        return True
+        self.farm["coins"] += coins
+        return self.grant(items)
 
     def select_skin(self, skin_id):
         """산 스킨을 고릅니다. 못 쓰는 스킨이면 None, 바뀌었으면 True, 이미 그 스킨이면 False."""
