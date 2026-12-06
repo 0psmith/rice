@@ -3,7 +3,7 @@ import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QWidget
 
 from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import BOOST_NAMES, DRAG_START, MONEY_IMG, MONEY_NAME
@@ -15,6 +15,26 @@ def clear(widget):
     """바탕을 비운 위젯 (스타일시트의 #clear: 창 바탕이 그대로 비침)"""
     widget.setObjectName("clear")
     return widget
+
+
+MD_INDENT = 16          # 마크다운 목록 한 단계 들여쓰기(px). Qt 기본 40px 이면 글이 탭을 넣은 것처럼 밀려 보임
+MD_MARGIN = 2           # 글 상자 안쪽 여백(px). Qt 기본 4px
+
+
+def text_box(width=None, height=None):
+    """마크다운을 보이는 읽기 전용 글 상자 (공지·패치노트·업데이트 노트·공지 미리보기가 같이 씀).
+    목록 들여쓰기와 안쪽 여백을 줄여 글 머리가 창의 다른 글과 같은 줄에서 시작하게 합니다."""
+    t = QTextEdit()
+    t.setReadOnly(True)                              # 읽기 전용 (글자 선택·복사는 됨)
+    t.setFrameShape(QFrame.NoFrame)
+    doc = t.document()
+    doc.setIndentWidth(MD_INDENT)
+    doc.setDocumentMargin(MD_MARGIN)
+    if width is not None and height is not None:
+        t.setFixedSize(width, height)
+    elif height is not None:
+        t.setFixedHeight(height)
+    return t
 
 
 def label(text, obj, align=None, width=None):

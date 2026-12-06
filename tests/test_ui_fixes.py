@@ -735,3 +735,30 @@ class MenuTest(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarkdownIndentTest(WindowCase):
+    """공지·패치노트 글 상자: 목록이 탭을 넣은 것처럼 왼쪽에 크게 밀리지 않음 (이슈 #78)"""
+
+    def test_notice_lists_start_near_left(self):
+        from ssalmeok.ui.widgets.common import MD_INDENT, MD_MARGIN
+        from ssalmeok.ui.windows.info import NoticeWindow
+        win = self.make_window()
+        win.open_notice()
+        APP.processEvents()
+        nw = win.findChildren(NoticeWindow)[0]
+        for box in (nw.notice, nw.note):
+            doc = box.document()
+            self.assertEqual(doc.indentWidth(), MD_INDENT)
+            self.assertEqual(doc.documentMargin(), MD_MARGIN)
+        nw.note.setMarkdown("- 하나\n  - 둘")
+        lists = [b.textList() for b in (nw.note.document().firstBlock(), nw.note.document().lastBlock())]
+        self.assertTrue(all(lists))
+        self.assertLessEqual(lists[0].format().indent() * nw.note.document().indentWidth(), MD_INDENT)
+
+    def test_update_and_admin_boxes_use_same_box(self):
+        from ssalmeok.ui.widgets.common import MD_INDENT, text_box
+        t = text_box(100, 50)
+        self.assertTrue(t.isReadOnly())
+        self.assertEqual((t.width(), t.height()), (100, 50))
+        self.assertEqual(t.document().indentWidth(), MD_INDENT)

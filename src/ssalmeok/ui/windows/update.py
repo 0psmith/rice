@@ -14,11 +14,12 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from ssalmeok.update import updater
 from ssalmeok.ui.theme.consts import POPUP_W, UPDATE_EVERY_MS, UPDATE_FIRST_MS, UPDATE_NOTES_H
 from ssalmeok.view.info import notes_markdown
+from ssalmeok.ui.widgets.common import text_box
 from ssalmeok.ui.widgets.popup import PopupWindow
 from ssalmeok.update.version import VERSION
 
@@ -283,10 +284,7 @@ class UpdateWindow(PopupWindow):
         self.head = QLabel()
         self.head.setObjectName("rname")
         bl.addWidget(self.head)
-        self.text = QTextEdit()
-        self.text.setReadOnly(True)
-        self.text.setFrameShape(QFrame.NoFrame)
-        self.text.setFixedSize(POPUP_W - 24, UPDATE_NOTES_H)
+        self.text = text_box(POPUP_W - 24, UPDATE_NOTES_H)
         bl.addWidget(self.text)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)

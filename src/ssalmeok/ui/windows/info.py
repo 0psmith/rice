@@ -1,7 +1,7 @@
 """쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창(공지 + 버전별 패치노트). 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
 레벨 표는 경험치가 바뀔 때(money), 작물 정보는 작물이 바뀔 때(crops) controller.changed 를 받아 다시 그립니다."""
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 import ssalmeok.storage.save as store
 
@@ -14,7 +14,7 @@ from ssalmeok.ui.theme.consts import (CROP_LIST_H, INFO_IMG, LEVELUP_BTN_W, LEVE
 from ssalmeok.ui.theme.images import crop_pixmap, get_pixmap
 from ssalmeok.view.info import (crop_head, crop_levelup, crop_rows, default_note, level_rows, levels_head, note_choices, note_markdown,
                                 notice_markdown, release_notes)
-from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
 from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 
@@ -327,11 +327,7 @@ class NoticeWindow(PopupWindow):
 
     @staticmethod
     def _text_box(h):
-        t = QTextEdit()
-        t.setReadOnly(True)                              # 읽기 전용 (글자 선택·복사는 됨)
-        t.setFrameShape(QFrame.NoFrame)
-        t.setFixedSize(POPUP_W - 24, h)
-        return t
+        return text_box(POPUP_W - 24, h)
 
     def save_dir(self):
         sync = pet_sync.find(self.ctl)
