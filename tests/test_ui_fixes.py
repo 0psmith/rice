@@ -762,3 +762,20 @@ class MarkdownIndentTest(WindowCase):
         self.assertTrue(t.isReadOnly())
         self.assertEqual((t.width(), t.height()), (100, 50))
         self.assertEqual(t.document().indentWidth(), MD_INDENT)
+
+
+class SliderSnapTest(unittest.TestCase):
+    """설정 슬라이더: 끄는 동안 방향키 한 칸 단위로 맞춰 50% 같은 값도 고를 수 있음 (이슈 #85)"""
+
+    def test_drag_snaps_to_step(self):
+        from ssalmeok.ui.widgets.rows import Slider
+        sl = Slider(0, 100, 5)
+        got = []
+        sl.valueChanged.connect(got.append)
+        sl.setSliderDown(True)
+        for v in (49, 51, 52, 53, 98, 100):
+            sl.setSliderPosition(v)
+        sl.setSliderDown(False)
+        self.assertEqual(got, [50, 55, 100])
+        self.assertTrue(all(v % 5 == 0 for v in got))
+        self.assertEqual(sl.value(), 100)
