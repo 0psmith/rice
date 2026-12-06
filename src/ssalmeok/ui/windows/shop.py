@@ -1,5 +1,5 @@
 """쌀먹 Qt - 상점 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
-탭(새 작물 / 레벨업 / 기능 / 색상 / 배경 / 글꼴) 아래에 줄이 카드 모양으로 늘어서고 마우스 휠로 스크롤합니다.
+탭(새 작물 / 레벨업 / 기능 / 색상 / 배경 / 효과 / 글꼴) 아래에 줄이 카드 모양으로 늘어서고 마우스 휠로 스크롤합니다.
 무엇을 보여 줄지는 view.shop(계산만), 사고 파는 일은 controller(buy / preview / set_skin / set_font,
 기능 탭의 보석 줄은 buy_level_boost / buy_slot)가 맡고,
 이 창은 controller.changed 를 받아 다시 그립니다."""
@@ -108,7 +108,7 @@ class ShopWindow(PopupWindow):
         lay.setSpacing(8)
         shown = 0
         for kind, r in tab_items(self.game, self.tab, ART.has_art, self.ctl.pv):
-            if kind == "sub":                        # 탭 안의 작은 제목 (배경 탭의 배경 스킨 / 효과, 기능 탭의 묶음)
+            if kind == "sub":                        # 탭 안의 작은 제목 (기능 탭의 묶음)
                 lay.addSpacing(6)
                 lay.addWidget(label(r, "hdr"))
                 continue

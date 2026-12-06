@@ -3,7 +3,7 @@
 규칙은 core/game.py 의 Game 과 view/ 의 순수 함수가 맡고, 여기서는 순서대로 부르고 저장하고 알리기만 합니다.
 
 바뀜 종류(kinds, frozenset):
-- money     자주 바뀌는 숫자와 진행: 코인, 보석, 타자 수, 경험치(레벨), 작물 성장·수확, 부스트. 키를 칠 때마다 옵니다(초당 약 30번까지)
+- money     자주 바뀌는 숫자와 진행: 코인, 보석, 타자 수, 경험치(레벨), 작물 성장·수확, 바구니(담기·판매·칸 늘리기), 부스트. 키를 칠 때마다 옵니다(초당 약 30번까지)
 - crops     작물 구성: 새 작물, 작물 레벨, 자동 수확
 - animals   동물: 가진 동물, 켜 둔 동물, 칸 수
 - cosmetics 모양: 스킨·글꼴·효과를 사거나 고름, 상점 미리보기
@@ -12,7 +12,7 @@
 - all       기록이 통째로 바뀜 (초기화, 불러오기, 서버 기록 받기). 모든 화면을 처음부터 다시 그림
 
 같이 치기 (여러 기기, ui/online.py): 같은 계정의 다른 기기가 주 기기인 동안 이 컴퓨터는 '같이 치는 기기'입니다.
-농장을 바꾸는 동작(사기, 수확, 뽑기, 동물 칸, 스킨·글꼴 고르기, 보석으로 닉네임 바꾸기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
+농장을 바꾸는 동작(사기, 수확, 바구니 판매, 뽑기, 동물 칸, 스킨·글꼴 고르기, 보석으로 닉네임 바꾸기, 초기화, 불러오기)은 guard() 가 막는 이유를 돌려주면
 하지 않고 blocked(이유) 시그널만 보냅니다 (OnlineService 가 받아 안내 상자와 [여기를 주 기기로]를 보여 줌).
 키 입력·클릭 횟수는 online.count 로 넘겨 주 기기로 보내고, 주 기기는 받은 횟수를 remote_input 으로 반영합니다.
 키 입력은 매크로 막기(Game.press, 숫자는 core/balance/macro.py)로 자른 뒤 '센 횟수'만 보냅니다.
@@ -38,6 +38,7 @@ from ssalmeok.core.game import Game
 from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
+from ssalmeok.view.basket import FULL_NOTE
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
@@ -49,7 +50,7 @@ ONLINE = frozenset({"online"})
 ALL = frozenset({"all"})
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
-             "boost": {"money"}}
+             "boost": {"money"}, "basket": {"money"}}
 # 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
             "bg_anim": True, "mini_crops": True, "auto_update": True}
@@ -59,6 +60,7 @@ class Controller(QObject):
     changed = Signal(object)                    # frozenset: 바뀐 종류 (위 docstring)
     blocked = Signal(str)                       # 같이 치기 중이라 농장을 바꾸는 동작을 막음 (막은 이유 글)
     suspect_changed = Signal(bool)              # 매크로 의심이 켜짐(True) / 풀림(False)
+    note = Signal(str)                          # 잠깐 보일 짧은 안내 (예: 바구니가 꽉 차 수확하지 못함. 상자는 띄우지 않음)
 
     def __init__(self, game, settings, parent=None):
         super().__init__(parent)
@@ -309,10 +311,28 @@ class Controller(QObject):
             self.flush()
 
     def harvest(self, name):
-        if self._blocked() or self.game.harvest(name) is None:
+        """다 자란 작물을 바구니에 담습니다. 담았으면 True, 바구니가 꽉 찼으면 'full'(짧은 안내 note 를 보냄, 상자 없음),
+        수확할 게 없거나 막혔으면 None."""
+        if self._blocked():
             return None
+        res = self.game.harvest(name)
+        if res is None:
+            return None
+        if res == "full":
+            self.note.emit(FULL_NOTE)
+            return "full"
         self.emit({"money"})
         return True
+
+    def sell(self, name):
+        """바구니의 작물 name 을 한꺼번에 팝니다 (같이 치는 기기는 막힘). 받은 코인, 팔 게 없거나 막혔으면 None."""
+        if self._blocked():
+            return None
+        coins = self.game.sell(name)
+        if coins is None:
+            return None
+        self.emit({"money"}, save_now=True)
+        return coins
 
     # ----- 상점 (코인) -----
     def buy(self, act, arg=None):
@@ -669,6 +689,22 @@ class Controller(QObject):
         for st in self.game.crops():
             st["stage"] = 3
             st["progress"] = 0.0
+        self.emit({"money"}, save_now=True)
+
+    def debug_fill_basket(self):
+        """바구니 남은 칸을 가진 첫 작물(지금 레벨 값)로 채웁니다. 채운 수."""
+        self._mark_debug()
+        g = self.game
+        crops = g.crops()
+        free = g.basket_free()
+        if crops and free:
+            g._store(crops[0], free)
+        self.emit({"money"}, save_now=True)
+        return free if crops else 0
+
+    def debug_empty_basket(self):
+        """바구니를 팔지 않고 비웁니다 (값을 버림)."""
+        self.game.farm["basket"]["crops"].clear()
         self.emit({"money"}, save_now=True)
 
     def debug_boost(self, kind, arg):

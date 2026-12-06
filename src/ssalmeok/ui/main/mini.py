@@ -25,6 +25,7 @@ from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import full_text, make_clickable, set_tip
 from ssalmeok.ui.widgets.outline import OutlineLabel
+from ssalmeok.view.basket import harvest_tip
 from ssalmeok.view.mini import FOOT, game_boost_view
 from ssalmeok.view.progress import crop_pct, exp_lines
 
@@ -167,6 +168,7 @@ class MiniPage(QWidget):
         self.harvest_action = harvest_action
         self._crops = []
         self._harvest_coins = None     # 마지막 refresh 의 코인 계산 함수 (자동 수확 그림이 끝나면 다시 그림)
+        self._full = False             # 바구니가 꽉 찼는지 (다 자란 칸 말풍선이 안내로 바뀜)
         self._last = {}
         self._cells = []
         self._arrow_sig = None
@@ -426,19 +428,22 @@ class MiniPage(QWidget):
             lb.setStyleSheet(f"color: {hot if ripe else sub};")
 
     @staticmethod
-    def tip_text(st, coins):
+    def tip_text(st, coins, full=False):
+        """칸 말풍선. 다 자랐으면 눌러서 바구니에 담는 값, 바구니가 꽉 찼으면 안내 (full)"""
         if st["stage"] >= 3:
-            return f"{st['id']}\nLv. {st['level']} · 수확 가능 (눌러서 +{coins:,}코인)"
+            return f"{st['id']}\nLv. {st['level']} · 수확 가능\n" + harvest_tip(coins, full)
         return f"{st['id']}\nLv. {st['level']} · {STAGE_NAMES[st['stage']]} {crop_pct(st)}%"
 
     def _flash_ended(self):
         """자동 수확 그림이 끝났으니 지금 상태 그림으로"""
         if self._harvest_coins is not None:
-            self.refresh(self._crops, self._harvest_coins)
+            self.refresh(self._crops, self._harvest_coins, self._full)
 
-    def refresh(self, crops, harvest_coins):
+    def refresh(self, crops, harvest_coins, full=False):
+        """full: 바구니가 꽉 참"""
         self._crops = crops
         self._harvest_coins = harvest_coins
+        self._full = full
         autos = auto_counts(self)
         for cell, st in zip(self._cells, crops):
             stage = st["stage"]
@@ -449,5 +454,5 @@ class MiniPage(QWidget):
                 cell.sig = sig
                 pm = crop_pixmap(st["id"], shown, TABLE_IMG)
                 cell.set_state(pm, "" if pm else st["id"][:1], shown >= 3)
-            set_tip(cell, self.tip_text(st, harvest_coins(st) if stage >= 3 else 0))
+            set_tip(cell, self.tip_text(st, harvest_coins(st) if stage >= 3 else 0, full))
         self.update_arrows(crops)

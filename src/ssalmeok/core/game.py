@@ -1,4 +1,5 @@
 """쌀먹 - 게임 상태와 규칙 (Game 클래스). 화면(Qt)을 전혀 모릅니다."""
+import heapq
 import math
 import random
 import time
@@ -7,6 +8,7 @@ from collections import deque
 from ssalmeok.core.animals import ANIMAL_BY_ID, gacha_pool
 from ssalmeok.core.arcade import kst_day
 from ssalmeok.core.balance.arcade import CLAIMED_KEEP
+from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_PRICES, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.boosts import (BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS, RETIRED_BOOSTS,
                                           RETIRED_LEVEL_BOOSTS)
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
@@ -17,7 +19,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import sellable
-from ssalmeok.core.farm import fit_arcade, fit_counts, known_crops, new_crop, new_farm
+from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
@@ -80,8 +82,11 @@ class Game:
       초당 횟수·최고 기록(recent, best)은 자르기 전 실제 횟수입니다.
     - 배율 (rates, core/balance/rates.py, 서버에서 받음. 저장 안 함): 경험치(exp)·작물 자람(grow)·수확 코인(coin)·클릭 보석(gem).
       총 횟수(total)는 배율과 상관없습니다. 경험치·코인은 정수라서, 배율을 곱해 생긴 소수점 아래는 따로 모았다가(_exp_frac,
-      _coin_frac) 1이 될 때 더합니다 (반올림으로 늘 1씩 덜 주거나 더 주지 않게. 모은 것은 저장하지 않아 끄면 1 미만이 사라짐).
-      배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다 (정수 그대로)."""
+      작물별 _coin_frac) 1이 될 때 더합니다 (반올림으로 늘 1씩 덜 주거나 더 주지 않게. 모은 것은 저장하지 않아 끄면 1 미만이 사라짐).
+      배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다 (정수 그대로).
+    - 바구니 (농장 'basket', 숫자는 core/balance/basket.py, 이슈 #31): 수확(손·자동·같이 치는 기기)은 코인 대신 바구니에 담깁니다(_store).
+      담기는 값은 수확할 때의 작물 레벨 값 x 수확 코인 배율로 정해져 저장되고(주인 결정 D3), sell 로 그 작물을 한꺼번에 팔 때 코인이 됩니다.
+      칸(basket_cap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다(D1·D2). 칸은 price_for/buy('basket') 로 코인을 내고 늘립니다."""
 
     def __init__(self, farm, clock=None, rng=random, mono=None, total=0):
         self.farm = farm
@@ -107,10 +112,11 @@ class Game:
         self._input_t = -math.inf       # 마지막으로 받은 키 입력 시각 (mono 기준, 시각이 거꾸로 가지 않게)
         self.rates = dict(DEFAULT_RATES)   # 서버 배율·뽑기 값 (core/balance/rates.py, set_rates, 저장 안 함, replace 해도 그대로)
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
-        self._coin_frac = 0.0           # 배율로 생긴 수확 코인 소수점 아래
+        self._coin_frac = {}            # 작물 이름 -> 배율로 생긴 수확 값 소수점 아래 (작물마다 따로: 다른 작물 값으로 넘어가지 않게)
         self.auto_count = {}            # 작물 이름 -> 자동 수확한 횟수 (저장 안 함, 화면이 수확 그림을 잠깐 보이려고 늘어난 것을 봄)
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
+        fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -213,17 +219,60 @@ class Game:
         if whole:
             self.exp += whole
 
-    def _earn_coins(self, base):
-        """수확 코인 base(표의 값 합)에 수확 코인 배율을 곱해 더합니다 (소수점 아래는 모아서). 실제로 더한 코인"""
+    def _coin_value(self, name, base):
+        """작물 name 의 수확 값 base(표의 값 합)에 수확 코인 배율을 곱한 정수 (소수점 아래는 작물마다 모아서 1이 되면 더함)"""
         r = self.rates["coin"]
         if r == 1:
-            self.farm["coins"] += base
             return base
-        self._coin_frac += base * r
-        whole = math.floor(self._coin_frac + 1e-9)
-        self._coin_frac = max(0.0, self._coin_frac - whole)
-        self.farm["coins"] += whole
+        frac = self._coin_frac.get(name, 0.0) + base * r
+        whole = math.floor(frac + 1e-9)
+        self._coin_frac[name] = max(0.0, frac - whole)
         return whole
+
+    # ----- 바구니 (농장 'basket', core/balance/basket.py) -----
+    def basket_used(self):
+        """바구니에 담긴 작물 수 (모든 작물·레벨 합)"""
+        return sum(sum(e["n"].values()) for e in self.farm["basket"]["crops"].values())
+
+    def basket_cap(self):
+        """바구니 칸 수"""
+        return self.farm["basket"]["cap"]
+
+    def basket_free(self):
+        """바구니에 더 담을 수 있는 수 (꽉 찼거나 넘쳤으면 0)"""
+        return max(0, self.basket_cap() - self.basket_used())
+
+    def basket_value(self):
+        """바구니를 다 팔면 받는 코인 (모든 작물 합)"""
+        return sum(e["coins"] for e in self.farm["basket"]["crops"].values())
+
+    def _store(self, st, k=1):
+        """다 자란 작물(st) k개를 바구니에 담고 담긴 값을 돌려줍니다 (코인에는 더하지 않음). 칸은 부르는 쪽이 봅니다.
+        값은 지금 작물 레벨의 수확 값 x 수확 코인 배율이고, 담긴 뒤에는 레벨을 올려도 바뀌지 않습니다.
+        꽉 찼을 때의 규칙을 바꾸려면(예: 넘친 것을 깎아서 바로 코인) 여기와 harvest / _grow_many 의 칸 확인만 고치면 됩니다."""
+        name = st["id"]
+        e = self.farm["basket"]["crops"].setdefault(name, {"n": {}, "coins": 0})
+        lv = str(st["level"])
+        e["n"][lv] = e["n"].get(lv, 0) + k
+        value = self._coin_value(name, k * self.base_coins(st))
+        e["coins"] += value
+        return value
+
+    def sell(self, name):
+        """바구니의 작물 name 을 한꺼번에 팝니다 (그 작물이 지금 표에 없어도 값이 적혀 있어 팔 수 있음).
+        받은 코인을 돌려주고, 담긴 것이 없으면 None."""
+        e = self.farm["basket"]["crops"].pop(name, None)
+        if e is None:
+            return None
+        self.farm["coins"] += e["coins"]
+        return e["coins"]
+
+    def basket_price(self):
+        """바구니 칸을 BASKET_STEP 만큼 늘리는 데 드는 코인 (이미 최대면 None)"""
+        cap = self.basket_cap()
+        if cap >= BASKET_MAX:
+            return None
+        return BASKET_PRICES[max(0, min((cap - BASKET_START) // BASKET_STEP, len(BASKET_PRICES) - 1))]
 
     def boost_price(self, bid):
         return round_price(self.income_per_1000() * BOOST_BY_ID[bid]["ratio"])
@@ -361,7 +410,8 @@ class Game:
     # ----- 성장 / 수확 -----
     def grow(self, presses):
         """키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (부스트 중이면 성장만 배로, 작물 자람 배율도 곱함).
-        자동 수확이 켜져 있으면 다 자란 작물을 수확하고, 수확한 개수를 돌려줍니다."""
+        자동 수확이 켜져 있으면 다 자란 작물을 작물 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
+        바구니가 꽉 차면 담지 못한 작물은 다 자란 채 멈춥니다 (자라지 않음, 팔고 나면 다음 키 입력에서 담김)."""
         presses = presses * self.grow_mult()
         for st in self.crops():
             if st["stage"] >= 3:
@@ -376,21 +426,23 @@ class Game:
         harvested = 0
         if self.farm["auto"]:
             for st in self.crops():
-                if st["stage"] >= 3:
-                    self.harvest(st["id"])
+                if st["stage"] >= 3 and isinstance(self.harvest(st["id"]), int):
                     self.auto_count[st["id"]] = self.auto_count.get(st["id"], 0) + 1
                     harvested += 1
         return harvested
 
     def harvest(self, name):
-        """다 자란 작물을 수확합니다. 얻은 코인(수확 코인 배율 반영)을 돌려주고, 수확할 게 없으면 None."""
+        """다 자란 작물을 수확해 바구니에 담습니다. 담긴 값(수확 코인 배율 반영, 코인에는 아직 안 더함)을 돌려주고,
+        수확할 게 없으면(다 자라지 않음, 표에 없는 작물) None, 바구니가 꽉 찼으면 'full' (작물은 다 자란 채 그대로)."""
         st = self.crop_state(name)
         if st is None or st["stage"] < 3:
             return None
-        coins = self._earn_coins(self.base_coins(st))
+        if self.basket_free() <= 0:
+            return "full"
+        value = self._store(st)
         st["stage"] = 0           # 수확하면 바로 다시 자라기 시작합니다
         st["progress"] = 0.0
-        return coins
+        return value
 
     # ----- 상점 (코인) -----
     def price_for(self, act, arg=None):
@@ -409,6 +461,8 @@ class Game:
             return levels[st["level"]][1]       # 다음 레벨로 올리는 비용
         if act == "auto":
             return None if f["auto"] else AUTO_PRICE
+        if act == "basket":
+            return self.basket_price()
         if act == "skin":
             return None if arg in f["skins"] or not sellable("skin", arg) else SKIN_BY_ID[arg]["price"]
         if act == "effect":
@@ -437,6 +491,8 @@ class Game:
             self.crop_state(arg)["level"] += 1
         elif act == "auto":
             self.farm["auto"] = True
+        elif act == "basket":
+            self.farm["basket"]["cap"] += BASKET_STEP
         elif act == "skin":
             self.farm["skins"].append(arg)
         elif act == "font":
@@ -557,12 +613,12 @@ class Game:
     def remote_input(self, presses, clicks=0, gems=0):
         """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
         키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 평생 키 입력, 경험치(지금 켜진 레벨 부스터 배수),
-        작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 수확). 배율도 이 기기(주 기기)의 것을 씁니다.
+        작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 바구니에 담음, 꽉 차면 멈춤). 배율도 이 기기(주 기기)의 것을 씁니다.
         클릭은 평생 클릭에 더하고, 클릭마다 gem_chance() 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
         여기서는 보지 않고, 한 번에 받는 양만 REMOTE_MAX_PRESSES / REMOTE_MAX_CLICKS 로 자릅니다.
         gems: 같이 치는 기기(폰 흔들기)가 보낸 보석. 확률 없이 그대로 더하고(한 번에 REMOTE_MAX_GEMS 까지), 평생 클릭에는 넣지 않습니다.
         초당 횟수·최고 기록·마지막 입력 시각은 이 컴퓨터에서 친 것만 보여 주므로 바꾸지 않습니다.
-        반영한 양 {"presses", "clicks", "gems", "harvested"} 를 돌려줍니다 (gems = 클릭으로 나온 보석 + 받은 보석)."""
+        반영한 양 {"presses", "clicks", "gems", "harvested"(실제로 바구니에 담은 수)} 를 돌려줍니다 (gems = 클릭으로 나온 보석 + 받은 보석)."""
         presses = max(0, min(int(presses or 0), REMOTE_MAX_PRESSES))
         clicks = max(0, min(int(clicks or 0), REMOTE_MAX_CLICKS))
         sent_gems = max(0, min(int(gems or 0), REMOTE_MAX_GEMS))
@@ -582,31 +638,57 @@ class Game:
         return {"presses": presses, "clicks": clicks, "gems": gems, "harvested": harvested}
 
     def _grow_many(self, n):
-        """키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확한 개수."""
+        """키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확(바구니에 담은) 개수.
+        작물마다 수확이 일어나는 입력 번호(첫 수확, 그 뒤 한 바퀴마다)를 셉니다. 바구니 남은 칸이 그 수보다 적으면
+        (입력 번호, 작물 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙)."""
         if not self.farm["auto"]:
             self.grow(n)                        # 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
             return 0
         m = self.grow_mult()
-        harvested = 0
+        plans = []                              # 작물마다 (st, steps, 첫 수확 입력 번호, 한 바퀴 입력 수, 수확 횟수)
         for st in self.crops():
             steps = CROP_BY_NAME[st["id"]]["steps"]
-            left, h = n, 0
+            cycle = math.ceil(sum(steps) / m)   # 빈 밭 -> 수확 한 바퀴에 드는 입력 수
             if st["stage"] >= 3:                # 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
-                st["stage"], st["progress"] = 0, 0.0
-                h, left = 1, left - 1
-            need = (steps[st["stage"]] - st["progress"]) + sum(steps[st["stage"] + 1:3])
-            k = math.ceil(need / m)             # 다 자라기까지 필요한 입력 수
-            if left >= k:
-                left -= k
-                h += 1
-                cycle = math.ceil(sum(steps) / m)       # 그 뒤 한 바퀴(빈 밭 -> 수확)에 드는 입력 수
-                h += left // cycle
-                left %= cycle
-                st["stage"], st["progress"] = 0, 0.0
-            if left:
-                _advance(st, left * m, steps)
+                first = 1
+            else:
+                need = (steps[st["stage"]] - st["progress"]) + sum(steps[st["stage"] + 1:3])
+                first = math.ceil(need / m)     # 다 자라기까지 필요한 입력 수
+            count = 0 if first > n else 1 + (n - first) // cycle
+            plans.append((st, steps, first, cycle, count))
+        free = self.basket_free()
+        took = [p[4] for p in plans]
+        stuck = [False] * len(plans)
+        if sum(took) > free:                    # 칸이 모자람: 차례대로 앞의 free 개만 담음 (꺼내는 수는 free + 작물 수 이하)
+            took = [0] * len(plans)
+            heap = [(p[2], i) for i, p in enumerate(plans) if p[4]]
+            heapq.heapify(heap)
+            while heap:
+                t, i = heapq.heappop(heap)
+                if free > 0:
+                    free -= 1
+                    took[i] += 1
+                    if took[i] < plans[i][4]:
+                        heapq.heappush(heap, (t + plans[i][3], i))
+                else:
+                    stuck[i] = True             # 이 입력에서 다 자랐지만 담지 못함: 끝까지 다 자란 채
+        harvested = 0
+        for (st, steps, first, cycle, count), h, blocked in zip(plans, took, stuck):
+            if blocked:
+                st["stage"], st["progress"] = 3, 0.0
+            else:
+                left = n
+                if st["stage"] >= 3:            # 첫 입력에서 수확: 그 뒤는 빈 밭에서 한 바퀴씩
+                    st["stage"], st["progress"] = 0, 0.0
+                    left -= 1
+                    first = cycle
+                if left >= first:
+                    left = (left - first) % cycle
+                    st["stage"], st["progress"] = 0, 0.0
+                if left:
+                    _advance(st, left * m, steps)
             if h:
-                self._earn_coins(h * self.base_coins(st))
+                self._store(st, h)
                 self.auto_count[st["id"]] = self.auto_count.get(st["id"], 0) + h
                 harvested += h
         return harvested
@@ -654,6 +736,7 @@ class Game:
         self.farm = farm
         fit_counts(farm, total)
         fit_arcade(farm)
+        fit_basket(farm)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()
@@ -662,7 +745,7 @@ class Game:
         self.lboost = None
         self.expired = set()
         self._exp_frac = 0.0
-        self._coin_frac = 0.0
+        self._coin_frac = {}
 
     def reset(self):
         """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로."""

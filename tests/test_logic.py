@@ -31,7 +31,7 @@ def rows(items):
 class ShopLogicTest(unittest.TestCase):
     def test_headers_in_order(self):
         heads = [e[1:] for e in shop_entries(sample_game(), NO_ART) if e[0] == "header"]
-        self.assertEqual([t for _, t in heads], ["신규 작물", "작물 레벨업", "기능", "색상", "배경", "글꼴"])
+        self.assertEqual([t for _, t in heads], ["신규 작물", "작물 레벨업", "기능", "색상", "배경", "효과", "글꼴"])
         self.assertEqual([sid for sid, _ in heads], SHOP_TAB_SECTIONS)
 
     def test_new_crops_tab(self):
@@ -53,18 +53,18 @@ class ShopLogicTest(unittest.TestCase):
         items = tab_items(g, 2, NO_ART)
         self.assertEqual([t for kind, t in items if kind == "sub"], ["작물", "레벨 부스터", "동물 칸"])
         r = rows(items)
-        self.assertEqual([x["act"] for x in r], ["auto", "boost", "lboost", "slot", "walk_slot"])
+        self.assertEqual([x["act"] for x in r], ["auto", "basket", "boost", "lboost", "slot", "walk_slot"])
         self.assertEqual([x["name"] for x in r],
-                         ["자동 수확", "30분 2배", "레벨 2배 (5분)", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기"])
-        self.assertEqual([x["cur"] for x in r], ["coin", "coin", "gem", "gem", "gem"])
-        self.assertEqual(r[0]["price"], 77777)
-        self.assertEqual([x["price"] for x in r[2:]], [1, 2, 3])
-        self.assertEqual([x["can_buy"] for x in (r[0], *r[2:])], [False, True, True, True])   # 코인 / 보석으로 따로 봄
+                         ["자동 수확", "바구니 확장", "30분 2배", "레벨 2배 (5분)", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기"])
+        self.assertEqual([x["cur"] for x in r], ["coin", "coin", "coin", "gem", "gem", "gem"])
+        self.assertEqual((r[0]["price"], r[1]["price"]), (77777, 1000))
+        self.assertEqual([x["price"] for x in r[3:]], [1, 2, 3])
+        self.assertEqual([x["can_buy"] for x in (r[0], r[1], *r[3:])], [False, True, True, True, True])   # 코인 / 보석으로 따로 봄
         g.farm["gems"] = 1
-        self.assertEqual([x["can_buy"] for x in rows(tab_items(g, 2, NO_ART))[2:]], [True, False, False])
+        self.assertEqual([x["can_buy"] for x in rows(tab_items(g, 2, NO_ART))[3:]], [True, False, False])
         g.start_boost("b2")
         notes = [x["note"] for x in rows(tab_items(g, 2, NO_ART))]
-        self.assertEqual(notes, ["", "사용 중", "", "", ""])
+        self.assertEqual(notes, ["", "", "사용 중", "", "", ""])
 
     def test_feature_tab_level_boost_and_slots(self):
         """예전 뽑기 > 기능 줄 시험 (view.gacha.feature_rows -> view.shop)"""
@@ -92,13 +92,14 @@ class ShopLogicTest(unittest.TestCase):
         self.assertEqual((by["green"]["act"], by["green"]["btn"]), ("equip", "적용"))
         self.assertEqual((by["blue"]["act"], by["blue"]["note"]), ("equip", "사용 중"))
         self.assertEqual((by["pink"]["act"], by["pink"]["price"]), ("skin", 1000))
-        bg = tab_items(g, 4, NO_ART)
-        self.assertEqual([t for kind, t in bg if kind == "sub"], ["배경 스킨", "효과"])
-        eff = {x["arg"]: x for x in rows(bg) if x["act"].startswith("effect")}
+        bg = tab_items(g, 4, NO_ART)                                   # 배경 탭에는 효과가 없음 (효과 탭이 따로)
+        self.assertFalse([x for x in rows(bg) if x["act"].startswith("effect")])
+        fx = tab_items(g, 5, NO_ART)
+        eff = {x["arg"]: x for x in rows(fx)}
         self.assertEqual(len(eff), len(EFFECTS))
         self.assertEqual((eff["rain"]["act"], eff["rain"]["note"]), ("effect_have", "구매 완료"))
         self.assertEqual(eff["snow"]["price"], 5000)
-        fonts = rows(tab_items(g, 5, NO_ART))
+        fonts = rows(tab_items(g, 6, NO_ART))
         self.assertEqual([x["arg"] for x in fonts], [f["id"] for f in FONTS])
         self.assertEqual(fonts[0]["act"], "equip_font")
 

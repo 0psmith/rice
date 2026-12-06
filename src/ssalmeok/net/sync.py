@@ -55,7 +55,7 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import clean_farm_report, fit_counts, new_arcade, new_counts, season_of, season_reset
+from ssalmeok.core.farm import clean_farm_report, fit_counts, new_arcade, new_basket, new_counts, season_of, season_reset
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -164,22 +164,28 @@ def record_hash(total, farm):
     평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이면 해시에 넣지 않습니다:
     counts 를 모르는 예전 앱이 만든 해시(sync.json)·서버 기록과 같게 보여, 업데이트만 했는데 바뀐 것으로 보지 않게.
     오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다. 게임별 셈(by_game)은 게임이 늘 때마다 모양이 달라지고
-    (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다."""
+    (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
+    바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게)."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
     farm["arcade"] = {k: v for k, v in farm["arcade"].items() if k != "by_game"}
     if farm["arcade"] == {k: v for k, v in new_arcade().items() if k != "by_game"}:      # 오락실 셈도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["arcade"]
+    if farm["basket"] == new_basket():          # 바구니도 같은 까닭: 빈 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["basket"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def summary(total, farm, when=None):
-    """고르기 화면에 보여 줄 요약: {level, coins, gems, animals(가진 종류 수), total, time}"""
+    """고르기 화면에 보여 줄 요약: {level, coins, gems, animals(가진 종류 수), basket(바구니에 담긴 수), total, time}.
+    바구니에 팔지 않은 값이 클 수 있어 코인만 보고 고르지 않게 담긴 수도 같이 보여 줍니다."""
     total, farm = normalize(total, farm)
     return {"level": level_of(farm["exp"]), "coins": farm["coins"], "gems": farm["gems"],
-            "animals": len(farm["animals"]), "total": total, "time": when}
+            "animals": len(farm["animals"]),
+            "basket": sum(sum(e["n"].values()) for e in farm["basket"]["crops"].values()),
+            "total": total, "time": when}
 
 
 def parse_time(text):

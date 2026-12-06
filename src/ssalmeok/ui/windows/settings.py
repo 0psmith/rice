@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 설정 창. 탭(일반 / 색상 / 배경 / 글꼴 / 동물 / 기록)마다 한 줄로 이어진 목록(구역별 카드)으로 보여 줍니다.
+"""쌀먹 Qt - 설정 창. 탭(일반 / 색상 / 배경 / 효과 / 글꼴 / 동물 / 기록)마다 한 줄로 이어진 목록(구역별 카드)으로 보여 줍니다.
 테두리 없는 별도 창(ui.widgets.popup.PopupWindow)이고, 바꾼 값은 controller(set_switch, set_skin, set_font, set_effect_on,
 reset, import_data ...)가 저장하고 알립니다. 이 창은 controller.changed 를 받아 다시 그립니다."""
 import os
@@ -7,7 +7,6 @@ import sys
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
 
-from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
@@ -19,7 +18,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: 예전 자리에서 import 하는 곳이 있어 남겨 둠)
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
-from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
+from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
@@ -80,7 +79,8 @@ class SettingsWindow(RowsMixin, PopupWindow):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
-        [self.fill_general, self.fill_colors, self.fill_backgrounds, self.fill_fonts, self.fill_animals, self.fill_record][self.tab](lay)
+        [self.fill_general, self.fill_colors, self.fill_backgrounds, self.fill_effects, self.fill_fonts, self.fill_animals,
+         self.fill_record][self.tab](lay)
         lay.addStretch(1)
         keep = 0 if self._to_top else None
         self._to_top = False
@@ -143,57 +143,60 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.autostart_err = self.ctl.set_autostart(on) or ""     # 바꾼 뒤 controller 가 settings 를 알려 이 창이 다시 그려짐
         self.refresh()
 
+    def empty_note(self, lay):
+        """가진 것이 하나도 없을 때 안내 한 줄 (view/cosmetics.py 의 OWNED_EMPTY)"""
+        ml, rl = self.card(lay)
+        self.text_block(ml, OWNED_EMPTY, "")
+
     def skin_rows(self, lay, with_art):
-        """스킨 목록 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함."""
+        """스킨 목록: 가진 것만 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함.
+        가진 것이 없으면 안내 한 줄."""
         ctl = self.ctl
         farm = self.game.farm
-        for s in listed("skin", farm["skins"]):            # 숨긴 스킨은 가진 것만
+        skins = owned_skins(farm, ART.has_art, with_art)
+        for s in skins:
             sid = s["id"]
-            if bool(ART.has_art(sid)) != with_art:
-                continue
             swatch = skin_swatch(s)
-            state = skin_state(farm, sid)
-            if state == "locked":
-                self.pick_row(lay, s["name"], None, swatch, "상점에서 살 수 있어요", None, None)
-            elif state == "using":
+            if skin_state(farm, sid) == "using":
                 self.pick_row(lay, s["name"], None, swatch, "사용 중", None, None)
             else:
                 self.pick_row(lay, s["name"], None, swatch, "", "적용", lambda _=False, i=sid: ctl.set_skin(i))
+        if not skins:
+            self.empty_note(lay)
 
     def fill_colors(self, lay):
-        """색상: 배경 그림이 없는 스킨"""
+        """색상: 가진 스킨 중 배경 그림이 없는 것"""
         self.section(lay, "색상 스킨")
         self.skin_rows(lay, False)
 
     def fill_backgrounds(self, lay):
-        """배경: 배경 애니메이션 스위치, 배경 그림이 있는 스킨, 효과 (작물 칸 투명도는 일반 탭)"""
-        ctl = self.ctl
-        farm = self.game.farm
+        """배경: 배경 애니메이션 스위치, 가진 스킨 중 배경 그림이 있는 것 (효과는 효과 탭, 작물 칸 투명도는 일반 탭)"""
         self.section(lay, "배경 스킨")
         self.switch(lay, "bg_anim", "배경 애니메이션", "배경 그림이 움직여요 (끄면 첫 장으로 멈춰요)")
         self.skin_rows(lay, True)
+
+    def fill_effects(self, lay):
+        """효과: 가진 효과만 켜고 끔 (없으면 안내 한 줄)"""
+        ctl = self.ctl
         self.section(lay, "효과")
-        for e in listed("effect", farm.get("effects", [])):
+        effects = owned_effects(self.game.farm)
+        for e in effects:
             eid = e["id"]
-            if effect_owned(farm, eid):
-                self.toggle(lay, e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요",
-                            ctl.effect_on(eid), lambda on, i=eid: ctl.set_effect_on(i, on))
-            else:
-                self.pick_row(lay, e["name"], None, None, "상점에서 살 수 있어요", None, None)
+            self.toggle(lay, e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요",
+                        ctl.effect_on(eid), lambda on, i=eid: ctl.set_effect_on(i, on))
+        if not effects:
+            self.empty_note(lay)
 
     def fill_fonts(self, lay):
-        """글꼴"""
+        """글꼴: 가진 것만"""
         ctl = self.ctl
         farm = self.game.farm
         self.section(lay, "글꼴")
-        for f in listed("font", farm["fonts"]):
+        for f in owned_fonts(farm):
             fid = f["id"]
             state = font_state(farm, f)
             if state == "missing":
-                self.pick_row(lay, f["name"], fid, None, "글꼴 파일이 없어요" if fid in farm["fonts"] else "사용 불가",
-                              None, None)
-            elif state == "locked":
-                self.pick_row(lay, f["name"], fid, None, "상점에서 살 수 있어요", None, None)
+                self.pick_row(lay, f["name"], fid, None, "글꼴 파일이 없어요", None, None)
             elif state == "using":
                 self.pick_row(lay, f["name"], fid, None, "사용 중", None, None)
             else:
