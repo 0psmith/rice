@@ -23,8 +23,8 @@
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget)
 
 from ssalmeok.core.arcade import GAMES
 from ssalmeok.net import policy as net_policy
@@ -36,7 +36,7 @@ from ssalmeok.net.mail import BODY_MAX, COINS_MAX, GEMS_MAX, TITLE_MAX, Mailbox,
 from ssalmeok.net.notice import NOTICE_MAX
 from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
-from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
@@ -1133,10 +1133,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         problem.setWordWrap(True)
         lay.addWidget(problem)
         lay.addWidget(label(A.NOTICE_PREVIEW, "hdr"))
-        preview = QTextEdit()
-        preview.setReadOnly(True)
-        preview.setFrameShape(QFrame.NoFrame)
-        preview.setFixedHeight(NOTICE_PREVIEW_H)
+        preview = text_box(height=NOTICE_PREVIEW_H)
         lay.addWidget(preview)
         bar = clear(QWidget())
         bl = QHBoxLayout(bar)
