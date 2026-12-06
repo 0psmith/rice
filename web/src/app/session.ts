@@ -16,6 +16,7 @@ import { Game } from '../core/game'
 import type { Api } from '../net/api'
 import type { Auth } from '../net/auth'
 import type { ServerClock } from '../net/clock'
+import type { LiveTransport } from '../net/live'
 import { type StorageLike, SyncStore, browserStorage } from '../net/store'
 import { LOGIN_LOST_TEXT, Online, type PageLike, type TabLock } from './online'
 import { PolicySync } from './policySync'
@@ -54,6 +55,8 @@ export interface SessionDeps {
   gameClock?: { clock?: () => number; mono?: () => number }
   deviceName?: string
   log?: (message: string) => void
+  /** 실시간 초인종 통로 (net/live.ts supabaseLive, 없으면 주기 조회만) */
+  live?: LiveTransport | null
 }
 
 function browserStorageEvents(cb: (key: string | null) => void): () => void {
@@ -84,6 +87,7 @@ export class Session {
   /** 새로 읽기 전에 보여 줄 안내 (지난 페이지가 남긴 것, 한 번만) */
   readonly carried: string
   private readonly scheduler: Scheduler
+  private readonly live: LiveTransport | null
   private readonly reloadPage: () => void
   private readonly onStorage: ((cb: (key: string | null) => void) => () => void) | null
   private readonly notes: StorageLike | null
@@ -104,6 +108,7 @@ export class Session {
     this.store = deps.store ?? new SyncStore(storage)
     this.auth = deps.auth
     this.scheduler = deps.scheduler ?? realScheduler
+    this.live = deps.live ?? null
     this.reloadPage = deps.reload ?? (() => globalThis.location.reload())
     this.onStorage = deps.onStorage === undefined ? browserStorageEvents : deps.onStorage
     this.notes = deps.notes === undefined ? sessionNotes() : deps.notes
@@ -118,6 +123,7 @@ export class Session {
       storage,
       checkNewer: deps.checkNewer,
       log,
+      live: deps.live,
     })
     this.policy.applyCached() // 서버 작물로 산 것이 바로 보이게 농장을 읽기 전에 (파이썬 Controller.from_disk 의 apply_cached)
     this.recordText = this.rawRecord()
@@ -142,6 +148,7 @@ export class Session {
       deviceName: deps.deviceName,
       log,
       saveGame: () => this.save(),
+      live: deps.live,
     })
     this.policy.online = this.online
     this.saveTimer = new Once(this.scheduler, () => this.save())
@@ -206,6 +213,7 @@ export class Session {
     for (const u of this.unsubs.splice(0)) u()
     this.policy.stop()
     this.online.stop()
+    this.live?.close()
   }
 
   // ---------- 상태 ----------

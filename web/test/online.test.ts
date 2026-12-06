@@ -8,9 +8,19 @@ import { Game } from '../src/core/game'
 import { type Api } from '../src/net/api'
 import { ServerClock } from '../src/net/clock'
 import { MemoryStorage, SyncStore } from '../src/net/store'
-import { ABSORB_IDLE_EVERY_MS, LEASE_MS, PUSH_EVERY_MS, UPLOAD_EVERY_MS } from '../src/net/syncRules'
+import {
+  ABSORB_IDLE_EVERY_MS,
+  ABSORB_LIVE_EVERY_MS,
+  LEASE_MS,
+  MIRROR_EVERY_MS,
+  MIRROR_LIVE_EVERY_MS,
+  PUSH_EVERY_MS,
+  UPLOAD_EVERY_MS,
+} from '../src/net/syncRules'
+import type { LiveTransport } from '../src/net/live'
 import { VERSION } from '../src/net/version'
 import { type AskKind, FAST_MS, Online, type TabLock, webLock } from '../src/app/online'
+import { FakeLive } from './fakeLive'
 import { FakeScheduler } from './fakeScheduler'
 import { FakeAuth, FakeLocks, FakePage } from './fakeAuth'
 import { FakeServer, MIN_VERSION_HINT, type Row, fail } from './fakeServer'
@@ -67,7 +77,7 @@ interface Ctx {
   page: FakePage
   locks: FakeLocks
   tab: Tab
-  makeTab(o?: { api?: Api; farm?: Farm; total?: number; page?: FakePage; lock?: TabLock }): Tab
+  makeTab(o?: { api?: Api; farm?: Farm; total?: number; page?: FakePage; lock?: TabLock; live?: LiveTransport }): Tab
   save(): Row | null
   writes(): number
 }
@@ -99,6 +109,7 @@ function setup(): Ctx {
       page: o.page ?? page,
       lock: o.lock ?? webLock(locks),
       log: () => {},
+      live: o.live ?? null,
       saveGame: () => {
         saves.push({ gems: game.gems, owed: online.engine?.appliedGems() ?? 0 })
         return store.saveRecord(game.total, game.farm)
@@ -832,5 +843,106 @@ describe('탭 두 개', () => {
     expect(b.online.leader).toBe(true)
     expect(b.online.otherTab).toBe(false)
     expect(reqs).toContain('saves')
+  })
+})
+
+describe('실시간 초인종 (ADR 0006)', () => {
+  it('주 기기: press_inbox 만 듣고, 알림이 오면 곧 우편함을 읽고, 들어가 있는 동안은 2분마다', async () => {
+    const live = new FakeLive()
+    const tab = c.makeTab({ live })
+    await started(tab)
+    const ch = live.channel('user:u1')!
+    expect(ch.spec.tables).toEqual([{ table: 'press_inbox', filter: 'user_id=eq.u1' }]) // saves 는 듣지 않음
+    expect(ch.spec.presenceKey).toBe('web-1')
+    expect(tab.online.absorbEvery()).toBe(ABSORB_IDLE_EVERY_MS)
+    live.status('user:u1', 'joined')
+    expect(ch.tracks).toEqual([{ device: 'web-1', name: '', role: 'main', app: VERSION }])
+    expect(tab.online.absorbEvery()).toBe(ABSORB_LIVE_EVERY_MS)
+    await c.sched.advance(1000) // 들어가며 한 번 읽음
+    const n = c.srv.count('select', 'press_inbox')
+    live.change('user:u1', 'press_inbox')
+    live.change('user:u1', 'press_inbox') // 몰린 알림은 한 번
+    await c.sched.advance(1000)
+    expect(c.srv.count('select', 'press_inbox')).toBe(n + 1)
+    live.change('user:u1', 'saves') // 주 기기는 saves 알림을 쓰지 않음
+    await c.sched.advance(60_000) // 알림 중에는 30초 주기 조회도 하지 않음
+    expect(c.srv.count('select', 'press_inbox')).toBe(n + 1)
+    live.status('user:u1', 'off') // 끊김: 원래 간격
+    expect(tab.online.absorbEvery()).toBe(ABSORB_IDLE_EVERY_MS)
+    await c.sched.advance(ABSORB_IDLE_EVERY_MS)
+    expect(c.srv.count('select', 'press_inbox')).toBeGreaterThan(n + 1)
+  })
+
+  it('주 기기: 다른 기기가 Presence 에 주 기기로 나타나면 곧 touch 로 확인', async () => {
+    const live = new FakeLive()
+    const tab = c.makeTab({ live })
+    await started(tab)
+    live.status('user:u1', 'joined')
+    await c.sched.advance(1000)
+    const n = c.srv.count('rpc', 'touch_save')
+    live.presence('user:u1', { pc: [{ role: 'main', device: 'pc' }], 'web-1': [{ role: 'main', device: 'web-1' }] })
+    await c.sched.advance(1000)
+    expect(c.srv.count('rpc', 'touch_save')).toBe(n + 1)
+    expect(tab.online.helping).toBe(false)
+  })
+
+  it('같이 치는 기기: saves 를 듣고 알림이 오면 곧 맞춤, 주 기기가 Presence 에서 빠지면 원래 간격', async () => {
+    const live = new FakeLive()
+    c.tab = c.makeTab({ live })
+    await asHelper()
+    const ch = live.channel('user:u1')!
+    expect(ch.spec.tables).toEqual([{ table: 'saves', filter: 'user_id=eq.u1' }])
+    live.status('user:u1', 'joined')
+    expect(ch.tracks[0]).toMatchObject({ role: 'helper' })
+    expect(c.tab.online.mirrorEvery()).toBe(MIRROR_LIVE_EVERY_MS)
+    await c.sched.advance(1000)
+    c.srv.users.get('u1')!.save = pcRow(900, { ...newFarm(), coins: 321 }, c.sched.now)
+    live.change('user:u1', 'saves')
+    await c.sched.advance(1000)
+    expect(c.tab.game.farm.coins).toBe(321) // 20초를 기다리지 않음
+    const n = c.srv.count('select', 'saves')
+    await c.sched.advance(60_000)
+    expect(c.srv.count('select', 'saves')).toBe(n) // 알림 중에는 2분마다
+    live.presence('user:u1', { pc: [{ role: 'main', device: 'pc' }] })
+    live.presence('user:u1', {}) // 주 기기가 빠짐
+    expect(c.tab.online.mainGone).toBe(true)
+    expect(c.tab.online.mirrorEvery()).toBe(MIRROR_EVERY_MS)
+    c.srv.setSaveTime('u1', c.sched.now)
+    await c.sched.advance(1000)
+    expect(c.srv.count('select', 'saves')).toBe(n + 1) // 바로 한 번 읽음 (updated_at 이 2분 안: 아직 이어 받지 않음)
+    expect(c.tab.online.helping).toBe(true)
+  })
+
+  it('이어 받으면 채널을 주 기기 구독으로 바꾸고, 로그아웃하면 나옴', async () => {
+    const live = new FakeLive()
+    c.tab = c.makeTab({ live })
+    await asHelper()
+    const helperCh = live.channel('user:u1')!
+    c.srv.setSaveTime('u1', c.sched.now - LEASE_MS - 1000)
+    await c.sched.advance(20_000)
+    expect(c.tab.online.helping).toBe(false)
+    expect(helperCh.left).toBe(true)
+    expect(live.channel('user:u1')!.spec.tables).toEqual([{ table: 'press_inbox', filter: 'user_id=eq.u1' }])
+    await c.tab.online.logout()
+    await c.tab.online.idle()
+    expect(live.channel('user:u1')).toBeUndefined()
+    expect(c.tab.online.liveName).toBeNull()
+  })
+
+  it('멈추면 사용자 채널에서 나옴', async () => {
+    const live = new FakeLive()
+    const tab = c.makeTab({ live })
+    await started(tab)
+    expect(live.channel('user:u1')).toBeDefined()
+    tab.online.stop()
+    expect(live.channel('user:u1')).toBeUndefined()
+  })
+
+  it('로그인하지 않았으면 사용자 채널을 열지 않음', async () => {
+    await c.auth.signOut()
+    const live = new FakeLive()
+    const tab = c.makeTab({ live })
+    await started(tab)
+    expect(live.opened).toEqual([])
   })
 })

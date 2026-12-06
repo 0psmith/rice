@@ -69,6 +69,57 @@ export class Once {
   }
 }
 
+/** 초인종 (파이썬 ui/live.py 의 Bell): ring() 이 몰려도 delayMs(+0~spreadMs 흔들기) 뒤 한 번 fn() 을 부릅니다.
+ * fn 이 false 를 돌려주면(바빠서 못 함) BELL_RETRY_MS 뒤 다시 (BELL_TRIES 번까지, 넘으면 다음 주기 조회에 맡김) */
+export const BELL_MS = 300
+export const BELL_RETRY_MS = 1000
+export const BELL_TRIES = 30
+
+export class Bell {
+  private tries = 0
+  private readonly timer: Once
+  /** 부른 수 (시험용) */
+  rings = 0
+
+  constructor(
+    scheduler: Scheduler,
+    private readonly fn: () => boolean,
+    private readonly delayMs: number = BELL_MS,
+    private readonly spreadMs: number = 0,
+    private readonly rng: () => number = Math.random,
+  ) {
+    this.timer = new Once(scheduler, () => this.fire())
+  }
+
+  get pending(): boolean {
+    return this.timer.active
+  }
+
+  ring(): void {
+    if (this.timer.active) return
+    this.tries = 0
+    this.timer.start(this.delayMs + Math.floor(this.rng() * this.spreadMs))
+  }
+
+  private fire(): void {
+    this.rings += 1
+    let done = true
+    try {
+      done = this.fn()
+    } catch {
+      done = true
+    }
+    if (!done && this.tries < BELL_TRIES) {
+      this.tries += 1
+      this.timer.start(BELL_RETRY_MS)
+    }
+  }
+
+  stop(): void {
+    this.timer.stop()
+  }
+}
+
 /** 이벤트 루프 한 바퀴 뒤 */
 function nextTurn(): Promise<void> {
   const g = globalThis as { setImmediate?: (fn: () => void) => unknown }

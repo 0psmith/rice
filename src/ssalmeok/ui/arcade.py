@@ -22,18 +22,29 @@ claim(keys) 가 받기: 보상이 있는 줄마다 Controller.arcade_bonus(농�
 글만 있는 운영 우편은 농장에 적지 않고 서버에 '받음'만 알립니다. 기한이 지난 운영 우편은 받지 못합니다 (서버 시각 추정값으로 봄).
 같이 치는 기기에서 보상이 있는 우편을 받으려 하면 Controller.blocked_now 로 막아 [여기를 주 기기로] 상자가 뜹니다.
 확인 간격: 켠 지 ARCADE_FIRST_MS 뒤 한 번, 그 뒤 MAIL_CHECK_MS(1분)마다 우편함만 (로그인했을 때만), 오락실 설정은
-CONFIG_EVERY 번째마다(30분) 같이 받습니다. 1분 확인은 서버 함수 하나(mail_inbox)이고, 끝난 주가 없으면 정산 확인은 색인 몇 줄입니다."""
+CONFIG_EVERY 번째마다(30분) 같이 받습니다. 1분 확인은 서버 함수 하나(mail_inbox)이고, 끝난 주가 없으면 정산 확인은 색인 몇 줄입니다.
+실시간 초인종 (ADR 0006, ctl.online.live 의 ui/live.py LiveLink): 'user:<내 id>' 채널의 'mail' 알림(오락실 주간 보상·운영 우편이
+들어옴)을 받으면 곧(0~MAIL_BELL_SPREAD_MS) 우편함을 읽고, 채널에 (다시) 들어가면 한 번 읽습니다. 알림이 살아 있는 동안 1분 확인은
+MAIL_LIVE_MS(10분)에 한 번만 우편함을 읽습니다(설정 30분은 그대로). 'policy' 알림(관리 창이 오락실 설정을 바꾸면 정책 번호가 오름)을
+받으면 곧 설정도 받습니다. 주간 정산은 우편함·순위를 읽을 때 서버가 만들므로, 첫 정산은 누군가 읽을 때(길어도 10분) 생깁니다."""
+import time
+
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ssalmeok.core.arcade import GAME_BY_ID, clean_config, gems_for
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.mail import ARCADE, COINS_MAX, GEMS_MAX, expired, has_reward
+from ssalmeok.ui.live import USER as LIVE_USER
+from ssalmeok.ui.live import Bell
 from ssalmeok.view.arcade import bonus_text, mail_text, ops_bonus_text, post_text
 
 ARCADE_FIRST_MS = 10_000        # 앱을 켠 뒤 처음 설정·우편함을 확인할 때까지 (Controller.start_arcade)
 MAIL_CHECK_MS = 60 * 1000       # 그 뒤 우편함을 다시 확인하는 간격 (운영 우편이 1분 안에 보이게, 이슈 #69)
 CONFIG_EVERY = 30               # 우편함 확인 이 번에 한 번 오락실 설정도 받음 (30분마다. 설정 창을 열 때도 받음)
+MAIL_LIVE_MS = 10 * 60 * 1000   # 우편 실시간 알림이 살아 있을 때 우편함을 읽는 간격 (알림이 오면 바로)
+MAIL_BELL_SPREAD_MS = 3_000     # 우편 알림 뒤 읽기 전 0~이만큼 더 기다림 ('전체' 운영 우편이면 켜 둔 앱이 한순간에 몰리지 않게)
+CONFIG_BELL_SPREAD_MS = 8_000   # 정책 알림 뒤 설정을 받기 전 0~이만큼 (ui/theme/consts.POLICY_BELL_SPREAD_MS 와 같은 까닭)
 
 SERVER, REJECTED, OFFLINE, LOCAL, HELPER, SHORT = "server", "rejected", "offline", "local", "helper", "short"
 
@@ -57,6 +68,12 @@ class ArcadeService(QObject):
         self.mail_user = None           # mail 을 받은 사용자 id (로그인이 바뀌면 비움)
         self._seen = set()              # 이번 실행에서 '왔어요'를 알린 우편 (줄의 key)
         self._claiming = False
+        self.live = None                # 실시간 초인종 (ctl.online.live, start_checks 에서 붙임)
+        self._last_mail = None          # 마지막으로 우편함을 읽기 시작한 때 (time.monotonic)
+        self.mail_bell = Bell(lambda: self.refresh(config=False) or True, delay_ms=0, spread_ms=MAIL_BELL_SPREAD_MS,
+                              parent=self)
+        self.config_bell = Bell(lambda: self.refresh(config=True) or True, delay_ms=0, spread_ms=CONFIG_BELL_SPREAD_MS,
+                                parent=self)
         ctl.changed.connect(self._on_ctl_changed)
 
     # ---------- 읽기 ----------
@@ -113,6 +130,8 @@ class ArcadeService(QObject):
         self._refreshing = True
         api = self._api() if config else None
         box = self._mailbox() if user is not None else None
+        if box is not None:
+            self._last_mail = time.monotonic()
 
         def work():
             cfg = api.config() if config else None
@@ -133,11 +152,41 @@ class ArcadeService(QObject):
         self._timer.setInterval(MAIL_CHECK_MS)
         self._timer.timeout.connect(self.tick)
         self._timer.start()
+        self.attach_live()
 
     def tick(self):
-        """1분마다: 우편함, CONFIG_EVERY 번에 한 번은 설정도"""
+        """1분마다: 우편함, CONFIG_EVERY 번에 한 번은 설정도. 우편 알림이 살아 있으면 우편함은 MAIL_LIVE_MS 에 한 번"""
         self._ticks = getattr(self, "_ticks", 0) + 1
-        self.refresh(config=self._ticks % CONFIG_EVERY == 0)
+        config = self._ticks % CONFIG_EVERY == 0
+        if (not config and self.mail_live() and self._last_mail is not None
+                and time.monotonic() - self._last_mail < MAIL_LIVE_MS / 1000 - 1):
+            return
+        self.refresh(config=config)
+
+    # ---------- 실시간 초인종 ----------
+    def attach_live(self, live=None):
+        """우편·정책 알림을 받습니다 (live 를 주지 않으면 ctl.online.live). 없으면 1분 확인 그대로"""
+        if live is None:
+            live = getattr(getattr(self.ctl, "online", None), "live", None)
+        if live is None or live is self.live:
+            return
+        self.live = live
+        live.rang.connect(self._on_rang)
+        live.live_changed.connect(self._on_live)
+
+    def mail_live(self):
+        """우편 알림이 살아 있는지 (로그인한 사용자 채널)"""
+        return bool(self.live is not None and self.live.user_live)
+
+    def _on_rang(self, kind, _data):
+        if kind == "mail":
+            self.mail_bell.ring()
+        elif kind == "policy":
+            self.config_bell.ring()
+
+    def _on_live(self, kind, on):
+        if kind == LIVE_USER and on:
+            self.mail_bell.ring()               # (다시) 들어감: 끊긴 사이 온 우편이 있을 수 있어 한 번 읽음
 
     def _refreshed(self, res, err):
         self._refreshing = False

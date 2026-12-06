@@ -199,8 +199,18 @@ def outdated_text(server_version):
             f"쌀먹을 업데이트하면 다시 이어져요. (이 컴퓨터: v{VERSION})")
 
 
+LIVE_TIP = " · 실시간 연결됨"            # 실시간 알림(ADR 0006)이 살아 있을 때 말풍선 끝에 붙임
+
+
 def status_tip(st):
-    """상단 바의 동기화 표시 말풍선"""
+    """상단 바의 동기화 표시 말풍선. st["live"] 가 참이면(실시간 알림이 살아 있음) 동기화됨·같이 치는 중 말풍선 끝에 LIVE_TIP"""
+    tip = _status_tip(st)
+    if tip and st.get("live") and st.get("status") in (SYNCED, HELPER):
+        tip += LIVE_TIP
+    return tip
+
+
+def _status_tip(st):
     status = st.get("status")
     if not st.get("logged_in"):
         return ""

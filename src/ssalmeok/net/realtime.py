@@ -204,6 +204,35 @@ def wait_for(reason, attempt, rng=random.random, base=BACKOFF_BASE_S, cap=BACKOF
     return backoff(attempt, rng, base, cap)
 
 
+def presence_apply(state, kind, payload):
+    """Presence 알림을 지금 상태에 더한 새 상태 {키: [meta, ...]}. kind 는 "state"(통째로) / "diff"({joins, leaves}).
+    meta 는 track 한 dict 에 서버가 phx_ref 를 붙인 것. 모양이 틀린 부분은 건너뜀"""
+    def metas(entries):
+        out = {}
+        if isinstance(entries, dict):
+            for key, v in entries.items():
+                ms = v.get("metas") if isinstance(v, dict) else None
+                if isinstance(ms, list):
+                    out[str(key)] = [m for m in ms if isinstance(m, dict)]
+        return out
+
+    p = payload if isinstance(payload, dict) else {}
+    if kind == "state":
+        return {k: v for k, v in metas(p).items() if v}
+    new = {k: list(v) for k, v in (state or {}).items()}
+    for key, gone in metas(p.get("leaves")).items():
+        refs = {m.get("phx_ref") for m in gone}
+        left = [m for m in new.get(key, []) if m.get("phx_ref") not in refs]
+        if left:
+            new[key] = left
+        else:
+            new.pop(key, None)
+    for key, came in metas(p.get("joins")).items():
+        have = {m.get("phx_ref") for m in new.get(key, [])}
+        new[key] = new.get(key, []) + [m for m in came if m.get("phx_ref") not in have]
+    return new
+
+
 # ---------- 채널 ----------
 class Channel:
     """들어간(들어갈) 채널 하나. RealtimeClient.channel / subscribe_changes 가 만듭니다. 콜백은 모두 클라이언트 스레드에서 불립니다.
@@ -265,7 +294,12 @@ class Channel:
         return True
 
     def leave(self):
-        """채널에서 나옴 (클라이언트는 그대로)"""
+        """채널에서 나옴 (클라이언트는 그대로). 목록에서는 바로 빼므로, 곧이어 같은 이름으로 새 채널을 만들어도 됩니다
+        (나오기를 먼저 보내고 새로 들어감: 구독을 바꿀 때)"""
+        self.closing = True
+        with self.client._lock:
+            if self.client.channels.get(self.topic) is self:
+                del self.client.channels[self.topic]
         self.client._call(lambda: self.client._leave(self))
 
 
@@ -324,10 +358,11 @@ class RealtimeClient:
         return ch
 
     def subscribe_changes(self, name, table, filter=None, callback=None, event="*", schema="public", select=None,
-                          private=False, **callbacks):
-        """표 바뀜 알림 구독 (채널 name 에 더함). callback(Change) 는 클라이언트 스레드에서 불림"""
+                          private=False, broadcast=None, presence=None, **callbacks):
+        """표 바뀜 알림 구독 (채널 name 에 더함). callback(Change) 는 클라이언트 스레드에서 불림.
+        broadcast / presence 는 새 채널일 때만 씀 (channel 과 같음: 같은 채널에서 표 바뀜과 Broadcast·Presence 를 같이 받음)"""
         binding = change_binding(table, filter, event, schema, select)
-        ch, new = self._make(name, None, None, private, (binding, callback), callbacks)
+        ch, new = self._make(name, broadcast, presence, private, (binding, callback), callbacks)
         if not new:
             ch.add_changes(table, callback, filter, event, schema, select)
         return ch

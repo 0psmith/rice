@@ -22,11 +22,20 @@
 //  - 탭 두 개: 같은 브라우저(같은 device_id)의 탭 중 하나만 엔진을 돌립니다 (Web Locks). 다른 탭은 "다른 탭에서 쌀먹이 열려 있어요"
 //    만 보이고 맞추지 않으며, 1분마다 다시 잡아 봅니다.
 //  - 타이머는 주입한 Scheduler, 시각은 서버 시각 추정(CLOCK)으로.
+//
+// 실시간 초인종 (ADR 0006, 파이썬 ui/live.py 와 같은 규칙. 통로는 net/live.ts):
+//  - 프로필을 받고 역할이 정해지면 'user:<내 id>' 채널에 들어갑니다. 같이 치는 기기는 saves 바뀜 → 곧 mirror,
+//    주 기기는 press_inbox 바뀜 → 곧 absorb (몰리면 모아서 한 번, 엔진 일이 줄에 있으면 조금 뒤). 주 기기는 saves 를 듣지 않습니다.
+//  - 채널에 (다시) 들어가면 한 번 읽어 끊긴 사이를 메우고, 들어가 있는 동안 mirror·absorb 주기 조회는 2분으로 늘립니다.
+//    끊기면 원래 간격 그대로입니다. 쓰기(올리기·보내기·touch)는 모두 REST 그대로입니다.
+//  - Presence(키 = 기기 id): 주 기기가 빠지면 같이 치는 기기가 바로 한 번 읽고 그 뒤는 원래 간격(이어 받기 기준은 updated_at 2분 그대로),
+//    다른 기기가 주 기기로 나타나면 주 기기가 바로 touch 로 확인합니다.
 import { seasonOf, type Farm } from '../core/farm'
 import type { Game } from '../core/game'
 import { type Api, ApiError, AuthError, NetError, OnlineError } from '../net/api'
 import type { Auth, AuthUser } from '../net/auth'
 import { CLOCK, type ServerClock } from '../net/clock'
+import { type LiveHandle, type LiveTransport, type PresenceState } from '../net/live'
 import { type PolicyHead, policySeen } from '../net/policy'
 import { SyncStore } from '../net/store'
 import {
@@ -40,6 +49,7 @@ import {
 import {
   ABSORB_EVERY_MS,
   ABSORB_IDLE_EVERY_MS,
+  ABSORB_LIVE_EVERY_MS,
   type Choice,
   DOWNLOAD,
   type Decision,
@@ -47,6 +57,7 @@ import {
   HELPER,
   LOCAL,
   MIRROR_EVERY_MS,
+  MIRROR_LIVE_EVERY_MS,
   NOTHING,
   OUTDATED,
   PRESENCE_EVERY_MS,
@@ -72,7 +83,7 @@ import {
   serverNewer,
 } from '../net/syncRules'
 import { VERSION } from '../net/version'
-import { Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
+import { Bell, Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
 
 // ---------- 숫자 (파이썬 ui/online.py 와 같은 값. 엔진 쪽 간격은 net/sync.py 에서 뽑은 syncRules 의 *_EVERY_MS) ----------
 /** 켜 있는 동안 동기화 확인 간격 (파이썬 SYNC_EVERY_MS) */
@@ -246,7 +257,12 @@ export interface OnlineOptions {
   deviceName?: string
   appVersion?: string
   log?: (message: string) => void
+  /** 실시간 초인종 통로 (net/live.ts, 없으면 주기 조회만) */
+  live?: LiveTransport | null
 }
+
+/** 사용자 채널의 역할 (Presence 의 role) */
+export type LiveRole = 'main' | 'helper' | 'watch'
 
 /** 줄에서 차례가 왔을 때 할 일이 아니게 됨 (역할이 바뀜 등): 뒤처리(done)도 하지 않음 */
 const SKIP: unique symbol = Symbol('skip')
@@ -359,6 +375,21 @@ export class Online {
   private readonly timer: Repeat
   private readonly fast: Repeat
   private readonly soon: Once
+  // ----- 실시간 초인종 -----
+  private readonly live: LiveTransport | null
+  private liveCh: LiveHandle | null = null
+  /** 들어간(들어갈) 사용자 채널 이름과 역할 */
+  liveName: string | null = null
+  liveRole: LiveRole | null = null
+  /** 사용자 채널에 들어가 있음 */
+  liveJoined = false
+  /** 같이 치는 기기: Presence 에서 주 기기가 빠졌고 아직 돌아오지 않음 */
+  mainGone = false
+  private liveMains = new Set<string>()
+  private liveSeq = 0
+  private readonly bellMirror: Bell
+  private readonly bellAbsorb: Bell
+  private readonly bellTouch: Bell
 
   constructor(options: OnlineOptions) {
     this.api = options.api
@@ -376,6 +407,10 @@ export class Online {
     this.timer = new Repeat(this.scheduler, () => this.tick())
     this.fast = new Repeat(this.scheduler, () => this.fastTick())
     this.soon = new Once(this.scheduler, () => this.uploadSoon())
+    this.live = options.live ?? null
+    this.bellMirror = new Bell(this.scheduler, () => this.ringMirror())
+    this.bellAbsorb = new Bell(this.scheduler, () => this.ringAbsorb())
+    this.bellTouch = new Bell(this.scheduler, () => this.ringTouch())
   }
 
   // ---------- 읽기 ----------
@@ -424,6 +459,7 @@ export class Online {
   }
 
   private changed(): void {
+    this.updateLive() // 로그인·역할에 맞춰 사용자 채널을 열고 닫음
     for (const cb of [...this.listeners]) {
       try {
         cb()
@@ -477,6 +513,10 @@ export class Online {
     this.timer.stop()
     this.fast.stop()
     this.soon.stop()
+    this.bellMirror.stop()
+    this.bellAbsorb.stop()
+    this.bellTouch.stop()
+    this.leaveLive()
     for (const u of this.unsubs.splice(0)) u()
     if (this.leader) this.lock.release()
     this.leader = false
@@ -1020,16 +1060,151 @@ export class Online {
     if (this.helping) {
       const u = engine.unsent()
       if (due(this.lastPush, now, u.presses || u.clicks || u.gems ? PUSH_EVERY_MS : PRESENCE_EVERY_MS)) this.pushNow()
-      else if (this.syncStatus !== 'outdated' && due(this.lastMirror, now, MIRROR_EVERY_MS)) this.mirror()
+      else if (this.syncStatus !== 'outdated' && due(this.lastMirror, now, this.mirrorEvery())) this.mirror()
       return
     }
     if (this.syncStatus !== 'synced' && this.syncStatus !== 'offline') return
-    if (due(this.lastAbsorb, now, this.helpers.length ? ABSORB_EVERY_MS : ABSORB_IDLE_EVERY_MS)) {
+    if (due(this.lastAbsorb, now, this.absorbEvery())) {
       this.absorb()
       return
     }
     const seen = [engine.lastUpload, engine.lastTouch].filter((t): t is number => t !== null)
     if (due(seen.length ? Math.max(...seen) : null, now, TOUCH_EVERY_MS)) this.touch()
+  }
+
+  // ---------- 실시간 초인종 ----------
+  /** 같이 치는 기기가 서버 기록을 읽는 간격: saves 알림이 살아 있으면 길게 (주 기기가 Presence 에서 빠졌으면 원래대로) */
+  mirrorEvery(): number {
+    return this.liveJoined && this.liveRole === 'helper' && !this.mainGone ? MIRROR_LIVE_EVERY_MS : MIRROR_EVERY_MS
+  }
+
+  absorbEvery(): number {
+    if (this.liveJoined && this.liveRole === 'main') return ABSORB_LIVE_EVERY_MS
+    return this.helpers.length ? ABSORB_EVERY_MS : ABSORB_IDLE_EVERY_MS
+  }
+
+  /** 지금 열어야 할 사용자 채널 ([이름, 역할]), 닫아야 하면 null, 그대로 두면 'keep' */
+  private wantLive(): [string, LiveRole] | null | 'keep' {
+    if (!this.leader || this.stale || this.stopped || this.user === null || this.profile === null || this.engine === null) return null
+    const name = `user:${this.user.id}`
+    if (this.helping) return [name, 'helper']
+    if (this.started) return [name, 'main']
+    if (name === this.liveName) return 'keep' // 다시 판단하는 중: 끝날 때까지 그대로
+    if (this.syncStatus === 'conflict' || this.syncStatus === 'outdated') return [name, 'watch']
+    return 'keep' // 켤 때 판단 중: 역할이 정해지면 엶
+  }
+
+  private updateLive(): void {
+    if (this.live === null) return
+    const want = this.wantLive()
+    if (want === 'keep') return
+    if (want === null) return this.leaveLive()
+    if (want[0] === this.liveName && want[1] === this.liveRole) return
+    this.leaveLive()
+    this.openLive(want[0], want[1])
+  }
+
+  private openLive(name: string, role: LiveRole): void {
+    const live = this.live as LiveTransport
+    const engine = this.engine as SyncEngine
+    const seq = ++this.liveSeq
+    const mine = () => this.liveSeq === seq
+    const filter = `user_id=eq.${name.slice('user:'.length)}`
+    const key = engine.deviceId
+    this.liveName = name
+    this.liveRole = role
+    this.liveJoined = false
+    this.mainGone = false
+    this.liveMains = new Set()
+    const tables = role === 'helper' ? [{ table: 'saves', filter }] : role === 'main' ? [{ table: 'press_inbox', filter }] : []
+    const handle = live.open(
+      { name, tables, presenceKey: key },
+      {
+        status: (st) => {
+          if (!mine()) return
+          const was = this.liveJoined
+          this.liveJoined = st === 'joined'
+          if (!this.liveJoined || was) return
+          this.liveCh?.track({ device: key, name: this.deviceName ?? '', role, app: this.appVersion })
+          if (role === 'helper') this.bellMirror.ring() // (다시) 들어감: 끊긴 사이 놓친 것을 한 번 읽어 메움
+          else if (role === 'main') this.bellAbsorb.ring()
+        },
+        change: (table) => {
+          if (!mine()) return
+          if (table === 'saves' && role === 'helper') this.bellMirror.ring()
+          else if (table === 'press_inbox' && role === 'main') this.bellAbsorb.ring()
+        },
+        presence: (state) => {
+          if (mine()) this.onPresence(state, key, role)
+        },
+      },
+    )
+    if (mine()) this.liveCh = handle
+  }
+
+  private leaveLive(): void {
+    this.liveSeq++
+    const ch = this.liveCh
+    this.liveCh = null
+    this.liveName = null
+    this.liveRole = null
+    this.liveJoined = false
+    this.mainGone = false
+    this.liveMains = new Set()
+    ch?.leave()
+  }
+
+  private onPresence(state: PresenceState, me: string, role: LiveRole): void {
+    const mains = new Set(
+      Object.entries(state)
+        .filter(([k, metas]) => k !== me && metas.some((m) => m.role === 'main'))
+        .map(([k]) => k),
+    )
+    if (role === 'helper') {
+      if (this.liveMains.size && !mains.size) {
+        this.mainGone = true
+        this.bellMirror.ring() // 주 기기가 빠짐: 바로 한 번 읽고, 그 뒤는 원래 간격으로
+      } else if (mains.size && this.mainGone) this.mainGone = false
+    } else if (role === 'main' && [...mains].some((k) => !this.liveMains.has(k))) {
+      this.bellTouch.ring() // 다른 기기가 주 기기라고 함: 이어 받겼는지 바로 확인
+    }
+    this.liveMains = mains
+  }
+
+  /** 주 기기로 우편함 읽기·touch 를 할 때인지 */
+  private mainReady(): boolean {
+    return (
+      !this.stopped &&
+      !this.stale &&
+      this.leader &&
+      !this.helping &&
+      this.started &&
+      !this.asking &&
+      this.user !== null &&
+      this.profile !== null &&
+      (this.syncStatus === 'synced' || this.syncStatus === 'offline')
+    )
+  }
+
+  private ringMirror(): boolean {
+    if (this.stopped || this.stale || !this.helping || !this.started || this.asking || this.syncStatus === 'outdated') return true
+    if (this.syncBusy) return false
+    this.mirror()
+    return true
+  }
+
+  private ringAbsorb(): boolean {
+    if (!this.mainReady()) return true
+    if (this.syncBusy) return false
+    this.absorb()
+    return true
+  }
+
+  private ringTouch(): boolean {
+    if (!this.mainReady()) return true
+    if (this.syncBusy) return false
+    this.touch()
+    return true
   }
 
   private uploadSoon(): void {

@@ -42,6 +42,11 @@
   ui/content_sync 가 changed({"all"}) 를 보냅니다. 받은 배율·시즌·예약은 저장 폴더의 rates.json 에 둡니다 (net/game.py).
 - 공지(game_notice)는 저장 폴더의 notice.json 에 두고(net/notice.py), 글이 바뀌면 notice_changed 를 보냅니다 (공지 창이 다시 그림).
   공지 함수가 없는 예전 서버면 받아 둔 공지(없으면 앱에 들어 있는 공지)를 그대로 씁니다.
+실시간 초인종 (ADR 0006, ctl.online.live 의 ui/live.py LiveLink, 없으면 예전 그대로):
+- 'policy' 채널의 알림(정책 번호가 바뀜)을 받으면 0~POLICY_BELL_SPREAD_MS 뒤 정책 번호를 묻습니다(check(full=False), 그 뒤 흐름은 같음).
+  알림의 번호가 이미 다 받은 번호와 같으면 묻지 않습니다. 채널에 (다시) 들어가면 끊긴 사이 놓친 것이 있을 수 있어 한 번 묻습니다.
+- 알림이 살아 있는 동안 1분 타이머는 그대로 돌되, 서버에는 POLICY_LIVE_MS(10분)에 한 번만 묻고 그 사이에는 받아 둔 파일 확인만
+  합니다(바꿔치기된 파일이 있으면 바로 전체). 끊기면 다시 1분마다 묻습니다.
 pets 표와 버킷은 공개 읽기라 로그인 없이(익명 Client) 읽습니다. 저장 형식은 net/pets.py, 합치기 규칙은 core/animals.py."""
 import os
 import sys
@@ -60,8 +65,10 @@ from ssalmeok.net.content import ContentCache
 from ssalmeok.net.pets import PetCache
 from ssalmeok.paths import resource_path
 from ssalmeok.ui import content_sync
-from ssalmeok.ui.theme.consts import (DUE_MAX_MS, PET_SYNC_EVERY_MS, PET_SYNC_FIRST_MS, POLICY_CHECK_MS,
-                                      POLICY_SEEN_MS)
+from ssalmeok.ui.live import POLICY as LIVE_POLICY
+from ssalmeok.ui.live import Bell
+from ssalmeok.ui.theme.consts import (DUE_MAX_MS, PET_SYNC_EVERY_MS, PET_SYNC_FIRST_MS, POLICY_BELL_SPREAD_MS,
+                                      POLICY_CHECK_MS, POLICY_LIVE_MS, POLICY_SEEN_MS)
 
 CHECKING = "확인 중"
 UP_TO_DATE = "최신이에요"
@@ -145,6 +152,9 @@ class PetSync(QObject):
         self.seen_timer = QTimer(self)  # 받았다고 알리기 (로그인한 앱만)
         self.seen_timer.timeout.connect(self.report_seen)
         self._finished.connect(self._finish)
+        self.live = None                # 실시간 초인종 (ctl.online.live, start 에서 붙임. 없으면 1분 확인 그대로)
+        self.bell = Bell(self._rung, delay_ms=0, spread_ms=POLICY_BELL_SPREAD_MS, parent=self)
+        self._last_ask = None           # 마지막으로 서버에 물은(확인을 시작한) 때 (time.monotonic)
 
     # ----- 시작 -----
     def start(self):
@@ -155,12 +165,43 @@ class PetSync(QObject):
         self.timer.start(POLICY_CHECK_MS)
         self.seen_timer.start(POLICY_SEEN_MS)
         self.arm()
+        self.attach_live()
         first = PET_SYNC_FIRST_MS
         if first <= 0:
             self.check_now()
         else:
             QTimer.singleShot(first, self, self.check_now)
         return self
+
+    # ----- 실시간 초인종 -----
+    def attach_live(self, live=None):
+        """정책 알림을 받습니다 (live 를 주지 않으면 ctl.online.live). 없으면 아무 일도 없음"""
+        if live is None:
+            live = getattr(getattr(self.ctl, "online", None), "live", None)
+        if live is None or live is self.live:
+            return
+        self.live = live
+        live.rang.connect(self._on_rang)
+        live.live_changed.connect(self._on_live)
+
+    def live_ok(self):
+        """정책 알림이 살아 있는지"""
+        return bool(self.live is not None and self.live.policy_live)
+
+    def _on_rang(self, kind, version):
+        if kind != "policy":
+            return
+        if version is not None and self.version is not None and version == self.version:
+            return                                  # 이미 다 받은 번호 (이 컴퓨터가 방금 받음 등)
+        self.bell.ring()
+
+    def _on_live(self, kind, on):
+        if kind == LIVE_POLICY and on and self.version is not None:
+            self.bell.ring()                        # (다시) 들어감: 끊긴 사이 바뀌었을 수 있어 한 번 물음
+
+    def _rung(self):
+        self.check(full=False)                      # 확인 중이면 끝난 뒤 한 번 더 (check 가 모아 둠)
+        return True
 
     @property
     def _repair(self):
@@ -250,6 +291,12 @@ class PetSync(QObject):
                     return self.check(full=True)
                 return False
             return self.check(full=True)
+        if (self.live_ok() and self._last_ask is not None
+                and time.monotonic() - self._last_ask < POLICY_LIVE_MS / 1000 - 1):
+            # 알림이 살아 있음: 서버에는 10분에 한 번만. 그 사이에는 받아 둔 파일만 확인 (예전 서버의 5분 사이와 같음)
+            if (self._repair or self._local_bad()) and self._force_ok():
+                return self.check(full=True)
+            return False
         return self.check(full=False)
 
     def _local_bad(self):
@@ -290,6 +337,7 @@ class PetSync(QObject):
             self._again_full = self._again_full or full
             return False
         self.busy = True
+        self._last_ask = time.monotonic()
         if full:
             self._last_full = time.monotonic()
         self._set_status(CHECKING)
@@ -585,3 +633,4 @@ class PetSync(QObject):
         self.timer.stop()
         self.due.stop()
         self.seen_timer.stop()
+        self.bell.stop()
