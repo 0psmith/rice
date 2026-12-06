@@ -34,6 +34,7 @@
    - `20261205000000_save_version_guard.sql`: 더 새 버전 기록 보호
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
    - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
+   - `20261221000000_arcade_top_per_user.sql`: 관리 창 오락실 탭의 상위 판을 사람마다 최고 판만(이슈 #33). 아직 운영 서버에 올리지 않았습니다. `admin_arcade_top(text)`를 지우고 `admin_arcade_top(text, boolean default false)`로 다시 만들므로 예전 앱의 호출(`p_game`만)은 그대로 모든 판을 받습니다. 올리기 전에는 새 앱이 404를 받고 예전 호출로 모든 판을 받아 앱에서 사람마다 첫 판만 남깁니다(10판 안에서만 고르므로 사람 수가 10보다 적을 수 있음).
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -369,7 +370,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `policy_too_late` | `admin_set_rates`, content 쓰기 | 예약 시각이 30일 넘게 뒤 |
 | `policy_invalid` | `policy_seen` | 번호가 없거나 음수이거나 지금 번호보다 큼, 또는 앱 버전이 20자 넘음 |
 
-### 오락실 (`20261216000000_arcade.sql`, `20261218000000_arcade_podium.sql`, 두더지 잡기 `20261219000000_arcade_whack.sql`)
+### 오락실 (`20261216000000_arcade.sql`, `20261218000000_arcade_podium.sql`, 두더지 잡기 `20261219000000_arcade_whack.sql`, 관리 상위 판 사람별 `20261221000000_arcade_top_per_user.sql`)
 
 `20261219000000_arcade_whack.sql`(2.9.0, 아직 운영 서버에 올리지 않음)은 하루 상한과 시작 제한을 게임마다로 바꾸고 두더지 잡기(`whack`)를 더합니다. 아래 표와 설명은 이 마이그레이션을 적용한 뒤의 동작입니다.
 - `arcade_config()`의 `games`에 `whack` `{"max_cps"}`(초당 최대 클릭, 기본 8, 서버 범위 1~100, 앱 관리 창은 1~30)이 더해집니다. 이 마이그레이션이 저장된 `app_config` `arcade`도 한 번 다시 쓰므로 정책 번호가 한 번 오릅니다.
@@ -389,7 +390,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `arcade_mailbox()` | 로그인한 사람 | `[{id, game, week, rank, gems, claimed_at}]`: 받은 것도 포함한 최근 30개(id 내림차순, 받지 않았으면 `claimed_at`이 `null`). 먼저 정산 |
 | `arcade_claim(p_ids bigint[])` | 로그인한 사람 | 이번에 받음으로 표시한 수 (내 것이고 아직 받지 않은 것만) |
 | `admin_arcade_config(p_config jsonb)` | admin/owner | 바뀐 설정 전체. 준 칸만 바꿈(`games`는 게임·칸마다). 정수 칸: `gem_score` 1~1000000, `daily_cap` 0~1000, `weekly_bonus`·`weekly_bonus_2`·`weekly_bonus_3` 0~10000(바꾼 뒤 1등 ≥ 2등 ≥ 3등이 아니면 `arcade_config_invalid`), `min_seconds` 0~600, `stage_words` 1~1000. `max_lps`·`max_cps` 1~100(소수 둘째 자리까지) |
-| `admin_arcade_top(p_game text)` | admin/owner | `[{run_id, nickname, score, seconds, at}]`: 이번 주 순위 대상의 done 판 상위 10 |
+| `admin_arcade_top(p_game text, p_per_user boolean default false)` | admin/owner | `[{run_id, nickname, score, seconds, at}]`: 이번 주 순위 대상의 done 판 상위 10. `p_per_user`가 true면 사람마다 최고 판 하나만(같은 점수면 먼저 끝낸 판, `20261221000000_arcade_top_per_user.sql`). 기본값 false는 예전 앱이 받던 모든 판 |
 | `admin_arcade_void(p_run_id bigint)` | admin/owner | `true`. 그 판은 순위·정산에서 빠짐(이미 정산한 주와 준 보석은 그대로) |
 
 - `arcade_finish`

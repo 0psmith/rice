@@ -553,6 +553,31 @@ class AdminTest(Base):
             self.boss.admin_top("pong")
         self.assertTrue(cm.exception.matches("arcade_game_invalid"))
 
+    def test_top_per_user(self):
+        """기본은 사람마다 최고 판 하나, per_user=False 면 모든 판. 무효 뒤에는 그 사람의 다음 최고 판"""
+        self.play(self.api, 3000)
+        self.play(self.api, 4000)
+        self.play(self.arcade("b"), 3500)
+        top = self.boss.admin_top("word_rain")
+        self.assertEqual([(t["nickname"], t["score"]) for t in top], [("에이", 4000), ("비", 3500)])
+        self.assertEqual([(t["nickname"], t["score"]) for t in self.boss.admin_top("word_rain", per_user=False)],
+                         [("에이", 4000), ("비", 3500), ("에이", 3000)])
+        self.boss.admin_void(top[0]["run_id"])
+        self.assertEqual([(t["nickname"], t["score"]) for t in self.boss.admin_top("word_rain")], [("비", 3500), ("에이", 3000)])
+        sent = [r.json() for r in self.cloud.srv.find("POST", "/rest/v1/rpc/admin_arcade_top")]
+        self.assertEqual([b.get("p_per_user") for b in sent], [True, False, True])
+
+    def test_top_old_server(self):
+        """p_per_user 를 모르는 예전 서버면 p_game 만 보내고, 사람별이면 앱이 닉네임마다 첫 판만 남김"""
+        self.cloud.arcade_top_old = True
+        self.play(self.api, 3000)
+        self.play(self.api, 4000)
+        self.play(self.arcade("b"), 3500)
+        self.assertEqual([(t["nickname"], t["score"]) for t in self.boss.admin_top("word_rain")], [("에이", 4000), ("비", 3500)])
+        self.assertEqual(len(self.boss.admin_top("word_rain", per_user=False)), 3)
+        self.assertEqual(N.per_user_best([{"nickname": "Ab"}, {"nickname": "aB"}, {"nickname": ""}, {"nickname": ""}]),
+                         [{"nickname": "Ab"}, {"nickname": ""}, {"nickname": ""}])
+
     def test_void_removes_from_settlement(self):
         self.play(self.api, 3000)
         self.play(self.arcade("b"), 5000)

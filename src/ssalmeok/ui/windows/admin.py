@@ -9,7 +9,8 @@
   (admin_policy_status). 이 탭이 보이는 동안 STATUS_EVERY_MS 마다 다시 받습니다.
 - 오락실: 점수당 보석·하루 상한·1등 보상·최소 판 시간 (고급: 게임별 초당 최대 글자·단계당 단어)을 정하고 [적용]
   (바꾼 칸만 admin_arcade_config 로. 서버가 준 칸만 바꾸고 나머지는 그대로 둠), 게임을 골라 이번 주 상위 10판
-  (admin_arcade_top)을 보고 [무효] (확인 뒤 admin_arcade_void). 범위 밖 값이면 문제 글이 보이고 [적용]이 꺼짐.
+  (admin_arcade_top)을 보고 [무효] (확인 뒤 admin_arcade_void). 상위 판은 사람마다 최고 판만 보이고, '모든 판 보기' 스위치를
+  켜면 같은 사람의 판도 모두 보임 (창이 열려 있는 동안 기억). 범위 밖 값이면 문제 글이 보이고 [적용]이 꺼짐.
 - 공지: 공지 창 맨 위 글(마크다운)을 고치는 칸, 글자 수, 미리보기, [되돌리기]/[적용] (확인 뒤 admin_set_notice, 바로 바뀜).
   적용하면 이 컴퓨터도 서버 확인(PetSync.check_now)을 바로 돌려 공지 창에 반영합니다.
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
@@ -27,7 +28,7 @@ from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
-from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
 from ssalmeok.ui.windows.sync_choice import ChoiceDialog
 from ssalmeok.update.version import VERSION
@@ -154,6 +155,8 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.arc_vals = {}              # 입력 칸의 지금 값
         self.arc_top = None             # 고른 게임의 이번 주 상위 판 (net.arcade.clean_top 모양, 못 받았으면 None)
         self.arc_game = GAMES[0]["id"]  # 상위 판을 보는 게임
+        self.arc_all = False            # 상위 판 '모든 판 보기' (끄면 사람마다 최고 판만)
+        self.arc_all_switch = None      # 그려 둔 '모든 판 보기' 스위치
         self.arc_adv = False            # '고급' 펼침
         self.arc_spins = {}             # 그려 둔 오락실 숫자 칸 (키 -> ArcadeBox)
         self.arc_problem = None         # 그려 둔 문제 글
@@ -302,14 +305,14 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.arc_vals = dict(self.arc_base)
 
     def load_arcade_top(self):
-        api, game = self.arc_api, self.arc_game
+        api, game, all_runs = self.arc_api, self.arc_game, self.arc_all
 
         def done(rows, err):
-            if game != self.arc_game:
-                self.load_arcade_top()              # 받는 사이에 다른 게임을 골랐음: 이 결과는 버리고 새 게임을 받음
+            if (game, all_runs) != (self.arc_game, self.arc_all):
+                self.load_arcade_top()              # 받는 사이에 다른 게임·보기를 골랐음: 이 결과는 버리고 다시 받음
             elif not err:
                 self.arc_top = rows
-        self._run("arc_top", lambda: api.admin_top(game), done)
+        self._run("arc_top", lambda: api.admin_top(game, per_user=not all_runs), done)
 
     def load_notice(self):
         """서버 공지를 받음. 고치던 글이 서버 글과 다르면 그대로 둠 (새로 고침으로 쓰던 글을 잃지 않게)"""
@@ -502,6 +505,15 @@ class AdminWindow(RowsMixin, PopupWindow):
         if gid == self.arc_game:
             return
         self.arc_game = gid
+        self.arc_top = None
+        self.load_arcade_top()
+        self.refresh()
+
+    def set_arc_all(self, on):
+        """'모든 판 보기' 스위치"""
+        if bool(on) == self.arc_all:
+            return
+        self.arc_all = bool(on)
         self.arc_top = None
         self.load_arcade_top()
         self.refresh()
@@ -858,7 +870,7 @@ class AdminWindow(RowsMixin, PopupWindow):
 
     def fill_arcade_top(self, lay):
         self.section(lay, A.ARCADE_TOP_HEAD)
-        self.note(lay, A.ARCADE_TOP_DESC)
+        self.note(lay, A.ARCADE_TOP_DESC_ALL if self.arc_all else A.ARCADE_TOP_DESC)
         if len(GAMES) > 1:
             pick = clear(QWidget())
             pl = QHBoxLayout(pick)
@@ -873,6 +885,15 @@ class AdminWindow(RowsMixin, PopupWindow):
             lay.addWidget(pick)
         else:
             self.note(lay, GAMES[0]["name"])
+        row = clear(QWidget())
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(6)
+        self.arc_all_switch = Switch(self.ctl, self.arc_all, self.set_arc_all)
+        rl.addWidget(self.arc_all_switch)
+        rl.addWidget(label(A.ARCADE_TOP_ALL, "ltext"))
+        rl.addStretch(1)
+        lay.addWidget(row)
         if self.arc_top is None:
             self.busy_note(lay, "arc_top", A.ARCADE_TOP_FAILED)
             return

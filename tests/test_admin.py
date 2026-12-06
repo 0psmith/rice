@@ -1056,7 +1056,7 @@ class AdminArcadeTest(AdminUICase):
         self.assertIn("2등 느린손", t)
         self.assertTrue(any("9,000점" in x and "1분 15초" in x for x in t), t)
         self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 2)
-        self.assertEqual(self.calls("admin_arcade_top"), [{"p_game": "word_rain"}])
+        self.assertEqual(self.calls("admin_arcade_top"), [{"p_game": "word_rain", "p_per_user": True}])
         self.shot(aw, "arcade_admin_void_list")
         with mock.patch.object(W.AdminWindow, "confirm", return_value=False) as ask:
             buttons(aw, A.VOID_TEXT)[0].click()
@@ -1076,6 +1076,95 @@ class AdminArcadeTest(AdminUICase):
         self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 1)
         self.assertIn(A.arcade_voided_text("빠른손"), t)
         self.assertEqual(len(self.calls("admin_arcade_top")), 2)
+
+    def test_top_per_user_and_all_switch(self):
+        """기본은 사람마다 최고 판 하나 (오락실 순위와 같음), '모든 판 보기'를 켜면 같은 사람의 판도 모두"""
+        c = self.cloud
+        c.add_user("p1", "빠른손")
+        c.add_user("p2", "느린손")
+        r1 = self.add_run("p1", 9000, 75.0, ago=500)
+        r2 = self.add_run("p1", 8000, 60.0, ago=400)
+        self.add_run("p2", 8500, 30.0, ago=300)
+        win, aw = self.open_arcade()
+        t = texts(aw)
+        self.assertIn(A.ARCADE_TOP_ALL, t)
+        self.assertIn(A.ARCADE_TOP_DESC, t)
+        self.assertFalse(aw.arc_all_switch.on)
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r1, 3])
+        self.assertIn("1등 빠른손", t)
+        self.assertIn("2등 느린손", t)
+        self.assertFalse(any("8,000점" in x for x in t), t)
+        self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 2)
+        aw.arc_all_switch.cb(True)                                           # 스위치를 켬
+        self.idle()
+        self.assertTrue(aw.arc_all)
+        self.assertTrue(aw.arc_all_switch.on)
+        self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "word_rain", "p_per_user": False})
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r1, 3, r2])
+        t = texts(aw)
+        self.assertIn("3등 빠른손", t)
+        self.assertIn(A.ARCADE_TOP_DESC_ALL, t)
+        self.assertNotIn(A.ARCADE_TOP_DESC, t)
+        self.assertEqual(len(buttons(aw, A.VOID_TEXT)), 3)
+        self.shot(aw, "arcade_admin_all_runs")
+        aw.select_tab(W.RATES)                                               # 다른 탭에 갔다 와도 창이 열려 있는 동안 기억
+        self.tab(aw, W.ARCADE)
+        self.assertTrue(aw.arc_all_switch.on)
+        self.assertEqual(self.calls("admin_arcade_top")[-1]["p_per_user"], False)
+        aw.arc_all_switch.cb(False)
+        self.idle()
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r1, 3])
+
+    def test_void_shows_next_best_of_same_player(self):
+        c = self.cloud
+        c.add_user("p1", "빠른손")
+        c.add_user("p2", "느린손")
+        r1 = self.add_run("p1", 9000, 75.0, ago=500)
+        r2 = self.add_run("p1", 8000, 60.0, ago=400)
+        r3 = self.add_run("p2", 8500, 30.0, ago=300)
+        win, aw = self.open_arcade()
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r1, r3])
+        with mock.patch.object(W.AdminWindow, "confirm", return_value=True):
+            buttons(aw, A.VOID_TEXT)[0].click()
+            self.idle()
+        self.assertEqual(c.arcade_runs[r1]["status"], "void")
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r3, r2])         # 빠른손의 다음 최고 판이 올라옴
+        t = texts(aw)
+        self.assertIn("1등 느린손", t)
+        self.assertIn("2등 빠른손", t)
+        self.assertTrue(any("8,000점" in x for x in t), t)
+        self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "word_rain", "p_per_user": True})
+
+    def test_top_old_server_falls_back(self):
+        """p_per_user 를 모르는 예전 서버: 모든 판을 받아 앱이 사람마다 첫 판만 남김"""
+        c = self.cloud
+        c.arcade_top_old = True
+        c.add_user("p1", "빠른손")
+        c.add_user("p2", "느린손")
+        r1 = self.add_run("p1", 9000, 75.0, ago=500)
+        self.add_run("p1", 8000, 60.0, ago=400)
+        r3 = self.add_run("p2", 8500, 30.0, ago=300)
+        win, aw = self.open_arcade()
+        self.assertEqual([r["run_id"] for r in aw.arc_top], [r1, r3])
+        self.assertEqual(self.calls("admin_arcade_top")[-2:],
+                         [{"p_game": "word_rain", "p_per_user": True}, {"p_game": "word_rain"}])
+        aw.arc_all_switch.cb(True)
+        self.idle()
+        self.assertEqual(len(aw.arc_top), 3)
+
+    def test_all_switch_while_loading(self):
+        """상위 판을 받는 중에 스위치를 바꾸면, 받은 뒤 바뀐 보기로 다시 받음"""
+        c = self.cloud
+        c.add_user("p1", "빠른손")
+        self.add_run("p1", 9000, 75.0, ago=500)
+        self.add_run("p1", 8000, 60.0, ago=400)
+        win, aw = self.open_arcade()
+        aw.load_arcade_top()                                                 # 받는 중 (사람별)
+        aw.arc_all = True                                                    # 그 사이에 스위치를 켬 (다시 받기는 load 가 함)
+        self.idle()
+        self.idle()
+        self.assertEqual(len(aw.arc_top), 2)
+        self.assertEqual(self.calls("admin_arcade_top")[-1]["p_per_user"], False)
 
     def test_game_switch_while_loading(self):
         """상위 판을 받는 중에 다른 게임을 고르면, 받은 뒤 새 게임의 목록을 다시 받음"""
@@ -1102,7 +1191,7 @@ class AdminArcadeTest(AdminUICase):
             t = texts(aw)
             self.assertIn("1등 두번째손", t)
             self.assertNotIn("1등 소나기손", t)
-            self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "second"})
+            self.assertEqual(self.calls("admin_arcade_top")[-1], {"p_game": "second", "p_per_user": True})
             buttons(aw, "단어 소나기")[0].click()                            # 다시 돌아와도 맞음
             self.idle()
             self.idle()
