@@ -51,6 +51,8 @@ class Switch(QWidget):
 
 class Slider(QSlider):
     """가로 슬라이더. 휠은 받지 않습니다 (목록을 굴리다가 값이 바뀌지 않게, 휠은 바깥 스크롤로).
+    끄는 동안은 값을 방향키 한 칸(step) 단위로 맞춥니다: 슬라이더 폭이 값 칸 수보다 좁으면 마우스 1px 에 값이
+    1을 넘게 뛰어 50 같은 값을 못 고르기 때문 (이슈 #85).
     끄는 도중에 숨겨지면(창이 닫히거나 목록을 다시 만듦) on_cancel 을 부릅니다 (미리 보던 것을 되돌리게)."""
 
     def __init__(self, value, maximum, step, on_cancel=None):
@@ -62,6 +64,14 @@ class Slider(QSlider):
         self.setFixedWidth(SLIDER_W)
         self.setCursor(Qt.PointingHandCursor)
         self.on_cancel = on_cancel
+        self.step = max(1, int(step))
+        self.sliderMoved.connect(self._snap)
+
+    def _snap(self, v):
+        """끄는 위치를 step 단위로 (끝값은 그대로 갈 수 있게 범위 안으로)"""
+        snapped = max(self.minimum(), min(self.maximum(), round(v / self.step) * self.step))
+        if snapped != v:
+            self.setSliderPosition(snapped)
 
     def wheelEvent(self, e):
         e.ignore()
