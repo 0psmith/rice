@@ -189,7 +189,7 @@ http://localhost:5173/
      npx supabase db push --include-all                               # arcade_whack(19번)이 올라감
      ```
    - `repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push --include-all`이 빠진 파일을 실제로 실행합니다. 그냥 `db push`는 안 됩니다: repair 뒤에는 로컬의 17번이나 19번이 서버에 마지막으로 올라간 20번보다 앞 번호라서, CLI가 "Found local migration files to be inserted before the last migration on remote database" 오류로 거절합니다. `--include-all`이 그렇게 뒤늦게 끼워 넣는 파일도 올립니다. inbox_gems(20번)는 '올림'으로 적었으므로 다시 실행되지 않습니다(다시 실행하면 `already exists`로 멈춤).
-   - 끝나면 `migration list`로 모든 줄에 Remote가 있는지, 위 SQL의 첫째 줄에서 17번이 `notice`, 19번이 `arcade_whack`, 20번이 `inbox_gems`인지 다시 봅니다.
+   - 끝나면 `migration list`로 모든 줄에 Remote가 있는지, 위 SQL의 첫째 줄에서 17번이 `notice`, 19번이 `arcade_whack`, 20번이 `inbox_gems`인지 다시 봅니다. CLI 버전에 따라 `repair`로 적은 줄의 `name`이 비어 있을 수 있는데, 그때는 `saves`에 `absorbed_gems` 열이 있는지로 inbox_gems 가 들어 있는지 확인합니다.
    - 예전 번호로 올린 적이 없으면(`absorbed_gems` 열이 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
    - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
 4. **Redirect URLs 추가:** 위 4절의 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`.

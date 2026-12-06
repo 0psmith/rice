@@ -295,7 +295,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 게임 하나를 더할 때 고칠 곳은 다음과 같습니다. 창·서버 표·보석 흐름(`ui/arcade.py`)은 그대로 씁니다.
 
-1. `core/arcade/__init__.py`의 `GAMES`에 항목(`id`, `name`, `desc`, `icon`)을 더하고, 규칙은 `core/arcade/<id>.py`에 따로 둡니다(Qt 없음). 게임마다의 설정 숫자와 범위는 `core/balance/arcade.py`의 `GAME_DEFAULTS`·`GAME_RANGES`에 더합니다. 서버로 보내는 확인용 횟수 칸은 `net/arcade.py`의 `COUNT_KEYS`(게임마다 다름)에 더합니다.
+1. `core/arcade/__init__.py`의 `GAMES`에 항목(`id`, `name`, `desc`, `icon`)을 더하고, 규칙은 `core/arcade/<id>.py`에 따로 둡니다(Qt 없음). 게임마다의 설정 숫자와 범위는 `core/balance/arcade.py`의 `GAME_DEFAULTS`·`GAME_RANGES`에 더합니다. 서버로 보내는 확인용 횟수 칸은 `net/arcade.py`의 `COUNT_KEYS`(게임마다 다름)에 더합니다. `GAME_DEFAULTS`를 바꾸면 웹이 그 게임 목록으로 농장 `arcade.by_game`을 채우므로 `uv run python scripts/export_web_data.py`를 다시 돌립니다(안 하면 `check.py`가 실패).
 2. 서버: 새 마이그레이션에서 `private.arcade_check_<id>(p_score, p_counts, p_seconds, p_cfg)`를 만들고(문제가 없으면 null, 있으면 이유), 서버 설정(`arcade_config`)의 `games`에 그 게임 칸을 더합니다. 서버는 이 함수가 있는 게임만 '아는 게임'으로 칩니다. 하루 상한(`arcade_daily`의 키는 사용자·날짜·게임)과 판 시작 제한(1시간에 그 게임으로 60판)은 게임마다 따로 셉니다. 서버로 가는 것은 점수와 확인용 횟수뿐이고 친 글자는 보내지 않습니다.
 3. 화면: `ui/windows/arcade/<id>.py`에 게임 화면 클래스를 만들고 창(`window.py`)의 게임 연결에 더합니다. 판이 끝나면 `ctl.arcade.end(게임 id, 점수, 횟수, 걸린 초)`를 부릅니다. 목록·결과·순위 글자는 `view/arcade.py`가 게임 id로 같이 만듭니다.
 4. 그림과 단어 같은 파일은 `resources/arcade/<id>/`에 둡니다(`icon.png` 등).
@@ -310,7 +310,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   - `web/src/data/game-data.json`: `uv run python scripts/export_web_data.py`
   - `web/test/golden/*.json`(`Game` 규칙 정답): `uv run python scripts/web_golden.py`
   - `web/test/golden_view/*.json`(`view/` 계산 정답): `uv run python scripts/web_view_golden.py`
-- **새 게임 기능·규칙·숫자를 바꾸면 웹 쪽도 같이 고칩니다.** 파이썬에서 `Game`·`core/`·`view/`·`core/balance/`·농장 기록 형식을 바꾸면 (1) 숫자·표면 `export_web_data.py`를 다시 돌리고, (2) 규칙이면 `web/src/core/`(또는 `net/`)에 같은 변경을 하고, (3) 정답 파일(`web_golden.py`·`web_view_golden.py`)을 다시 만들고 `cd web; npm test`를 통과시킵니다. 웹에 안 넣기로 한 기능(오락실, 관리 창 등)은 `docs/plans/2026-12-05-웹-버전.md`의 "목표 아님"에 적습니다. 농장 기록에 칸을 더하면 웹의 `farm.ts`도 같이 고쳐야 웹이 그 칸을 지우지 않습니다(웹은 모르는 칸·`dev`를 그대로 두고 `dev`를 붙이지 않음).
+- **새 게임 기능·규칙·숫자를 바꾸면 웹 쪽도 같이 고칩니다.** 파이썬에서 `Game`·`core/`·`view/`·`core/balance/`·농장 기록 형식을 바꾸면 (1) 숫자·표면 `export_web_data.py`를 다시 돌리고, (2) 규칙이면 `web/src/core/`(또는 `net/`)에 같은 변경을 하고, (3) 정답 파일(`web_golden.py`·`web_view_golden.py`)을 다시 만들고 `cd web; npm test`를 통과시킵니다. 웹에 안 넣기로 한 기능(오락실, 관리 창 등)은 `docs/plans/2026-12-05-웹-버전.md`의 "목표 아님"에 적습니다. 농장 기록에 칸을 더하면 웹의 `farm.ts`도 같이 고쳐야 웹이 그 칸을 지우지 않습니다(웹도 파이썬처럼 모르는 최상위 칸은 지우고, 모르는 id(작물·스킨 등)와 `dev`만 그대로 둠. `dev`를 붙이지 않음).
 - **흔들기 숫자**(간격 8~12분, 창 30초, 3번 흔들기, 하루 10개, 대신 누르기 5번)는 `core/balance/shake.py`에 둡니다. PC 앱은 쓰지 않고 웹이 `game-data.json`으로 읽습니다. 하루 몇 개 받았는지는 브라우저(localStorage)에만 기록합니다(농장 기록에 칸을 넣으면 예전 PC 앱의 `clean_farm`이 지움).
 - **우편함 보석 칸:** 같이 치는 웹은 흔들기 보석을 `press_inbox.gems`(누적)로 보내고(`push_presses(p_gems)`), 주 기기는 그 수를 확률 없이 `farm.gems`에 더하며 어디까지 더했는지는 `saves.absorbed_gems`에 둡니다(`saves.absorbed` 안에 넣지 않음: 예전 PC 앱이 모르는 칸을 버려 두 번 들어감). 서버 `supabase/migrations/20261220000000_inbox_gems.sql`, 점검 `supabase/tests/19_inbox_gems.test.sql`. 이 칸을 모르는 예전 PC 앱·서버와도 같이 돌아야 합니다.
 - 자동 빌드: `web` job(ubuntu)이 `npm ci`, 타입 점검, 테스트, 빌드를 합니다. 그래서 `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뜁니다(`check_web_workflow`가 `web` job이 있는지 확인). 파이썬 쪽 웹 점검(숫자·정답 파일 최신인지)은 건너뛰지 않습니다. 로컬에서는 Node 24 이상이 있으면 `check.py`가 npm 점검도 돌리고, 없거나 24 미만이면 건너뜁니다(`CI`가 있으면 실패).
