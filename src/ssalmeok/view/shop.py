@@ -8,8 +8,8 @@ from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
 
-# 탭마다 보여 줄 구역 id (ui.theme.consts.SHOP_TABS 와 같은 순서). 구역 제목 글자를 고쳐도 탭 연결은 그대로
-SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "font"]
+# 탭마다 보여 줄 구역 id (ui.theme.consts.SHOP_TABS 와 같은 순서: 배경 탭은 스킨만, 효과는 따로 효과 탭). 구역 제목 글자를 고쳐도 탭 연결은 그대로
+SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "effect", "font"]
 
 # 줄의 act -> 산 뒤에도 같은 줄을 찾는 열쇠의 종류 (사면 act 가 skin -> equip 처럼 바뀌어도 같은 줄)
 ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "boost": "boost", "lboost": "lboost",
@@ -108,15 +108,14 @@ def shop_entries(game, has_art):
 
     out.append(("header", "color", "색상"))
     skin_rows(False)
-    out.append(("header", "background", "배경"))
-    out.append(("sub", "배경 스킨"))
+    out.append(("header", "background", "배경"))     # 배경 스킨만 (효과는 아래 '효과' 탭)
     skin_rows(True)
-    out.append(("sub", "효과"))                     # Qt 버전 전용
+    out.append(("header", "effect", "효과"))         # Qt 버전 전용
     for e in listed("effect", farm.get("effects", [])):
         if not effect_owned(farm, e["id"]):
             row(e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)", "effect", e["id"])
         else:
-            row(e["name"], "설정의 배경 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
+            row(e["name"], "설정의 효과 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
     out.append(("header", "font", "글꼴"))
     for f in listed("font", farm["fonts"]):
         state = font_state(farm, f)
