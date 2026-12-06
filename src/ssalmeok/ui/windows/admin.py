@@ -37,7 +37,7 @@ from ssalmeok.net.notice import NOTICE_MAX
 from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
-from ssalmeok.ui.widgets.nickname import attach_names
+from ssalmeok.ui.widgets.nickname import NicknameEdit, attach_names
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
@@ -1313,9 +1313,8 @@ class AdminWindow(RowsMixin, PopupWindow):
         hl = QHBoxLayout(row)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(6)
-        nick = QLineEdit()
-        nick.setPlaceholderText(G.LOG_NICK_HINT)
-        nick.setText(self.glog_nick)
+        nick = NicknameEdit(self.svc, self.glog_nick, G.LOG_NICK_HINT)     # 치면 맞는 닉네임을 보여 주고, 고르면 바로 봄
+        nick.picked.connect(self.search_glog)
         nick.textChanged.connect(lambda t: setattr(self, "glog_nick", t))
         hl.addWidget(nick, 1)
         kinds = PickBox(7)
