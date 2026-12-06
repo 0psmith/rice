@@ -14,7 +14,8 @@ from ssalmeok.ui.theme.style import card_rule
 from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
-from ssalmeok.ui.widgets.common import full_text, make_clickable, set_bar_value, set_tip
+from ssalmeok.ui.widgets.common import make_clickable, set_bar_value, set_tip
+from ssalmeok.view.basket import harvest_tip
 from ssalmeok.view.progress import crop_pct, crop_stage_text
 
 STRIP_SIDE = 3          # 카드 줄 좌우 둘레 여백 (4면 6장이 2px 넘침)
@@ -40,6 +41,7 @@ class CropCard(QFrame):
         self._last = {}
         self._st = None                       # 마지막으로 그린 작물 상태와 코인 (자동 수확 그림이 끝나면 다시 그림)
         self._coins = 0
+        self._full = False                    # 바구니가 꽉 찼는지 (말풍선이 안내로 바뀜)
         self.flash = AutoFlash(self)          # 자동 수확하면 수확 그림을 잠깐 보임
         self.flash.ended.connect(self._flash_ended)
 
@@ -104,15 +106,16 @@ class CropCard(QFrame):
 
     def _flash_ended(self):
         if self._st is not None:
-            self.update_card(self._st, self._coins)
+            self.update_card(self._st, self._coins, full=self._full)
 
-    def update_card(self, st, coins, auto_n=None):
-        """작물 상태(st)와 지금 수확하면 얻는 코인(coins)에 맞춰 카드를 고칩니다. 바뀐 것만 고칩니다.
-        auto_n: 이 작물의 자동 수확 횟수(Game.auto_count). 늘었으면 수확 그림을 잠깐 보입니다 (생략하면 지켜보지 않음)."""
+    def update_card(self, st, coins, auto_n=None, full=False):
+        """작물 상태(st)와 지금 수확하면 바구니에 담기는 값(coins)에 맞춰 카드를 고칩니다. 바뀐 것만 고칩니다.
+        auto_n: 이 작물의 자동 수확 횟수(Game.auto_count). 늘었으면 수확 그림을 잠깐 보입니다 (생략하면 지켜보지 않음).
+        full: 바구니가 꽉 참 (버튼은 그대로 두고 말풍선만 안내로: 누르면 controller 가 짧은 안내를 띄움)."""
         crop = CROP_BY_NAME[st["id"]]
         stage = st["stage"]
         top = len(crop["levels"])
-        self._st, self._coins = st, coins
+        self._st, self._coins, self._full = st, coins, full
         if auto_n is not None:
             self.flash.feed(auto_n)
         self._text("name", self.name, crop["name"])
@@ -127,16 +130,15 @@ class CropCard(QFrame):
         top_lv = st["level"] >= top
         # 카드 폭(156px)에 어느 글꼴로도 들어가게 짧게: 'Lv. 20 ★ · 10.88K코인'. 자세한 글은 말풍선
         self._text("info", self.info, f"Lv. {st['level']}{' ★' if top_lv else ''} · {fmt(coins)}코인")
-        tip = full_text(coins, " 코인")
-        set_tip(self.info, f"수확하면 {int(coins):,} 코인" + (" · 최고 레벨" if top_lv else ""))
-        set_tip(self.btn, tip)
+        set_tip(self.info, harvest_tip(coins, False) + (" · 최고 레벨" if top_lv else ""))
+        set_tip(self.btn, harvest_tip(coins, full))
         self._text("stage", self.stage, crop_stage_text(st))
         if stage >= 3:
             if self._mode != "ripe":
                 self.stack.setCurrentIndex(1)
                 self._mode = "ripe"
                 self.overlay.update()
-            self._text("btn", self.btn, f"수확 +{fmt(coins)}")
+            self._text("btn", self.btn, "수확")         # 값은 말풍선과 위 줄에 (수확하면 코인이 아니라 바구니로)
         else:
             pct = crop_pct(st)
             if self._mode != "grow":
@@ -259,10 +261,11 @@ class CardStrip(QScrollArea):
             self.cards.append(card)
         self.inner.setFixedSize(inner_width(len(self.cards)), CARD_H + 8)
 
-    def refresh(self, crops, harvest_coins):
+    def refresh(self, crops, harvest_coins, full=False):
+        """full: 바구니가 꽉 참 (카드 말풍선이 안내로 바뀜)"""
         autos = auto_counts(self)
         for card, st in zip(self.cards, crops):
-            card.update_card(st, harvest_coins(st), autos.get(st["id"], 0))
+            card.update_card(st, harvest_coins(st), autos.get(st["id"], 0), full)
 
     def scroll_units(self, direction):
         """휠 한 칸: direction -1(왼쪽) / +1(오른쪽)"""

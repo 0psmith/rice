@@ -148,6 +148,7 @@ def summary_rows(s):
     return [("레벨", f"Lv. {s.get('level', 1)}"),
             ("코인", fmt(int(s.get("coins") or 0))),
             ("보석", fmt(int(s.get("gems") or 0))),
+            ("바구니", f"{int(s.get('basket') or 0):,}개"),
             ("동물", f"{int(s.get('animals') or 0)}종"),
             ("총 입력", f"{int(s.get('total') or 0):,}회"),
             ("저장 시각", when_text(s.get("time")))]

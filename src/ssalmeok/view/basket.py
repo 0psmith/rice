@@ -1,0 +1,97 @@
+"""쌀먹 - 바구니 창 글자 계산 (화면 없이 계산만, 이슈 #31, docs/plans/2026-12-06-바구니.md).
+game 은 core.game.Game 이고 읽기만 합니다. 창(ui/windows/basket.py)과 작물 카드·미니 화면 말풍선이 같이 씁니다.
+목록 규칙 (주인 결정 D6·D7):
+- 지금 작물 표(내장 + 서버 콘텐츠) 순서로 모두 보입니다. 아직 사지 않은 작물은 흐리게 '잠김'이고 [판매]가 꺼집니다.
+- 숨긴 작물은 가지고 있거나 바구니에 남아 있을 때만 보입니다.
+- 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)은 바구니에 남아 있을 때만 맨 아래에 이름만 보이고, 값이 적혀 있어 팔 수 있습니다.
+- 줄 위의 'Lv5  915코인' 은 지금 작물 레벨과 지금 수확하면 담기는 값(카드와 같음), '판매 시' 는 담긴 값의 합입니다."""
+from ssalmeok.core.balance.basket import BASKET_EMPTY, BASKET_FULL, BASKET_STAGES
+from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
+
+FULL_NOTE = "바구니가 꽉 찼어요. 바구니에서 팔아 주세요"       # 꽉 찼을 때 수확하면 잠깐 보이는 안내·카드 말풍선
+EMPTY_DETAIL = "담긴 작물이 없어요"
+
+
+def basket_header(game):
+    """머리의 저장량 글자: '30/100' (담긴 수 / 칸)"""
+    return f"{game.basket_used():,}/{game.basket_cap():,}"
+
+
+def basket_stage(used, cap):
+    """바구니 그림 단계 (D8): 담긴 수 / 칸이 30% 미만 'empty', 30% 이상 'third', 60% 이상 'two_thirds', 꽉 차면 'full'"""
+    if cap <= 0 or used >= cap:
+        return BASKET_FULL
+    ratio = used / cap
+    for lo, name in BASKET_STAGES:
+        if ratio >= lo:
+            return name
+    return BASKET_EMPTY
+
+
+def basket_image(stage):
+    """단계의 그림 이름 (resources/images/<이름>.png)"""
+    return f"mangtae_{stage}_64px"
+
+
+def level_text(n):
+    """레벨별 개수 {"5": 1, "4": 4} -> 'Lv5 1개, Lv4 4개 소지중' (높은 레벨부터). 비었으면 EMPTY_DETAIL"""
+    parts = [f"Lv{lv} {k:,}개" for lv, k in sorted(n.items(), key=lambda kv: -int(kv[0])) if k > 0]
+    return ", ".join(parts) + " 소지중" if parts else EMPTY_DETAIL
+
+
+def _row(name, crop, top, entry, owned, locked, unknown):
+    n = entry["n"] if entry else {}
+    count = sum(n.values())
+    coins = entry["coins"] if entry else 0
+    return {"name": name, "crop": crop, "top": top, "sell": f"판매 시 {coins:,}", "detail": level_text(n),
+            "count": count, "coins": coins, "can_sell": count > 0, "owned": owned, "locked": locked, "unknown": unknown}
+
+
+def basket_rows(game):
+    """바구니 창의 줄 목록. 줄마다 name(작물 이름 = 판매 열쇠), crop(그림을 찾을 작물 이름, 표에 없으면 None),
+    top(위 줄 글자), sell('판매 시 1,430'), detail(펼친 글자), count(담긴 수), coins(판매 값), can_sell(담긴 것이 있음),
+    owned(가진 작물), locked(표에 있지만 아직 사지 않음: 흐리게), unknown(표에 없는 작물)."""
+    farm = game.farm
+    inside = farm["basket"]["crops"]
+    owned = {st.get("id") for st in farm["crops"]}
+    rows = []
+    for c in CROPS:
+        name = c["name"]
+        entry = inside.get(name)
+        if c.get("hidden") and name not in owned and not entry:
+            continue
+        st = game.crop_state(name)
+        if st is not None:
+            top = f"{name}  Lv{st['level']}  {game.harvest_coins(st):,}코인"
+        else:
+            top = f"{name}  -  잠김"
+        rows.append(_row(name, name, top, entry, st is not None, st is None, False))
+    for name, entry in inside.items():
+        if name not in CROP_BY_NAME:
+            rows.append(_row(name, None, name, entry, name in owned, False, True))
+    return rows
+
+
+def rows_sig(rows):
+    """줄 구성의 '모양' (같으면 줄을 다시 만들지 않고 글자만 고침): 작물 이름·잠김·표에 없음"""
+    return tuple((r["name"], r["locked"], r["unknown"]) for r in rows)
+
+
+def _object_particle(name):
+    """목적격 조사: 받침이 있으면 '을', 없으면 '를' (한글이 아니면 '을(를)')"""
+    last = name[-1:] or " "
+    if "가" <= last <= "힣":
+        return "을" if (ord(last) - 0xAC00) % 28 else "를"
+    return "을(를)"
+
+
+def sold_text(name, coins):
+    """판 뒤 머리에 보일 글: '딸기를 팔아 5,989코인을 받았어요'"""
+    return f"{name}{_object_particle(name)} 팔아 {coins:,}코인을 받았어요"
+
+
+def harvest_tip(coins, full):
+    """작물 카드의 수확 버튼·코인 줄 말풍선 (coins: 지금 수확하면 담기는 값). 꽉 찼으면 안내"""
+    if full:
+        return FULL_NOTE
+    return f"수확하면 바구니에 1개 ({int(coins):,}코인)"

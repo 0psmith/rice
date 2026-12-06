@@ -24,12 +24,21 @@ fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 
 day 날짜에 오락실로 번 보석 수(gems)와 이미 받은 주간 보너스 번호(claimed, 최근 CLAIMED_KEEP 개만, 같은 보너스를 두 번 받지 않게).
 하루 상한은 게임마다 따로 세므로 by_game {게임 id: 그 게임으로 day 에 번 보석 수}도 있습니다 (날짜가 오늘이 아니면 0으로 봄, 어느 칸이든
 gems 를 넘지 않음). by_game 이 없는 기록(예전 저장 파일·이 칸을 모르는 예전 앱이 지움)은 보수적으로 모든 게임이 gems 만큼 쓴 것으로 읽습니다
-(GAME_DEFAULTS 의 게임마다 gems). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값."""
+(GAME_DEFAULTS 의 게임마다 gems). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값.
+
+'basket' {"cap": 칸 수, "crops": {작물 이름: {"n": {"레벨": 개수}, "coins": 다 팔면 받는 코인}}}: 바구니 (이슈 #31,
+docs/plans/2026-12-06-바구니.md). 수확한 작물은 코인 대신 여기에 쌓이고, 바구니 창에서 작물마다 한꺼번에 팔 때 coins 가 코인이 됩니다.
+n 은 수확할 때의 작물 레벨 -> 개수, coins 는 수확할 때 정해진 값(서버 코인 배율 포함)의 합이라 나중에 레벨을 올려도 바뀌지 않습니다.
+작물 이름은 farm["crops"][].id 와 같은 저장 키이고, 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)도 지우지 않습니다(값이 있어 팔 수 있음).
+cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/basket.py, 상점에서 코인으로 늘림).
+시즌 초기화에서는 코인처럼 내용·칸 모두 처음으로 돌아갑니다 (SEASON_KEEP 에 없음, 주인 결정 D4).
+예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈)."""
 import copy
 import math
 import re
 
 from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP, GAME_DEFAULTS
+from ssalmeok.core.balance.basket import BASKET_LEVEL_MAX, BASKET_MAX, BASKET_SANE_MAX, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
@@ -41,6 +50,7 @@ DEV_MARKS = ("debug", "edited")     # 농장 'dev' 표시. 뒤에 있을수록 �
 COUNT_KEYS = ("keys", "clicks")     # 농장 'counts' 의 칸 (평생 센 키 입력·클릭)
 ARCADE_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")   # 농장 'arcade' 의 day 모양
 ARCADE_GAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # 농장 'arcade' by_game 의 게임 id 모양
+BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 레벨 열쇠 모양 ("1" ~ "999")
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
 
 
@@ -86,7 +96,24 @@ def new_farm():
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
-            "arcade": new_arcade()}
+            "arcade": new_arcade(), "basket": new_basket()}
+
+
+def new_basket():
+    return {"cap": BASKET_START, "crops": {}}
+
+
+def fit_basket(farm):
+    """농장 'basket' 이 없거나 모양이 이상하면 기본값으로 채웁니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게).
+    farm 을 그 자리에서 고치고 basket dict 를 돌려줍니다. 안의 값은 clean_farm 이 이미 정리했다고 보고 건드리지 않습니다."""
+    b = farm.get("basket")
+    if not isinstance(b, dict):
+        b = farm["basket"] = new_basket()
+    if isinstance(b.get("cap"), bool) or not isinstance(b.get("cap"), int):
+        b["cap"] = BASKET_START
+    if not isinstance(b.get("crops"), dict):
+        b["crops"] = {}
+    return b
 
 
 def new_arcade():
@@ -126,7 +153,7 @@ def fit_counts(farm, total):
     return c
 
 
-# 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
+# 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
 # 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)는 남깁니다.
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
                "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade")
@@ -141,7 +168,7 @@ def season_of(farm):
 
 
 def season_reset(farm, season):
-    """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치)만 처음으로 돌리고
+    """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
     동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
     out = new_farm()
     for k in SEASON_KEEP:
@@ -318,6 +345,71 @@ def _read_arcade(d, problems):
     return out
 
 
+def _whole(v, lo, hi):
+    """lo 이상 hi 이하의 정수 값이면 int, 아니면 None (참/거짓, 소수, 글자, NaN·무한대는 None)"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (math.inf, -math.inf):
+        return None
+    if v != int(v) or not lo <= v <= hi:
+        return None
+    return int(v)
+
+
+def _read_basket(d, problems):
+    """바구니 {"cap", "crops"}. 없으면(예전 저장 파일) 빈 바구니. dict 가 아니면 빈 바구니로 하고 problems 에 'basket'.
+    cap: BASKET_START ~ BASKET_MAX 의 BASKET_STEP 배수인 정수만 그대로. 정수가 아니거나 BASKET_START 보다 작으면 BASKET_START,
+    더 크거나 배수가 아니면 아래로 맞춘 배수(최대 BASKET_MAX)로 하고(산 칸을 되도록 잃지 않게) 어느 쪽이든 problems 에 'basket.cap'.
+    crops: dict 가 아니면 빈 것('basket.crops'). 작물 이름은 글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하 (아니면 빼고 'basket.crops').
+    표에 없는 이름도 남깁니다. n 은 레벨 열쇠("1"~"999") -> 1 이상의 정수 (이상한 칸만 빼고 'basket.<이름>', 0 은 조용히 뺌).
+    n 이 dict 가 아니거나 coins 가 0 이상 COUNT_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
+    담긴 수가 0인 작물과 모르는 칸은 조용히 뺍니다. 담긴 수가 cap 보다 많아도 지우지 않습니다(그동안 수확만 막힘).
+    담긴 수 합이 BASKET_SANE_MAX 를 넘으면 망가진 기록으로 보고 내용을 비우고 'basket'."""
+    raw = d.get("basket")
+    out = new_basket()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("basket")
+        return out
+    cap = _whole(raw.get("cap", BASKET_START), 0, COUNT_MAX)
+    if cap is None or cap < BASKET_START:
+        problems.append("basket.cap")
+    else:
+        fixed = min(BASKET_MAX, BASKET_START + (cap - BASKET_START) // BASKET_STEP * BASKET_STEP)
+        if fixed != cap:
+            problems.append("basket.cap")
+        out["cap"] = fixed
+    crops = raw.get("crops", {})
+    if not isinstance(crops, dict):
+        problems.append("basket.crops")
+        return out
+    total = 0
+    for name, e in crops.items():
+        if not isinstance(name, str) or not name.strip() or len(name) > UNKNOWN_CROP_NAME:
+            problems.append("basket.crops")
+            continue
+        bad = f"basket.{name}"
+        coins = _whole(e.get("coins"), 0, COUNT_MAX) if isinstance(e, dict) else None
+        if coins is None or not isinstance(e.get("n"), dict):
+            problems.append(bad)
+            continue
+        n, broken = {}, False
+        for lv, k in e["n"].items():
+            cnt = _whole(k, 0, COUNT_MAX)
+            if not isinstance(lv, str) or not BASKET_LEVEL_RE.fullmatch(lv) or int(lv) > BASKET_LEVEL_MAX or cnt is None:
+                broken = True
+            elif cnt:
+                n[lv] = cnt
+        if broken:
+            problems.append(bad)
+        if n:
+            out["crops"][name] = {"n": n, "coins": coins}
+            total += sum(n.values())
+    if total > BASKET_SANE_MAX:
+        problems.append("basket")
+        out["crops"] = {}
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -351,6 +443,7 @@ def clean_farm_report(d):
     farm["season"] = max(1, season)
     farm["counts"] = _read_counts(d, problems)      # 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
+    farm["basket"] = _read_basket(d, problems)      # 바구니 (예전 저장 파일에는 없음: 빈 바구니)
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

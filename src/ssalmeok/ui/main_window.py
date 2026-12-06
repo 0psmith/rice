@@ -1,6 +1,6 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
-여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·오락실·설정·공지·표) 열기,
+여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·바구니·오락실·설정·공지·표) 열기,
 대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
 상단 바의 동기화 표시, 대메뉴의 계정·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
@@ -11,7 +11,7 @@ import time
 import traceback
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
+from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core import content
@@ -32,7 +32,8 @@ from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
 from ssalmeok.ui.widgets.popup import PopupWindow, set_topmost
-from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within
+from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within, show_note
+from ssalmeok.ui.windows.basket import BasketWindow
 from ssalmeok.ui.windows.gacha import GachaWindow
 from ssalmeok.ui.windows.info import CropInfoWindow, LevelsWindow, NoticeWindow
 from ssalmeok.ui.windows.settings import SettingsWindow
@@ -81,7 +82,8 @@ class MainWindow(QWidget):
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
         self.arcade_box = None              # 오락실·우편함 창이 닫혀 있을 때 띄운 새 우편 안내 상자
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
-        self.mini = self.ctl.switch("mini")     # 미니 화면 (저장됨)
+        self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
+        self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
         self.setWindowFlags(Qt.FramelessWindowHint)
@@ -105,6 +107,7 @@ class MainWindow(QWidget):
         self.refit()
         self.ctl.changed.connect(self.on_changed)
         self.ctl.suspect_changed.connect(lambda _on: self.sync_suspect())
+        self.ctl.note.connect(self.show_note)
 
         self.poller = make_poller(self.on_press, self.on_click, parent=self)    # Windows: KeyPoller, macOS: MacKeyPoller
         self.poller.start()
@@ -242,7 +245,7 @@ class MainWindow(QWidget):
             if mp.cell_ids() != ids:
                 mp.rebuild(crops)
             mp.update_top(g)
-            mp.refresh(crops, g.harvest_coins)
+            mp.refresh(crops, g.harvest_coins, g.basket_free() <= 0)
         else:
             tb = self.topbar
             tb.update_total(g)
@@ -251,7 +254,7 @@ class MainWindow(QWidget):
             if self.strip.card_ids() != ids:
                 self.strip.rebuild(crops, self.ctl.harvest, self.open_crop_info)
             tb.update_top(g)
-            self.strip.refresh(crops, g.harvest_coins)
+            self.strip.refresh(crops, g.harvest_coins, g.basket_free() <= 0)
 
     def update_boosts(self):
         (self.mini_page if self.mini else self.topbar).update_boosts(self.game)
@@ -475,7 +478,8 @@ class MainWindow(QWidget):
         """만들어 둔 별도 창들 (열려 있든 닫혀 있든)"""
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
-                            self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win)
+                            self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win,
+                            self.basket_win)
                 if w is not None]
 
     def show_popup(self, w, dx):
@@ -490,6 +494,20 @@ class MainWindow(QWidget):
             self.shop_win = ShopWindow(self)
         self.shop_win.refresh()
         self.show_popup(self.shop_win, 60)
+
+    def open_basket(self):
+        """바구니 창 (대메뉴 > 바구니). 수확한 작물을 작물마다 한꺼번에 팝니다."""
+        if self.basket_win is None:
+            self.basket_win = BasketWindow(self)
+        self.basket_win.refresh(force=True)
+        self.show_popup(self.basket_win, 60)
+
+    def show_note(self, text):
+        """짧은 안내(controller.note)를 말풍선 창으로 잠깐 보입니다: 마우스 아래 위젯(누른 수확 버튼 등) 위, 없으면 작물 칸 위."""
+        w = QApplication.widgetAt(QCursor.pos())
+        if w is None or not (w is self or self.isAncestorOf(w)):
+            w = self.mini_page if self.mini else self.strip
+        show_note(w, text)
 
     def open_gacha(self, tab=None):
         """뽑기 창. tab을 주면 그 탭으로 (설정의 '뽑기 창 열기'는 '내 동물' 탭)"""
@@ -654,8 +672,8 @@ class MainWindow(QWidget):
 
     # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >'가 같은 목록: view/menu.py) -----
     def menu_actions(self):
-        """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(바구니·도전과제·도움말)은 '준비 중'으로 보입니다."""
-        return {"shop": self.open_shop, "gacha": self.open_gacha, "arcade": self.open_arcade,
+        """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(도전과제·도움말)은 '준비 중'으로 보입니다."""
+        return {"shop": self.open_shop, "gacha": self.open_gacha, "basket": self.open_basket, "arcade": self.open_arcade,
                 "account": self.open_account, "ranking": self.open_social, "notice": self.open_notice}
 
     def menu_entries(self):
