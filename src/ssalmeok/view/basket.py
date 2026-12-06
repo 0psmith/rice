@@ -95,3 +95,50 @@ def harvest_tip(coins, full):
     if full:
         return FULL_NOTE
     return f"수확하면 바구니에 1개 ({int(coins):,}코인)"
+
+
+# ----- 기본·미니 화면의 바구니 알림 (이슈 #56): 담길 때 카드에서 '+N 🧺', 상단 바 '36/100', 꽉 차면 강조와 카드 덧칠 -----
+BASKET_ICON = "🧺"
+CARD_FULL_TEXT = "바구니 가득"     # 꽉 차서 멈춘(다 자랐지만 담지 못한) 작물 카드에 겹치는 글자
+
+
+def is_full(used, cap):
+    """바구니가 꽉 찼는지 (칸이 0 이하이거나 담긴 수가 칸 이상). basket_stage 가 'full' 인 것과 같음"""
+    return cap <= 0 or used >= cap
+
+
+def badge_text(used, cap, icon=False):
+    """상단 바 바구니 표시 글자: '36/100'. icon 이 참이면(바구니 그림이 없을 때) 앞에 '🧺 '"""
+    text = f"{used:,}/{cap:,}"
+    return f"{BASKET_ICON} {text}" if icon else text
+
+
+def badge_tip(used, cap):
+    """상단 바·미니 바구니 표시의 말풍선 (누르면 바구니 창)"""
+    if is_full(used, cap):
+        return f"바구니가 꽉 찼어요 ({used:,}/{cap:,})\n팔아야 다시 수확해요 · 누르면 바구니 창"
+    return f"바구니 {used:,}/{cap:,}칸\n누르면 바구니 창"
+
+
+def pop_text(n, icon=True):
+    """카드에서 떠오르는 글자: 한 번에 담긴 수 n -> '+1 🧺', '+1,200 🧺'. icon 이 거짓이면(바구니 그림을 옆에 그릴 때) '+1'"""
+    text = f"+{int(n):,}"
+    return f"{text} {BASKET_ICON}" if icon else text
+
+
+def stored_delta(seen, counts):
+    """작물마다 새로 담긴 수. seen: 지난번에 본 {작물 이름: 담은 개수}(Game.basket_count) 또는 None(처음 봄),
+    counts: 지금 값. 처음 보는 것이면(seen None) 알리지 않으므로 빈 dict. 줄어든 것은 알리지 않음."""
+    if seen is None:
+        return {}
+    out = {}
+    for name, n in counts.items():
+        d = n - seen.get(name, 0)
+        if d > 0:
+            out[name] = d
+    return out
+
+
+def card_blocked(st, full):
+    """작물 카드에 '바구니 가득' 을 겹칠지: 바구니가 꽉 찼고 이 작물이 다 자란 채 멈춤"""
+    return bool(full) and st["stage"] >= 3

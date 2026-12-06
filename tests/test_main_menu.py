@@ -101,7 +101,7 @@ class TopBarMenuTest(Case):
         money = tb.money["coin"]["lbl"].parentWidget().parentWidget()
         gap = tb.buttons["menu"].mapTo(win, QPoint(0, 0)).x() - money.mapTo(win, QPoint(money.width(), 0)).x()
         self.assertLess(gap, 40)
-        self.assertGreater(tb.cps_lbl.mapTo(win, QPoint(0, 0)).x(), 600)
+        self.assertGreater(tb.cps_lbl.mapTo(win, QPoint(0, 0)).x(), 500)     # 재화 왼쪽에 바구니 표시가 들어와 조금 왼쪽 (#56)
         shot(win, "main_menu_closed")
 
     def test_open_close_and_pick(self):

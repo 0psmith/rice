@@ -3,7 +3,9 @@
 Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / update_mini_arrows / fit_total_font 자리입니다.
 다 자란 칸을 누르면 수확합니다 (클릭 처리는 MainWindow가 함). 게임 상태는 읽기만 합니다.
 배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼, 부스트 남은 시간)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리).
-매크로 의심 중에는 맨 위에 작은 빨간 띠(ui/main/macro.py 의 MacroBand)를 띄우고 작물 칸을 빨갛게 덧칠합니다 (set_suspect)."""
+매크로 의심 중에는 맨 위에 작은 빨간 띠(ui/main/macro.py 의 MacroBand)를 띄우고 작물 칸을 빨갛게 덧칠합니다 (set_suspect).
+아래 줄 가운데에 숫자 없는 작은 바구니 그림(ui/main/basket_fx.py 의 MiniBasket, 이슈 #56): 담긴 정도에 따라 그림이 바뀌고
+꽉 차면 경고색 동그라미 위에 꽉 찬 그림. 누르면 바구니 창."""
 import os
 import time
 
@@ -18,6 +20,7 @@ from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.consts import (DIM_OPACITY, FIRE_GIF, IMG_DIR, MINI_ARROW_H, MINI_CELL, MINI_CLOCK_OVERLAP,
                        MINI_CLOCK_TOP, MINI_COLS, MINI_GAP, MINI_PAD, MINI_ROW_H, MINI_ROWS, MINI_TOTAL_PAD, MINI_W,
                        MOUSE_GIF, TABLE_IMG)
+from ssalmeok.ui.main.basket_fx import MiniBasket
 from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import MINI_TINT_ALPHA, MacroBand, red
 from ssalmeok.ui.theme.images import crop_pixmap, get_movie
@@ -161,8 +164,8 @@ class VBar(QWidget):
 
 
 class MiniPage(QWidget):
-    def __init__(self, levels_action, harvest_action, parent=None):
-        """levels_action(): 레벨 표 열기 / harvest_action(작물 이름): 수확"""
+    def __init__(self, levels_action, harvest_action, basket_action=None, parent=None):
+        """levels_action(): 레벨 표 열기 / harvest_action(작물 이름): 수확 / basket_action(): 바구니 창"""
         super().__init__(parent)
         self.setObjectName("minipage")
         self.harvest_action = harvest_action
@@ -234,6 +237,12 @@ class MiniPage(QWidget):
             for w in ((icon, text) if side == "left" else (text, icon)):    # 글자는 그림의 안쪽(가운데 쪽)
                 fl.addWidget(w, 0, Qt.AlignVCenter)
             self.boost[kind] = {"lbl": icon, "text": text, "movie": mv, "on": False}
+            if i == 0:                                       # 가운데: 바구니 (숫자 없이 그림만)
+                fl.addStretch(1)
+                self.basket = MiniBasket(MINI_ICON)
+                if basket_action is not None:
+                    make_clickable(self.basket, basket_action)
+                fl.addWidget(self.basket, 0, Qt.AlignVCenter)
         lay.addWidget(self.foot)
 
         # 위 줄의 레벨(왼쪽)과 시계(오른쪽)는 레이아웃 밖에 띄워 놓습니다
@@ -283,6 +292,7 @@ class MiniPage(QWidget):
         self.total_lbl.setStyleSheet("")
         self._total_len = -1
         self.vbar.set_colors(colors["LINE"], colors["HOT"])
+        self.basket.set_colors(colors)
         self.band.set_font_id(font_id)
         cell_font = qfont(font_spec(font_id, 9))
         for c in self._cells:
@@ -356,6 +366,7 @@ class MiniPage(QWidget):
         self.total_lbl.setStyleSheet(font_css(spec) if size < 30 else "")
 
     def update_top(self, game):
+        self.basket.set_state(game.basket_used(), game.basket_cap())
         text = f"Lv. {level_of(game.exp)}"
         if self._last.get("lvl") != text:
             self._text("lvl", self.lvl_lbl, text)
