@@ -22,7 +22,7 @@ from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
 from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
-from ssalmeok.view import scale
+from ssalmeok.view import scale, tray
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
 GACHA_DEX_TAB = GACHA_TABS.index("내 동물")     # 뽑기 창의 '내 동물' 탭 번호
@@ -97,6 +97,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.section(lay, "창")
         self.switch(lay, "topmost", "항상 위에 표시", "다른 창 위에 항상 떠 있어요")
         self.switch(lay, "mini", "미니 버전", "작은 창으로 바꿔요 (우클릭 메뉴에서도 바꿀 수 있어요)")
+        self.fill_close_to_tray(lay)
         can = ctl.mini_crops_can_hide()
         self.toggle(lay, "미니에서 작물 칸 보이기",
                     "끄면 미니 화면에서 작물 칸이 사라져요 (수확은 자동으로 계속 · 창 크기는 그대로)" if can
@@ -109,6 +110,13 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.fill_monitors(lay)
         self.fill_update(lay)
         self.fill_online(lay)
+
+    def fill_close_to_tray(self, lay):
+        """닫기(X)를 누르면 트레이(macOS 메뉴바)로 보내기 (view/tray.py, ui/main/tray.py). 아직 고르지 않았으면 꺼진 모양"""
+        ok = self.win.tray.available()
+        mac = sys.platform == "darwin"
+        self.toggle(lay, tray.switch_title(mac), tray.switch_desc(mac, ok), ok and tray.close_choice(self.ctl.settings) is True,
+                    lambda on: self.ctl.set_switch(tray.CLOSE_KEY, on), ok)
 
     def fill_card_clear(self, lay):
         """작물 칸 투명도 슬라이더 (view/cards.py). 끄는 동안은 기본 화면 카드에 미리 보이고, 놓으면 저장."""
