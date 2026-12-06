@@ -32,7 +32,9 @@ from PySide6.QtCore import QObject, Signal
 import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.account import NICK_GEMS
+from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
+from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
@@ -82,6 +84,8 @@ class Controller(QObject):
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
         self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
         self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
+        self.game_log = None                    # 플레이 기록 (ui/game_log.py 의 GameLogService, start_game_log 가 만듦. 없으면 남기지 않음)
+        self.early_log = []                     # 켤 때 일어나 로그인 전에는 남길 수 없는 일 [(시각, kind, data)] (GameLogService 가 가져감)
         # 이번에 켤 때 앱 밖에서 바뀐 저장 파일을 만남 (storage/save.py 의 last_load_edited, remember_load 가 정함).
         # 로그인해 있으면 켤 때 동기화가 서버 기록을 묻지 않고 받습니다 (ui/online.py). 다만 그 뒤 기록이 바뀌었으면
         # (계속 쳤음, load_hash 와 다름) 평소처럼 판단합니다 (prefers_server). 서버 기록을 쓰거나 맞추거나, 서버가 비어
@@ -107,6 +111,9 @@ class Controller(QObject):
             ctl.unsaved = True
         if store.last_load_kind == "reverted":  # 앱 밖에서 바뀐 본 파일을 옮겨 두고 되돌림: 바로 정상 기록으로 다시 저장
             ctl.save_now()                      # (자동 저장 전에 꺼져도 되돌린 기록이 data.json 에 남게)
+            ctl.early_log.append((time.time(), "revert", {"why": "edited_reverted", "after": ctl._snap()}))
+        elif store.last_load_used_edited:       # 정상 기록이 없어 바뀐 파일의 기록을 'edited' 표시와 함께 씀
+            ctl.early_log.append((time.time(), "revert", {"why": "edited_used", "after": ctl._snap()}))
         return ctl, store.last_load_note
 
     def remember_load(self, edited, used_edited=False):
@@ -318,6 +325,26 @@ class Controller(QObject):
             self._pending.add("money")
             self.flush()
 
+    # ----- 플레이 기록 (ui/game_log.py: 로그인했을 때만 서버에 남김, 게임은 막지 않음) -----
+    def _log(self, kind, data):
+        """중요한 일을 플레이 기록에 남김 (net.game_log.KINDS). 서비스가 없거나 로그인하지 않았으면 아무 일도 없음"""
+        if self.game_log is not None:
+            self.game_log.record(kind, data)
+
+    def _snap(self):
+        """기록이 통째로 바뀔 때 앞뒤를 견줄 요약: 레벨, 총 입력, 보석, 코인, 가진 동물 종류·마릿수, 바구니에 담긴 수, 시즌"""
+        g = self.game
+        pets = [v for v in g.farm["animals"].values() if isinstance(v, int) and v > 0]
+        return {"lv": level_of(g.exp), "total": g.total, "gems": g.gems, "coins": g.farm["coins"], "animals": len(pets),
+                "pets": sum(pets), "basket": g.basket_used(), "season": season_of(g.farm)}
+
+    def _log_spend(self, item, id, coins0, gems0):
+        """산 것(구매·부스트·동물 칸·닉네임 바꾸기)을 남김: 값은 줄어든 재화, 앞뒤 코인·보석도"""
+        g = self.game
+        dg, dc = gems0 - g.gems, coins0 - g.farm["coins"]
+        self._log("buy", {"item": item, "id": id, "price": dg or dc, "cur": "gem" if dg else "coin",
+                          "gems": [gems0, g.gems], "coins": [coins0, g.farm["coins"]]})
+
     def harvest(self, name):
         """다 자란 작물을 바구니에 담습니다. 담았으면 True, 바구니가 꽉 찼으면 'full'(짧은 안내 note 를 보냄, 상자 없음),
         수확할 게 없거나 막혔으면 None."""
@@ -336,10 +363,13 @@ class Controller(QObject):
         """바구니의 작물 name 을 한꺼번에 팝니다 (같이 치는 기기는 막힘). 받은 코인, 팔 게 없거나 막혔으면 None."""
         if self._blocked():
             return None
+        e = self.game.farm["basket"]["crops"].get(name)
+        count, coins0 = sum(e["n"].values()) if e else 0, self.game.farm["coins"]
         coins = self.game.sell(name)
         if coins is None:
             return None
         self.emit({"money"}, save_now=True)
+        self._log("sell", {"crop": name, "count": count, "coins": coins, "bal": [coins0, self.game.farm["coins"]]})
         return coins
 
     # ----- 상점 (코인) -----
@@ -347,6 +377,7 @@ class Controller(QObject):
         """상점에서 코인으로 사기. 스킨·글꼴은 사면 바로 적용, 효과는 바로 켜짐 (미리보기도 끝)."""
         if self._blocked():
             return False
+        coins0, gems0 = self.game.farm["coins"], self.game.gems
         ok = self.game.buy(act, arg)
         self.check_expired()
         if not ok:
@@ -363,6 +394,7 @@ class Controller(QObject):
             if self.pv["effect"] == arg:
                 self.pv["effect"] = None
         self.emit(BUY_KINDS.get(act, {"money"}), save_now=True)
+        self._log_spend(act, arg, coins0, gems0)
         return True
 
     def preview(self, act, arg):
@@ -428,18 +460,22 @@ class Controller(QObject):
         """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음 (같이 치기 중이어도 None)"""
         if self._blocked():
             return None
+        coins0, gems0 = self.game.farm["coins"], self.game.gems
         res = self.game.buy_level_boost(mult)
         self.check_expired()
         if res == "ok":
             self.emit({"money"}, save_now=True)
+            self._log_spend("lboost", str(mult), coins0, gems0)
         return res
 
     def buy_slot(self, walk=False):
         if self._blocked():
             return False
+        coins0, gems0 = self.game.farm["coins"], self.game.gems
         ok = self.game.buy_walk_slot() if walk else self.game.buy_slot()
         if ok:
             self.emit({"money", "animals"}, save_now=True)
+            self._log_spend("walk_slot" if walk else "slot", "", coins0, gems0)
         return ok
 
     def pull(self):
@@ -449,6 +485,7 @@ class Controller(QObject):
         res = self.game.do_pull()
         if res is not None:
             self.emit({"money", "animals"}, save_now=True)
+            self._log_pulls([res])
         return res
 
     def pull_many(self, n):
@@ -459,16 +496,27 @@ class Controller(QObject):
         res = self.game.do_pulls(n)
         if res is not None:
             self.emit({"money", "animals"}, save_now=True)
+            self._log_pulls(res)
         return res
+
+    def _log_pulls(self, results):
+        """뽑은 결과를 플레이 기록(gacha)에 남김 (로그인해서 주 기기로 뽑았을 때만, 못 보내면 파일에 모아 둠. 게임은 막지 않음)"""
+        if self.game_log is not None:
+            self.game_log.record_gacha(results)
 
     def exchange_dups(self):
         """중복 동물을 보석으로 바꿉니다. 받은 보석 수(없으면 0)"""
         if self._blocked():
             return 0
         before = self.game.gems
-        if not self.game.exchange_dups():
+        pets0 = sum(v for v in self.game.farm["animals"].values() if isinstance(v, int) and v > 0)
+        dup = self.game.exchange_dups()
+        if not dup:
             return 0
         self.emit({"money", "animals"}, save_now=True)
+        pets1 = sum(v for v in self.game.farm["animals"].values() if isinstance(v, int) and v > 0)
+        self._log("exchange", {"dups": dup, "gems": self.game.gems - before, "gems_bal": [before, self.game.gems],
+                               "pets": [pets0, pets1]})
         return self.game.gems - before
 
     # ----- 계정 (보석) -----
@@ -490,8 +538,10 @@ class Controller(QObject):
 
         def after(err):
             if not err:
+                coins0, gems0 = self.game.farm["coins"], self.game.gems
                 self.game.pay_gems(NICK_GEMS)       # 그사이 보석을 썼으면 가진 만큼만 (0 아래로 내리지 않음)
                 self.emit({"money"}, save_now=True)
+                self._log_spend("nickname", "", coins0, gems0)
             if done is not None:
                 done(err)
         svc.set_nickname(nickname, after, notice=NICK_CHANGED)
@@ -544,13 +594,21 @@ class Controller(QObject):
         return err
 
     # ----- 기록: 초기화 / 불러오기 / 내보내기 -----
-    def _replace(self, total, farm):
-        """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀)."""
+    def _replace(self, total, farm, why=None):
+        """기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기·시즌 초기화가 같이 씀). why 는 플레이 기록의 종류
+        (reset / import / sync / season): 주면 바뀌기 전후 요약과 줄거나 사라진 동물·새로 생긴 동물을 남깁니다."""
+        before = (self._snap(), dict(self.game.farm["animals"])) if why and self.game_log is not None else None
         self.game.replace(total, farm)
         self.fix_looks()
         self.pv = dict.fromkeys(PREVIEW_KINDS)
         self._pending.clear()
         self.emit(ALL, save_now=True)
+        if before is not None:
+            old = before[1]
+            now = self.game.farm["animals"]
+            lost = sorted(k for k, v in old.items() if isinstance(v, int) and v > 0 and now.get(k, 0) < v)
+            new = sorted(k for k, v in now.items() if isinstance(v, int) and v > 0 and old.get(k, 0) < v)
+            self._log(why, {"before": before[0], "after": self._snap(), "pets_lost": lost[:30], "pets_new": new[:30]})
 
     def reset(self):
         """기록 초기화. 타자 수, 코인, 작물, 스킨 등을 처음으로. 항상 위, 창 위치 같은 창 설정은 그대로."""
@@ -560,7 +618,7 @@ class Controller(QObject):
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
         self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
-        self._replace(0, farm)
+        self._replace(0, farm, "reset")
         return True
 
     def import_data(self, total, imported, farm):
@@ -572,7 +630,7 @@ class Controller(QObject):
         self.settings.clear()                        # 같은 dict를 그대로 써야 걷는 동물·업데이트 쪽도 새 값을 봅니다
         self.settings.update(new_settings)
         self.drop_prefer_server()                    # 봉인을 확인한 파일로 바꿈: 바뀐 저장 파일의 기록은 더 쓰지 않음
-        self._replace(total, farm)
+        self._replace(total, farm, "import")
         return True
 
     def export_data(self, path):
@@ -603,14 +661,14 @@ class Controller(QObject):
     def apply_synced(self, total, farm):
         """서버에서 받은 기록으로 바꿉니다. 불러오기와 같은 길(Game.replace, 저장, changed 'all')이고, 창 설정은 그대로 둡니다."""
         self.drop_prefer_server()
-        self._replace(int(total), farm)
+        self._replace(int(total), farm, "sync")
 
     def apply_season(self, total, farm):
         """새 시즌으로 성장만 초기화한 기록(core.farm.season_reset)으로 바꿉니다. apply_synced 와 같은 길이고,
         자동 수확이 없어지므로 미니 작물 칸 설정은 기본(보임)으로 돌립니다 (초기화 reset 과 같음)."""
         if not farm.get("auto"):
             self.settings.pop("mini_crops", None)
-        self._replace(int(total), farm)
+        self._replace(int(total), farm, "season")
 
     def set_farm_season(self, season):
         """농장의 시즌 번호만 바꿉니다 (성장은 그대로: 새 계정 첫 올리기, 새로 시작한 기록). 다음 자동 저장에서 저장"""
@@ -647,6 +705,15 @@ class Controller(QObject):
             self.arcade.start_checks()
         return self.arcade
 
+    def start_game_log(self, save_dir=None):
+        """플레이 기록(ctl.game_log)을 만들고, 켠 지 1분 뒤와 5분마다 못 보낸 줄을 보냅니다. 두 번 불러도 하나.
+        save_dir 을 주지 않으면 온라인과 같은 저장 폴더 (game_log.json)"""
+        if self.game_log is None:
+            from ssalmeok.ui import game_log
+            self.game_log = game_log.GameLogService(self, save_dir)
+            self.game_log.start_checks()
+        return self.game_log
+
     def _arcade_cfg(self):
         if self.arcade is not None:
             return self.arcade.cfg
@@ -656,9 +723,11 @@ class Controller(QObject):
     def arcade_reward(self, n, game, cfg=None):
         """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다.
         더했으면 알리고 바로 저장. cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
+        gems0 = self.game.gems
         added = self.game.arcade_reward(n, game, cfg if cfg is not None else self._arcade_cfg())
         if added:
             self.emit({"money"}, save_now=True)
+            self._log("arcade", {"run": game, "gems": added, "gems_bal": [gems0, self.game.gems]})
         return added
 
     def arcade_bonus(self, reward_id, gems, coins=0):
@@ -673,10 +742,19 @@ class Controller(QObject):
     def mail_bonus(self, reward_id, gems, coins=0, items=()):
         """우편 보상(보석·코인·물건)을 한 번만 더함 (Game.mail_bonus). 더했으면 알리고 바로 저장하고 물건 결과 목록,
         이미 받은 번호면 None."""
+        coins0, gems0 = self.game.farm["coins"], self.game.gems
         res = self.game.mail_bonus(reward_id, gems, coins, items)
         if res is not None:
             kinds = {"money"} | {self.GRANT_KINDS[r["kind"]] for r in res if r["got"] and r["kind"] in self.GRANT_KINDS}
             self.emit(kinds, save_now=True)
+            data = {"gems": gems, "coins": coins, "gems_bal": [gems0, self.game.gems], "coins_bal": [coins0, self.game.farm["coins"]]}
+            if reward_id >= MAIL_KEY_BASE:          # 운영 우편: 물건마다 실제로 넣은 수와 못 넣은 까닭 (이미 가짐·최대 등)
+                data.update(id=reward_id - MAIL_KEY_BASE, items=[{"kind": r["kind"], "id": r["id"], "n": r["n"], "got": r["got"],
+                                                                  "why": r["why"]} for r in res])
+                self._log("mail", data)
+            else:                                   # 오락실 주간 1~3등 보상 (번호는 우편 번호)
+                data.update(id=reward_id)
+                self._log("arcade", data)
         return res
 
     # ----- 업데이트로 다시 켤 때 부스트 넘기기 (C4) -----
@@ -701,12 +779,15 @@ class Controller(QObject):
     # ----- 디버그 모드 전용 (ui/debug 의 디버그 창만 부름. 보통 실행에서는 아무도 부르지 않음) -----
     # 숫자를 바꾸는 기능(debug_add, debug_grow_all, debug_boost, debug_grant_animals)은 농장에 'debug' 표시를 남깁니다
     # (core/farm.py 의 mark_dev, 서버가 전체 순위에서 뺌). 매크로 경고 보기·동물 목록 다시 읽기는 기록을 바꾸지 않아 남기지 않습니다.
-    def _mark_debug(self):
+    def _mark_debug(self, act="", **info):
+        """디버그 조작 표시를 남기고, 어떤 조작이었는지 플레이 기록(debug)에 남깁니다 (바뀌기 전 요약과 함께)"""
         mark_dev(self.game.farm, "debug")
+        if act:
+            self._log("debug", dict(info, act=act, before=self._snap()))
 
     def debug_add(self, coins=0, gems=0, presses=0):
         """코인·보석을 더하고, 키 입력 presses 번을 한 번에 넣습니다 (총 횟수·경험치·작물 성장. 초당 횟수에는 안 넣음)."""
-        self._mark_debug()
+        self._mark_debug("add", coins=int(coins), gems=int(gems), presses=int(presses))
         g = self.game
         g.farm["coins"] = max(0, g.farm["coins"] + int(coins))
         g.gems = max(0, g.gems + int(gems))
@@ -718,7 +799,7 @@ class Controller(QObject):
 
     def debug_grow_all(self):
         """가진 작물을 모두 다 자란 상태로 만듭니다."""
-        self._mark_debug()
+        self._mark_debug("grow_all")
         for st in self.game.crops():
             st["stage"] = 3
             st["progress"] = 0.0
@@ -726,7 +807,7 @@ class Controller(QObject):
 
     def debug_fill_basket(self):
         """바구니 남은 칸을 가진 첫 작물(지금 레벨 값)로 채웁니다. 채운 수."""
-        self._mark_debug()
+        self._mark_debug("fill_basket")
         g = self.game
         crops = g.crops()
         free = g.basket_free()
@@ -742,7 +823,7 @@ class Controller(QObject):
 
     def debug_boost(self, kind, arg):
         """부스트를 값을 치르지 않고 켭니다. kind 'crop': arg = 부스트 id / 'level': arg = 배수"""
-        self._mark_debug()
+        self._mark_debug("boost", kind=kind, arg=str(arg))
         if kind == "crop":
             self.game.start_boost(arg)
         else:
@@ -756,7 +837,7 @@ class Controller(QObject):
 
     def debug_grant_animals(self):
         """목록의 모든 동물을 한 마리씩 줍니다 (이미 있는 것은 그대로). 준 마릿수."""
-        self._mark_debug()
+        self._mark_debug("grant_animals")
         owned = self.game.farm["animals"]
         given = 0
         for a in ANIMALS:

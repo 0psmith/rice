@@ -36,6 +36,7 @@
    - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - `20261221000000_arcade_top_per_user.sql`: 관리 창 오락실 탭의 상위 판을 사람마다 최고 판만(이슈 #33). `admin_arcade_top(text)`를 지우고 `admin_arcade_top(text, boolean default false)`로 다시 만들므로 예전 앱의 호출(`p_game`만)은 그대로 모든 판을 받습니다. 올리기 전에는 새 앱이 404를 받고 예전 호출로 모든 판을 받아 앱에서 사람마다 첫 판만 남깁니다(10판 안에서만 고르므로 사람 수가 10보다 적을 수 있음).
    - `20261222000000_mail.sql`: 운영 우편(이슈 #69, `docs/plans/2026-12-06-운영-우편.md`). 표 `mail`·`mail_box`와 `mail_inbox`, `mail_claim`, 관리 `admin_mail_recipients`, `admin_send_mail`, `admin_mail_list`를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 올리기 전에는 새 앱이 `mail_inbox` 404를 받고 예전처럼 오락실 우편만 보이며, 관리 창 우편 탭은 보내기에서 오류가 납니다.
+   - `20261223000000_game_log.sql`: 플레이 기록(이슈 #71, `docs/plans/2026-12-06-플레이-기록.md`). 표 `game_log`와 `log_events`(로그인한 사람이 자기 뽑기·구매·판매·우편·오락실 보석·기록이 바뀐 일을 보냄), 관리 `admin_game_log`(닉네임·종류로 최근 기록 보기)를 새로 만들고, 있던 함수·표는 바꾸지 않습니다. **아직 실제 서버에 적용하지 않음** (게시 때 주인 승인 뒤 올림). 올리기 전에는 새 앱이 `log_events` 404를 받으면 줄을 파일에 모아 두고 그 실행에서는 더 보내지 않으며(게임에는 영향 없음), 관리 창 기록 탭은 오류가 납니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -435,6 +436,22 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `mail_unknown_nickname` | `admin_send_mail` | 없는 닉네임이 있음(`detail`에 ', '로). 아무에게도 보내지 않음 |
 | `mail_expiry_invalid` | `admin_send_mail` | 기한이 지금부터 10분 안쪽이거나 365일 넘음 |
 | `not_admin` | `admin_mail_*`, `admin_send_mail` | 관리자·주인이 아님 |
+
+### 플레이 기록 (`20261223000000_game_log.sql`, 아직 실제 서버에 적용하지 않음)
+
+설계는 `docs/plans/2026-12-06-플레이-기록.md`. 표 `game_log`는 RPC로만 씁니다. 서버는 농장 기록을 보지 않으므로 '앱이 알려 준 것'의 기록입니다. 종류(`kind`)는 gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상), sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작입니다.
+
+| 함수 | 누가 | 돌려주는 것 |
+|---|---|---|
+| `log_events(p_rows jsonb)` | 로그인한 사람(내 것만) | 이번에 새로 저장한 줄 수. 줄 `{cid(uuid), device_id, app_version, at, kind, data}` 1~20줄. `data`는 객체이고 글자로 2048자 이하(서버는 모양을 모르고 크기만 봄). 다만 `gacha`는 `{"batch": 1 또는 10, "cost", "results"}`(길이 = `batch`의 배열, 칸은 `{"kind": "animal", "id", "n"(뽑은 뒤 가진 수), "dup"(선택)}` / `{"kind": "coin", "n"}` / `{"kind": "gem", "n"}`)를 서버도 확인함. 같은 `(user, cid)`는 한 번만 저장(다시 보내도 늘지 않음). `at`은 서버 지금 ±1일로 맞춤. 사람당 24시간에 3000줄까지 |
+| `admin_game_log(p_nickname text, p_kinds text[] default null, p_limit int default 100)` | admin/owner | `{"nickname", "rows": [{id, at, created_at, device_id, device_name, app_version, kind, data}]}` 최근 것이 위(1~200줄, `device_name`은 `devices` 표에서, `p_kinds`가 비면 모든 종류). 읽기만 하므로 `admin_log`에는 남기지 않음 |
+
+| 코드 | 나오는 곳 | 뜻 |
+|---|---|---|
+| `game_log_invalid` | `log_events` | 줄 모양이 틀림(통째로 거절), 0줄이거나 21줄 이상, 모르는 종류, `data`가 객체가 아니거나 2048자 초과 |
+| `game_log_limit` | `log_events` | 24시간에 3000줄을 넘음(이번 호출은 저장하지 않음) |
+| `game_log_unknown_nickname` | `admin_game_log` | 없는 닉네임 |
+| `not_admin` | `admin_game_log` | 관리자·주인이 아님 |
 
 ### 서버 함수 (`POST /functions/v1/<이름>`, `Authorization: Bearer <access_token>`)
 
