@@ -197,6 +197,8 @@ QLabel#sub {{ color: {c['SUB']}; {F(9)} }}
 QLabel#gold9 {{ color: {c['GOLD']}; {F(9)} }}
 QLabel#coin {{ color: {c['GOLD']}; {F(12, 'bold')} }}
 QLabel#gem {{ color: {c['HOT']}; {F(12, 'bold')} }}
+QLabel#basket {{ color: {c['TEXT']}; {F(11, 'bold')} }}
+QLabel#basketfull {{ color: {c['HOT']}; {F(11, 'bold')} }}
 QLabel#boost {{ color: {c['HOT']}; {F(10, 'bold')} }}
 QLabel#cps {{ color: {c['SUB']}; {F(10)} }}
 QLabel#cname {{ color: {c['TEXT']}; {F(12, 'bold')} }}

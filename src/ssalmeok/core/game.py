@@ -113,6 +113,8 @@ class Game:
         self._exp_frac = 0.0            # 배율로 생긴 경험치 소수점 아래 (1이 되면 exp 에 더함)
         self._coin_frac = {}            # 작물 이름 -> 배율로 생긴 수확 값 소수점 아래 (작물마다 따로: 다른 작물 값으로 넘어가지 않게)
         self.auto_count = {}            # 작물 이름 -> 자동 수확한 횟수 (저장 안 함, 화면이 수확 그림을 잠깐 보이려고 늘어난 것을 봄)
+        self.basket_count = {}          # 작물 이름 -> 바구니에 담은 개수 (손·자동·같이 치는 기기 모두, 저장 안 함, 이슈 #56:
+                                        # 화면이 늘어난 만큼 카드에서 '+N 🧺' 을 띄움. 판다고 줄지 않음)
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
         fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
@@ -255,6 +257,7 @@ class Game:
         e["n"][lv] = e["n"].get(lv, 0) + k
         value = self._coin_value(name, k * self.base_coins(st))
         e["coins"] += value
+        self.basket_count[name] = self.basket_count.get(name, 0) + k
         return value
 
     def sell(self, name):

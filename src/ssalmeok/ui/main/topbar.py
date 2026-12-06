@@ -1,12 +1,14 @@
 """쌀먹 Qt - 기본 화면 상단 바: 총 타자 수, 레벨, 부스트 표시, 재화, 초당 횟수, 버튼(대메뉴·설정·최소화·닫기), 온라인 동기화 표시(작은 동그라미).
 Tk 버전의 build_ui 윗부분 + update_total / update_top / update_boost_ui 자리입니다. 게임 상태는 읽기만 합니다.
 글자는 배경 그림 위에 바로 놓이므로 테두리 글자(OutlineLabel)로 만듭니다 (배경 그림 스킨에서만 테두리가 보임).
-매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates)."""
+매크로 의심 중에는 큰 숫자 옆에 🔒 를 붙입니다 (set_suspect). 서버 배율이 1이 아니면 레벨 반영 수 옆에 작은 표시(update_rates).
+코인·보석 왼쪽에 바구니 표시(ui/main/basket_fx.py 의 BasketBadge: 그림 + '36/100', 담기면 튀고 꽉 차면 강조색, 누르면 바구니 창)."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 
 from ssalmeok.core.fmt import fmt
+from ssalmeok.ui.main.basket_fx import BasketBadge
 from ssalmeok.ui.theme.consts import BOOST_ROWS, BOOST_SLOT_H, BTN_GAP, BTN_IMG, LV_BAR_W, MONEY_IMG, MONEY_NAME, MONEY_TIP, SYNC_DOT
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.images import get_movie, get_pixmap
@@ -92,7 +94,8 @@ class SyncDot(QWidget):
 
 class TopBar(QWidget):
     def __init__(self, actions, parent=None):
-        """actions: {"menu": 함수(대메뉴 판 열기·닫기), "settings": 함수, "minimize": 함수, "close": 함수, "levels": 함수, "account": 함수}"""
+        """actions: {"menu": 함수(대메뉴 판 열기·닫기), "settings": 함수, "minimize": 함수, "close": 함수, "levels": 함수, "account": 함수,
+        "basket": 함수(바구니 창)}"""
         super().__init__(parent)
         self._last = {}
         lay = QHBoxLayout(self)
@@ -217,6 +220,12 @@ class TopBar(QWidget):
             self.bw[kind] = {"box": box, "text": text, "movie": movie, "on": False}
         lay.addWidget(pad(boost_col, 0, 0, 10, 8), 0, Qt.AlignBottom)
 
+        # ----- 바구니: 그림 + '36/100' (재화 두 줄 높이의 가운데) -----
+        self.basket = BasketBadge(2 * BOOST_SLOT_H)
+        if actions.get("basket"):
+            make_clickable(self.basket, actions["basket"])
+        lay.addWidget(pad(self.basket, 0, 0, 12, 8), 0, Qt.AlignBottom)
+
         # ----- 재화: 위 코인, 아래 보석 -----
         money_col = QWidget()
         ml = QVBoxLayout(money_col)
@@ -298,7 +307,7 @@ class TopBar(QWidget):
             self.rates_lbl.setVisible(True)
 
     def update_top(self, game):
-        """레벨, 레벨 진행 바, 코인, 보석, 배율 표시"""
+        """레벨, 레벨 진행 바, 코인, 보석, 바구니, 배율 표시"""
         self.update_rates(game)
         lv, sub, ratio = level_progress(game.exp)
         self._text("lvl", self.lvl_lbl, f"Lv. {lv}")
@@ -312,6 +321,7 @@ class TopBar(QWidget):
             text = fmt(value) if m["icon"] else f"{fmt(value)} {MONEY_NAME[kind]}"
             self._text(kind, m["lbl"], text)
             set_tip(m["lbl"], full_text(value, " " + MONEY_NAME[kind]))
+        self.basket.set_state(game.basket_used(), game.basket_cap())
 
     def update_cps(self, game):
         self._text("cps", self.cps_lbl, f"초당 {game.cur_cps}회\n최고 {game.best}회")

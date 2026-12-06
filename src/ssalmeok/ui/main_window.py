@@ -147,7 +147,7 @@ class MainWindow(QWidget):
         actions = {
             "menu": self.toggle_menu, "settings": self.open_settings,
             "minimize": self.showMinimized, "close": self.close,
-            "levels": self.open_levels, "account": self.open_account,
+            "levels": self.open_levels, "account": self.open_account, "basket": self.open_basket,
         }
         self.normal_page = QWidget()               # 기본 화면
         nl = QVBoxLayout(self.normal_page)
@@ -163,7 +163,7 @@ class MainWindow(QWidget):
         self.animals = AnimalStrip(self.game, self.assets)    # 화면 안 동물 줄 (동물이 없어도 자리는 그대로)
         nl.addWidget(pad(self.animals, 12, 0, 12, 6))
         lay.addWidget(self.normal_page)
-        self.mini_page = MiniPage(actions["levels"], self.ctl.harvest)    # 미니 화면
+        self.mini_page = MiniPage(actions["levels"], self.ctl.harvest, actions["basket"])    # 미니 화면
         lay.addWidget(self.mini_page)
         self.normal_page.setVisible(not self.mini)
         self.mini_page.setVisible(self.mini)
@@ -198,6 +198,7 @@ class MainWindow(QWidget):
         self.mini_page.set_look(c, font)
         self.band.set_font_id(font)
         self.strip.set_look(c["PANEL"], font)
+        self.strip.set_basket_look(c, font)
         for w in self.popups():
             w.update()                              # 별도 창들의 바탕·테두리 색
         QTimer.singleShot(0, self.refit)           # 글꼴이 바뀌면 높이가 달라질 수 있어 다시 맞춤
@@ -246,6 +247,7 @@ class MainWindow(QWidget):
                 mp.rebuild(crops)
             mp.update_top(g)
             mp.refresh(crops, g.harvest_coins, g.basket_free() <= 0)
+            self.strip.note_stored(g.basket_count)  # 미니에서 담긴 것은 기본 화면으로 돌아와도 띄우지 않음
         else:
             tb = self.topbar
             tb.update_total(g)
@@ -254,7 +256,7 @@ class MainWindow(QWidget):
             if self.strip.card_ids() != ids:
                 self.strip.rebuild(crops, self.ctl.harvest, self.open_crop_info)
             tb.update_top(g)
-            self.strip.refresh(crops, g.harvest_coins, g.basket_free() <= 0)
+            self.strip.refresh(crops, g.harvest_coins, g.basket_free() <= 0, g.basket_count)
 
     def update_boosts(self):
         (self.mini_page if self.mini else self.topbar).update_boosts(self.game)

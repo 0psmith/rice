@@ -92,6 +92,25 @@ class GrowTest(unittest.TestCase):
         self.assertEqual(sum(g.auto_count.values()), out["harvested"])
         self.assertGreater(g.auto_count["데이지"], 1)
 
+    def test_basket_count(self):
+        """바구니에 담은 개수를 작물별로 셉니다: 손 수확·자동 수확·같이 치는 기기 모두. 꽉 차 못 담으면 늘지 않고, 팔아도 줄지 않음 (이슈 #56)"""
+        g = make()
+        g.count_presses(300)
+        self.assertEqual(g.basket_count, {})
+        g.harvest("데이지")
+        self.assertEqual(g.basket_count, {"데이지": 1})
+        g.sell("데이지")
+        self.assertEqual(g.basket_count, {"데이지": 1})
+        g2 = make(auto=True)
+        out = g2.remote_input(1000, 0)
+        self.assertEqual(sum(g2.basket_count.values()), out["harvested"])
+        self.assertEqual(g2.basket_count, g2.auto_count)
+        g3 = make()
+        g3.farm["basket"]["cap"] = 0
+        g3.count_presses(300)
+        self.assertEqual(g3.harvest("데이지"), "full")
+        self.assertEqual(g3.basket_count, {})
+
     def test_income(self):
         g = make()
         self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000 + 20 / 450 * 1000)

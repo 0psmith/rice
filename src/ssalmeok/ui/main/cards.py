@@ -1,7 +1,9 @@
 """쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다.
 설정 '작물 칸 투명도'(card_clear, view/cards.py)는 카드 줄 안쪽 판에 따로 입힌 스타일시트(ui.theme.style.card_rule)로
 배경 그림이 있는 스킨에서 카드 바탕을 그만큼 비치게 합니다. 설정 창 슬라이더를 끄는 동안은 저장하지 않고 미리 보여 줍니다(preview_clear).
-매크로 의심 중에는 카드마다 경고 모양(ui/main/macro.py 의 CardOverlay)을 겹치고, 카드 줄의 CardFx 가 흔들림·땀방울을 움직입니다."""
+매크로 의심 중에는 카드마다 경고 모양(ui/main/macro.py 의 CardOverlay)을 겹치고, 카드 줄의 CardFx 가 흔들림·땀방울을 움직입니다.
+바구니 알림(이슈 #56, ui/main/basket_fx.py): 담기면 그 카드에서 '+N 🧺' 이 떠오르고(Game.basket_count 가 늘어난 만큼),
+바구니가 꽉 차서 다 자란 채 멈춘 카드에는 '바구니 가득' 을 겹칩니다."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
@@ -11,11 +13,12 @@ from ssalmeok.core.fmt import fmt
 from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.style import card_rule
+from ssalmeok.ui.main.basket_fx import BasketPop, FullOverlay
 from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
 from ssalmeok.ui.widgets.common import make_clickable, set_bar_value, set_tip
-from ssalmeok.view.basket import harvest_tip
+from ssalmeok.view.basket import card_blocked, harvest_tip, stored_delta
 from ssalmeok.view.progress import crop_pct, crop_stage_text
 
 STRIP_SIDE = 3          # 카드 줄 좌우 둘레 여백 (4면 6장이 2px 넘침)
@@ -88,7 +91,9 @@ class CropCard(QFrame):
         lay.addWidget(wrap)
         if on_name_click is not None:         # 이름을 (드래그 없이) 클릭하면 그 작물의 레벨 표
             make_clickable(self.name, lambda: on_name_click(self.crop_id))
-        self.overlay = CardOverlay(self)      # 매크로 의심 경고 (평소에는 숨김)
+        self.full_overlay = FullOverlay(self)  # 바구니가 꽉 차 멈춤 (평소에는 숨김)
+        self.pop = BasketPop(self)            # 담기면 '+N 🧺' 이 떠오름 (움직일 때만 보임)
+        self.overlay = CardOverlay(self)      # 매크로 의심 경고 (평소에는 숨김, 바구니 덧칠보다 위)
 
     @staticmethod
     def _label(object_name, lay):
@@ -133,6 +138,7 @@ class CropCard(QFrame):
         set_tip(self.info, harvest_tip(coins, False) + (" · 최고 레벨" if top_lv else ""))
         set_tip(self.btn, harvest_tip(coins, full))
         self._text("stage", self.stage, crop_stage_text(st))
+        self.full_overlay.set_on(card_blocked(st, full) and not self.flash.active)
         if stage >= 3:
             if self._mode != "ripe":
                 self.stack.setCurrentIndex(1)
@@ -176,6 +182,8 @@ class CardStrip(QScrollArea):
         self._ctl = None
         self.fx = CardFx(self)                    # 매크로 의심 경고의 흔들림·땀방울 (의심 중이고 보일 때만 돎)
         self.look = ("#1d2618", "default")        # 경고 '멈춤' 글자 받침색(PANEL)과 글꼴 (set_look)
+        self.basket_look = (None, "default")      # 바구니 알림 색(스킨 colors)과 글꼴 (set_basket_look)
+        self._stored = None                       # 지난번에 본 Game.basket_count (처음 본 값은 알리지 않음)
         self._shake = 0
 
     # ----- 매크로 의심 경고 -----
@@ -187,6 +195,13 @@ class CardStrip(QScrollArea):
         self.look = (panel, font_id)
         for c in self.cards:
             c.overlay.set_look(panel, font_id)
+
+    def set_basket_look(self, colors, font_id):
+        """바구니 알림('+N 🧺', '바구니 가득')의 스킨 색과 글꼴"""
+        self.basket_look = (colors, font_id)
+        for c in self.cards:
+            c.pop.set_look(colors, font_id)
+            c.full_overlay.set_look(colors, font_id)
 
     def shake_to(self, dx):
         """카드 줄을 좌우로 dx 픽셀 밉니다 (|dx| <= STRIP_SIDE). 줄 너비는 그대로라 스크롤 범위가 변하지 않음."""
@@ -255,17 +270,32 @@ class CardStrip(QScrollArea):
             card = CropCard(st["id"], on_name_click)
             card.harvest_clicked.connect(on_harvest)
             card.overlay.set_look(*self.look)
+            card.pop.set_look(*self.basket_look)
+            card.full_overlay.set_look(*self.basket_look)
             self.row.addWidget(card)
             card.show()                       # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
             card.overlay.set_on(self.fx.on, self.fx.frame)   # 경고 중에 새로 만든 카드도 같은 모양
             self.cards.append(card)
         self.inner.setFixedSize(inner_width(len(self.cards)), CARD_H + 8)
 
-    def refresh(self, crops, harvest_coins, full=False):
-        """full: 바구니가 꽉 참 (카드 말풍선이 안내로 바뀜)"""
+    def refresh(self, crops, harvest_coins, full=False, stored=None):
+        """full: 바구니가 꽉 참 (카드 말풍선이 안내로, 멈춘 카드에 '바구니 가득').
+        stored: Game.basket_count. 지난번보다 늘어난 작물 카드에서 '+N 🧺' 을 띄웁니다 (생략하면 지켜보지 않음)."""
         autos = auto_counts(self)
+        new = self.note_stored(stored)
         for card, st in zip(self.cards, crops):
             card.update_card(st, harvest_coins(st), autos.get(st["id"], 0), full)
+            if new.get(st["id"]):
+                card.pop.add(new[st["id"]])
+
+    def note_stored(self, stored):
+        """담은 개수(Game.basket_count)를 기억하고 지난번보다 늘어난 수 {작물 이름: 수}를 돌려줍니다.
+        기본 화면이 안 보일 때(미니) MainWindow 가 불러 두어, 돌아왔을 때 그동안 담긴 것을 한꺼번에 띄우지 않게 합니다."""
+        if stored is None:
+            return {}
+        new = stored_delta(self._stored, stored)
+        self._stored = dict(stored)
+        return new
 
     def scroll_units(self, direction):
         """휠 한 칸: direction -1(왼쪽) / +1(오른쪽)"""
