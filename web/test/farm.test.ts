@@ -22,7 +22,9 @@ import {
 const DAISY = '데이지'
 const RICE = '쌀'
 const WALNUT = '호두'
-const ZERO_ARCADE = { day: '', gems: 0, claimed: [] as number[] }
+const ZERO_ARCADE = { day: '', gems: 0, claimed: [] as number[], by_game: {} }
+/** by_game 이 없는 기록을 채운 모양 (파이썬 dict.fromkeys(GAME_DEFAULTS, gems)) */
+const FILLED = (n: number) => ({ word_rain: n, whack: n })
 
 /** 가진 게 많은 멀쩡한 농장 (모든 항목에 기본값이 아닌 값) */
 function richFarm(): Farm {
@@ -503,9 +505,9 @@ describe('평생 횟수 counts (파이썬 tests/test_counts.py)', () => {
 
 describe('오락실 arcade (2.8.0)', () => {
   it('멀쩡한 값은 그대로이고 모르는 칸은 조용히 뺀다, 같은 번호는 한 번만', () => {
-    const r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [3, 3, 4], x: 1 } })
-    expect(r.farm.arcade).toEqual({ day: '2026-12-05', gems: 12, claimed: [3, 4] })
-    expect(Object.keys(r.farm.arcade)).toEqual(['day', 'gems', 'claimed'])
+    const r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [3, 3, 4], x: 1, by_game: { whack: 7 } } })
+    expect(r.farm.arcade).toEqual({ day: '2026-12-05', gems: 12, claimed: [3, 4], by_game: { whack: 7 } })
+    expect(Object.keys(r.farm.arcade)).toEqual(['day', 'gems', 'claimed', 'by_game'])
     expect(r.problems).toEqual([])
   })
 
@@ -513,7 +515,8 @@ describe('오락실 arcade (2.8.0)', () => {
     expect(cleanFarmReport({}).farm.arcade).toEqual(ZERO_ARCADE)
     expect(cleanFarmReport({ arcade: null }).farm.arcade).toEqual(ZERO_ARCADE)
     expect(cleanFarmReport({ arcade: null }).problems).toEqual([])
-    expect(cleanFarmReport({ arcade: {} }).farm.arcade).toEqual(ZERO_ARCADE)
+    // 칸은 있는데 by_game 이 없으면(2.9.0 전 기록) 모든 게임이 gems 만큼 쓴 것으로 채움 (gems 0 이면 0)
+    expect(cleanFarmReport({ arcade: {} }).farm.arcade).toEqual({ ...ZERO_ARCADE, by_game: FILLED(0) })
     expect(cleanFarmReport({ arcade: {} }).problems).toEqual([])
   })
 
@@ -528,14 +531,14 @@ describe('오락실 arcade (2.8.0)', () => {
   it('이상한 칸만 기본값, 문제는 한 번만', () => {
     // 날짜 모양이 틀려도 보석 수와 받은 번호는 남음
     let r = cleanFarmReport({ arcade: { day: '12/05', gems: 12, claimed: [1] } })
-    expect(r.farm.arcade).toEqual({ day: '', gems: 12, claimed: [1] })
+    expect(r.farm.arcade).toEqual({ day: '', gems: 12, claimed: [1], by_game: FILLED(12) })
     expect(r.problems).toEqual(['arcade'])
     r = cleanFarmReport({ arcade: { day: null } })
-    expect(r.farm.arcade).toEqual(ZERO_ARCADE)
+    expect(r.farm.arcade).toEqual({ ...ZERO_ARCADE, by_game: FILLED(0) })
     expect(r.problems).toEqual(['arcade'])
     // 보석이 상한(ARCADE_GEMS_MAX) 위
     r = cleanFarmReport({ arcade: { day: '', gems: 10001, claimed: [1] } })
-    expect(r.farm.arcade).toEqual({ day: '', gems: 0, claimed: [1] })
+    expect(r.farm.arcade).toEqual({ day: '', gems: 0, claimed: [1], by_game: FILLED(0) })
     expect(r.problems).toEqual(['arcade'])
     r = cleanFarmReport({ arcade: { gems: 10000 } })
     expect(r.farm.arcade.gems).toBe(10000)
@@ -572,6 +575,43 @@ describe('오락실 arcade (2.8.0)', () => {
     }
   })
 
+  it('by_game: 있으면 그대로, 없으면(예전 기록) gems 로 채우고 문제 아님, 망가지면 채우고 문제', () => {
+    const ok = { day: '2026-12-05', gems: 12, claimed: [3], by_game: { whack: 7, word_rain: 5 } }
+    expect(cleanFarmReport({ arcade: ok })).toEqual({ farm: expect.objectContaining({ arcade: ok }), problems: [] })
+    let r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [] } })
+    expect([r.farm.arcade.by_game, r.problems]).toEqual([FILLED(12), []])
+    expect(Object.keys(r.farm.arcade.by_game)).toEqual(['word_rain', 'whack']) // GAME_DEFAULTS 차례
+    for (const bad of ['oops', [1], null, 5, true]) {
+      r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [], by_game: bad } })
+      expect([r.farm.arcade.by_game, r.problems], String(bad)).toEqual([FILLED(12), ['arcade']])
+    }
+  })
+
+  it('by_game: gems 보다 크면 조용히 줄이고, 이상한 키·값은 그 칸만 빼고 문제', () => {
+    let r = cleanFarmReport({ arcade: { day: '', gems: 4, claimed: [], by_game: { whack: 9 } } })
+    expect([r.farm.arcade.by_game, r.problems]).toEqual([{ whack: 4 }, []])
+    r = cleanFarmReport({ arcade: { day: '', gems: 4, claimed: [], by_game: { whack: -1, 'Bad Id': 3, word_rain: 2.5, x: 5 } } })
+    expect([r.farm.arcade.by_game, r.problems]).toEqual([{ x: 4 }, ['arcade']])
+    const keys = { ['a' + 'b'.repeat(31)]: 1, ['a'.repeat(33)]: 1, _x: 1, '9a': 1, Whack: 1, 'w-r': 1, 'whack\n': 1 }
+    r = cleanFarmReport({ arcade: { gems: 10, by_game: keys } })
+    expect([r.farm.arcade.by_game, r.problems]).toEqual([{ ['a' + 'b'.repeat(31)]: 1 }, ['arcade']])
+    for (const bad of [true, '3', null, 10001, Number.NaN, 1.5]) {
+      r = cleanFarmReport({ arcade: { gems: 10000, by_game: { whack: bad } } })
+      expect([r.farm.arcade.by_game, r.problems], String(bad)).toEqual([{}, ['arcade']])
+    }
+    r = cleanFarmReport({ arcade: { gems: 10000, by_game: { whack: 10000, word_rain: 3.0 } } })
+    expect([r.farm.arcade.by_game, r.problems]).toEqual([{ whack: 10000, word_rain: 3 }, []])
+  })
+
+  it('by_game: JSON 으로 오가도 그대로 (strict 에서도 문제 없음), 입력과 따로 복사된다', () => {
+    const f = newFarm()
+    f.arcade = { day: '2024-12-05', gems: 12, claimed: [3], by_game: { whack: 7, word_rain: 5 } }
+    const c = cleanFarm(JSON.parse(JSON.stringify(f)), true)
+    expect(c).toEqual(f)
+    expect(c.arcade.by_game).not.toBe(f.arcade.by_game)
+    expect(newFarm().arcade.by_game).not.toBe(newFarm().arcade.by_game)
+  })
+
   it('정리한 arcade 는 입력과 따로 복사된다', () => {
     const d = { arcade: { day: '2026-12-05', gems: 1, claimed: [1, 2] } }
     const c = cleanFarm(d)
@@ -592,7 +632,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
   it('seasonReset: 성장만 처음으로, SEASON_KEEP 은 남기고 새 번호', () => {
     const f = richFarm()
     f.counts = { keys: 9_000, clicks: 40 }
-    f.arcade = { day: '2026-12-05', gems: 7, claimed: [1] }
+    f.arcade = { day: '2026-12-05', gems: 7, claimed: [1], by_game: { whack: 7, word_rain: 2 } }
     f.dev = 'debug'
     const before = json(f)
     const out = seasonReset(f, 2)
@@ -605,6 +645,8 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     expect(out.counts).not.toBe(f.counts) // 따로 복사
     expect(out.animals).not.toBe(f.animals)
     expect(out.arcade.claimed).not.toBe(f.arcade.claimed)
+    expect(out.arcade.by_game).toEqual({ whack: 7, word_rain: 2 }) // 오락실 게임별 셈도 남음
+    expect(out.arcade.by_game).not.toBe(f.arcade.by_game)
     expect(out.dev).toBe('debug')
     expect(Object.keys(out).sort()).toEqual([...Object.keys(newFarm()), 'dev'].sort())
   })

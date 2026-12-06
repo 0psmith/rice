@@ -2079,11 +2079,16 @@
    "keys",
    "clicks"
   ],
-  "ARCADE_DAY_RE": "\\d{4}-\\d{2}-\\d{2}"
+  "ARCADE_DAY_RE": "\\d{4}-\\d{2}-\\d{2}",
+  "ARCADE_GAME_RE": "[a-z][a-z0-9_]{0,31}"
  },
  "arcade": {
   "ARCADE_GEMS_MAX": 10000,
-  "CLAIMED_KEEP": 20
+  "CLAIMED_KEEP": 20,
+  "GAMES": [
+   "word_rain",
+   "whack"
+  ]
  },
  "animals": [
   {

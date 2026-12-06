@@ -101,9 +101,11 @@ def build():
         "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
                  "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern,
                  "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),
-                 "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern},
-        # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김)
-        "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
+                 "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern, "ARCADE_GAME_RE": farm.ARCADE_GAME_RE.pattern},
+        # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).
+        # GAMES: GAME_DEFAULTS 의 게임 id 차례. by_game 이 없는 예전 기록을 채울 때 씀 (dict.fromkeys(GAME_DEFAULTS, gems))
+        "arcade": {**_consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
+                   "GAMES": list(arcade_balance.GAME_DEFAULTS)},
         "animals": plain([animals._clean_entry(a) for a in animals.BUILTIN]),
         # Game 규칙 안의 숫자 (core/game.py 맨 위): 시각 없이 몰려 온 키 입력을 나눠 놓는 가장 긴 시간(초)
         "game": {"BATCH_SPREAD_MAX": BATCH_SPREAD_MAX},

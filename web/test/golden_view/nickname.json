@@ -1,0 +1,32 @@
+{
+"consts": {"NICK_MIN": 2, "NICK_MAX": 12, "NICK_PLACEHOLDER": "닉네임 (2~12자)", "NICK_FREE_NOTE": "처음 정하는 닉네임은 무료예요. 나중에 바꿀 때는 보석이 들어요.", "FIRST_TEXT": "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요. 처음 정하는 닉네임은 무료예요. 나중에 바꿀 때는 보석이 들어요."},
+"cases": [
+{"text": "", "clean": "", "count": "0/12자", "problem": null, "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "   ", "clean": "", "count": "0/12자", "problem": null, "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "a", "clean": "a", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": " a ", "clean": "a", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "ab", "clean": "ab", "count": "2/12자", "problem": "", "check": ["ab", null]},
+{"text": "쌀먹", "clean": "쌀먹", "count": "2/12자", "problem": "", "check": ["쌀먹", null]},
+{"text": "쌀", "clean": "쌀", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "  쌀먹왕  ", "clean": "쌀먹왕", "count": "3/12자", "problem": "", "check": ["쌀먹왕", null]},
+{"text": "가나다라마바사아자차카타", "clean": "가나다라마바사아자차카타", "count": "12/12자", "problem": "", "check": ["가나다라마바사아자차카타", null]},
+{"text": "가나다라마바사아자차카타파", "clean": "가나다라마바사아자차카타파", "count": "13/12자", "problem": "닉네임은 12자까지예요 (지금 13자).", "check": [null, "닉네임은 12자까지예요 (지금 13자)."]},
+{"text": "abcdefghijkl", "clean": "abcdefghijkl", "count": "12/12자", "problem": "", "check": ["abcdefghijkl", null]},
+{"text": "abcdefghijklm", "clean": "abcdefghijklm", "count": "13/12자", "problem": "닉네임은 12자까지예요 (지금 13자).", "check": [null, "닉네임은 12자까지예요 (지금 13자)."]},
+{"text": " abcdefghijkl ", "clean": "abcdefghijkl", "count": "12/12자", "problem": "", "check": ["abcdefghijkl", null]},
+{"text": "　쌀먹　", "clean": "쌀먹", "count": "2/12자", "problem": "", "check": ["쌀먹", null]},
+{"text": "탭\t글자", "clean": "탭\t글자", "count": "4/12자", "problem": "닉네임에 쓸 수 없는 글자가 있어요.", "check": [null, "닉네임에 쓸 수 없는 글자가 있어요."]},
+{"text": "줄\n바꿈", "clean": "줄\n바꿈", "count": "4/12자", "problem": "닉네임에 쓸 수 없는 글자가 있어요.", "check": [null, "닉네임에 쓸 수 없는 글자가 있어요."]},
+{"text": "보이지​않음", "clean": "보이지​않음", "count": "6/12자", "problem": "닉네임에 쓸 수 없는 글자가 있어요.", "check": [null, "닉네임에 쓸 수 없는 글자가 있어요."]},
+{"text": "é", "clean": "é", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "각", "clean": "각", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "😀😀", "clean": "😀😀", "count": "2/12자", "problem": "", "check": ["😀😀", null]},
+{"text": "😀", "clean": "😀", "count": "1/12자", "problem": "닉네임은 2자 이상으로 정해 주세요.", "check": [null, "닉네임은 2자 이상으로 정해 주세요."]},
+{"text": "a b", "clean": "a b", "count": "3/12자", "problem": "", "check": ["a b", null]},
+{"text": "xxxxxxxxxxxxxxxx", "clean": "xxxxxxxxxxxxxxxx", "count": "16/12자", "problem": "닉네임은 12자까지예요 (지금 16자).", "check": [null, "닉네임은 12자까지예요 (지금 16자)."]},
+{"text": "가나다라마바사아자차카타파하", "clean": "가나다라마바사아자차카타파하", "count": "14/12자", "problem": "닉네임은 12자까지예요 (지금 14자).", "check": [null, "닉네임은 12자까지예요 (지금 14자)."]},
+{"text": "ab", "clean": "ab", "count": "2/12자", "problem": "", "check": ["ab", null]},
+{"text": "ab", "clean": "ab", "count": "3/12자", "problem": "닉네임에 쓸 수 없는 글자가 있어요.", "check": [null, "닉네임에 쓸 수 없는 글자가 있어요."]},
+{"text": null, "clean": "", "count": "0/12자", "problem": null, "check": [null, "닉네임은 2자 이상으로 정해 주세요."]}
+]
+}

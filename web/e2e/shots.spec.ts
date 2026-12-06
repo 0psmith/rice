@@ -24,8 +24,20 @@ test('로그인 화면', async ({ page }) => {
 
 test('닉네임 정하기', async ({ page }) => {
   const { real } = await open(page, 'nick')
-  await expect(page.locator('.screen-nickname input')).toBeVisible()
+  const input = page.locator('.screen-nickname input')
+  const go = page.locator('.screen-nickname .btn.primary')
+  await expect(input).toBeVisible()
+  await expect(page.locator('.screen-nickname .nick-count')).toHaveText('0/12자')
+  await expect(go).toBeDisabled() // 빈 칸: 글 없이 막음
   await page.screenshot({ path: `${OUT}/nickname.png` })
+  await input.fill('가나다라마바사아자차카타파') // 13자: 글자 수·안내 글, 버튼 꺼짐 (PC 계정 창과 같음)
+  await expect(page.locator('.screen-nickname .nick-count')).toHaveText('13/12자')
+  await expect(page.locator('.screen-nickname .card .error')).toHaveText('닉네임은 12자까지예요 (지금 13자).')
+  await expect(go).toBeDisabled()
+  await page.screenshot({ path: `${OUT}/nickname-long.png` })
+  await input.fill('  쌀먹왕  ')
+  await expect(page.locator('.screen-nickname .nick-count')).toHaveText('3/12자')
+  await expect(go).toBeEnabled()
   expect(real).toEqual([])
 })
 

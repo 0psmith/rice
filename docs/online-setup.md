@@ -33,7 +33,7 @@
 5. `migrations` 폴더의 나머지 파일도 **이름 순서대로** 하나씩 3~4번처럼 실행합니다(새 query에 붙여 넣고 Run).
    - `20261205000000_save_version_guard.sql`: 더 새 버전 기록 보호
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
-   - `20261219000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
+   - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -53,7 +53,7 @@ npx supabase db push                                    # migrations 폴더의 S
 > (2026-12-04: 이 둘과 `20261208000000_period_stats.sql`(일·주·월 순위 하루 칸), `20261209000000_min_version.sql`(최소 버전 막기), `20261210000000_tamper_guard.sql`(기록 변조 막기), `20261211000000_admin.sql`(관리자·배율·시즌·의심 풀기), `20261212000000_content.sql`(서버 콘텐츠)은 실제 서버에 적용했습니다. `20261213000000_press_rate.sql`(매크로 막기 초당 90)과 `20261214000000_policy.sql`(정책 예약 적용, 펫 담당 권한 없앰)은 아직 적용 여부를 확인해야 합니다.)
 > (2026-12-05: `20261217000000_notice.sql`(서버 공지, 관리 창 공지 탭)이 새로 생겼습니다. 올리기 전에는 관리 창 공지 탭이 "서버에 아직 공지 기능이 없어요"를 보이고, 앱은 앱에 들어 있는 공지를 보여 줍니다.)
 > (2026-12-05: `20261218000000_arcade_podium.sql`(오락실 주간 보상 1~3등, 지난 주 1~3등, 우편함)이 새로 생겼습니다. 올리기 전에 실제 서버의 오락실 설정(`app_config` 'arcade'의 `weekly_bonus`)을 확인합니다(1등 보상이 30보다 작으면 2·3등을 그 아래로 맞춤). 올리기 전에는 새 앱의 우편함이 예전 `arcade_inbox`로 받을 우편만 보여 주고, 명예의 전당의 지난 주 칸은 비어 있습니다.)
-> (2026-12-06: 웹 버전의 `20261219000000_inbox_gems.sql`(우편함 흔들기 보석 칸)은 처음에 `20261217000000`이었으나 서버 공지(`20261217000000_notice.sql`)와 번호가 겹쳐 바꿨습니다. **예전 번호로 이미 올린 서버라면 "already exists" 오류보다 더 위험한 일이 생깁니다.** 서버에 `20261217000000`이 "적용됨"으로 기록돼 있어서 `npx supabase db push`가 서버 공지 파일을 **조용히 건너뜁니다.** 아래 "웹 버전 서버 설정"의 3번을 따릅니다. 예전 번호로 올린 적이 없으면 아무것도 할 필요 없습니다.)
+> (2026-12-06: 웹 버전의 `20261220000000_inbox_gems.sql`(우편함 흔들기 보석 칸)은 처음에 `20261217000000`이었으나 서버 공지(`20261217000000_notice.sql`)와, 그다음 `20261219000000`이었으나 두더지 잡기(`20261219000000_arcade_whack.sql`)와 번호가 겹쳐 두 번 바꿨습니다. **예전 번호로 이미 올린 서버라면 "already exists" 오류보다 더 위험한 일이 생깁니다.** 서버에 그 번호가 "적용됨"으로 기록돼 있어서 `npx supabase db push`가 같은 번호의 서버 공지나 두더지 잡기 파일을 **조용히 건너뜁니다.** 아래 "웹 버전 서버 설정"의 3번을 따릅니다. 예전 번호로 올린 적이 없으면 아무것도 할 필요 없습니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -156,24 +156,41 @@ http://localhost:5173/
 
 웹 버전(폰)을 올리기 전에 서버에서 해 둘 일입니다. 순서대로 합니다.
 
-1. **마이그레이션 적용:** `supabase/migrations/20261219000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. **이 SQL은 여러 번 실행해도 되는 모양(idempotent)이 아닙니다.** 이미 올린 서버에 다시 실행하면 열이 이미 있다는 오류(`already exists`)로 멈춥니다. 올리기 전에 `npx supabase migration list`로 이미 올렸는지 보고, 한 번만 실행합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
-2. **pgTAP 점검:** 올리기 전에 로컬에서 점검해 둡니다(Docker 필요, 아래 "로컬에서 서버 점검하기"). 이 마이그레이션의 점검은 `supabase/tests/18_inbox_gems.test.sql`입니다.
+1. **마이그레이션 적용:** `supabase/migrations/20261220000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. **이 SQL은 여러 번 실행해도 되는 모양(idempotent)이 아닙니다.** 이미 올린 서버에 다시 실행하면 열이 이미 있다는 오류(`already exists`)로 멈춥니다. 올리기 전에 `npx supabase migration list`로 이미 올렸는지 보고, 한 번만 실행합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
+2. **pgTAP 점검:** 올리기 전에 로컬에서 점검해 둡니다(Docker 필요, 아래 "로컬에서 서버 점검하기"). 이 마이그레이션의 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.
    ```powershell
    npx supabase test db
    ```
    모두 통과해야 합니다. 예전 PC 앱의 `push_presses` 호출(`p_gems` 없음)이 그대로 되는지도 이 점검이 봅니다.
-3. **예전 번호(`20261217000000_inbox_gems`)로 올린 적이 있다면:** 먼저 확인합니다.
+3. **예전 번호(`20261217000000` 또는 `20261219000000`)로 inbox_gems를 올린 적이 있다면:** 먼저 확인합니다.
+   inbox_gems는 번호를 두 번 바꿨습니다. 처음은 `20261217000000`(서버 공지 `20261217000000_notice.sql`과 겹침), 그다음 `20261219000000`(두더지 잡기 `20261219000000_arcade_whack.sql`과 겹침), 지금은 `20261220000000`입니다. 예전 번호로 올린 서버는 그 번호가 "적용됨"으로 기록돼 있어서, `db push`가 같은 번호의 master 파일(서버 공지나 두더지 잡기)을 **조용히 건너뜁니다.**
    ```powershell
    npx supabase migration list
    ```
-   - `20261217000000`이 Local·Remote 둘 다 있고 `20261219000000`은 Remote가 비어 있다면 예전 번호로 올린 서버입니다. 서버 공지(`20261217000000_notice.sql`)가 아니라 **예전 inbox_gems가 그 번호를 차지**하고 있어서, `db push`가 서버 공지를 건너뜁니다. 다음 세 명령으로 바로잡습니다. 마지막은 반드시 `--include-all`을 붙입니다.
+   `migration list`는 번호만 보여 주므로, 그 번호에 실제로 무엇이 올라갔는지는 대시보드 **SQL Editor**에서 봅니다.
+   ```sql
+   select version, name from supabase_migrations.schema_migrations
+    where version in ('20261217000000', '20261219000000', '20261220000000') order by version;
+   select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'saves' and column_name = 'absorbed_gems';
+   ```
+   둘째 줄(두 번째 select)이 `absorbed_gems`를 돌려주면 inbox_gems가 이미 들어 있는 서버입니다. 첫째 줄의 `name`이 `inbox_gems`인 번호가 예전 번호입니다.
+   (`name`이 비어 있으면 아래로 가립니다: `select to_regclass('public.notice');`가 비어 있으면(null) 경우 1, 아니면 `select to_regprocedure('private.arcade_game_spec()');`가 비어 있을 때 경우 2입니다.)
+   - **경우 1: `20261217000000`의 name이 `inbox_gems`** (`20261220000000`은 Remote가 비어 있음). 서버 공지가 아직 안 올라갔습니다.
      ```powershell
      npx supabase migration repair --status reverted 20261217000000   # 기록에서 17번을 '안 올림'으로
-     npx supabase migration repair --status applied 20261219000000    # inbox_gems 는 이미 들어 있으니 19번을 '올림'으로
-     npx supabase db push --include-all                               # 이제 notice(17번)가 올라감
+     npx supabase migration repair --status applied 20261220000000    # inbox_gems 는 이미 들어 있으니 20번을 '올림'으로
+     npx supabase db push --include-all                               # notice(17번)와 빠진 18·19번이 올라감
      ```
-     (`repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push --include-all`이 서버 공지 파일을 실제로 실행합니다. 그냥 `db push`는 안 됩니다: repair 뒤에는 로컬의 17번(notice)과 18번이 서버에 마지막으로 올라간 19번보다 앞 번호라서, CLI가 "Found local migration files to be inserted before the last migration on remote database" 오류로 거절합니다. `--include-all`이 그렇게 뒤늦게 끼워 넣는 파일도 올립니다(18번도 서버에 없으면 같이 올라갑니다). 끝나면 `migration list`로 모든 줄에 Remote가 있는지 다시 봅니다.)
-   - 예전 번호로 올린 적이 없으면(`inbox_gems`가 Remote에 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
+   - **경우 2: `20261219000000`의 name이 `inbox_gems`** (`20261220000000`은 Remote가 비어 있음). 두더지 잡기(`arcade_whack`)가 아직 안 올라갔습니다.
+     ```powershell
+     npx supabase migration repair --status reverted 20261219000000   # 기록에서 19번을 '안 올림'으로
+     npx supabase migration repair --status applied 20261220000000    # inbox_gems 는 이미 들어 있으니 20번을 '올림'으로
+     npx supabase db push --include-all                               # arcade_whack(19번)이 올라감
+     ```
+   - `repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push --include-all`이 빠진 파일을 실제로 실행합니다. 그냥 `db push`는 안 됩니다: repair 뒤에는 로컬의 17번이나 19번이 서버에 마지막으로 올라간 20번보다 앞 번호라서, CLI가 "Found local migration files to be inserted before the last migration on remote database" 오류로 거절합니다. `--include-all`이 그렇게 뒤늦게 끼워 넣는 파일도 올립니다. inbox_gems(20번)는 '올림'으로 적었으므로 다시 실행되지 않습니다(다시 실행하면 `already exists`로 멈춤).
+   - 끝나면 `migration list`로 모든 줄에 Remote가 있는지, 위 SQL의 첫째 줄에서 17번이 `notice`, 19번이 `arcade_whack`, 20번이 `inbox_gems`인지 다시 봅니다.
+   - 예전 번호로 올린 적이 없으면(`absorbed_gems` 열이 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
    - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
 4. **Redirect URLs 추가:** 위 4절의 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`.
 5. **GitHub Pages 켜기(한 번만):** 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿉니다. 안 하면 새 버전 게시 때 `deploy-web` job이 실패합니다([release.md](release.md)).

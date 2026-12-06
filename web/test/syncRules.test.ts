@@ -79,6 +79,29 @@ describe('해시와 요약', () => {
     expect(await recordHash(50, farm({ exp: 50, counts: { keys: 50, clicks: 3 } }))).not.toBe(await recordHash(50, plain))
   })
 
+  it('오락실 게임별 셈(by_game)은 해시에서 뺀다 (파이썬 record_hash, test_by_game_not_in_hash)', async () => {
+    const f = farm()
+    const h = await recordHash(10, f)
+    f.arcade.by_game = { whack: 0 }
+    expect(await recordHash(10, f)).toBe(h)
+    // by_game 만 빼고 빈 오락실이면 오락실 칸 전체를 빼서, 오락실을 모르는 예전 기록과 같은 해시
+    const noArcade = farm() as unknown as Record<string, unknown>
+    delete noArcade.arcade
+    expect(await recordHash(10, noArcade)).toBe(h)
+    // 예전 기록(by_game 없음: 정리할 때 채워짐)과 같은 날 게임별 셈이 있는 기록은 같은 해시
+    const old = farm() as unknown as Record<string, unknown>
+    old.arcade = { day: '2024-12-05', gems: 3, claimed: [] }
+    const now = farm({ arcade: { day: '2024-12-05', gems: 3, claimed: [], by_game: { word_rain: 3 } } })
+    expect(await recordHash(10, old)).toBe(await recordHash(10, now))
+    // by_game 이 아닌 칸이 다르면 해시도 다름
+    expect(await recordHash(10, farm({ arcade: { day: '2024-12-05', gems: 4, claimed: [], by_game: { word_rain: 3 } } }))).not.toBe(
+      await recordHash(10, now),
+    )
+    expect(await recordHash(10, now)).not.toBe(h)
+    // 해시를 내도 받은 농장의 by_game 은 그대로
+    expect(now.arcade.by_game).toEqual({ word_rain: 3 })
+  })
+
   it('모르는 작물·스킨 id 와 dev 표시도 해시에 들어감 (지우지 않음)', async () => {
     const pc = farm({ skins: ['green', 'xmas'], skin: 'xmas', dev: 'debug' })
     pc.crops.push({ id: '망고', level: 3, stage: 1, progress: 0.5 })

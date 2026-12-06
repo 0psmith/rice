@@ -1,7 +1,8 @@
 """웹 화면 글자·움직임 점검용 정답 파일 web/test/golden_view/*.json 을 파이썬 view/ 함수로 만듭니다 (docs/plans/2026-12-05-웹-버전.md).
 웹(TypeScript)의 web/src/ui/sprites.ts(동물 자르기·크기 맞춤·걷기)와 web/src/ui/view.ts(작물 %·레벨 진행·배율 표시·매크로 경고 글)는
 이 파일들과 같은 값을 내야 합니다. 정답은 늘 파이썬이 정하고, 웹 쪽이 손으로 고치지 않습니다.
-view/sprites.py, view/progress.py, view/rates.py, view/macro.py 를 바꾸면 이 스크립트를 다시 돌립니다. scripts/check.py 가 파일이 최신인지 확인합니다.
+view/sprites.py, view/progress.py, view/rates.py, view/macro.py (그리고 shop·gacha·online 글, net/account.py 의 닉네임 규칙) 를 바꾸면
+이 스크립트를 다시 돌립니다. scripts/check.py 가 파일이 최신인지 확인합니다.
 장면은 내장 표만 씁니다 (서버 콘텐츠 없음: scripts/web_golden.py 의 _Tables 와 같음).
 사용법:  uv run python scripts/web_view_golden.py
 
@@ -27,6 +28,10 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py 를 바꾸면 �
                   "multi": [{"results", "cells", "summary"}], "dex_hint": [화면 안, 작업표시줄], "toggle": [{"status", "walk", "text"}]}
                   hide: 숨긴 펫 id (그 펫에 hidden 을 붙인 목록으로 돌림)
   ranking.json   view/online.py 의 순위 글자와 net/social.py 의 정리 함수 (날짜는 'YYYY-MM-DD' 글자, 없으면 null)
+  nickname.json  처음 닉네임 정하기: {"consts": {NICK_MIN, NICK_MAX, NICK_PLACEHOLDER, NICK_FREE_NOTE, FIRST_TEXT},
+                  "cases": [{"text", "clean", "count", "problem", "check": [닉네임, null] | [null, 오류 글]}]}
+                  count = nick_count_text, problem = nick_problem(text) (처음 정하기: current·gems 없음, 빈 칸이면 null),
+                  check = net/account.py 의 check_nickname (보내기 전 검사). 바꾸기(보석 NICK_GEMS 개)는 웹에 없음
 
 [난수 ScriptRng] 정해 둔 숫자를 차례로 내놓습니다. 웹도 같은 것을 만들어 씁니다.
   random()        -> 다음 숫자
@@ -47,7 +52,7 @@ from ssalmeok.core.balance.cosmetics import FONT_BY_ID
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
-from ssalmeok.net import social
+from ssalmeok.net import account, social
 from ssalmeok.view import gacha, macro, online, progress, rates, shop, sprites
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -497,10 +502,35 @@ def build_ranking():
     }
 
 
+NICK_TEXTS = [
+    "", "   ", "a", " a ", "ab", "쌀먹", "쌀", "  쌀먹왕  ", "가나다라마바사아자차카타", "가나다라마바사아자차카타파",
+    "abcdefghijkl", "abcdefghijklm", " abcdefghijkl ", "\u3000쌀먹\u3000", "탭\t글자", "줄\n바꿈", "보이지\u200b않음",
+    "e\u0301", "\u1100\u1161\u11a8", "\U0001f600\U0001f600", "\U0001f600", "a\u00a0b", "x" * 16, "가나다라마바사아자차카타파하",
+    "\x85ab\x85", "ab\x7f", None,
+]
+FIRST_TEXT = "쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요."      # ui/windows/account.py fill_first 의 글 앞부분
+
+
+def _check(text):
+    try:
+        return [account.check_nickname(text), None]
+    except account.AccountError as e:
+        return [None, str(e)]
+
+
+def build_nickname():
+    return {
+        "consts": {"NICK_MIN": account.NICK_MIN, "NICK_MAX": account.NICK_MAX, "NICK_PLACEHOLDER": online.NICK_PLACEHOLDER,
+                   "NICK_FREE_NOTE": online.NICK_FREE_NOTE, "FIRST_TEXT": FIRST_TEXT + " " + online.NICK_FREE_NOTE},
+        "cases": [{"text": t, "clean": account.clean_nickname(t), "count": online.nick_count_text(t),
+                   "problem": online.nick_problem(t), "check": _check(t)} for t in NICK_TEXTS],
+    }
+
+
 def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
-               "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking()}
+               "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out

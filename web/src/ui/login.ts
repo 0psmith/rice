@@ -1,7 +1,8 @@
 // 로그인 전 화면: 불러오는 중, 로그인(Google·카카오·디스코드), 처음 로그인의 닉네임 정하기. 글은 PC 계정 창(ui/windows/account.py)과 같은 말투.
 // 웹은 로그인해야 씁니다 (같은 농장을 쓰는 것이 목적). 계정 합치기·삭제·로그인 방법 연결은 웹에 없습니다.
 import { type App, h } from './app'
-import { FIRST_BUTTON, FIRST_SECTION, FIRST_TEXT, FIRST_TITLE, NICK_PLACEHOLDER, PROVIDERS, providerName } from './view'
+import { NICK_MAX } from '../net/auth'
+import { FIRST_BUTTON, FIRST_SECTION, FIRST_TEXT, FIRST_TITLE, NICK_PLACEHOLDER, PROVIDERS, nickCountText, nickProblem, providerName } from './view'
 
 const ICON = 'icon-192.png'
 /** 로그인 확인이 이만큼 넘게 걸리면 연결 안내를 더함 (오프라인에서 로그인 기억이 만료됐으면 supabase-js 가 약 25초 다시 해 봄) */
@@ -57,25 +58,50 @@ export function renderLogin(el: HTMLElement, app: App): void {
   )
 }
 
-/** 처음 로그인: 닉네임 정하기 (파이썬 계정 창의 '처음 오셨나요?') */
+/** 처음 로그인: 닉네임 정하기 (파이썬 계정 창의 '처음 오셨나요?', 무료).
+ * 입력 칸 옆 글자 수와 칸 아래 안내는 칠 때마다 고치고, 규칙에 어긋나거나 빈 칸이면 [시작하기]를 끕니다 (PC nick_box·update_nick 과 같음).
+ * 칸은 앞뒤 공백 자리로 NICK_MAX 보다 4자 더 받습니다 (붙여 넣은 긴 이름이 말없이 잘리지 않게). */
 export function renderNickname(el: HTMLElement, app: App): void {
   el.textContent = ''
-  const input = h('input', { class: 'input', type: 'text', placeholder: NICK_PLACEHOLDER, maxlength: '16', autocomplete: 'nickname', enterkeyhint: 'done' })
+  const input = h('input', {
+    class: 'input',
+    type: 'text',
+    placeholder: NICK_PLACEHOLDER,
+    maxlength: String(NICK_MAX + 4),
+    autocomplete: 'nickname',
+    enterkeyhint: 'done',
+  })
+  const count = h('span', { class: 'nick-count muted small' })
   const err = h('p', { class: 'error', role: 'alert' })
   err.hidden = true
   const go = h('button', { class: 'btn primary', type: 'button', text: FIRST_BUTTON })
+  let serverErr = '' // 보낸 뒤 서버가 돌려준 오류 (다시 치면 지움)
+  let busy = false
+  /** 글자 수, 칸 아래 안내, [시작하기]를 켤지를 지금 글로 고침 */
+  const update = () => {
+    const problem = nickProblem(input.value)
+    count.textContent = nickCountText(input.value)
+    go.disabled = problem !== '' || busy
+    const msg = serverErr || problem || ''
+    if (err.textContent !== msg) err.textContent = msg
+    err.hidden = !msg
+  }
   const submit = async () => {
-    go.disabled = true
-    err.hidden = true
+    if (busy || nickProblem(input.value) !== '') return update()
+    busy = true
+    serverErr = ''
+    update()
     const msg = await app.online.createProfile(input.value)
-    go.disabled = false
-    if (msg) {
-      err.textContent = msg
-      err.hidden = false
-      input.focus()
-    }
+    busy = false
+    serverErr = msg
+    update()
+    if (msg) input.focus()
   }
   go.addEventListener('click', () => void submit())
+  input.addEventListener('input', () => {
+    serverErr = ''
+    update()
+  })
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) void submit()
   })
@@ -86,12 +112,13 @@ export function renderNickname(el: HTMLElement, app: App): void {
       { class: 'center-box' },
       h('h2', { text: FIRST_SECTION }),
       online,
-      h('div', { class: 'card' }, h('strong', { text: FIRST_TITLE }), h('p', { text: FIRST_TEXT }), h('div', { class: 'nick-row' }, input, go), err),
+      h('div', { class: 'card' }, h('strong', { text: FIRST_TITLE }), h('p', { text: FIRST_TEXT }), h('div', { class: 'nick-row' }, input, count, go), err),
       // PC 계정 창의 '다른 방법으로 이미 가입했어요' -> [빈 계정 지우기] 와 같음: 방금 만들어진 빈 계정을 지우고 로그아웃
       h('p', { class: 'muted small', text: '다른 방법으로 이미 가입했다면, 방금 만들어진 빈 계정을 지우고 원래 쓰던 방법으로 다시 로그인해요.' }),
       h('button', { class: 'btn ghost small', type: 'button', text: '다른 계정으로 로그인', onclick: () => void app.logout(true) }),
     ),
   )
+  update()
   updateNickname(el, app)
   setTimeout(() => input.focus(), 0)
 }

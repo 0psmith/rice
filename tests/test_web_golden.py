@@ -17,7 +17,7 @@ _spec.loader.exec_module(wg)
 
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
-         "gacha_multi", "gacha_empty_pool"]
+         "gacha_multi", "gacha_empty_pool", "farm_arcade"]
 
 
 def load(name):
@@ -279,6 +279,26 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("ghost_cat", last["animals"])
         mango = next(c for c in last["crops"] if c["id"] == "망고")
         self.assertEqual((mango["stage"], mango["progress"], mango["level"]), (1, 5.0, 3))   # 자라지 않음
+
+    def test_farm_arcade_by_game(self):
+        """오락실 게임별 셈(arcade.by_game): 있음·없음(채움)·망가짐·gems 보다 큼·이상한 키를 모두 다루고, 읽어 들인 뒤 남음"""
+        from ssalmeok.core.balance.arcade import GAME_DEFAULTS
+        g = load("farm_arcade")
+        cleaned = [(s["data"], r) for s, r in results(g, "clean")]
+        filled = dict.fromkeys(GAME_DEFAULTS, 12)
+        outs = [r["farm"]["arcade"]["by_game"] for _, r in cleaned]
+        self.assertIn({"whack": 7, "word_rain": 5}, outs)                     # 그대로
+        self.assertTrue(any(r["farm"]["arcade"]["by_game"] == filled and not r["problems"] for _, r in cleaned))   # 예전 기록
+        self.assertTrue(any(r["farm"]["arcade"]["by_game"] == filled and r["problems"] == ["arcade"] for _, r in cleaned))
+        self.assertIn({"whack": 4}, outs)                                     # gems 보다 큼: 줄임
+        bad = [(d, r) for d, r in cleaned if isinstance(d.get("arcade"), dict)
+               and isinstance(d["arcade"].get("by_game"), dict) and "Bad Id" in d["arcade"]["by_game"]]
+        self.assertEqual(bad[0][1]["farm"]["arcade"]["by_game"], {"x": 4})
+        self.assertEqual(bad[0][1]["problems"], ["arcade"])
+        loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
+        self.assertEqual(g["after"][loads[0]]["farm"]["arcade"]["by_game"], filled)
+        self.assertEqual(g["after"][-1]["farm"]["arcade"]["by_game"], {"whack": 7, "word_rain": 5})   # 규칙·시즌을 지나도 남음
+        self.assertEqual({r for _, r in results(g, "pay_gems")}, {0, 3, 6, 10})
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import type { BoostKind, Game } from '../core/game'
 import { levelOf, nextLevelInfo } from '../core/levels'
 import { DEFAULT_RATES, RATE_KEYS, type RateKey, cleanRates } from '../core/rates'
 import { parseTime } from '../core/time'
+import { NICK_MAX, NICK_MIN, cleanNickname, nicknameProblem } from '../net/auth'
 
 // ---------- 숫자 글자 ----------
 /** 세 자리마다 쉼표 (파이썬 f"{n:,}", 정수) */
@@ -284,8 +285,23 @@ export const PROVIDERS: readonly string[] = SERVER.providers
 export function providerName(p: string): string {
   return PROVIDER_NAMES[p] ?? p
 }
-export const NICK_PLACEHOLDER = '닉네임 (2~12자)'
+// 처음 정하는 닉네임은 무료 (PC 는 나중에 바꿀 때 보석 NICK_GEMS 개, 웹에는 바꾸기가 없음). 글자 수 규칙은 net/auth.ts (파이썬 view/online.py)
+export const NICK_PLACEHOLDER = `닉네임 (${NICK_MIN}~${NICK_MAX}자)`
+export const NICK_FREE_NOTE = '처음 정하는 닉네임은 무료예요. 나중에 바꿀 때는 보석이 들어요.'
 export const FIRST_SECTION = '처음 오셨나요?'
 export const FIRST_TITLE = '처음이에요'
-export const FIRST_TEXT = '쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요.'
+export const FIRST_TEXT = '쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요. ' + NICK_FREE_NOTE
 export const FIRST_BUTTON = '시작하기'
+
+/** 입력 칸 옆 글자 수: '3/12자' (앞뒤 공백은 세지 않음, 파이썬 nick_count_text) */
+export function nickCountText(text: unknown): string {
+  return `${[...cleanNickname(text)].length}/${NICK_MAX}자`
+}
+
+/** 입력한 닉네임으로 [시작하기]를 누를 수 없는 까닭 (누를 수 있으면 ''). 빈 칸이면 아무 글 없이 막도록 null
+ * (파이썬 nick_problem 의 처음 정하기: current·gems 없음) */
+export function nickProblem(text: unknown): string | null {
+  const nick = cleanNickname(text)
+  if (!nick) return null
+  return nicknameProblem(nick)
+}

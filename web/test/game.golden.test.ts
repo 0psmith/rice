@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
-import { type Farm, seasonReset } from '../src/core/farm'
+import { type Farm, cleanFarm, cleanFarmReport, seasonReset } from '../src/core/farm'
 import { Game } from '../src/core/game'
 import { type Rng, pickWeighted } from '../src/core/rng'
 
@@ -93,6 +93,13 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
     case 'season':
       game.replace(0, seasonReset(game.farm, s.n as number, tables.cropRows()))
       return null
+    case 'clean':
+      return cleanFarmReport(s.data, tables.cropRows()) // 복사하지 않음: '__proto__' 같은 칸을 JSON.parse 가 만든 그대로 넘김
+    case 'load':
+      game.replace(s.total as number, cleanFarm(structuredClone(s.data), false, tables.cropRows()))
+      return null
+    case 'pay_gems':
+      return game.payGems(s.n)
     default:
       throw new Error(`모르는 단계: ${s.op}`)
   }

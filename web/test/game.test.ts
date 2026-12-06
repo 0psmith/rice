@@ -44,15 +44,46 @@ describe('Game 만들기', () => {
     delete farm.arcade
     const { game } = makeGame(farm as never, 123)
     expect(game.farm.counts).toEqual({ keys: 123, clicks: 0 })
-    expect(game.farm.arcade).toEqual({ day: '', gems: 0, claimed: [] })
+    expect(game.farm.arcade).toEqual({ day: '', gems: 0, claimed: [], by_game: {} })
   })
 
   it('오락실 기록(arcade)은 건드리지 않고 남긴다', () => {
     const farm = newFarm()
-    farm.arcade = { day: '2026-12-05', gems: 7, claimed: [3, 4] }
+    farm.arcade = { day: '2026-12-05', gems: 7, claimed: [3, 4], by_game: { whack: 5, word_rain: 2 } }
     const { game } = makeGame(farm)
     game.countPresses(10)
-    expect(game.farm.arcade).toEqual({ day: '2026-12-05', gems: 7, claimed: [3, 4] })
+    expect(game.farm.arcade).toEqual({ day: '2026-12-05', gems: 7, claimed: [3, 4], by_game: { whack: 5, word_rain: 2 } })
+  })
+
+  it('by_game 이 없는 손으로 만든 농장은 빈 칸으로 채운다 (파이썬 fit_arcade: 정리는 cleanFarm 이 함)', () => {
+    const farm = newFarm()
+    const a = farm.arcade as unknown as Record<string, unknown>
+    a.gems = 4
+    delete a.by_game
+    const { game } = makeGame(farm)
+    expect(game.farm.arcade).toEqual({ day: '', gems: 4, claimed: [], by_game: {} })
+  })
+})
+
+describe('보석 쓰기 payGems (파이썬 pay_gems, 닉네임 바꾸기 값)', () => {
+  it('가진 만큼만 빼고 0 아래로 내리지 않으며, 실제로 뺀 수를 돌려준다', () => {
+    const { game } = makeGame()
+    game.gems = 12
+    expect(game.payGems(10)).toBe(10)
+    expect(game.gems).toBe(2)
+    expect(game.payGems(5)).toBe(2)
+    expect(game.gems).toBe(0)
+    expect(game.payGems(1)).toBe(0)
+    expect(game.gems).toBe(0)
+  })
+
+  it('정수가 아니거나 0 이하이면 아무것도 빼지 않는다', () => {
+    const { game } = makeGame()
+    game.gems = 9
+    for (const n of [0, -3, 1.5, true, '3', null, undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(game.payGems(n), String(n)).toBe(0)
+    }
+    expect(game.gems).toBe(9)
   })
 })
 

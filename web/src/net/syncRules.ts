@@ -197,13 +197,21 @@ async function sha256Hex(text: string): Promise<string> {
 
 /** 기록(total, farm)의 SHA-256 (16진수). 같은 내용이면 어느 기기·서버를 거쳐도 같은 값.
  * 평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이거나 오락실 셈(arcade)이 비었으면 넣지 않습니다
- * (그 항목을 모르는 예전 앱이 쓴 서버 기록과 같게 보이게). */
+ * (그 항목을 모르는 예전 앱이 쓴 서버 기록과 같게 보이게). 게임별 셈(arcade.by_game)은 게임이 늘 때마다 모양이 달라지고
+ * (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다 (파이썬 record_hash 와 같음). */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
   const [t, f] = normalize(total, farm, crops)
   const out = f as unknown as Dict
   if (canonicalJson(f.counts) === canonicalJson({ keys: t, clicks: 0 })) delete out.counts
-  if (canonicalJson(f.arcade) === canonicalJson(newArcade())) delete out.arcade
+  const arcade = withoutByGame(f.arcade)
+  if (canonicalJson(arcade) === canonicalJson(withoutByGame(newArcade()))) delete out.arcade
+  else out.arcade = arcade
   return sha256Hex(canonicalJson({ total: t, farm: out }))
+}
+
+/** arcade 에서 by_game 칸만 뺀 새 객체 */
+function withoutByGame(arcade: object): Dict {
+  return Object.fromEntries(Object.entries(arcade).filter(([k]) => k !== 'by_game'))
 }
 
 /** 고르기 화면에 보여 줄 요약 */

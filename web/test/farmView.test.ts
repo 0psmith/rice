@@ -141,7 +141,7 @@ describe('그 밖의 글자', () => {
   it('닉네임·로그인 글 (파이썬 계정 창 그대로)', () => {
     expect(V.NICK_PLACEHOLDER).toBe('닉네임 (2~12자)')
     expect(V.FIRST_TITLE).toBe('처음이에요')
-    expect(V.FIRST_TEXT).toBe('쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요.')
+    expect(V.FIRST_TEXT).toBe('쌀먹에서 쓸 닉네임을 정해 주세요. 친구와 순위표에 이 이름이 보여요. 처음 정하는 닉네임은 무료예요. 나중에 바꿀 때는 보석이 들어요.')
     expect(V.providerName('kakao')).toBe('카카오')
     expect(V.providerName('google')).toBe('Google')
     expect(V.providerName('discord')).toBe('디스코드')

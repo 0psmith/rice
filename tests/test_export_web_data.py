@@ -62,7 +62,9 @@ class ExportWebDataTest(unittest.TestCase):
         self.assertEqual(d["farm"]["DEV_MARKS"], list(farm.DEV_MARKS))
         self.assertEqual(d["farm"]["COUNT_KEYS"], list(farm.COUNT_KEYS))
         self.assertEqual(d["farm"]["ARCADE_DAY_RE"], farm.ARCADE_DAY_RE.pattern)
-        self.assertEqual(d["arcade"], {"ARCADE_GEMS_MAX": arcade.ARCADE_GEMS_MAX, "CLAIMED_KEEP": arcade.CLAIMED_KEEP})
+        self.assertEqual(d["farm"]["ARCADE_GAME_RE"], farm.ARCADE_GAME_RE.pattern)
+        self.assertEqual(d["arcade"], {"ARCADE_GEMS_MAX": arcade.ARCADE_GEMS_MAX, "CLAIMED_KEEP": arcade.CLAIMED_KEEP,
+                                       "GAMES": list(arcade.GAME_DEFAULTS)})
 
     def test_shake_numbers(self):
         s = self.data["shake"]

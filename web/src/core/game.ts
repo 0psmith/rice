@@ -374,6 +374,16 @@ export class Game {
     else this.lboost = { mult: lb.mult, until: this.mono() + lb.secs }
   }
 
+  /** 보석 n개를 씁니다 (닉네임 바꾸기처럼 다른 곳에서 이미 끝난 일의 값). 가진 것보다 많으면 가진 만큼만 빼고
+   * 0 아래로 내리지 않습니다. 실제로 뺀 수를 돌려줍니다. 살 수 있는지는 부르는 쪽이 먼저 봅니다 (파이썬 pay_gems).
+   * 정수가 아니거나 0 이하이면 0 (파이썬은 5.0 같은 소수도 0 이지만, 여기서는 정수와 소수를 가리지 못해 5 로 봄). */
+  payGems(n: unknown): number {
+    if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) return 0
+    const paid = Math.min(n, Math.max(0, this.gems))
+    this.gems -= paid
+    return paid
+  }
+
   /** 보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / null 살 수 없음 */
   buyLevelBoost(mult: number): 'ok' | 'blocked' | null {
     const lb = LEVEL_BOOSTS.find((b) => b.mult === mult)

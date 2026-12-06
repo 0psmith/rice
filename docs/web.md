@@ -39,7 +39,7 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
   `uv run python scripts/check.py`가 세 파일이 최신인지 확인합니다(Node가 있으면 `npm run typecheck`·`npm test`도 돌림. `SSALMEOK_SKIP_WEB=1`이면 그것만 건너뜀).
 - 흔들기 숫자는 `src/ssalmeok/core/balance/shake.py`에서 바꾸고 `export_web_data.py`를 다시 돌립니다.
 - 배포: 새 버전 게시(태그) 때 자동 빌드의 `web` job이 빌드한 결과를 `deploy-web` job이 GitHub Pages에 올립니다(PC 릴리스가 성공한 뒤). 절차는 [release.md](release.md), 서버 쪽은 [online-setup.md](online-setup.md).
-- 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261219000000_inbox_gems.sql`이고, 점검은 `supabase/tests/18_inbox_gems.test.sql`입니다.
+- 서버 칸(`press_inbox.gems`, `saves.absorbed_gems`, `push_presses(p_gems)`)은 마이그레이션 `20261220000000_inbox_gems.sql`이고, 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.
 
 ## 처음 한 번 해야 하는 설정 (저장소 주인)
 

@@ -186,6 +186,22 @@ body {
   display: flex;
   gap: 8px;
 }
+.nick-row .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.card p.error {
+  color: var(--BAD);
+}
+.nick-count {
+  /* 글자 수가 바뀌어도 칸 너비가 흔들리지 않게 */
+  flex: none;
+  align-self: center;
+  min-width: 3.6em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .input {
   flex: 1 1 auto;
   min-width: 0;

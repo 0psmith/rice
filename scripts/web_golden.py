@@ -34,6 +34,9 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   remote{presses, clicks, gems} -> Game.remote_input(...)           결과: {"presses","clicks","gems","harvested"} (그대로)
   wait{secs}             -> 가짜 시계를 secs 만큼 앞으로              결과: null
   season{n}              -> Game.replace(0, farm.season_reset(farm, n))   결과: null
+  clean{data}            -> farm.clean_farm_report(data)            결과: {"farm": 정리한 농장, "problems": [문제 이름]} (Game 은 그대로)
+  load{total, data}      -> Game.replace(total, farm.clean_farm(data))    결과: null (저장 파일·서버 기록을 읽어 들이는 것과 같음)
+  pay_gems{n}            -> Game.pay_gems(n)                        결과: 실제로 뺀 보석 수 (n 은 정수·글자·참거짓만, 5.0 같은 소수는 넣지 않음)
 
 [시계] 가짜 시계 하나가 Game 의 wall 시계와 단조 시계(mono)를 겸합니다. 0.0 에서 시작하고 wait 가 앞으로만 옮깁니다.
   부스트가 끝나는 때는 이 시계로 잽니다 (buy boost / level_boost 때 시계 + secs 까지). press 의 at 은 이 시계와 별개의
@@ -66,7 +69,7 @@ import pathlib
 
 from ssalmeok.core import animals, content
 from ssalmeok.core.balance.cosmetics import FONT_BY_ID
-from ssalmeok.core.farm import new_crop, new_farm, season_reset
+from ssalmeok.core.farm import clean_farm, clean_farm_report, new_crop, new_farm, season_reset
 from ssalmeok.core.game import Game
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -435,6 +438,41 @@ def gacha_empty_pool():
     return scene(farm, steps, rng=rng, hide_animals=True)
 
 
+def farm_arcade():
+    """농장 오락실 셈의 게임별 칸(arcade.by_game) 정리와 유지, 보석 쓰기(pay_gems).
+    by_game 이 있을 때(그대로), 없을 때(예전 기록: 모든 게임이 gems 만큼 쓴 것으로 채움, 문제 아님), 망가졌을 때(채우고 문제),
+    gems 보다 클 때(gems 로 줄임, 문제 아님), 이상한 키·값(그 칸만 빼고 문제). 웹이 이 칸을 지우면 웹이 올린 기록이 PC 의 셈을 지우므로
+    읽어 들인 뒤 규칙을 돌리고 시즌을 넘겨도 그대로 남는지 봄"""
+    day = "2026-12-05"
+    ok = {"day": day, "gems": 12, "claimed": [3], "by_game": {"whack": 7, "word_rain": 5}}
+    cases = [
+        {"arcade": ok},
+        {"arcade": {"day": day, "gems": 12, "claimed": []}},                          # 예전 기록 (by_game 없음)
+        {"arcade": {"day": day, "gems": 12, "claimed": [], "by_game": "oops"}},       # 망가짐
+        {"arcade": {"day": "", "gems": 0, "claimed": [], "by_game": [1]}},
+        {"arcade": {"day": day, "gems": 5, "by_game": None}},
+        {"arcade": {"day": day, "gems": 5, "by_game": 5}},
+        {"arcade": {"day": "", "gems": 4, "claimed": [], "by_game": {"whack": 9}}},  # gems 보다 큼: 줄임
+        {"arcade": {"day": "", "gems": 4, "claimed": [],
+                    "by_game": {"whack": -1, "Bad Id": 3, "word_rain": 2.5, "x": 5}}},
+        {"arcade": {"day": day, "gems": 10000, "by_game": {
+            "_x": 1, "9a": 1, "a" * 33: 1, "b" + "c" * 31: 2, "Whack": 1, "w-r": 1, "whack2": True, "s": "3", "n": None,
+            "big": 10001, "top": 10000, "f": 3.0, "z": 0, "constructor": 4, "__proto__": 6, "toString": 1}}},
+        {"arcade": {"gems": -3, "day": 5, "claimed": ["x", 2]}},                      # gems 망가짐 + by_game 없음: 0 으로 채움
+        {"arcade": {"day": "12/05", "gems": 2, "by_game": {"whack": 1}}},
+        {"arcade": {}}, {"arcade": None}, {"arcade": "x"}, {},
+        {"arcade": {"day": day, "gems": 3, "claimed": [], "by_game": {}}},
+    ]
+    old = {"coins": 100, "gems": 40, "arcade": {"day": day, "gems": 12, "claimed": [1]}}
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        {"op": "load", "total": 30, "data": old}, C(20), {"op": "pay_gems", "n": 10},
+        {"op": "load", "total": 0, "data": {"gems": 9, "arcade": ok}}, C(5), {"op": "season", "n": 2},
+        {"op": "pay_gems", "n": 3}, {"op": "pay_gems", "n": 0}, {"op": "pay_gems", "n": -2}, {"op": "pay_gems", "n": True},
+        {"op": "pay_gems", "n": "3"}, {"op": "pay_gems", "n": None}, {"op": "pay_gems", "n": 100}, {"op": "pay_gems", "n": 1},
+    ]
+    return scene(new_farm(), steps)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -448,6 +486,7 @@ SCENARIOS = {
     "unknown_ids": unknown_ids,
     "gacha_multi": gacha_multi,
     "gacha_empty_pool": gacha_empty_pool,
+    "farm_arcade": farm_arcade,
 }
 
 
@@ -497,6 +536,14 @@ def apply(game, clock, step):
     if op == "season":
         game.replace(0, season_reset(game.farm, step["n"]))
         return None
+    if op == "clean":
+        farm, problems = clean_farm_report(copy.deepcopy(step["data"]))
+        return {"farm": farm, "problems": problems}
+    if op == "load":
+        game.replace(step["total"], clean_farm(copy.deepcopy(step["data"])))
+        return None
+    if op == "pay_gems":
+        return game.pay_gems(step["n"])
     raise ValueError(f"모르는 단계: {op}")
 
 

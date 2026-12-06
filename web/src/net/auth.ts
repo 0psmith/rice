@@ -68,13 +68,27 @@ export class AccountError extends OnlineError {
   }
 }
 
+/** 보낼 모양의 닉네임: NFC 로 맞추고 앞뒤 공백을 뺌 (검사는 하지 않음, 파이썬 clean_nickname) */
+export function cleanNickname(nickname: unknown): string {
+  return pyStrip((typeof nickname === 'string' ? nickname : '').normalize('NFC'))
+}
+
+/** cleanNickname 한 닉네임의 문제 글 (없으면 ''). 길이는 글자 수(한글·영문 모두 1자, 코드 포인트)로 셉니다.
+ * 서버(profiles 트리거 profiles_check_nickname, char_length 2~12)와 같은 규칙이고, 겹치는지는 서버가 봅니다 (파이썬 nickname_problem) */
+export function nicknameProblem(nick: string): string {
+  const length = [...nick].length
+  if (length < NICK_MIN) return `닉네임은 ${NICK_MIN}자 이상으로 정해 주세요.`
+  if (length > NICK_MAX) return `닉네임은 ${NICK_MAX}자까지예요 (지금 ${length}자).`
+  if (/\p{C}/u.test(nick)) return '닉네임에 쓸 수 없는 글자가 있어요.'
+  return ''
+}
+
 /** 앞뒤 공백을 뺀 닉네임. 2~12자(글자 하나씩 셈)가 아니거나 보이지 않는 글자(제어 문자)가 있으면 AccountError('nickname_invalid').
  * 겹치는지는 서버가 봅니다 (파이썬 check_nickname) */
 export function checkNickname(nickname: unknown): string {
-  const nick = pyStrip((typeof nickname === 'string' ? nickname : '').normalize('NFC'))
-  const length = [...nick].length
-  if (length < NICK_MIN || length > NICK_MAX) throw new AccountError('nickname_invalid', `닉네임은 ${NICK_MIN}~${NICK_MAX}자로 정해 주세요.`)
-  if (/\p{C}/u.test(nick)) throw new AccountError('nickname_invalid', '닉네임에 쓸 수 없는 글자가 있어요.')
+  const nick = cleanNickname(nickname)
+  const problem = nicknameProblem(nick)
+  if (problem) throw new AccountError('nickname_invalid', problem)
   return nick
 }
 

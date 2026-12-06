@@ -199,7 +199,8 @@ describe('닉네임 검사 (파이썬 check_nickname)', () => {
       }
     })()
     expect(e?.code).toBe('nickname_invalid')
-    expect(e?.message).toBe('닉네임은 2~12자로 정해 주세요.')
+    expect(e?.message).toBe('닉네임은 2자 이상으로 정해 주세요.')
+    expect(() => checkNickname('가'.repeat(13))).toThrow('닉네임은 12자까지예요 (지금 13자).')
   })
 })
 

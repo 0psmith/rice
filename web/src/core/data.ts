@@ -74,6 +74,8 @@ export interface FarmConsts {
   DEV_MARKS: string[]
   COUNT_KEYS: string[]
   ARCADE_DAY_RE: string
+  /** 농장 arcade.by_game 의 게임 id 모양 (파이썬 farm.ARCADE_GAME_RE, fullmatch) */
+  ARCADE_GAME_RE: string
 }
 
 export interface GachaConsts {
@@ -100,5 +102,6 @@ export const ANIMALS: AnimalRow[] = raw.animals
 export const SERVER: { url: string; key: string; providers: string[] } = raw.server
 export const FARM: FarmConsts = raw.farm
 export const GACHA: GachaConsts = raw.gacha
-export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade
+/** 농장 arcade 를 정리할 때 쓰는 숫자. GAMES: 파이썬 GAME_DEFAULTS 의 게임 id 차례 (by_game 이 없는 예전 기록을 채울 때) */
+export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number; GAMES: string[] } = raw.arcade
 export const DEFAULTS: { DEFAULT_SKIN: string; DEFAULT_FONT: string } = raw.defaults
