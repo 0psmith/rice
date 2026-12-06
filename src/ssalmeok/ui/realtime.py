@@ -7,6 +7,7 @@ net/realtime.py 의 RealtimeClient 하나를 갖고, 클라이언트 스레드�
 - broadcast(이름, event, payload), presence(이름, "state"|"diff", payload): 나중 기능(대전 등)용.
 앱에서는 ui/live.py 의 LiveLink(OnlineService.live)가 하나 만들어 채널을 열고 닫습니다 (2단계)."""
 import sys
+import threading
 import time
 
 from PySide6.QtCore import QObject, Signal
@@ -38,16 +39,18 @@ class RealtimeBridge(QObject):
         self.state = None
         self.reason = None
         self.silent = False             # silence() 뒤로는 클라이언트 스레드가 아무 시그널도 보내지 않음
+        self._emit_lock = threading.Lock()  # emit(클라이언트 스레드)과 silence 의 disconnect(화면 스레드)가 겹치지 않게 (겹치면 드물게 프로그램이 죽음, 이슈 #96)
         self.state_changed.connect(self._remember)
 
     # ----- 클라이언트 스레드에서 불림: 시그널로만 넘김 -----
     def _emit(self, signal, *args):
-        if self.silent:                 # 닫는 중: 받는 쪽이 곧 사라질 수 있음 (늦게 끝난 연결 시도 등)
-            return
-        try:
-            signal.emit(*args)
-        except RuntimeError:            # 프로그램이 끝나며 이 객체가 먼저 사라짐
-            pass
+        with self._emit_lock:           # 다른 스레드로 가는 시그널이라 emit 은 일을 줄에 넣기만 해서 금방 끝남
+            if self.silent:             # 닫는 중: 받는 쪽이 곧 사라질 수 있음 (늦게 끝난 연결 시도 등)
+                return
+            try:
+                signal.emit(*args)
+            except RuntimeError:        # 프로그램이 끝나며 이 객체가 먼저 사라짐
+                pass
 
     def _on_state(self, state, reason):
         self._emit(self.state_changed, state or "", reason or "")
@@ -89,7 +92,8 @@ class RealtimeBridge(QObject):
         """화면 스레드에서: 이제부터 시그널을 보내지 않고, 이 객체 시그널에 붙은 받는 쪽을 모두 뗍니다.
         닫기(close)는 다른 스레드에서 오래 걸릴 수 있어(닿지 않는 주소에 연결 중), 그 사이 받는 쪽(LiveLink 등)이
         지워져도 클라이언트 스레드가 그쪽으로 시그널을 보내지 않게 먼저 부릅니다."""
-        self.silent = True
+        with self._emit_lock:
+            self.silent = True
         for sig in (self.state_changed, self.channel_status, self.change, self.broadcast, self.presence):
             try:
                 sig.disconnect()
