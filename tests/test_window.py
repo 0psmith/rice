@@ -13,7 +13,7 @@ os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는
 os.environ["SSALMEOK_SUPABASE_URL"] = "http://127.0.0.1:9"     # 창이 만드는 온라인 기능이 진짜 서버에 닿지 않게 (닫힌 주소)
 
 from PySide6.QtCore import QEvent, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.update import updater  # noqa: E402
@@ -244,6 +244,30 @@ class GachaPullTest(ShotCase):
         APP.processEvents()
         self.assertEqual(g.result, {"kind": "gem", "amount": 1})
         self.shot(g, "gem_result")
+
+
+class GachaPickupTabTest(ShotCase):
+    """픽업 탭은 아직 '준비 중' 안내만 보임 (이슈 #32). SSALMEOK_SHOTS 로 그림 저장."""
+
+    def test_pickup_tab_is_coming_soon(self):
+        from ssalmeok.ui.theme.consts import GACHA_TABS
+        from ssalmeok.view.gacha import PICKUP_SOON, PICKUP_TITLE
+        self.assertEqual(GACHA_TABS, ["뽑기", "픽업", "내 동물"])
+        self.write_save(0, {"auto_update": False}, new_farm())
+        win = self.make_window()
+        win.show()
+        win.open_gacha()
+        g = win.gacha_win
+        g.select_tab(GACHA_TABS.index("픽업"))
+        APP.processEvents()
+        texts = [lb.text() for lb in g.scroll.widget().findChildren(QLabel)]
+        self.assertIn(PICKUP_TITLE, texts)
+        self.assertIn(PICKUP_SOON, texts)
+        self.assertEqual(PICKUP_SOON, "이벤트 픽업 뽑기는 준비 중이에요.")
+        self.shot(g, "pickup_tab")
+        g.select_tab(GACHA_TABS.index("내 동물"))                  # 다른 탭으로 가면 안내는 사라짐
+        APP.processEvents()
+        self.assertNotIn(PICKUP_SOON, [lb.text() for lb in g.scroll.widget().findChildren(QLabel)])
 
 
 class GachaDexExchangeTest(ShotCase):

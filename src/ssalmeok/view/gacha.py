@@ -93,6 +93,10 @@ def dex_modes(farm):
             ("작업표시줄", n("walk_on"), farm["walk_slots"])]
 
 
+PICKUP_TITLE = "픽업 뽑기"
+PICKUP_SOON = "이벤트 픽업 뽑기는 준비 중이에요."
+
+
 def dex_hint(walk):
     return ("칸을 눌러 작업표시줄 위를 걸을 동물을 고르세요" if walk
             else "칸을 눌러 화면 안에 나올 동물을 고르세요")

@@ -17,7 +17,7 @@ from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.ui.theme.consts import SETTINGS_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
 from ssalmeok.ui.windows.gacha import DexBox, PopPicture  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
@@ -237,7 +237,7 @@ class RefreshTest(WindowCase):
     def test_u1_gacha_after_reset(self):
         """U1/C5: 초기화 뒤 '내 동물' 탭에 예전 칸이 남지 않고, 가지지 않은 동물은 켜지지 않음"""
         win = self.window(animals={A0: 1})
-        win.open_gacha(1)
+        win.open_gacha(GACHA_TABS.index("내 동물"))
         g = win.gacha_win
         self.assertEqual(len([b for b in g.scroll.widget().findChildren(DexBox) if b.cb is not None]), 1)
         win.ctl.reset()
@@ -311,14 +311,14 @@ class RefreshTest(WindowCase):
         sw.select_tab(SETTINGS_TABS.index("동물"))
         self.assertTrue(any("켜 둔 동물 0/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.open_gacha(0)
-        win.gacha_win.select_tab(1)
+        win.gacha_win.select_tab(GACHA_TABS.index("내 동물"))
         win.gacha_win.toggle_animal(A0)
         APP.processEvents()
         self.assertTrue(any("켜 둔 동물 1/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.gacha_win.select_tab(0)
         btn = next(b for b in sw.scroll.widget().findChildren(QPushButton) if b.text() == "뽑기 창 열기")
         btn.click()
-        self.assertEqual(win.gacha_win.tab, 1)
+        self.assertEqual(win.gacha_win.tab, GACHA_TABS.index("내 동물"))
 
     @mock.patch("ssalmeok.ui.windows.shop.SHOP_FLASH_MS", 60_000)   # 느린 컴퓨터(CI)에서 확인 전에 반짝임이 끝나지 않게
     def test_u12_flash_for_cosmetics(self):
