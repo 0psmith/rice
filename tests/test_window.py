@@ -12,7 +12,7 @@ _TMP = tempfile.TemporaryDirectory()
 os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는 곳이 여기여도 진짜 저장 폴더가 아니게
 os.environ["SSALMEOK_SUPABASE_URL"] = "http://127.0.0.1:9"     # 창이 만드는 온라인 기능이 진짜 서버에 닿지 않게 (닫힌 주소)
 
-from PySide6.QtCore import QEvent  # noqa: E402
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
@@ -220,7 +220,7 @@ class GachaPullTest(ShotCase):
         g = win.gacha_win
         g.select_tab(GACHA_TABS.index("뽑기"))
         APP.processEvents()
-        self.assertTrue(g.pull_btn.can and g.multi_btn.can)
+        self.assertFalse(g.pull_btn.dimmed or g.multi_btn.dimmed)
         self.shot(g, "pull_tab")
         win.game.rng = self.Rng([0.1, 0.1, 0.5, 0.5, 0.95, 0.5, 0.5, 0.5, 0.5, 0.5])
         g.do_multi_pull()
@@ -229,11 +229,15 @@ class GachaPullTest(ShotCase):
         self.assertEqual(len(g.result), 10)
         self.assertEqual(win.game.gems, 6)                            # 55 - 50 + 보석 1
         self.assertEqual(self.read_save()["farm"]["gems"], 6)          # 한 번에 저장됨
-        self.assertFalse(g.multi_btn.can)                              # 이제 모자라서 10회는 꺼짐
-        self.assertTrue(g.pull_btn.can)
+        self.assertTrue(g.multi_btn.dimmed)                              # 이제 모자라서 10회는 꺼짐
+        self.assertFalse(g.pull_btn.dimmed)
         self.shot(g, "multi_result")
         before = win.game.gems
         g.do_multi_pull()                                              # 모자라면 아무것도 안 바뀜
+        self.assertEqual(win.game.gems, before)
+        from PySide6.QtTest import QTest
+        QTest.mouseClick(g.multi_btn, Qt.LeftButton)                   # 흐린 버튼을 눌러도 아무 일 없음
+        APP.processEvents()
         self.assertEqual(win.game.gems, before)
         win.game.rng = self.Rng([0.95])
         g.do_pull()                                                    # 1회 결과는 예전 모양 그대로 (보석 결과)

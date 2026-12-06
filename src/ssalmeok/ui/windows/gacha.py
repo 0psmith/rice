@@ -11,32 +11,10 @@ from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GAC
                                       POP_MS, PULL10_BTN_W, PULL_BTN_W)
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
+from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
                                  multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
-
-class PullButton(QLabel):
-    """뽑기 그림 버튼. 누르면 눌린 그림, 버튼 위에서 뗐을 때만 뽑습니다 (밖에서 떼면 취소). can=False면 눌린 모양으로 두고 못 누름."""
-
-    def __init__(self, normal, pressed, can, callback):
-        super().__init__()
-        self.normal, self.pressed, self.can, self.cb = normal, pressed, can, callback
-        self.setObjectName("clear")
-        self.setPixmap(pressed if not can and pressed is not None else normal)
-        if can:
-            self.setCursor(Qt.PointingHandCursor)
-
-    def mousePressEvent(self, e):
-        if self.can and e.button() == Qt.LeftButton:
-            self.setPixmap(self.pressed or self.normal)
-            e.accept()
-
-    def mouseReleaseEvent(self, e):
-        if self.can and e.button() == Qt.LeftButton:
-            self.setPixmap(self.normal)
-            if self.rect().contains(e.position().toPoint()):
-                self.cb()
-
 
 class PopPicture(QWidget):
     """그림을 작게 시작해 살짝 튀어나오며(0.35초) 제 크기가 되는 표시. 도트가 흐려지지 않게 확대합니다."""
@@ -277,12 +255,14 @@ class GachaWindow(PopupWindow):
         return content
 
     def pull_column(self, lay, img, src_w, width, text, can, price, unit, callback):
-        """뽑기 버튼(그림, 없으면 글자 버튼)과 그 아래 '💎 5 1회' 줄을 lay 에 넣고 버튼을 돌려줍니다.
+        """뽑기 버튼(도트 그림 버튼 PixelButton, 그림이 없으면 글자 버튼)과 그 아래 '💎 5 1회' 줄을 lay 에 넣고 버튼을 돌려줍니다.
         그림은 원본(src_w x 24)의 정수배(width)라 도트가 흐려지지 않습니다."""
         normal = get_pixmap(f"{img}_normal_{src_w}x24", width)
         pressed = get_pixmap(f"{img}_pressed_{src_w}x24", width)
         if normal is not None:
-            btn = PullButton(normal, pressed, can, callback)
+            btn = PixelButton(normal, pressed, (width, width * normal.height() // normal.width()))
+            btn.set_dimmed(not can)                        # 못 뽑으면 흐리게, 눌러도 아무 일 없음
+            btn.clicked.connect(lambda _=False, b=btn: None if b.dimmed else callback())
         else:
             btn = button(text, "buy", callback)
             btn.setEnabled(can)
