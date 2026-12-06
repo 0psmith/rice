@@ -21,10 +21,12 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, Q
                                QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ssalmeok.core import petfiles as pets
+from ssalmeok.core.animals import ANIMAL_BY_ID
 from ssalmeok.core.petfiles import MOTION_NAMES, MOTIONS, PetError
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.ui.windows.pets.frames import Anim, gif_frames, sheet_frames
+from ssalmeok.view import pet_preview
 
 ITEM_MIME = "application/x-ssalmeok-pet-item"      # 편집기 안에서 끄는 항목 (내용: 항목 키)
 TAB_W = 620                     # 펫 화면 너비 (디버그 창. 콘텐츠 관리 창의 펫 탭은 PetTab(width=...) 로 그 창 너비)
@@ -111,6 +113,25 @@ def run_job(owner, remote, fn, callback):
 
 
 # ---------- 목록 ----------
+class PetRow(QFrame):
+    """목록의 펫 한 줄. 누르면 이 펫을 고릅니다 (걷기 미리보기가 따라감). 고른 줄은 테두리가 진해짐(sel)."""
+
+    def __init__(self, tab, aid):
+        super().__init__()
+        self.tab = tab
+        self.aid = aid
+        self.setProperty("sel", "true" if tab.selected == aid else "false")
+
+    def set_selected(self, on):
+        self.setProperty("sel", "true" if on else "false")
+        _polish(self)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.tab.select(self.aid)
+        super().mousePressEvent(e)
+
+
 class PetList(QWidget):
     """등록된 펫 목록. 펫마다 세 모션의 움직이는 미리보기, 파일 크기, 이름·id·가중치, [수정] [삭제 또는 숨기기]."""
 
@@ -125,6 +146,8 @@ class PetList(QWidget):
         self.count = label("", "tbold")
         head.addWidget(self.count)
         head.addStretch(1)
+        self.preview_btn = tab.make_preview_button()
+        head.addWidget(self.preview_btn)
         self.reload_btn = button("새로 고침", "ghost", lambda _=False: tab.reload())
         self.reload_btn.setVisible(tab.store.remote)
         head.addWidget(self.reload_btn)
@@ -143,6 +166,11 @@ class PetList(QWidget):
         self.data = {}                  # 펫 id -> 줄 정보 (store.list 결과)
         self.focus_id = None            # 다 그린 뒤 보이게 할 펫
         self.loading = False
+
+    def mark_selected(self):
+        """고른 펫 줄만 테두리를 진하게"""
+        for aid, row in self.rows.items():
+            row.set_selected(aid == self.tab.selected)
 
     def refresh(self):
         store = self.tab.store
@@ -175,6 +203,7 @@ class PetList(QWidget):
         hidden = sum(1 for r in rows if r.get("hidden"))
         self.count.setText(f"펫 {len(rows)}마리 · {store.title}" + (f" (숨김 {hidden})" if hidden else ""))
         PopupWindow.swap(self.scroll, content)
+        self.tab.list_loaded([r["id"] for r in rows])
         row = self.rows.get(self.focus_id)
         self.focus_id = None
         if row is not None:
@@ -182,7 +211,7 @@ class PetList(QWidget):
 
     def make_row(self, r, owned):
         aid, files = r["id"], r["files"]
-        fr = QFrame()
+        fr = PetRow(self.tab, aid)
         fr.setObjectName("shoprow")
         hl = QHBoxLayout(fr)
         hl.setContentsMargins(8, 6, 8, 6)
@@ -462,8 +491,14 @@ class PetEditor(DropTarget, QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(6)
         self.title = label("", "ghead")
-        lay.addWidget(self.title)
+        top.addWidget(self.title)
+        top.addStretch(1)
+        self.preview_btn = tab.make_preview_button()        # 고치는 펫(저장한 모습)을 기본 화면에서 걸어 보기. 새 펫이면 숨김
+        top.addWidget(self.preview_btn)
+        lay.addLayout(top)
         self.queue = QueueArea(self)
         lay.addWidget(self.queue)
         slots = QHBoxLayout()
@@ -714,12 +749,96 @@ class PetTab(QStackedWidget):
         self.store = store
         self.pane_w, self.list_h, self.queue_h = width, list_h, queue_h
         self.busy = 0                   # 진행 중인 저장할 곳 일 수 (서버)
+        self.selected = None            # 목록에서 고른 펫 id (걷기 미리보기 대상. 편집기에서는 고치는 펫)
+        self.owns = False               # 이 탭이 켠 걷기 미리보기가 켜져 있음 (다른 창이 켠 것은 건드리지 않음)
+        self.preview_btns = []          # 걷기 미리보기 단추 (목록 위 줄, 편집기 위 줄)
         self.setObjectName("clear")
         self.list = PetList(self)
         self.editor = PetEditor(self)
         self.addWidget(self.list)
         self.addWidget(self.editor)
         self._stale = True
+        self.currentChanged.connect(lambda _i: self.on_selection_changed())
+        ctl = self.ctl
+        if ctl is not None:
+            ctl.changed.connect(self._ctl_changed)
+        self.sync_preview()
+
+    # ----- 기본 화면에서 걸어 보기 (이슈 #34) -----
+    @property
+    def ctl(self):
+        """걷기 미리보기를 맡는 Controller (host 가 없으면 None: 단추를 막음)"""
+        return getattr(self.host, "ctl", None)
+
+    def make_preview_button(self):
+        btn = button(pet_preview.ON_TEXT, "ghost", lambda _=False: self.toggle_preview())
+        self.preview_btns.append(btn)
+        return btn
+
+    def current_id(self):
+        """미리보기 대상: 편집기면 고치는 펫(새 펫이면 None), 목록이면 고른 펫"""
+        return self.editor.edit_id if self.editing() else self.selected
+
+    def select(self, aid):
+        """목록의 펫을 고릅니다. 걷기 미리보기가 켜져 있으면 이 펫으로 바꿉니다."""
+        if aid == self.selected:
+            return
+        self.selected = aid
+        self.list.mark_selected()
+        self.on_selection_changed()
+
+    def list_loaded(self, ids):
+        """목록을 새로 그렸을 때: 고른 펫이 사라졌으면 미리보기를 끄고 첫 펫을 고름 (고른 게 없어도 첫 펫)"""
+        if self.selected not in ids:
+            self.end_preview()
+            self.selected = ids[0] if ids else None
+        self.list.mark_selected()
+        self.sync_preview()
+
+    def toggle_preview(self):
+        ctl = self.ctl
+        cur = self.current_id()
+        if ctl is None or cur is None:
+            return
+        if self.owns and ctl.pet_pv == cur:
+            self.end_preview()
+        else:
+            self.owns = ctl.preview_pet(cur)
+        self.sync_preview()
+
+    def on_selection_changed(self):
+        """고른 펫(또는 편집기 열기·닫기)이 바뀜: 미리보기가 켜져 있으면 새로 고른 펫으로 바꾸고, 고른 펫이 없어지면 끔"""
+        ctl = self.ctl
+        if ctl is not None and self.owns and ctl.pet_pv != self.current_id():
+            self.owns = ctl.preview_pet(self.current_id())
+        self.sync_preview()
+
+    def end_preview(self):
+        """이 탭이 켠 걷기 미리보기를 끕니다 (창을 닫음, 탭을 떠남, 로그아웃·권한이 빠짐, 고른 펫이 사라짐)"""
+        ctl = self.ctl
+        if ctl is not None and self.owns:
+            ctl.end_pet_preview()
+        self.owns = False
+        self.sync_preview()
+
+    def _ctl_changed(self, kinds):
+        if kinds & {"pet_preview", "animals", "all"}:
+            if self.owns and self.ctl.pet_pv is None:
+                self.owns = False                   # 밖에서 꺼짐 (다른 창이 바꿈, 목록에서 사라짐)
+            self.sync_preview()
+
+    def sync_preview(self):
+        """단추 글자·켜짐·말풍선을 지금 상태에 맞춥니다 (편집기의 단추는 이미 있는 펫을 고칠 때만 보임)"""
+        ctl = self.ctl
+        cur = self.current_id()
+        preview = ctl.pet_pv if ctl is not None else None
+        ok, tip = pet_preview.button_state(cur, ANIMAL_BY_ID)
+        text = pet_preview.button_text(preview, cur)
+        for b in self.preview_btns:
+            b.setText(text)
+            b.setEnabled(ok and ctl is not None)
+            set_tip(b, tip)
+        self.editor.preview_btn.setVisible(self.editor.edit_id is not None)
 
     # ----- 저장할 곳 일 -----
     def run(self, fn, callback):
@@ -747,6 +866,9 @@ class PetTab(QStackedWidget):
         self.store = store
         self.list.reload_btn.setVisible(store.remote)
         self.editor.reset()
+        self.end_preview()                  # 로그인이 바뀜: 걷기 미리보기와 고른 펫을 버림
+        self.selected = None
+        self.list.mark_selected()
         self.setCurrentWidget(self.list)
         self.mark_stale()
 

@@ -11,6 +11,7 @@ QLineEdit:focus {{ border-color: {c['HOT']}; }}
 QLineEdit[readOnly="true"] {{ color: {c['SUB']}; }}
 QFrame#dropzone {{ background: {c['PANEL']}; border: 1px dashed {c['LINE']}; border-radius: 8px; }}
 QFrame#dslot {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; border-radius: 8px; }}
+QFrame#shoprow[sel="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
 QFrame#dropzone[hot="true"], QFrame#dslot[hot="true"] {{ border: 1px dashed {c['HOT']}; }}
 QFrame#dtile {{ background: {c['BG']}; border: 1px solid {c['LINE']}; border-radius: 6px; }}
 QFrame#dtile:hover {{ border-color: {c['HOT']}; }}

@@ -32,6 +32,7 @@ from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
 from ssalmeok.ui.widgets.popup import PopupWindow, set_topmost
+from ssalmeok.view.pet_preview import strip_ids
 from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within, show_note
 from ssalmeok.ui.windows.basket import BasketWindow
 from ssalmeok.ui.windows.gacha import GachaWindow
@@ -215,8 +216,9 @@ class MainWindow(QWidget):
             self.sync_mode()
             self.sync_topmost()
             self.backdrop.sync()
-        if full or kinds & {"settings", "animals"}:
+        if full or kinds & {"settings", "animals", "pet_preview"}:
             self.sync_animals()
+        if full or kinds & {"settings", "animals"}:
             self.sync_walkers()
         if full or kinds & {"settings", "crops"}:
             self.sync_mini_crops()
@@ -311,8 +313,11 @@ class MainWindow(QWidget):
         self.mini_page.set_crops_shown(self.ctl.mini_crops_shown())
 
     def sync_animals(self):
-        """켜 둔 동물(animal_on)을 기본 화면 동물 줄에 맞춥니다. 줄을 끄면 동물만 사라지고 창 크기는 그대로."""
-        self.animals.sync(list(self.game.farm["animal_on"]) if self.ctl.switch("show_strip") else [])
+        """켜 둔 동물(animal_on)을 기본 화면 동물 줄에 맞춥니다. 줄을 끄면 동물만 사라지고 창 크기는 그대로.
+        펫 탭에서 걸어 보는 펫(ctl.pet_pv, 저장 안 함)이 있으면 1마리를 더합니다 (줄을 꺼도 보임)."""
+        preview = self.ctl.pet_pv
+        ids = strip_ids(self.game.farm["animal_on"], self.ctl.switch("show_strip"), preview)
+        self.animals.sync(ids, preview)
 
     def sync_walkers(self):
         """작업표시줄 동물(walk_on)을 현재 화면(기본/미니)의 켜기 설정과 고른 모니터에 맞춥니다."""

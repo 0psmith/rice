@@ -203,6 +203,8 @@ class DebugWindow(PopupWindow):
 
     def select_tab(self, i):
         self.tab = i
+        if i != 0:
+            self.pets.end_preview()             # 펫 탭을 떠남
         self.stack.setCurrentIndex(i)
         self.style_tabs()
         self.refresh()
@@ -237,6 +239,7 @@ class DebugWindow(PopupWindow):
         self.ctl.debug_animals_reloaded()
 
     def closeEvent(self, e):
+        self.pets.end_preview()                 # 기본 화면에서 걸어 보던 펫(걷기 미리보기) 끄기
         if self.pets.editing():
             self.pets.editor.reset()            # zip 을 푼 임시 폴더를 지움
             self.pets.setCurrentWidget(self.pets.list)
