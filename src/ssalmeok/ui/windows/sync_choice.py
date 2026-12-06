@@ -98,7 +98,9 @@ def summary_card(title, s):
     gl.setContentsMargins(12, 10, 12, 10)
     gl.setHorizontalSpacing(10)
     gl.setVerticalSpacing(3)
-    gl.addWidget(label(title, "rname"), 0, 0, 1, 2)
+    head = label(title, "rname")
+    head.setWordWrap(True)                      # 닉네임이 들어간 긴 제목도 카드 폭 안에서 줄을 바꿈 (계정 합치기)
+    gl.addWidget(head, 0, 0, 1, 2)
     if not s:
         gl.addWidget(label("기록 없음", "lack"), 1, 0, 1, 2)
         return fr
