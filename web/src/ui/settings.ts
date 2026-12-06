@@ -1,4 +1,4 @@
-// 설정 탭: 스킨·글꼴 고르기, 흔들기 켜기·끄기와 움직임 권한 다시 묻기, 계정(로그아웃), 버전.
+// 설정 탭: 스킨·글꼴 고르기, 흔들기 켜기·끄기와 움직임 권한 다시 묻기, 앱으로 설치(ui/install.ts 안내), 계정(로그아웃), 버전.
 // 스킨·글꼴은 가진 것만 보이고(파이썬 view/cosmetics.py 의 owned_skins·owned_fonts, 사는 것은 상점) 그중에서 고릅니다.
 // 고르기는 app.act 를 거칩니다 (같은 농장이라 PC 에도 그대로 바뀜). 파일을 못 받은 글꼴은 '글꼴 파일이 없어요'로 꺼 둡니다.
 // 흔들기 화면·규칙은 다른 작업(흔들기 띠)이 만들고, 여기에는 그쪽이 넣어 주는 ShakeControl 로만 이어집니다:
@@ -33,6 +33,8 @@ export class SettingsTab implements TabDef {
   private readonly fonts = h('div', { class: 'pick-list' })
   private readonly shakeBox = h('div', { class: 'shake-box' })
   private readonly account = h('p', { class: 'muted small' })
+  private readonly installBox = h('div', { class: 'install-box' })
+  private installSub: (() => void) | null = null
   private control: ShakeControl | null = null
   private sig = ''
 
@@ -55,6 +57,7 @@ export class SettingsTab implements TabDef {
       h('section', { class: 'card' }, h('strong', { text: '스킨' }), h('p', { class: 'muted small', text: '산 스킨 중에서 골라요. 새 스킨은 상점에서 살 수 있어요.' }), this.skins),
       h('section', { class: 'card' }, h('strong', { text: '글꼴' }), this.fonts),
       h('section', { class: 'card' }, h('strong', { text: '흔들기' }), this.shakeBox),
+      h('section', { class: 'card install-card' }, h('strong', { text: '앱으로 설치' }), this.installBox),
       h(
         'section',
         { class: 'card' },
@@ -68,6 +71,28 @@ export class SettingsTab implements TabDef {
 
   show(): void {
     this.renderShake()
+    this.renderInstall()
+    this.installSub ??= this.app.install.onChange(() => this.renderInstall())
+  }
+
+  hide(): void {
+    this.installSub?.()
+    this.installSub = null
+  }
+
+  /** '앱으로 설치': 이미 앱이면 안내만, 아니면 설치 창(받아 둔 게 있으면) 또는 안내 창 */
+  private renderInstall(): void {
+    const box = this.installBox
+    box.textContent = ''
+    const kind = this.app.install.kind
+    if (kind === 'installed') {
+      box.append(h('p', { class: 'muted small', text: '이미 앱으로 쓰고 있어요' }))
+      return
+    }
+    box.append(
+      h('p', { class: 'muted small', text: '홈 화면에 추가하면 주소창 없이 앱처럼 바로 켜져요.' }),
+      h('button', { class: 'btn small install-open-guide', type: 'button', text: kind === 'prompt' ? '앱으로 설치' : '설치 방법 보기', onclick: () => void this.app.install.open() }),
+    )
   }
 
   update(kinds: ReadonlySet<Refresh>): void {

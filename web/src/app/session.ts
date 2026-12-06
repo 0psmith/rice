@@ -88,6 +88,7 @@ export class Session {
   private readonly onStorage: ((cb: (key: string | null) => void) => () => void) | null
   private readonly notes: StorageLike | null
   private readonly listeners = new Set<(kinds: ReadonlySet<Refresh>) => void>()
+  private readonly harvestListeners = new Set<() => void>()
   private readonly unsubs: (() => void)[] = []
   private readonly saveTimer: Once
   private readonly ticker: Repeat
@@ -154,6 +155,17 @@ export class Session {
     return () => this.listeners.delete(cb)
   }
 
+  /** 이 탭에서 작물을 바구니에 담았을 때 (손 수확, 터치로 자라 자동 수확). 설치 안내 띠가 '첫 수확'을 알려고 씀 (ui/install.ts).
+   * 돌려준 함수로 그만 받음 */
+  onHarvest(cb: () => void): () => void {
+    this.harvestListeners.add(cb)
+    return () => this.harvestListeners.delete(cb)
+  }
+
+  private harvested(): void {
+    for (const cb of [...this.harvestListeners]) cb()
+  }
+
   private emit(...kinds: Refresh[]): void {
     const set = new Set(kinds)
     for (const cb of [...this.listeners]) cb(set)
@@ -212,6 +224,7 @@ export class Session {
   /** 화면 터치 1번 (= PC 키 입력 1번). 센 횟수 (매크로 의심 중·입력을 받지 않으면 0). at: 게임 단조 시계 눈금 (생략하면 지금) */
   press(at: number | null = null): number {
     if (!this.canInput()) return 0
+    const used = this.game.basketUsed()
     const n = this.game.press(1, at)
     if (n > 0) {
       this.online.count(n, 0)
@@ -219,6 +232,7 @@ export class Session {
     }
     this.checkSuspect()
     this.emit('money')
+    if (this.game.basketUsed() > used) this.harvested() // 자동 수확으로 담김
     return n
   }
 
@@ -244,6 +258,7 @@ export class Session {
       got = this.game.harvest(name)
       return typeof got === 'number'
     })
+    if (typeof got === 'number') this.harvested()
     return got
   }
 
