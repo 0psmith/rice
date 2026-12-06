@@ -5,7 +5,7 @@ import unittest
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QLabel, QScrollArea
+from PySide6.QtWidgets import QAbstractButton, QLabel, QScrollArea
 
 from test_admin import APP, AdminUICase
 from ssalmeok.ui.widgets.popup import PopupWindow
@@ -95,3 +95,26 @@ class WindowFitTest(AdminUICase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AccountFitTest(AdminUICase):
+    def test_merge_choose_fits(self):
+        """계정 합치기에서 남길 기록 고르기: 긴 닉네임·큰 숫자여도 카드와 버튼이 창 폭 안에 (이슈 #50)"""
+        from ssalmeok.core.farm import new_farm
+        from ssalmeok.net import sync as S
+        self.cloud.add_user("u1", "열두자닉네임열두자닉네", role="owner", providers=("google", "kakao"))
+        win = self.window()
+        self.login_as("u1")
+        win.open_account()
+        self.idle()
+        aw, svc = win.account_win, win.ctl.online
+        farm = new_farm()
+        farm["coins"], farm["gems"] = 987654321098, 12345678
+        summ = S.summary(123456789012, farm, "2026-12-06T12:00:00+00:00")
+        svc.merge = {"step": "choose", "nickname": "열두자닉네임열두자닉네", "primary": summ, "secondary": summ}
+        aw.refresh()
+        self.idle()
+        self.assertEqual(too_wide(aw), [])
+        texts = [b.text() for b in aw.findChildren(QAbstractButton) if b.isVisible()]
+        for t in ("이 계정 기록 남기기", "합칠 계정 기록 남기기", "그만두기"):
+            self.assertIn(t, texts)
