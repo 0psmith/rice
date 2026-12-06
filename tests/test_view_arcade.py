@@ -112,11 +112,11 @@ class FameTextTest(unittest.TestCase):
         for s in (59, 0, -100):
             self.assertEqual(arcade.countdown_text(s), "곧 정산돼요")
 
-    def test_prize(self):
-        cfg = {"weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}
-        self.assertEqual(arcade.prize_text(cfg), "보상 1등 50 · 2등 30 · 3등 15")
-        self.assertEqual(arcade.prize_text({"weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
-                         "보상 1등 1,000 · 2등 0 · 3등 0")
+    def test_rules_text(self):
+        cfg = {"daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}
+        self.assertEqual(arcade.rules_text(cfg), "보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요")
+        self.assertEqual(arcade.rules_text({"daily_cap": 1000, "weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
+                         "보석은 게임마다 하루 1,000개까지 · 주간 1~3등 보상(1,000·0·0)도 게임마다 따로예요")
 
     def test_podium_rows(self):
         board = {"top": [{"rank": 1, "nickname": "가", "score": 500}, {"rank": 2, "nickname": "나", "score": 400},

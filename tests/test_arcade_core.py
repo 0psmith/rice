@@ -50,9 +50,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(g["name"], "단어 소나기")
         self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
         self.assertTrue(g["desc"])
+
+    def test_whack_desc_matches_rules(self):
+        """두더지 설명의 숫자(병아리 벌칙 초, 안전모 두 번)가 규칙 상수와 같음"""
+        from ssalmeok.core.arcade import whack as R
+        desc = GAME_BY_ID["whack"]["desc"]
+        self.assertIn(f"{R.CHICK_PENALTY:g}초가 줄어요", desc)
+        self.assertIn("안전모 두더지는 두 번", desc)
+        self.assertEqual(R.Target(0, "helmet", 1.0, hp=2).hp, 2)
         g = GAME_BY_ID["whack"]
         self.assertEqual(g["name"], "두더지 잡기")
-        self.assertEqual(g["desc"], "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 병아리는 때리면 안 돼요! 60초 동안 점점 빨라져요.")
+        self.assertEqual(g["desc"], "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 안전모 두더지는 두 번 때려야 잡혀요. 병아리를 때리면 3초가 줄어요! 60초 동안 점점 빨라져요.")
         self.assertEqual(g["icon"], "arcade/whack/icon.png")
 
     def test_game_lists_agree(self):
@@ -250,15 +258,16 @@ class PerGameCapTest(unittest.TestCase):
         a = g.farm["arcade"]
         self.assertEqual((a["day"], a["gems"], a["by_game"]), (kst_day(clock.t), 5, {"whack": 5}))
 
-    def test_legacy_arcade_conservative(self):
+    def test_legacy_arcade_counts_as_word_rain(self):
+        """by_game 이 없는 2.9.0 전 기록은 그때 유일한 게임이던 word_rain 이 gems 전부를 번 것으로 읽음 (이슈 #68)."""
         farm, problems = clean_farm_report({"arcade": {"day": "2024-12-05", "gems": 12, "claimed": []}})
-        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 12, "whack": 12})
+        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 12})
         self.assertEqual(farm["arcade"]["gems"], 12)
         self.assertNotIn("arcade", problems)
-        g = Game(farm, clock=Clock())                      # 같은 날: 두 게임 모두 18 남음
+        g = Game(farm, clock=Clock())                      # 같은 날: 소나기만 18 남고 두더지는 상한 그대로
         cfg = clean_config({"daily_cap": 30})
         self.assertEqual(g.arcade_left("word_rain", cfg), 18)
-        self.assertEqual(g.arcade_left("whack", cfg), 18)
+        self.assertEqual(g.arcade_left("whack", cfg), 30)
 
     def test_by_game_bad_parts(self):
         f = new_farm()
@@ -269,20 +278,20 @@ class PerGameCapTest(unittest.TestCase):
         self.assertEqual(problems.count("arcade"), 1)
         f["arcade"] = {"day": "", "gems": 0, "claimed": [], "by_game": [1]}
         farm, problems = clean_farm_report(f)
-        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 0, "whack": 0})
+        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 0})
         self.assertEqual(problems.count("arcade"), 1)
 
-    def test_by_game_not_dict_conservative(self):
-        """by_game 이 dict 가 아니게 망가져도 없는 것처럼 gems 만큼 쓴 것으로 채움 (앱 쪽 상한을 다시 열지 않음). 문제로는 적음."""
+    def test_by_game_not_dict_counts_as_word_rain(self):
+        """by_game 이 dict 가 아니게 망가져도 없는 것처럼 word_rain 이 gems 만큼 번 것으로 채움. 문제로는 적음."""
         f = new_farm()
         f["arcade"] = {"day": "2024-12-05", "gems": 12, "claimed": [], "by_game": "oops"}
         farm, problems = clean_farm_report(f)
-        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 12, "whack": 12})
+        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 12})
         self.assertEqual(problems.count("arcade"), 1)
         g = Game(farm, clock=Clock())
         cfg = clean_config({"daily_cap": 30})
         self.assertEqual(g.arcade_left("word_rain", cfg), 18)
-        self.assertEqual(g.arcade_left("whack", cfg), 18)
+        self.assertEqual(g.arcade_left("whack", cfg), 30)
 
     def test_by_game_clamped_quietly(self):
         f = new_farm()
@@ -408,7 +417,7 @@ class FarmArcadeTest(unittest.TestCase):
         bad = new_farm()
         bad["arcade"] = {"gems": -3, "day": 5, "claimed": ["x", 2]}
         farm, problems = clean_farm_report(bad)
-        self.assertEqual(farm["arcade"], {"day": "", "gems": 0, "claimed": [2], "by_game": {"word_rain": 0, "whack": 0}})
+        self.assertEqual(farm["arcade"], {"day": "", "gems": 0, "claimed": [2], "by_game": {"word_rain": 0}})
         self.assertIn("arcade", problems)
         with self.assertRaises(ValueError) as cm:
             clean_farm(bad, strict=True)

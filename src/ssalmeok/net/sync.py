@@ -164,7 +164,7 @@ def record_hash(total, farm):
     평생 횟수(counts)가 '항목이 없던 기록을 읽은 값'(keys = total, clicks = 0)이면 해시에 넣지 않습니다:
     counts 를 모르는 예전 앱이 만든 해시(sync.json)·서버 기록과 같게 보여, 업데이트만 했는데 바뀐 것으로 보지 않게.
     오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다. 게임별 셈(by_game)은 게임이 늘 때마다 모양이 달라지고
-    (예전 기록은 보수적으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
+    (예전 기록은 word_rain 으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
     바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게)."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):

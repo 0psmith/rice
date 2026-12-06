@@ -282,10 +282,9 @@ class ScenarioTest(unittest.TestCase):
 
     def test_farm_arcade_by_game(self):
         """오락실 게임별 셈(arcade.by_game): 있음·없음(채움)·망가짐·gems 보다 큼·이상한 키를 모두 다루고, 읽어 들인 뒤 남음"""
-        from ssalmeok.core.balance.arcade import GAME_DEFAULTS
         g = load("farm_arcade")
         cleaned = [(s["data"], r) for s, r in results(g, "clean")]
-        filled = dict.fromkeys(GAME_DEFAULTS, 12)
+        filled = {"word_rain": 12}                                           # 2.9.0 전 기록은 소나기가 번 것으로 읽음
         outs = [r["farm"]["arcade"]["by_game"] for _, r in cleaned]
         self.assertIn({"whack": 7, "word_rain": 5}, outs)                     # 그대로
         self.assertTrue(any(r["farm"]["arcade"]["by_game"] == filled and not r["problems"] for _, r in cleaned))   # 예전 기록

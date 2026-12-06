@@ -2081,15 +2081,12 @@
   ],
   "ARCADE_DAY_RE": "\\d{4}-\\d{2}-\\d{2}",
   "ARCADE_GAME_RE": "[a-z][a-z0-9_]{0,31}",
+  "LEGACY_ARCADE_GAME": "word_rain",
   "BASKET_LEVEL_RE": "[1-9]\\d{0,2}"
  },
  "arcade": {
   "ARCADE_GEMS_MAX": 10000,
-  "CLAIMED_KEEP": 20,
-  "GAMES": [
-   "word_rain",
-   "whack"
-  ]
+  "CLAIMED_KEEP": 20
  },
  "basket": {
   "BASKET_START": 100,

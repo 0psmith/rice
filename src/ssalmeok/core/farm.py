@@ -23,8 +23,8 @@ fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 
 'arcade' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "gems": 정수, "claimed": [정수, ...], "by_game": {게임 id: 정수}}: 미니게임 오락실의 보석 셈.
 day 날짜에 오락실로 번 보석 수(gems)와 이미 받은 주간 보너스 번호(claimed, 최근 CLAIMED_KEEP 개만, 같은 보너스를 두 번 받지 않게).
 하루 상한은 게임마다 따로 세므로 by_game {게임 id: 그 게임으로 day 에 번 보석 수}도 있습니다 (날짜가 오늘이 아니면 0으로 봄, 어느 칸이든
-gems 를 넘지 않음). by_game 이 없는 기록(예전 저장 파일·이 칸을 모르는 예전 앱이 지움)은 보수적으로 모든 게임이 gems 만큼 쓴 것으로 읽습니다
-(GAME_DEFAULTS 의 게임마다 gems). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값.
+gems 를 넘지 않음). by_game 이 없는 기록(예전 저장 파일)은 2.9.0 전에는 단어 소나기뿐이었으므로 gems 전부를
+word_rain 으로 번 것으로 읽습니다(min_app_version 2.9.0 이라 이 칸을 모르는 예전 앱이 지우는 일은 없음). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값.
 
 'basket' {"cap": 칸 수, "crops": {작물 이름: {"n": {"레벨": 개수}, "coins": 다 팔면 받는 코인}}}: 바구니 (이슈 #31,
 docs/plans/2026-12-06-바구니.md). 수확한 작물은 코인 대신 여기에 쌓이고, 바구니 창에서 작물마다 한꺼번에 팔 때 coins 가 코인이 됩니다.
@@ -37,7 +37,7 @@ import copy
 import math
 import re
 
-from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP, GAME_DEFAULTS
+from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP
 from ssalmeok.core.balance.basket import BASKET_LEVEL_MAX, BASKET_MAX, BASKET_SANE_MAX, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
@@ -49,6 +49,7 @@ UNKNOWN_CROP_NAME = 40              # 표에 없는 작물 이름을 남기는 �
 DEV_MARKS = ("debug", "edited")     # 농장 'dev' 표시. 뒤에 있을수록 강함 (edited > debug)
 COUNT_KEYS = ("keys", "clicks")     # 농장 'counts' 의 칸 (평생 센 키 입력·클릭)
 ARCADE_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")   # 농장 'arcade' 의 day 모양
+LEGACY_ARCADE_GAME = "word_rain"  # 2.9.0 전 유일한 게임: by_game 이 없는 예전 기록의 보석은 모두 이 게임으로 번 것
 ARCADE_GAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # 농장 'arcade' by_game 의 게임 id 모양
 BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 레벨 열쇠 모양 ("1" ~ "999")
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
@@ -297,7 +298,7 @@ def _read_arcade(d, problems):
     (한 번만). day 는 'YYYY-MM-DD' 모양이거나 "", gems 는 0 이상 ARCADE_GEMS_MAX 이하의 정수, claimed 는 0 이상의 정수 목록
     (이상한 항목은 빼고, 같은 번호는 한 번만, 뒤에서 CLAIMED_KEEP 개). 모르는 칸은 조용히 뺍니다.
     by_game 은 게임 id 모양의 키와 0 이상 ARCADE_GEMS_MAX 이하의 정수 값만 남기고(아닌 칸만 빼고 문제), gems 보다 큰 값은 gems 로 줄입니다
-    (조용히). by_game 이 아예 없으면(예전 저장 파일·예전 앱이 지움) 보수적으로 GAME_DEFAULTS 의 모든 게임이 gems 만큼 쓴 것으로 채웁니다
+    (조용히). by_game 이 아예 없으면(예전 저장 파일) 2.9.0 전에는 단어 소나기뿐이었으므로 {"word_rain": gems} 로 채웁니다
     (문제로 적지 않음. 날짜가 지났으면 Game.arcade_left 가 어차피 0부터 셉니다). dict 가 아니게 망가졌을 때도 같게 채우되 문제로 적습니다."""
     raw = d.get("arcade")
     out = new_arcade()
@@ -329,10 +330,10 @@ def _read_arcade(d, problems):
             out["claimed"].append(v)
     out["claimed"] = out["claimed"][-CLAIMED_KEEP:]
     if "by_game" not in raw:
-        out["by_game"] = dict.fromkeys(GAME_DEFAULTS, out["gems"])
+        out["by_game"] = {LEGACY_ARCADE_GAME: out["gems"]}
     elif not isinstance(raw["by_game"], dict):
-        bad = True                                                # 망가진 by_game 도 없는 것처럼 보수적으로 채움 (상한을 다시 열지 않음)
-        out["by_game"] = dict.fromkeys(GAME_DEFAULTS, out["gems"])
+        bad = True                                                # 망가진 by_game 도 없는 것처럼 채움
+        out["by_game"] = {LEGACY_ARCADE_GAME: out["gems"]}
     else:
         for gid, v in raw["by_game"].items():
             if (not isinstance(gid, str) or not ARCADE_GAME_RE.fullmatch(gid) or isinstance(v, bool)

@@ -14,7 +14,7 @@ from online_fake import FakeCloud
 from test_online_service import FakeAsker
 from test_window import APP, WindowCase
 
-from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
@@ -583,7 +583,7 @@ class FameTest(ArcadeUICase):
         t = self.fame_texts(aw)
         self.assertIn("명예의 전당", t)
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
-        self.assertIn("보상 1등 50 · 2등 30 · 3등 15", t)
+        self.assertIn("보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요", t)
         self.assertTrue(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
 
     def test_this_week_and_last_week(self):
@@ -792,20 +792,44 @@ class WhackTest(ArcadeUICase):
         view.advance(5.0)
         self.assertAlmostEqual(view.model.elapsed, W.MAX_DT)
 
-    def test_hole_at_follows_height(self):
+    def test_hole_at_is_whole_column(self):
+        """맞을 수 있는 동안은 그 구멍 칸 전체(다 올라온 머리 높이 ~ 구멍 바닥)가 판정 범위. 덜 올라왔어도 구멍 아래를 눌러 맞힘 (이슈 #68)"""
         win = self.window()
         aw = self.open(win)
         view = self.play_whack(aw)
         f = view.field
-        top = f.hole_rect(4).top()
-        t = self.put(view, 4, age=0.5)
-        x = f.hole_center(4).x()
-        self.assertEqual(f.hole_at(QPoint(x, int(top) - 20)), 4)            # 다 올라온 머리
-        t.age = 0.03                                                        # 막 올라오는 중: 머리가 아직 낮음
-        self.assertIsNone(f.hole_at(QPoint(x, int(top) - 20)))
-        self.assertIsNone(f.hole_at(f.hole_center(3)))                      # 빈 구멍
+        hole = f.hole_rect(4)
+        x = hole.center().x()
+        t = self.put(view, 4, age=0.5)                                      # 다 올라옴
+        head = f.lip_y(4) - W.SPRITE
+        self.assertEqual(f.hole_at(QPoint(x, head + 2)), 4)                 # 다 올라온 머리
+        self.assertEqual(f.hole_at(QPoint(x, hole.bottom())), 4)            # 구멍 바닥
+        self.assertIsNone(f.hole_at(QPoint(x, head - W.HIT_PAD - 2)))       # 머리 위 여유 밖
+        self.assertIsNone(f.hole_at(QPoint(hole.left() + 2, hole.center().y())))   # 그림 너비 밖
+        t.age = 0.03                                                        # 막 올라오는 중: 머리가 아직 낮아도
+        self.assertEqual(f.hole_at(QPoint(x, head + 2)), 4)                 # 높은 자리
+        self.assertEqual(f.hole_at(QPoint(x, hole.bottom() - 4)), 4)        # 낮은 자리(구멍 안) 모두 맞음
+        self.assertIsNone(f.hole_at(f.hole_center(3)))                      # 빈 이웃 구멍은 헛방
+        self.assertIsNone(f.hole_at(f.hole_center(1)))
+        self.assertIsNone(f.hole_at(f.hole_center(7)))
         t.hit_at = t.age                                                    # 맞은 대상은 칠 수 없음
         self.assertIsNone(f.hole_at(f.hole_center(4)))
+
+    def test_hit_columns_do_not_overlap(self):
+        """구멍마다의 판정 기둥은 서로 겹치지 않고 마당 안에 들어감"""
+        win = self.window()
+        aw = self.open(win)
+        view = self.play_whack(aw)
+        f = view.field
+        rects = [f.hit_rect(i) for i in range(9)]
+        for i, a in enumerate(rects):
+            self.assertTrue(QRectF(0, 0, W.ARCADE_W, W.FIELD_H).contains(a), i)
+            for j in range(i + 1, 9):
+                self.assertTrue(a.intersected(rects[j]).isEmpty(), (i, j))
+        for i in range(9):                                                  # 대상 하나씩: 자기 기둥 밖(이웃 기둥)은 헛방
+            self.put(view, i, age=0.5)
+        for i in range(9):
+            self.assertEqual(f.hole_at(rects[i].center().toPoint()), i)
 
     def test_sprite_frames(self):
         t = Target(0, "mole", 1.2, age=0.1)

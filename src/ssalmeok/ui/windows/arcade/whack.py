@@ -37,7 +37,7 @@ HOLE_W, HOLE_H = 48 * SCALE, 24 * SCALE     # 구멍 그림 크기 (144x72)
 SPRITE = 32 * SCALE     # 대상 그림 크기 (96x96)
 HOLE_BOTTOM = 8         # 칸 아래 끝과 구멍 그림 아래 끝 사이
 LIP_ROW = 18            # 구멍 그림(원본 px)에서 대상이 잘리는 줄: 이 아래는 구멍 앞 테두리가 가리는 자리
-HIT_PAD = 8             # 맞힐 수 있는 사각형의 둘레 여유(px)
+HIT_PAD = 8             # 맞힐 수 있는 기둥(hit_rect)의 둘레 여유(px)
 HAMMER_SCALE = 2        # 망치 커서는 2배
 HAMMER_HOT = (10, 27)   # 망치 그림(원본 px)에서 커서가 가리키는 자리: 내려친 망치 머리 바로 아래
 SWING_MS = 100          # 누른 뒤 내려친 망치를 보이는 시간
@@ -138,22 +138,26 @@ class WhackField(QWidget):
         """구멍 i 에서 대상 그림이 잘리는 y (구멍 앞 테두리 뒤)"""
         return cls.hole_rect(i).top() + LIP_ROW * SCALE
 
-    def target_rect(self, t):
-        """대상 t 의 보이는 그림 사각형 (올라온 만큼, 잘리는 줄 위)"""
-        r = self.hole_rect(t.hole)
-        h = t.height() * SPRITE
-        bottom = self.lip_y(t.hole)
-        return QRectF(r.left() + (HOLE_W - SPRITE) / 2, bottom - h, SPRITE, h)
+    @classmethod
+    def hit_rect(cls, i):
+        """구멍 i 에서 맞힐 수 있는 자리: 다 올라온 그림의 머리 위(잘리는 줄 - SPRITE)부터 구멍 그림 바닥까지의 세로 기둥,
+        가로는 그림 너비(+HIT_PAD). 대상이 아직 덜 올라왔어도(올라오는 중) 이 기둥 어디를 눌러도 맞습니다.
+        이웃 구멍과 겹치지 않게 그 구멍의 칸(CELL_W x CELL_H) 안으로 자릅니다."""
+        r = cls.hole_rect(i)
+        left = r.left() + (HOLE_W - SPRITE) / 2
+        top = cls.lip_y(i) - SPRITE
+        box = QRectF(left, top, SPRITE, r.bottom() + 1 - top).adjusted(-HIT_PAD, -HIT_PAD, HIT_PAD, HIT_PAD)
+        col, row = i % COLS, i // COLS
+        return box.intersected(QRectF(col * CELL_W, row * CELL_H, CELL_W, CELL_H))
 
     def hole_at(self, pos):
-        """pos 가 맞힐 수 있는 대상의 그림 사각형(둘레 HIT_PAD 여유) 안이면 그 구멍 번호, 아니면 None (멈춘 동안은 늘 None)"""
+        """pos 가 맞힐 수 있는 대상이 있는 구멍의 판정 기둥(hit_rect) 안이면 그 구멍 번호, 아니면 None (멈춘 동안은 늘 None)"""
         v = self.view
         if v.model is None or not v.running or v.paused:
             return None
         p = QPointF(pos)
         for t in v.model.targets:
-            if 0 <= t.hole < HOLES and t.hittable() and \
-                    self.target_rect(t).adjusted(-HIT_PAD, -HIT_PAD, HIT_PAD, HIT_PAD).contains(p):
+            if 0 <= t.hole < HOLES and t.hittable() and self.hit_rect(t.hole).contains(p):
                 return t.hole
         return None
 

@@ -24,7 +24,7 @@ const RICE = '쌀'
 const WALNUT = '호두'
 const ZERO_ARCADE = { day: '', gems: 0, claimed: [] as number[], by_game: {} }
 /** by_game 이 없는 기록을 채운 모양 (파이썬 dict.fromkeys(GAME_DEFAULTS, gems)) */
-const FILLED = (n: number) => ({ word_rain: n, whack: n })
+const FILLED = (n: number) => ({ word_rain: n }) // by_game 이 없던 2.9.0 전 기록: word_rain 이 번 것
 
 /** 가진 게 많은 멀쩡한 농장 (모든 항목에 기본값이 아닌 값) */
 function richFarm(): Farm {
@@ -581,7 +581,6 @@ describe('오락실 arcade (2.8.0)', () => {
     expect(cleanFarmReport({ arcade: ok })).toEqual({ farm: expect.objectContaining({ arcade: ok }), problems: [] })
     let r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [] } })
     expect([r.farm.arcade.by_game, r.problems]).toEqual([FILLED(12), []])
-    expect(Object.keys(r.farm.arcade.by_game)).toEqual(['word_rain', 'whack']) // GAME_DEFAULTS 차례
     for (const bad of ['oops', [1], null, 5, true]) {
       r = cleanFarmReport({ arcade: { day: '2026-12-05', gems: 12, claimed: [], by_game: bad } })
       expect([r.farm.arcade.by_game, r.problems], String(bad)).toEqual([FILLED(12), ['arcade']])

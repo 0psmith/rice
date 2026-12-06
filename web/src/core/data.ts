@@ -76,6 +76,8 @@ export interface FarmConsts {
   ARCADE_DAY_RE: string
   /** 농장 arcade.by_game 의 게임 id 모양 (파이썬 farm.ARCADE_GAME_RE, fullmatch) */
   ARCADE_GAME_RE: string
+  /** by_game 이 없는 예전 기록의 보석을 모두 이 게임으로 번 것으로 읽음 (파이썬 farm.LEGACY_ARCADE_GAME) */
+  LEGACY_ARCADE_GAME: string
   /** 농장 basket.crops[].n 의 레벨 열쇠 모양 (파이썬 farm.BASKET_LEVEL_RE, fullmatch) */
   BASKET_LEVEL_RE: string
 }
@@ -119,7 +121,7 @@ export const ANIMALS: AnimalRow[] = raw.animals
 export const SERVER: { url: string; key: string; providers: string[] } = raw.server
 export const FARM: FarmConsts = raw.farm
 export const GACHA: GachaConsts = raw.gacha
-/** 농장 arcade 를 정리할 때 쓰는 숫자. GAMES: 파이썬 GAME_DEFAULTS 의 게임 id 차례 (by_game 이 없는 예전 기록을 채울 때) */
-export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number; GAMES: string[] } = raw.arcade
+/** 농장 arcade 를 정리할 때 쓰는 숫자 */
+export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade
 export const BASKET: BasketConsts = raw.basket as BasketConsts
 export const DEFAULTS: { DEFAULT_SKIN: string; DEFAULT_FONT: string } = raw.defaults
