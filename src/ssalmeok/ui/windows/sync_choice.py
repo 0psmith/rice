@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QHBoxLayout, QVBoxLa
 
 from ssalmeok.net.sync import LOCAL, SERVER
 from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
-from ssalmeok.ui.widgets.popup import modal
+from ssalmeok.ui.widgets.popup import modal, topmost_of
 from ssalmeok.view.online import summary_rows
 
 DIALOG_W = 460
@@ -20,7 +20,10 @@ class ChoiceDialog(QDialog):
     """제목, 설명, 안쪽 내용, 아래 버튼 줄로 된 상자. 누른 버튼의 값이 choice 에 남습니다 (닫으면 None)."""
 
     def __init__(self, win, title, text):
-        super().__init__(win, Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        flags = Qt.Dialog | Qt.FramelessWindowHint
+        if topmost_of(win):                     # '항상 위에 표시'를 켰을 때만 다른 프로그램 위에
+            flags |= Qt.WindowStaysOnTopHint
+        super().__init__(win, flags)
         self.win = win
         self.choice = None
         self.drag = WindowDrag(self)
