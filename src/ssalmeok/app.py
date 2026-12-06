@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 
 from ssalmeok.platform import log, single_instance
 from ssalmeok.storage.save import SAVE_DIR, read_settings
+from ssalmeok.ui import gc_guard
 from ssalmeok.ui.main_window import MainWindow
 from ssalmeok.ui.theme.style import register_fonts
 from ssalmeok.ui.widgets.tips import install as install_tips
@@ -65,6 +66,7 @@ def main():
         return
     qInstallMessageHandler(log.qt_message)
     app = QApplication(sys.argv)
+    gc_guard.install(app)       # 순환 GC 는 화면 스레드에서만 (다른 스레드가 Qt 객체를 지우면 죽음, 이슈 #120)
     install_tips(app)           # 말풍선을 바로 띄움 (ui/widgets/tips.py)
     register_fonts()            # QApplication을 만든 뒤, 창을 만들기 전에
     win = MainWindow(debug=debug_requested(sys.argv))

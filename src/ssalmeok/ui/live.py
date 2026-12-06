@@ -52,6 +52,16 @@ def default_factory(client):
     return make
 
 
+def token_reader(auth):
+    """클라이언트 스레드가 부르는 access token 함수. auth(net.auth.Auth, Qt 없음)만 붙잡습니다 (이슈 #120):
+    LiveLink 의 메서드를 넘기면 클라이언트 스레드가 LiveLink → OnlineService → Controller 를 붙잡아, 그 객체들이
+    화면 스레드가 아닌 곳에서 지워질 수 있음. 새로 받지는 않음: REST 쪽이 늘 새로 받아 둠"""
+    def read():
+        s = getattr(auth, "session", None)
+        return getattr(s, "access_token", None) or None
+    return read
+
+
 class Bell(QObject):
     """초인종 하나: ring() 이 몰려도 delay(+흔들기) 뒤 한 번 fn() 을 부릅니다. fn 이 False 를 돌려주면(바빠서 못 함)
     RETRY_MS 뒤 다시 (BELL_TRIES 번까지). spread_ms: 모든 앱이 같은 순간 서버를 부르지 않게 0~이만큼 더 기다림"""
@@ -112,6 +122,7 @@ class LiveLink(QObject):
         self._mains = set()             # Presence 에 보이는 다른 주 기기 키
         self.main_gone = False          # 같이 치는 기기: Presence 에서 주 기기가 빠졌고 아직 돌아오지 않음
         self._last_token = None         # 마지막으로 연결에 알린 access token (바뀌면 들어간 채널에 다시 알림)
+        self._reader = None             # 연결(클라이언트 스레드)에 넘기는 토큰 함수 (token_reader)
 
     # ----- 읽기 -----
     @property
@@ -140,7 +151,7 @@ class LiveLink(QObject):
         return self.user_live and self.user_role == MAIN
 
     def _token(self):
-        """채널에 보낼 access token (클라이언트 스레드에서 부름). 새로 받지는 않음: REST 쪽이 늘 새로 받아 둠"""
+        """지금 access token (화면 스레드에서 부름). 연결에는 이 메서드가 아니라 token_reader 를 넘깁니다"""
         s = getattr(self.online.auth, "session", None)
         return getattr(s, "access_token", None) or None
 
@@ -153,12 +164,18 @@ class LiveLink(QObject):
         """연결을 시작하고 정책 채널에 들어갑니다 (로그인과 상관없이). 실시간을 쓰지 않으면 아무 일도 없음"""
         if self.closed or self.bridge is not None or self.factory is None:
             return self
+        self._reader = token_reader(getattr(self.online, "auth", None))
         try:
-            bridge = self.factory(self._token)
+            bridge = self.factory(self._reader)
         except Exception:
             bridge = None
         if bridge is None:
             return self
+        try:
+            if bridge.parent() is None:
+                bridge.setParent(self)  # 다리는 이 객체와 함께 화면 스레드에서 지워짐 (파이썬 GC 가 다른 스레드에서 지우지 않게, 이슈 #120)
+        except (AttributeError, RuntimeError, TypeError):
+            pass
         self.bridge = bridge
         bridge.state_changed.connect(self._on_state)
         bridge.channel_status.connect(self._on_status)
@@ -181,7 +198,7 @@ class LiveLink(QObject):
             return
         self._last_token = token
         try:
-            self.bridge.set_token(self._token)   # 함수로 넘김: 다시 들어갈 때도 그때 토큰을 읽음
+            self.bridge.set_token(self._reader)  # 함수로 넘김: 다시 들어갈 때도 그때 토큰을 읽음
         except Exception:
             pass
 
@@ -198,7 +215,9 @@ class LiveLink(QObject):
                 bridge.silence()        # 늦게 끝나는 연결 시도가 지워진 이 객체로 시그널을 보내지 않게 (먼저, 화면 스레드에서)
             except Exception:
                 pass
-            t = threading.Thread(target=lambda: bridge.close(1.0), name="ssalmeok-realtime-close", daemon=True)
+            # 닫는 스레드는 클라이언트만 붙잡음: 다리(QObject)의 마지막 참조를 이 스레드가 놓아 여기서 지워지지 않게 (이슈 #120)
+            closer = getattr(bridge, "client", bridge)
+            t = threading.Thread(target=closer.close, args=(1.0,), name="ssalmeok-realtime-close", daemon=True)
             t.start()
             t.join(max(0.0, wait))
         if was[0]:
