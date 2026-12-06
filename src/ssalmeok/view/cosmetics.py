@@ -1,9 +1,10 @@
 """쌀먹 - 스킨·글꼴·효과의 보유 상태와 견본 (화면 없이 계산만). 상점(view/shop.py)과 설정 창이 같이 씁니다.
 farm 은 core/farm.py 의 농장 데이터이고, 읽기만 합니다."""
-from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
-from ssalmeok.core.content import sellable
+from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
+from ssalmeok.core.content import listed, sellable
 
 PREVIEW_KINDS = ("skin", "font", "effect")       # 상점에서 미리보기할 수 있는 종류
+OWNED_EMPTY = "아직 가진 게 없어요 · 상점에서 살 수 있어요"   # 설정 창 목록에 가진 것이 하나도 없을 때 보이는 안내 한 줄
 
 
 def skin_state(farm, sid):
@@ -24,6 +25,26 @@ def font_state(farm, font):
 
 def effect_owned(farm, eid):
     return eid in farm.get("effects", [])
+
+
+def owned_skins(farm, has_art=None, with_art=None):
+    """설정 창에 보일 스킨: 가진 것만(현재 표 순서). 기본 스킨은 늘 가진 것으로 봅니다.
+    has_art(스킨 id)와 with_art 를 주면 배경 그림이 있는 스킨(True) / 없는 스킨(False)만 고릅니다."""
+    have = set(farm["skins"]) | {DEFAULT_SKIN}
+    return [s for s in listed("skin", have)
+            if s["id"] in have and (with_art is None or bool(has_art(s["id"])) == with_art)]
+
+
+def owned_effects(farm):
+    """설정 창에 보일 효과: 가진 것만(현재 표 순서)"""
+    return [e for e in listed("effect", farm.get("effects", [])) if effect_owned(farm, e["id"])]
+
+
+def owned_fonts(farm):
+    """설정 창에 보일 글꼴: 가진 것만(현재 표 순서). 기본 글꼴은 늘 가진 것으로 봅니다.
+    산 글꼴인데 파일이 없으면(font_state 'missing') 그래도 목록에 남겨 안내합니다."""
+    have = set(farm["fonts"]) | {DEFAULT_FONT}
+    return [f for f in listed("font", have) if f["id"] in have]
 
 
 def skin_swatch(skin):
