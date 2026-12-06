@@ -11,7 +11,9 @@
 - arcade_inbox() -> [{id, game, week, gems, rank}] 받지 않은 1~3등 보상. arcade_claim(p_ids) -> 이번에 받음으로 바꾼 수.
 - arcade_mailbox() -> [{id, game, week, rank, gems, claimed_at}] 받은 것도 포함한 최근 30개 (id 내림차순).
   이 함수가 없는 예전 서버(404 / PGRST202)면 arcade_inbox 로 대신 (받은 내역은 없음).
-- admin_arcade_config(p_config) -> 바뀐 설정 전체, admin_arcade_top(p_game) -> [{run_id, nickname, score, seconds, at}] (10),
+- admin_arcade_config(p_config) -> 바뀐 설정 전체, admin_arcade_top(p_game, p_per_user) -> [{run_id, nickname, score, seconds, at}] (10).
+  p_per_user 가 true 면 사람마다 최고 판 하나만 (20261221000000_arcade_top_per_user.sql). 그 함수가 없는 예전 서버면
+  p_game 만 보내 모든 판을 받고, 사람별이면 앱이 닉네임마다 첫 판만 남김 (닉네임은 서버에서 겹치지 않음).
   admin_arcade_void(p_run_id) -> true (모두 관리자·주인만, 아니면 not_admin).
 서버 오류 이름은 ARCADE_MESSAGES / ADMIN_MESSAGES 의 한국어로 바꿔 AdminApiError 로 올립니다 (err.matches("arcade_busy") 로 고름).
 앱에서 먼저 걸러낸 잘못된 값은 AdminError, 로그인이 풀린 것(AuthError)은 그대로 올립니다.
@@ -120,6 +122,18 @@ def clean_inbox(rows):
             out.append({"id": rid, "game": r["game"], "week": week if isinstance(week, str) and week else None,
                         "gems": _whole(r.get("gems")), "rank": rank if rank <= PODIUM_MAX else 1,
                         "claimed_at": P.parse_time(r.get("claimed_at"))})
+    return out
+
+
+def per_user_best(rows):
+    """점수 순 상위 판 목록에서 사람(닉네임)마다 첫 판만 남김 (p_per_user 를 모르는 예전 서버에서 씀)"""
+    seen, out = set(), []
+    for r in rows:
+        key = (r.get("nickname") or "").lower()
+        if key and key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
     return out
 
 
@@ -240,9 +254,18 @@ class Arcade:
         from ssalmeok.core.arcade import clean_config
         return clean_config(_first(self._rpc("admin_arcade_config", {"p_config": cfg})))
 
-    def admin_top(self, game):
-        """이번 주 상위 10판 (clean_top 모양)"""
-        return clean_top(self._rpc("admin_arcade_top", {"p_game": self._game(game)}))
+    def admin_top(self, game, per_user=True):
+        """이번 주 상위 10판 (clean_top 모양). per_user 면 사람마다 최고 판 하나만 (무효가 아닌 판 중)"""
+        game = self._game(game)
+        try:
+            return clean_top(self._rpc("admin_arcade_top", {"p_game": game, "p_per_user": bool(per_user)}))
+        except AuthError:
+            raise
+        except ApiError as e:
+            if not P.missing_function(e):
+                raise
+        rows = clean_top(self._rpc("admin_arcade_top", {"p_game": game}))     # 예전 서버: 모든 판
+        return per_user_best(rows) if per_user else rows
 
     def admin_void(self, run_id):
         """판 무효 -> True (정산 전이면 순위에서 빠짐, 준 보석은 그대로)"""

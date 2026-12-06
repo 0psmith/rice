@@ -2,7 +2,8 @@
 20261214000000_policy.sql 흉내). game_rates / admin_set_rates(예약: p_at, 90초~30일, 남은 예약 바꾸기, 보내지 않은 칸은 가장 늦은
 예약에서) / admin_policy_status / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
 기간 순위의 'season', 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
-admin_arcade_void. 사용자용 arcade_* 는 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+admin_arcade_void, 사람별 최고 판 p_per_user 는 20261221000000_arcade_top_per_user.sql.
+사용자용 arcade_* 는 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
 import json
 
@@ -24,6 +25,7 @@ class AdminCloud(FakeCloud):
         self.admin_fail = False         # 관리 RPC 를 서버 오류(500)로 답함
         self.season_fail = False        # current_season 을 서버 오류(500)로 답함
         self.flag_rows = {}             # uid -> {level, total, updated_at} (admin_flagged 에 보일 값)
+        self.arcade_top_old = False     # admin_arcade_top 이 p_per_user 를 모르는 예전 서버 (20261221000000 전)
         s = self.srv
         s.on("POST", "/rest/v1/rpc/admin_set_rates", self._set_rates)
         s.on("POST", "/rest/v1/rpc/admin_policy_status", self._policy_status)
@@ -204,13 +206,19 @@ class AdminCloud(FakeCloud):
         bad = self._guard(req)
         if bad:
             return bad
-        game = (req.json() or {}).get("p_game")
+        body = req.json() or {}
+        if self.arcade_top_old and "p_per_user" in body:               # 20261221000000 을 올리기 전 서버: 그런 함수 없음
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.admin_arcade_top(p_game, p_per_user)"}
+        game = body.get("p_game")
         if game not in self.ARCADE_GAMES:
             return err("arcade_game_invalid")
         cur = self.arcade_week(0)
         rows = [r for r in self.arcade_runs.values() if r["game"] == game and r["week"] == cur and r["status"] == "done"
                 and self.arcade_eligible(r["user_id"])]
         rows.sort(key=lambda r: (-r["score"], r["ended_at"], r["id"]))
+        if body.get("p_per_user"):                                        # 사람마다 최고 판 하나 (기본값 false 는 모든 판)
+            seen = set()
+            rows = [r for r in rows if not (r["user_id"] in seen or seen.add(r["user_id"]))]
         return 200, [{"run_id": r["id"], "nickname": self.users[r["user_id"]]["profile"]["nickname"], "score": r["score"],
                       "seconds": r["seconds"], "at": iso(r["ended_at"])} for r in rows[:10]]
 
