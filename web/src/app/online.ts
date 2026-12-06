@@ -334,8 +334,10 @@ export class Online {
   private lastPush: number | null = null
   private lastMirror: number | null = null
   private lastAbsorb: number | null = null
-  /** hurryGems: 다음 올리기가 끝나면 우편함을 곧 읽음 (주 기기) */
-  private absorbAfterUpload = false
+  /** hurryGems 를 불렀고 아직 그 보석을 실은 올리기가 시작되지 않음 (주 기기) */
+  private hurryPending = false
+  /** 지금 도는 올리기가 hurryGems 의 보석을 실었음: 끝나면 우편함을 곧 읽음 */
+  private hurryCarried = false
   private mirrorHash: string | null = null
   private mirrorRow: SyncRow | null = null
   private flushing: Promise<void> | null = null
@@ -470,6 +472,8 @@ export class Online {
   stop(): void {
     if (this.stopped) return
     this.stopped = true
+    this.hurryPending = false
+    this.hurryCarried = false
     this.timer.stop()
     this.fast.stop()
     this.soon.stop()
@@ -539,6 +543,8 @@ export class Online {
   async logout(): Promise<void> {
     if (this.user === null) return
     this.loggingOut = true
+    this.hurryPending = false
+    this.hurryCarried = false
     const engine = this.engine
     const helping = this.helping
     const upload = this.started && (this.syncStatus === 'synced' || this.syncStatus === 'offline') && !helping
@@ -736,6 +742,11 @@ export class Online {
       }
       return SKIP
     }
+    if (this.hurryPending && engine.unsent().gems > 0) {
+      // 이 올리기가 hurryGems 의 보석을 실음 (그 전에 시작한 올리기는 싣지 않았으므로 표시를 쓰지 않음)
+      this.hurryPending = false
+      this.hurryCarried = true
+    }
     const [t, f] = this.snapshot()
     const counted = engine.unsent()
     if (!opts.force && !(await this.needsUpload(t, f))) return null
@@ -872,8 +883,8 @@ export class Online {
       this.lastPush = null
       return
     }
-    this.absorbAfterUpload = true
-    this.farmChanged()
+    // 올리기는 count 가 이미 farmChanged 로 3초 뒤에 걸어 둠. 여기서는 그 올리기가 끝난 뒤 우편함을 곧 읽게 표시만
+    this.hurryPending = true
   }
 
   /** 주 기기에서 농장을 바꿈 (산 것 등): 1분을 기다리지 않고 곧 올립니다 */
@@ -1387,15 +1398,18 @@ export class Online {
   }
 
   private periodicDone(d: Decision | null, err: unknown): void {
+    const carried = this.hurryCarried
+    this.hurryCarried = false
+    if (carried && (err !== null || this.helping)) this.hurryPending = true // 못 보냄: 다음 올리기가 다시 실음
     if (this.helping) {
       // 떠날 때 일이 같이 치는 기기로서 밀린 몫을 보냄 (uploadWork)
       if (err !== null) this.onlineFailed(err)
       return
     }
     if (err !== null) return this.syncFailed(err)
-    if (this.absorbAfterUpload) {
-      this.absorbAfterUpload = false
+    if (carried) {
       this.lastAbsorb = null // 흔들기 보석을 방금 보냄: 다음 5초 확인에서 바로 우편함을 읽음 (hurryGems)
+      if (d !== null && d.pushError !== undefined && d.pushError !== null) this.hurryPending = true // 보석은 못 감: 다음 올리기에
     }
     if (d === null) {
       // 올릴 것이 없음

@@ -127,6 +127,8 @@ export interface ShakeEnv {
   hidden(): boolean
   rng(): number
   motion: MotionSource
+  /** 오류 기록 (없으면 console.warn) */
+  log?: (message: string) => void
 }
 
 export type ShakeMode = 'ask' | 'shake' | 'tap'
@@ -159,6 +161,8 @@ export class ShakeController {
   private on: boolean
   private permission: 'ask' | 'granted' | 'denied' | 'none'
   private sensorAlive = false
+  /** 묻는 중인 권한 요청 (아이폰은 한 번 누름에 touchend·click 이 같이 와서 겹쳐 묻지 않게) */
+  private asking: Promise<boolean> | null = null
   private unlisten: (() => void) | null = null
   private det: DetectState = DETECT_START
   private last: number | null = null
@@ -218,18 +222,30 @@ export class ShakeController {
   }
 
   /** 흔들기 권한 묻기 (사용자 동작 안에서 부름). 허락이면 true, 거절·없음이면 false (누르기로 대신) */
-  async requestPermission(): Promise<boolean> {
-    if (this.permission === 'none') return false
-    const ok = await this.env.motion.request()
-    this.permission = ok ? 'granted' : 'denied'
-    this.syncListen()
-    this.emit()
-    return ok
+  requestPermission(): Promise<boolean> {
+    if (this.permission === 'none') return Promise.resolve(false)
+    if (this.asking !== null) return this.asking // 이미 묻는 중: 같은 답을 기다림
+    // motion.request() 는 지금(사용자 동작 안에서) 바로 부름
+    const asked = this.env.motion.request().catch(() => false)
+    this.asking = asked.then((ok) => {
+      this.asking = null
+      this.permission = ok ? 'granted' : 'denied'
+      this.syncListen()
+      this.emit()
+      return ok
+    })
+    this.emit() // 묻는 중: 띠가 문서 터치 듣기를 뗌 (wantsFirstTouch)
+    return this.asking
+  }
+
+  /** 처음 만질 때 물을 일이 있나 (켜 있고, 아직 안 물었고, 묻는 중도 아님). 띠가 문서 터치를 들을지 */
+  get wantsFirstTouch(): boolean {
+    return this.on && this.permission === 'ask' && this.asking === null
   }
 
   /** 화면을 처음 만졌을 때: 아직 안 물었으면 그때 묻기 (아이폰은 사용자 동작 안에서만 물을 수 있음) */
   firstTouch(): void {
-    if (this.on && this.permission === 'ask') void this.requestPermission()
+    if (this.on && this.permission === 'ask' && this.asking === null) void this.requestPermission()
   }
 
   /** STEP_MS 마다: 보이는 동안 흐른 시간만 시간표에 넘김 (숨김·보기 전용·꺼짐 동안은 재지 않음) */
@@ -303,7 +319,11 @@ export class ShakeController {
     if (this.schedule.progress() >= 1) {
       n = this.schedule.claim(this.host.gemRate())
       if (n > 0) {
-        this.host.sendGems(n)
+        try {
+          this.host.sendGems(n)
+        } catch (e) {
+          ;(this.env.log ?? ((m: string) => console.warn(m)))(`[흔들기] 보석을 보내지 못했어요: ${String(e)}`)
+        }
         this.reward = { n, until: this.env.mono() + REWARD_SHOW_MS }
       }
     }
@@ -383,7 +403,8 @@ export class ShakeBand {
   readonly el: HTMLElement
   private readonly slot: HTMLElement
   private readonly timer: ReturnType<typeof setInterval>
-  private readonly offTouch: () => void
+  private readonly first = () => this.ctl.firstTouch()
+  private touching = false
   private drawn = ''
 
   constructor(slot: HTMLElement, host: ShakeHost, env: ShakeEnv = browserEnv()) {
@@ -398,18 +419,13 @@ export class ShakeBand {
       e.preventDefault()
       this.ctl.tap()
     })
-    // 아이폰: 처음 만질 때 흔들기 권한을 물음 (touchend·click 은 사용자 동작으로 쳐 줌)
-    const first = () => {
-      this.ctl.firstTouch()
-      if (this.ctl.mode !== 'ask') this.offTouch()
-    }
-    document.addEventListener('touchend', first, true)
-    document.addEventListener('click', first, true)
-    this.offTouch = () => {
-      document.removeEventListener('touchend', first, true)
-      document.removeEventListener('click', first, true)
-    }
-    this.ctl.onChange(() => this.render())
+    // 아이폰: 처음 만질 때 흔들기 권한을 물음 (touchend·click 은 사용자 동작으로 쳐 줌). 물을 일이 있을 때만 듣고
+    // (켜 있고 아직 안 물음), 꺼졌거나 묻기 시작하면 뗌
+    this.ctl.onChange(() => {
+      this.syncTouch()
+      this.render()
+    })
+    this.syncTouch()
     this.timer = setInterval(() => this.ctl.step(), STEP_MS)
     this.render()
   }
@@ -435,9 +451,21 @@ export class ShakeBand {
 
   dispose(): void {
     clearInterval(this.timer)
-    this.offTouch()
+    this.setTouch(false)
     this.ctl.dispose()
     this.el.remove()
+  }
+
+  private syncTouch(): void {
+    this.setTouch(this.ctl.wantsFirstTouch)
+  }
+
+  private setTouch(on: boolean): void {
+    if (on === this.touching) return
+    this.touching = on
+    const f = on ? document.addEventListener.bind(document) : document.removeEventListener.bind(document)
+    f('touchend', this.first, true)
+    f('click', this.first, true)
   }
 
   private render(): void {

@@ -518,6 +518,24 @@ describe('보석 (흔들기)', () => {
     expect(c.tab.online.displayGems()).toBe(2)
   })
 
+  it('hurryGems 표시는 그 보석을 실은 올리기만 씀 (보석 없이 먼저 돈 올리기는 표시를 지우지 않음)', async () => {
+    await started()
+    await c.sched.advance(10_000)
+    c.tab.online.hurryGems() // 아직 보낼 보석이 없음
+    c.tab.online.farmChanged()
+    await c.sched.advance(3000 + 2 * FAST_MS) // 이 올리기는 보석을 싣지 않음
+    c.tab.online.count(0, 2) // 이제 보석: count 가 3초 뒤 올리기를 걺
+    await c.sched.advance(3000 + 2 * FAST_MS)
+    expect(c.tab.game.gems).toBe(2)
+  })
+
+  it('hurryGems 표시는 멈추면 지움', async () => {
+    await started()
+    c.tab.online.hurryGems()
+    c.tab.online.stop()
+    expect((c.tab.online as unknown as { hurryPending: boolean }).hurryPending).toBe(false)
+  })
+
   it('hurryGems 없이는 우편함 읽기가 늦음 (비교)', async () => {
     await started()
     await c.sched.advance(10_000)
