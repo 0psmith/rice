@@ -10,14 +10,23 @@ from unittest import mock
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP, WindowCase
 
-from PySide6.QtCore import QByteArray, QTimer  # noqa: E402
+from PySide6.QtCore import QByteArray, QObject, QTimer, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QSystemTrayIcon  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.platform import single_instance  # noqa: E402
+from ssalmeok.ui.main import tray as tray_ui  # noqa: E402
 from ssalmeok.ui.main.tray import TrayKeeper  # noqa: E402
 from ssalmeok.ui.widgets.rows import Switch  # noqa: E402
 from ssalmeok.view import tray  # noqa: E402
+
+
+class HeadlessTest(unittest.TestCase):
+    """화면 없는 실행(테스트·CI)은 트레이가 없고 묻지도 않음: 코드가 부른 닫기가 상자에 막히지 않음"""
+    def test_headless(self):
+        self.assertEqual(APP.platformName(), "offscreen")
+        self.assertTrue(tray_ui.headless())
+        self.assertFalse(TrayKeeper.available(None))
 
 
 class RulesTest(unittest.TestCase):
@@ -59,12 +68,49 @@ class RulesTest(unittest.TestCase):
         self.assertIs(merged["close_to_tray"], False)
 
 
+class FakeIcon(QObject):
+    """진짜 QSystemTrayIcon 대신 (화면 없는 실행·CI 에서 진짜 아이콘·알림 풍선을 만들지 않게)"""
+    activated = Signal(object)
+
+    def __init__(self, icon, parent=None):
+        super().__init__(parent)
+        self.visible = False
+        self.messages = []
+
+    def setToolTip(self, text):
+        pass
+
+    def setContextMenu(self, menu):
+        self.menu = menu
+
+    def show(self):
+        self.visible = True
+
+    def hide(self):
+        self.visible = False
+
+    def isVisible(self):
+        return self.visible
+
+    def showMessage(self, *args):
+        self.messages.append(args)
+
+
+_real_init = TrayKeeper.__init__
+
+
+def fake_icon_init(self, win):
+    _real_init(self, win)
+    self.icon_class = FakeIcon
+
+
 class CloseTest(WindowCase):
     def setUp(self):
         super().setUp()
         self.quit = mock.Mock()
         for p in (mock.patch.object(QApplication, "quit", self.quit),
-                  mock.patch.object(TrayKeeper, "available", return_value=True)):
+                  mock.patch.object(TrayKeeper, "available", return_value=True),
+                  mock.patch.object(TrayKeeper, "can_ask", return_value=True)):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(APP.setQuitOnLastWindowClosed, True)
@@ -72,7 +118,8 @@ class CloseTest(WindowCase):
     def window(self, settings=None):
         if settings is not None:
             self.write_save(0, settings, {})
-        win = self.make_window()
+        with mock.patch.object(TrayKeeper, "__init__", fake_icon_init):
+            win = self.make_window()
         self.addCleanup(setattr, win, "_quitting", True)     # 정리할 때는 진짜 끄는 길로 (먼저 불림)
         win.online.shutdown = mock.Mock()
         win.show()
@@ -102,6 +149,7 @@ class CloseTest(WindowCase):
         self.quit.assert_called_once()
         win.online.shutdown.assert_called_once()
         self.assertFalse(win.tray.icon.isVisible())
+        self.assertEqual(len(win.tray.icon.messages), 1)        # 처음 숨길 때 한 번 알림
 
     def test_quit_when_chosen(self):
         win = self.window({"close_to_tray": False})

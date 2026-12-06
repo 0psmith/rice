@@ -3,10 +3,13 @@ MainWindow.closeEvent 가 on_close 로 할 일을 정합니다: 트레이로 보
 (키 세기·게임 시간·자동 저장·온라인·작업표시줄 동물은 계속, 그리기만 쉼). 아직 고르지 않았으면 한 번 물어 고른 값을 저장합니다.
 아이콘(Windows 시스템 트레이, macOS 메뉴바)은 트레이로 보내기를 골랐거나 창이 숨어 있을 때 보이고,
 누르면(Windows: 클릭·두 번 클릭, macOS: 메뉴의 열기) 창을 다시 보이고, 우클릭 메뉴는 열기 / 종료입니다.
-종료는 MainWindow.quit_app (저장·플레이 기록·온라인 마무리 뒤 끝냄). 트레이를 쓸 수 없는 컴퓨터면 닫기는 늘 끄기입니다."""
+종료는 MainWindow.quit_app (저장·플레이 기록·온라인 마무리 뒤 끝냄). 트레이를 쓸 수 없는 컴퓨터면 닫기는 늘 끄기입니다.
+화면 없는 실행(offscreen·minimal, 테스트·CI)은 트레이가 없는 것으로 치고, 창이 안 보이거나 최소화돼 있으면 묻는 상자를 띄우지 않고
+끕니다 (코드가 부른 닫기가 상자에 막히지 않게)."""
 import sys
 
 from PySide6.QtCore import QObject
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from ssalmeok.ui.widgets.popup import modal
@@ -15,6 +18,15 @@ from ssalmeok.view import tray as rules
 
 MAC = sys.platform == "darwin"
 NOTE_MS = 4000                  # 처음 숨겼을 때 알림을 보이는 시간
+HEADLESS = ("offscreen", "minimal")     # 화면 없는 Qt 플랫폼: 트레이 없음, 묻지 않음
+
+
+def headless():
+    """화면 없는 Qt 플랫폼에서 도는지 (테스트·CI)"""
+    try:
+        return QGuiApplication.platformName() in HEADLESS
+    except Exception:
+        return False
 
 
 class TrayKeeper(QObject):
@@ -26,9 +38,12 @@ class TrayKeeper(QObject):
         self.hidden = False         # 창을 트레이로 숨겼음 (다시 열 때까지)
         self.told = False           # 이번 실행에서 '트레이에서 계속 세고 있어요' 알림을 띄웠음
         self.asker = None           # 처음 닫을 때 묻기를 바꿔 끼움 (테스트): () -> True(트레이) / False(끄기) / None(취소)
+        self.icon_class = QSystemTrayIcon   # 아이콘 클래스 (테스트는 가짜로: 화면 없는 실행에서 진짜 아이콘을 만들지 않게)
 
     def available(self):
-        """이 컴퓨터에서 트레이(메뉴바) 아이콘을 쓸 수 있는지"""
+        """이 컴퓨터에서 트레이(메뉴바) 아이콘을 쓸 수 있는지 (화면 없는 실행은 늘 못 씀)"""
+        if headless():
+            return False
         try:
             return bool(QSystemTrayIcon.isSystemTrayAvailable())
         except Exception:
@@ -44,7 +59,7 @@ class TrayKeeper(QObject):
 
     def _ensure(self):
         if self.icon is None:
-            icon = QSystemTrayIcon(self.win.windowIcon(), self)
+            icon = self.icon_class(self.win.windowIcon(), self)
             icon.setToolTip(rules.TIP)
             menu = QMenu(self.win)                  # 창의 스타일시트(스킨 색·글꼴)를 물려받음
             menu.addAction(rules.MENU_OPEN, self.show_window)
@@ -65,6 +80,8 @@ class TrayKeeper(QObject):
     def on_close(self, quitting=False):
         """닫기를 눌렀을 때: 진짜 끄면 True, 트레이로 숨겼거나 묻는 상자에서 취소했으면 False (닫기를 무시)."""
         act = rules.close_action(self.win.ctl.settings, self.available(), quitting)
+        if act == rules.ASK and not self.can_ask():
+            act = rules.QUIT                        # 물을 수 없음 (창이 안 보임): 예전처럼 끄고 고른 값은 남기지 않음
         if act == rules.ASK:
             choice = (self.asker or self.ask)()
             if choice is None:
@@ -75,6 +92,11 @@ class TrayKeeper(QObject):
             self.hide_window()
             return False
         return True
+
+    def can_ask(self):
+        """묻는 상자를 띄울 수 있는지: 화면이 있고 창이 보이며 최소화돼 있지 않음"""
+        win = self.win
+        return not headless() and win.isVisible() and not win.isMinimized()
 
     def ask(self):
         """처음 닫을 때 묻는 상자: True(트레이로 보내기) / False(완전히 끄기) / None(취소·Esc·✕)"""
