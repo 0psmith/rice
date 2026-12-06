@@ -1,7 +1,9 @@
 """쌀먹 - 우편함 통신 (화면과 무관, Qt 없음). 운영 우편(관리자가 보낸 보석·코인·물건·글, 이슈 #69)과 오락실 주간 보상을
 한 목록으로 읽고 받습니다. 우편함 흐름(ui/arcade.py 의 ArcadeService)과 관리 창 '우편' 탭(ui/windows/admin.py)이 씁니다.
 서버 약속 (supabase/migrations/20261222000000_mail.sql, 설계 docs/plans/2026-12-06-운영-우편.md):
-- mail_inbox() -> {"now", "mail": [{id, title, body, gems, coins, items, created_at, expires_at, claimed_at}] (최근 30),
+- mail_inbox() -> {"now", "mail": [{id, title, body, gems, coins, items, sender, created_at, expires_at, claimed_at}] (최근 30),
+  sender 는 서버가 보낸 우편(환영 우편 등, 보낸 관리자 없음)이면 'SYSTEM', 관리자가 보냈으면 null
+  (20261226000000_welcome_mail.sql 이 더한 칸, 그 전 서버에는 없음),
   "arcade": [{id, game, week, rank, gems, created_at, claimed_at}] (최근 30)}. 오락실은 끝난 주를 먼저 정산.
   이 함수가 없는 예전 서버(404 / PGRST202)면 net.arcade.Arcade.mailbox (오락실만).
 - mail_claim(p_ids) -> 이번에 받음으로 바꾼 수 (내 것, 받지 않음, 기한이 없거나 지나지 않은 것만). 오락실은 arcade_claim.
@@ -11,7 +13,8 @@
 목록의 줄은 모두 같은 모양으로 정리합니다 (clean_mailbox):
   {"kind": "arcade" / "ops", "id": 서버 번호, "key": 농장 arcade.claimed 에 적는 번호 (오락실은 id, 운영 우편은 MAIL_KEY_BASE + id),
    "created_at", "claimed_at", "expires_at": epoch 초 또는 None, "gems", "coins": 0 이상 정수,
-   "items": 물건 [{"kind", "id", "n"}] (오락실은 []), 오락실은 "game", "week", "rank", 운영 우편은 "title", "body"}. 최근 것이 위.
+   "items": 물건 [{"kind", "id", "n"}] (오락실은 []), 오락실은 "game", "week", "rank",
+   운영 우편은 "title", "body", "sender" (보낸 이 글자 또는 None)}. 최근 것이 위.
 서버 오류 이름은 ADMIN_MESSAGES 의 한국어로 바꿔 AdminApiError 로, 앱에서 먼저 걸러낸 값은 AdminError 로 올립니다."""
 import datetime
 import re
@@ -25,6 +28,7 @@ from ssalmeok.net.client import ApiError, AuthError
 
 ARCADE, OPS = "arcade", "ops"   # 우편 종류
 TITLE_MAX = 40                  # 제목 글자 수 (서버와 같음)
+SENDER_MAX = 20                 # 보낸 이 글자 수 (서버는 'SYSTEM' 또는 null 만 줌)
 BODY_MAX = 500                  # 글 글자 수
 GEMS_MAX = 1000                 # 우편 하나의 보석
 COINS_MAX = 10_000_000          # 우편 하나의 코인
@@ -101,7 +105,8 @@ def clean_ops_rows(rows):
         if not rid or not title:
             continue
         out.append({"kind": OPS, "id": rid, "key": MAIL_KEY_BASE + rid, "title": title,
-                    "body": _text(r.get("body"), BODY_MAX), "gems": min(_whole(r.get("gems")), GEMS_MAX),
+                    "body": _text(r.get("body"), BODY_MAX), "sender": _text(r.get("sender"), SENDER_MAX).strip() or None,
+                    "gems": min(_whole(r.get("gems")), GEMS_MAX),
                     "coins": min(_whole(r.get("coins")), COINS_MAX), "items": clean_items(r.get("items")),
                     "created_at": P.parse_time(r.get("created_at")),
                     "expires_at": P.parse_time(r.get("expires_at")), "claimed_at": P.parse_time(r.get("claimed_at"))})
