@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.platform import autostart
+from ssalmeok.platform import autostart, elevation
 from ssalmeok.storage.save import export_name, read_import
 from ssalmeok.ui.theme.consts import GACHA_TABS, NORMAL_W, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
@@ -22,6 +22,7 @@ from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
 from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
+from ssalmeok.view import elevation as elevation_text
 from ssalmeok.view import scale
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
@@ -105,6 +106,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.fill_card_clear(lay)
         self.fill_ui_scale(lay)
         self.fill_autostart(lay)
+        self.fill_admin(lay)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
         self.fill_monitors(lay)
         self.fill_update(lay)
@@ -197,6 +199,14 @@ class SettingsWindow(RowsMixin, PopupWindow):
         title = "로그인 시 자동 실행" if sys.platform == "darwin" else "윈도우 시작 시 자동 실행"
         self.toggle(lay, title, desc, st == autostart.ON, self.set_autostart,
                     st != autostart.UNSUPPORTED)
+
+    def fill_admin(self, lay):
+        """[관리자 권한으로 다시 켜기] (이슈 #108): Windows 에서 지금 관리자 권한이 아닐 때만 보임 (platform/elevation.py). 글자는 view/elevation.py."""
+        self.admin_btn = None                   # 일반 권한일 때만 있는 [관리자 권한으로 다시 켜기]
+        if not elevation.offered():
+            return
+        self.admin_btn = self.action(lay, elevation_text.TITLE, elevation_text.DESC, elevation_text.BTN,
+                                     lambda _=False: self.win.restart_app(admin=True), obj="buy")
 
     def set_autostart(self, on):
         self.autostart_err = self.ctl.set_autostart(on) or ""     # 바꾼 뒤 controller 가 settings 를 알려 이 창이 다시 그려짐
