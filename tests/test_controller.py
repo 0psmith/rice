@@ -17,7 +17,7 @@ from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.ui.theme.consts import SETTINGS_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
 from ssalmeok.ui.windows.gacha import DexBox, PopPicture  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
@@ -237,7 +237,7 @@ class RefreshTest(WindowCase):
     def test_u1_gacha_after_reset(self):
         """U1/C5: 초기화 뒤 '내 동물' 탭에 예전 칸이 남지 않고, 가지지 않은 동물은 켜지지 않음"""
         win = self.window(animals={A0: 1})
-        win.open_gacha(1)
+        win.open_gacha(GACHA_TABS.index("내 동물"))
         g = win.gacha_win
         self.assertEqual(len([b for b in g.scroll.widget().findChildren(DexBox) if b.cb is not None]), 1)
         win.ctl.reset()

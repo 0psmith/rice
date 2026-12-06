@@ -1,5 +1,5 @@
 """쌀먹 Qt - 뽑기 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
-탭: 뽑기 / 내 동물(도감) (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
+탭: 뽑기 / 픽업(준비 중) / 내 동물(도감) (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
 누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
@@ -13,8 +13,10 @@ from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
-from ssalmeok.view.gacha import (dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
+from ssalmeok.view.gacha import (PICKUP_SOON, PICKUP_TITLE, dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
                                  multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
+PULL_TAB, PICKUP_TAB, DEX_TAB = (GACHA_TABS.index(n) for n in ("뽑기", "픽업", "내 동물"))   # 탭 번호는 이름으로 찾음
+
 
 class PopPicture(QWidget):
     """그림을 작게 시작해 살짝 튀어나오며(0.35초) 제 크기가 되는 표시. 도트가 흐려지지 않게 확대합니다."""
@@ -80,7 +82,7 @@ class GachaWindow(PopupWindow):
     def __init__(self, win):
         """win: MainWindow (부모로 두면 같은 스타일시트(스킨·글꼴)를 물려받아 스킨을 바꾸면 같이 바뀜)"""
         super().__init__(win, "뽑기", "gachawin")
-        self.tab = 0                    # 0 뽑기 / 1 내 동물
+        self.tab = 0                    # GACHA_TABS 의 번호: 뽑기 / 픽업 / 내 동물
         self.dex_mode = 0               # 도감 선택 대상: 0 = 화면 안 동물 칸, 1 = 작업표시줄 동물 칸
         self.result = None              # 가장 최근 뽑기 결과 (저장 안 함): 1회면 dict, 연속 뽑기면 결과 list
         self._pulls = 0                 # 뽑은 횟수 (결과가 바뀌면 다시 그리려는 표시)
@@ -114,7 +116,7 @@ class GachaWindow(PopupWindow):
     def select_tab(self, i):
         if i != self.tab:
             self.tab = i
-            if i != 0:
+            if i != PULL_TAB:
                 self.result = None      # 뽑기 탭을 나가면 결과 그림은 홍보 그림으로 돌아감
             self.dex_msg = ""
             self._to_top = True
@@ -135,7 +137,7 @@ class GachaWindow(PopupWindow):
             self.result = None
             self.dex_msg = ""
             self._stills.clear()                   # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
-        self.refresh("all" in kinds or (self.tab == 1 and "animals" in kinds))
+        self.refresh("all" in kinds or (self.tab == DEX_TAB and "animals" in kinds))
 
     def shape(self):
         """지금 탭의 '모양'. 같으면 다시 만들지 않습니다 (보석 숫자만 바뀐 경우)."""
@@ -146,7 +148,7 @@ class GachaWindow(PopupWindow):
         도감은 동물이 바뀔 때만 다시 만듭니다 (보석이 늘 때마다 스크롤 위치가 튀지 않게)."""
         self.take_pending()
         self.gem_box.set_amount(self.game.gems)
-        if self.tab == 1:
+        if self.tab != PULL_TAB:                   # 픽업(정적)·내 동물(도감)은 모양 비교 없이 force일 때만
             if force:
                 self._sig = None
                 self.rebuild()
@@ -160,11 +162,26 @@ class GachaWindow(PopupWindow):
     def rebuild(self):
         keep = 0 if self._to_top else None
         self._to_top = False
-        if self.tab == 0:
+        if self.tab == PULL_TAB:
             content = self.build_pull()
+        elif self.tab == PICKUP_TAB:
+            content = self.build_pickup()
         else:
             content = self.build_dex()
         self.swap(self.scroll, content, keep)
+
+    # ----- 픽업 탭 -----
+    def build_pickup(self):
+        """이벤트 픽업 뽑기 자리. 아직 준비 중이라 안내 글만 가운데에 둡니다."""
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(14, 8, 14, 12)
+        lay.addStretch(1)
+        lay.addWidget(label(PICKUP_TITLE, "gold9"), 0, Qt.AlignHCenter)
+        lay.addSpacing(6)
+        lay.addWidget(label(PICKUP_SOON, "sub"), 0, Qt.AlignHCenter)
+        lay.addStretch(2)
+        return content
 
     # ----- 뽑기 탭 -----
     def still(self, aid, zoom):
