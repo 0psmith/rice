@@ -7,6 +7,7 @@ import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
 import { newFarm } from '../src/core/farm'
 import { BOOSTS, Game } from '../src/core/game'
+import { cssString, fontLook } from '../src/ui/theme'
 import * as V from '../src/ui/view'
 
 const DIR = new URL('./golden_view/', import.meta.url)
@@ -42,6 +43,9 @@ describe('배율 표시 (rates.json)', () => {
   })
   it('ratesBadge 가 파이썬과 같음 (반올림이 딱 반이면 짝수 쪽)', () => {
     for (const cs of g.cases) expect(V.ratesBadge(cs.rates), JSON.stringify(cs.rates)).toEqual(cs.badge)
+  })
+  it('rateText 가 파이썬 .2f 와 같음 (1.115 처럼 반에 가깝지만 반이 아닌 값은 그대로, 정확히 반이면 짝수 쪽)', () => {
+    for (const [v, text] of g.texts) expect(V.rateText(v), String(v)).toBe(text)
   })
 })
 
@@ -141,5 +145,18 @@ describe('그 밖의 글자', () => {
     expect(V.providerName('kakao')).toBe('카카오')
     expect(V.providerName('google')).toBe('Google')
     expect(V.providerName('discord')).toBe('디스코드')
+  })
+})
+
+describe('글꼴 이름 넣기 (theme.ts)', () => {
+  it('cssString: 따옴표·역슬래시를 이스케이프해 CSS 글자 밖으로 나가지 않음', () => {
+    expect(cssString('Malgun Gothic')).toBe('"Malgun Gothic"')
+    expect(cssString('a"b\\c')).toBe('"a\\"b\\\\c"')
+    expect(cssString('x";} body{color:red')).toBe('"x\\";} body{color:red"')
+  })
+  it('fontLook: 파일 없는 글꼴은 이름을 따옴표 안에 이스케이프해서', () => {
+    const t = new ContentTables()
+    t.set('font', t.items('font').map((f) => (f.id === 'default' ? { ...f, data: { ...f.data, family: 'Evil"Font\\' } } : f)))
+    expect(fontLook(t, 'default').family.startsWith('"Evil\\"Font\\\\", ')).toBe(true)
   })
 })

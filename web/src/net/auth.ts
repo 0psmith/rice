@@ -3,10 +3,11 @@
 // - 로그인 방법: Google·Kakao·Discord (SERVER.providers, net/config.py 와 같음). Supabase Auth PKCE: signInWithOAuth 가 제공자 화면으로 보내고,
 //   로그인하고 돌아오면 supabase-js(detectSessionInUrl)가 주소의 ?code= 를 읽어 세션을 만듭니다.
 // - 토큰은 supabase-js 가 localStorage 에 둡니다 (여러 탭이면 잠금으로 새로 받기 한 번만).
-// - 계정 합치기·삭제·로그인 방법 연결은 웹 1차에서 하지 않습니다 (서버 함수를 부르지 않음).
+// - 계정 합치기·삭제·로그인 방법 연결은 웹 1차에서 하지 않습니다. 서버 함수(Edge Function)는 닉네임 화면의 [다른 계정으로 로그인]에서
+//   방금 만들어진 빈 계정을 지울 때(account-cleanup-new, PC 의 '빈 계정 지우기'와 같음)만 부릅니다.
 import { SERVER } from '../core/data'
 import { pyStrip } from '../core/farm'
-import { type Api, ApiError, AuthError, OnlineError, friendly } from './api'
+import { type Api, ApiError, AuthError, NetError, OnlineError, friendly } from './api'
 
 /** 서버가 알려 주는 로그인한 사람 (supabase 사용자에서 필요한 것만) */
 export interface AuthUser {
@@ -35,6 +36,10 @@ export interface AuthClientLike {
     signInWithOAuth(credentials: { provider: 'google' | 'kakao' | 'discord'; options?: { redirectTo?: string } }): Promise<{ error: SbError | null }>
     signOut(options?: { scope?: 'local' | 'global' | 'others' }): Promise<{ error: SbError | null }>
     onAuthStateChange(callback: (event: string, session: { user: SbUser } | null) => void): { data: { subscription: { unsubscribe(): void } } }
+  }
+  /** Edge Function 부르기 (빈 계정 지우기에만 씀). 로그인한 사람의 토큰을 supabase-js 가 Bearer 로 붙임 */
+  functions?: {
+    invoke(name: string, options?: { body?: Record<string, unknown> }): Promise<{ data: unknown; error: { message?: string; context?: unknown } | null }>
   }
 }
 
@@ -113,6 +118,9 @@ export interface Auth {
   myProfile(): Promise<Record<string, unknown> | null>
   /** 처음 로그인한 사람의 프로필을 만듦. 만든 프로필 */
   createProfile(nickname: string): Promise<Record<string, unknown> | null>
+  /** 방금 만들어진 빈 계정(프로필 없음, 15분 안)을 서버에서 지움 (파이썬 net/account.py cleanup_new_account 의 Edge Function
+   * account-cleanup-new). 이미 쓰던 계정이면 AccountError('not_new'). 로그아웃은 하지 않음 (부르는 쪽이 함) */
+  cleanupNew(): Promise<void>
 }
 
 /** client: supabase-js 클라이언트(makeClient()), api: 로그인한 통로(makeApi(client)), where: 지금 페이지 주소 */
@@ -174,6 +182,32 @@ export function makeAuth(client: AuthClientLike, api: Api, where: LocationLike =
       } catch (e) {
         throw mapAccountError(e)
       }
+    },
+
+    async cleanupNew() {
+      if (!client.functions) throw new OnlineError('빈 계정을 지울 수 없어요.')
+      await needLogin()
+      let res: Awaited<ReturnType<NonNullable<AuthClientLike['functions']>['invoke']>>
+      try {
+        res = await client.functions.invoke('account-cleanup-new', { body: {} })
+      } catch (e) {
+        throw new NetError(undefined, e)
+      }
+      if (res.error) {
+        // 서버가 {error: "<코드>"} 로 거절함 (not_new, unauthorized 등). 답을 못 읽으면 닿지 않은 것으로 봄
+        let code = ''
+        const ctx = res.error.context as { json?: () => Promise<unknown> } | undefined
+        try {
+          const body = await ctx?.json?.()
+          if (body !== null && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string') code = (body as { error: string }).error
+        } catch {
+          // 답이 JSON 이 아님
+        }
+        if (!code) throw new NetError()
+        throw new AccountError(code)
+      }
+      const d = res.data
+      if (d === null || typeof d !== 'object' || !(d as { ok?: unknown }).ok) throw new AccountError('bad_reply', '서버 응답 모양이 이상해요.')
     },
   }
 }

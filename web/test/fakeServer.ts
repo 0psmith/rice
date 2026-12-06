@@ -14,7 +14,7 @@
 //   없는 열을 고르면 400(42703), 쓰면 400(PGRST204) — 보석 열이 없는 예전 서버는 oldGems, 예약 열(effective_at·prev)이 없는
 //   예전 서버는 oldContent 를 켭니다. 열을 줄이려면 `select` 의 columns 에 적은 것만 돌려줍니다.
 // RPC: policy_head, game_policy, game_rates, current_season, policy_seen, push_presses(p_gems 포함, oldGems 면 p_gems 를 모름), touch_save, report_device,
-//   my_profile, create_profile. srv.rpcs 에 더하거나 덮어쓸 수 있고, dropPolicy() 는 정책 함수를 없앱니다(예전 서버: 404 PGRST202).
+//   my_profile, create_profile, leaderboard(srv.leaders), period_leaderboard(srv.periodRows), my_periods(srv.myPresses). srv.rpcs 에 더하거나 덮어쓸 수 있고, dropPolicy() 는 정책 함수를 없앱니다(예전 서버: 404 PGRST202).
 // 저장 막기 (서버 트리거, 진짜와 같은 차례: 최소 버전 -> 시즌 -> 더 새 버전): 최소 버전보다 낮음·더 새 버전을 낮은 버전이 덮음
 //   = save_version_older (hint 로 둘을 가름), 시즌이 지금과 다름 = season_changed / season_invalid.
 // saves·press_inbox 는 부른 사람의 줄만 보이고, user_id 필터는 줄의 칸이 아니라 부른 사람과 비교합니다. upsert 는 merge-duplicates
@@ -144,6 +144,16 @@ export class FakeServer {
   readonly requests: Request[] = []
   /** RPC 이름 -> 처리기. 더하거나 덮어쓸 수 있음 */
   readonly rpcs = new Map<string, (args: Row, uid: string | null) => unknown>()
+  // ----- 순위 (leaderboard / period_leaderboard / my_periods, 파이썬 online_fake.py 와 같은 흉내) -----
+  /** leaderboard 의 답 (그대로) */
+  leaders: unknown[] = []
+  /** 'global|week|0' 처럼 '범위|기간|back' -> 줄 목록 (d_from / d_to 는 서버 시각의 한국 날짜로 여기서 붙임) */
+  readonly periodRows = new Map<string, Row[]>()
+  /** 기간 -> 내가 그 기간(이번)에 친 수 */
+  myPresses: Record<string, number> = {}
+  /** period_leaderboard / my_periods 를 서버 오류(500)로 답함 */
+  periodFail = false
+  mineFail = false
 
   private lastStamp = 0
 
@@ -160,6 +170,71 @@ export class FakeServer {
     r.set('policy_head', () => this.policyHead())
     r.set('game_policy', () => this.gamePolicy())
     r.set('policy_seen', (a, uid) => this.policySeen(a, uid))
+    r.set('leaderboard', (a, uid) => this.leaderboard(a, uid))
+    r.set('period_leaderboard', (a, uid) => this.periodLeaderboard(a, uid))
+    r.set('my_periods', (_a, uid) => this.myPeriods(uid))
+  }
+
+  // ===== 순위 =====
+  /** 서버 시각의 한국 날짜 ('YYYY-MM-DD') */
+  kstToday(): string {
+    return new Date(this.serverTime() + 9 * 3600_000).toISOString().slice(0, 10)
+  }
+
+  /** 서버 private.period_range 흉내: [시작, 끝) (주는 월요일 시작, 시즌은 그 시즌 시작일 ~ 다음 시즌 시작일 또는 내일). 모르면 null */
+  periodRange(period: unknown, back: number): [string, string] | null {
+    const day = (d: Date) => d.toISOString().slice(0, 10)
+    const t = new Date(`${this.kstToday()}T00:00:00Z`)
+    const plus = (d: Date, n: number) => new Date(d.getTime() + n * 86400_000)
+    if (period === 'day') {
+      const s = plus(t, -back)
+      return [day(s), day(plus(s, 1))]
+    }
+    if (period === 'week') {
+      const s = plus(t, -(((t.getUTCDay() + 6) % 7) + 7 * back))
+      return [day(s), day(plus(s, 7))]
+    }
+    if (period === 'month') {
+      const m = t.getUTCFullYear() * 12 + t.getUTCMonth() - back
+      return [day(new Date(Date.UTC(Math.floor(m / 12), m % 12, 1))), day(new Date(Date.UTC(Math.floor((m + 1) / 12), (m + 1) % 12, 1)))]
+    }
+    if (period === 'season') {
+      const i = this.seasons.length - 1 - back
+      if (i < 0) return null
+      const kst = (iso: string) => day(new Date(Date.parse(iso) + 9 * 3600_000))
+      const next = this.seasons[i + 1]
+      return [kst(this.seasons[i].started_at), next ? kst(next.started_at) : day(plus(t, 1))]
+    }
+    return null
+  }
+
+  private leaderboard(a: Row, uid: string | null): unknown[] {
+    if (uid === null) fail('not_logged_in')
+    if (a.scope !== 'global' && a.scope !== 'friends') fail('scope_invalid')
+    return structuredClone(this.leaders)
+  }
+
+  private periodLeaderboard(a: Row, uid: string | null): Row[] {
+    if (uid === null) fail('not_logged_in')
+    const scope = a.scope
+    const back = a.back ?? 0
+    if (scope !== 'global' && scope !== 'friends') fail('scope_invalid')
+    if (typeof back !== 'number' || !Number.isInteger(back) || back < 0 || back > 366) fail('period_invalid')
+    const range = this.periodRange(a.period, back)
+    if (range === null) fail('period_invalid')
+    if (this.periodFail) throw apiErrorFrom(500, { message: '서버 오류 흉내' })
+    const lim = Math.min(Math.max(Number(a.lim) || 50, 1), 100)
+    const rows = (this.periodRows.get(`${scope}|${a.period}|${back}`) ?? []).slice(0, lim)
+    return rows.map((r) => ({ ...r, d_from: range[0], d_to: range[1] }))
+  }
+
+  private myPeriods(uid: string | null): Row[] {
+    if (uid === null) fail('not_logged_in')
+    if (this.mineFail) throw apiErrorFrom(500, { message: '서버 오류 흉내' })
+    return ['day', 'week', 'month'].map((p) => {
+      const [f, t] = this.periodRange(p, 0) as [string, string]
+      return { period: p, presses: this.myPresses[p] ?? 0, d_from: f, d_to: t }
+    })
   }
 
   // ===== 사용자 =====

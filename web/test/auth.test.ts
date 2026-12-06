@@ -278,6 +278,42 @@ describe('프로필', () => {
   })
 })
 
+describe('빈 계정 지우기 cleanupNew (Edge Function account-cleanup-new)', () => {
+  function withFunctions(reply: () => Promise<{ data: unknown; error: { message?: string; context?: unknown } | null }>, uid: string | null = 'u1') {
+    const fa = new FakeAuth()
+    if (uid) fa.user = sbUser(uid)
+    const calls: [string, unknown][] = []
+    const functions = {
+      invoke: (name: string, options?: { body?: Record<string, unknown> }) => {
+        calls.push([name, options?.body])
+        return reply()
+      },
+    }
+    const auth = makeAuth({ auth: fa as unknown as AuthClientLike['auth'], functions }, new FakeServer().api(uid), loc('https://a.test/'))
+    return { auth, calls }
+  }
+
+  it('{ok: true} 면 끝 (빈 본문으로 부름)', async () => {
+    const { auth, calls } = withFunctions(async () => ({ data: { ok: true }, error: null }))
+    await auth.cleanupNew()
+    expect(calls).toEqual([['account-cleanup-new', {}]])
+  })
+
+  it('이미 쓰던 계정이면 AccountError(not_new)', async () => {
+    const context = { json: async () => ({ error: 'not_new' }) }
+    const { auth } = withFunctions(async () => ({ data: null, error: { message: 'Edge Function returned a non-2xx status code', context } }))
+    await expect(auth.cleanupNew()).rejects.toMatchObject({ code: 'not_new' })
+  })
+
+  it('로그인하지 않았으면 부르지 않음, 이상한 답은 bad_reply', async () => {
+    const anon = withFunctions(async () => ({ data: { ok: true }, error: null }), null)
+    await expect(anon.auth.cleanupNew()).rejects.toBeInstanceOf(AuthError)
+    expect(anon.calls).toEqual([])
+    const odd = withFunctions(async () => ({ data: 'hello', error: null }))
+    await expect(odd.auth.cleanupNew()).rejects.toMatchObject({ code: 'bad_reply' })
+  })
+})
+
 describe('진짜 클라이언트와 맞음', () => {
   it('supabase-js 클라이언트를 그대로 makeAuth 에 넘길 수 있음 (타입 점검)', () => {
     const real: AuthClientLike = makeClient({ storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, detectSessionInUrl: false, autoRefreshToken: false })

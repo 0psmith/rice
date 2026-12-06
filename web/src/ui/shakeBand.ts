@@ -398,6 +398,13 @@ export function shakeHint(mode: ShakeMode): string {
     : `띠를 ${S.SHAKE_TAP_NEED}번 눌러요!`
 }
 
+/** 설정 화면에 보일 상태 한 줄 (모드별) */
+export function shakeStatus(mode: ShakeMode): string {
+  if (mode === 'shake') return '폰을 흔들어 받아요. 띠를 눌러도 돼요.'
+  if (mode === 'ask') return '처음 화면을 누를 때 움직임 권한을 물어요.'
+  return '움직임을 쓸 수 없어 띠를 눌러 받아요.'
+}
+
 export class ShakeBand {
   readonly ctl: ShakeController
   readonly el: HTMLElement

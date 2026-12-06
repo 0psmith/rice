@@ -56,3 +56,35 @@ export function fmt(n: number): string {
   const fracText = frac ? '.' + String(frac).padStart(2, '0').replace(/0+$/, '') : ''
   return group(whole.toString()) + fracText + UNITS[k - 1]
 }
+
+/** 파이썬 f"{x:.{digits}f}": 이진수 값 그대로 반올림하고, 정확히 반일 때만 짝수 쪽 (JS toFixed 는 정확히 반이면 큰 쪽).
+ * 1.115 (이진수로는 1.11499…) -> '1.11', 0.125 (정확히 반) -> '0.12' */
+export function pyFixed(x: number, digits: number): string {
+  const plain = x.toFixed(digits)
+  if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return plain
+  // 1e21 아래의 double 은 소수 100자리 안에서 정확히 끝남 (아주 작은 값은 반이 될 수 없음)
+  const exact = Math.abs(x).toFixed(100)
+  const dot = exact.indexOf('.')
+  if (!/^50*$/.test(exact.slice(dot + 1 + digits))) return plain // 반이 아님: toFixed 가 파이썬과 같음
+  let n = BigInt(exact.slice(0, dot) + exact.slice(dot + 1, dot + 1 + digits))
+  if (n % 2n === 1n) n += 1n // 정확히 반: 짝수 쪽
+  let s = n.toString().padStart(digits + 1, '0')
+  if (digits > 0) s = `${s.slice(0, s.length - digits)}.${s.slice(s.length - digits)}`
+  return (x < 0 ? '-' : '') + s
+}
+
+/** 파이썬 round(x, digits) (실수): 정확한 값으로 반올림, 정확히 반이면 짝수 쪽 */
+export function pyRound(x: number, digits: number): number {
+  return Number(pyFixed(x, digits))
+}
+
+/** 파이썬 f"{x:g}" (유효 숫자 6자리, 끝의 0 은 뗌, 아주 크거나 작으면 지수 꼴) */
+export function pyG(x: number): string {
+  if (!Number.isFinite(x)) return x > 0 ? 'inf' : x < 0 ? '-inf' : 'nan'
+  if (x === 0) return Object.is(x, -0) ? '-0' : '0'
+  const [mant, ex] = x.toExponential(5).split('e')
+  const exp = Number(ex)
+  const strip = (s: string) => (s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s)
+  if (exp < -4 || exp >= 6) return `${strip(mant)}e${exp < 0 ? '-' : '+'}${String(Math.abs(exp)).padStart(2, '0')}`
+  return strip(x.toFixed(5 - exp))
+}

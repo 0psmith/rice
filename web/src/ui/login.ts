@@ -79,14 +79,28 @@ export function renderNickname(el: HTMLElement, app: App): void {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) void submit()
   })
+  const online = h('p', { class: 'error online-error', role: 'alert' })
   el.append(
     h(
       'div',
       { class: 'center-box' },
       h('h2', { text: FIRST_SECTION }),
+      online,
       h('div', { class: 'card' }, h('strong', { text: FIRST_TITLE }), h('p', { text: FIRST_TEXT }), h('div', { class: 'nick-row' }, input, go), err),
-      h('button', { class: 'btn ghost small', type: 'button', text: '다른 계정으로 로그인', onclick: () => void app.logout() }),
+      // PC 계정 창의 '다른 방법으로 이미 가입했어요' -> [빈 계정 지우기] 와 같음: 방금 만들어진 빈 계정을 지우고 로그아웃
+      h('p', { class: 'muted small', text: '다른 방법으로 이미 가입했다면, 방금 만들어진 빈 계정을 지우고 원래 쓰던 방법으로 다시 로그인해요.' }),
+      h('button', { class: 'btn ghost small', type: 'button', text: '다른 계정으로 로그인', onclick: () => void app.logout(true) }),
     ),
   )
+  updateNickname(el, app)
   setTimeout(() => input.focus(), 0)
+}
+
+/** 닉네임 화면의 온라인 오류 글만 고침 (입력한 닉네임은 그대로) */
+export function updateNickname(el: HTMLElement, app: App): void {
+  const p = el.querySelector<HTMLElement>('.online-error')
+  if (!p) return
+  const text = app.online.error
+  if (p.textContent !== text) p.textContent = text
+  p.hidden = !text
 }

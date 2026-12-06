@@ -238,6 +238,28 @@ describe('계정이 바뀌면 새로 읽기 (판정 17)', () => {
     expect(t.s.store.loadRecord()?.total).toBe(1) // 이 기기 기록은 그대로
   })
 
+  it('닉네임 화면의 [다른 계정으로 로그인]: 방금 만든 빈 계정을 지우고 로그아웃 (PC 빈 계정 지우기)', async () => {
+    c.srv.users.get('u1')!.profile = null
+    const t = c.makeTab()
+    await started(t)
+    expect(t.s.online.needProfile).toBe(true)
+    await t.s.logout(true)
+    expect(c.auth.cleaned).toEqual(['u1'])
+    expect(c.srv.users.has('u1')).toBe(false)
+    expect(c.auth.user).toBeNull()
+    expect(t.reloads).toBe(1)
+  })
+
+  it('닉네임을 이미 정한 계정은 지우지 않고 로그아웃만', async () => {
+    const t = c.makeTab()
+    await started(t)
+    await t.s.logout(true)
+    expect(c.auth.cleaned).toEqual([])
+    expect(c.srv.users.has('u1')).toBe(true)
+    expect(c.auth.user).toBeNull()
+    expect(t.reloads).toBe(1)
+  })
+
   it('처음 로그인(로그인 안 함 -> 로그인)은 새로 읽지 않음', async () => {
     c = setup(null)
     const t = c.makeTab()

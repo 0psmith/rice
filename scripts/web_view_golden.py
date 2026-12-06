@@ -18,6 +18,15 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py 를 바꾸면 �
   progress.json  {"crops": [{"st", "pct", "stage_text"}], "levels": [{"exp", "total", "lines", "tip", "progress": [레벨, 글자, 비율]}]}
   rates.json     {"names": {...}, "cases": [{"rates", "badge": [글자, 말풍선] | null}]}
   macro.json     {"BAND_TEXT", "MINI_BAND_TEXT", "CARD_TEXT", "SURPRISE", "LOCK"}
+  rates.json 의 texts = [[값, rate_text(값)]] (파이썬 .2f 반올림: 이진수로 정확히 반일 때만 짝수 쪽)
+  shop.json      {"tabs": SHOP_TAB_SECTIONS, "cases": [{"name", "farm", "total", "pre": [단계], "font_bad": [글꼴 id], "preview",
+                  "has_art": [배경 그림이 있는 스킨 id], "items": [탭마다 tab_items 결과]}]}
+                  pre 의 단계는 scripts/web_golden.py 와 같은 모양 (buy / level_boost). items 의 튜플(key)은 배열로
+  gacha.json     {"odds": [{"rates", "text"}], "farms": [{"farm", "rates", "hide", "pull_info", "multi_tip", "dex_modes",
+                  "dex_cells": [화면 안, 작업표시줄], "exchange_question", "exchange_button"}], "results": [{"res", "lines"}],
+                  "multi": [{"results", "cells", "summary"}], "dex_hint": [화면 안, 작업표시줄], "toggle": [{"status", "walk", "text"}]}
+                  hide: 숨긴 펫 id (그 펫에 hidden 을 붙인 목록으로 돌림)
+  ranking.json   view/online.py 의 순위 글자와 net/social.py 의 정리 함수 (날짜는 'YYYY-MM-DD' 글자, 없으면 null)
 
 [난수 ScriptRng] 정해 둔 숫자를 차례로 내놓습니다. 웹도 같은 것을 만들어 씁니다.
   random()        -> 다음 숫자
@@ -25,12 +34,21 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py 를 바꾸면 �
   choice(seq)     -> seq[int(random() * len(seq))]    (CPython 의 choice 는 random() 을 쓰지 않으므로 이 정의로 맞춤)
 
 파일은 UTF-8(한글 그대로), 줄바꿈 LF, 끝에 줄바꿈 하나. 항목마다 한 줄입니다."""
+import copy
+import datetime
 import importlib.util
 import json
 import pathlib
 import random
 
-from ssalmeok.view import macro, progress, rates, sprites
+from ssalmeok.core import animals as animal_list
+from ssalmeok.core import content
+from ssalmeok.core.balance.cosmetics import FONT_BY_ID
+from ssalmeok.core.balance.levels import LEVELS
+from ssalmeok.core.farm import new_farm
+from ssalmeok.core.game import Game
+from ssalmeok.net import social
+from ssalmeok.view import gacha, macro, online, progress, rates, shop, sprites
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "web" / "test" / "golden_view"
@@ -223,7 +241,11 @@ RATE_CASES = [
     {"exp": 2, "gacha_animal": 0.3}, {"gacha_animal": 0.5, "gacha_cost": 0.8}, {"exp": 0.25, "grow": 0.25},
     {"exp": 1.25, "grow": 10}, {"exp": "x"}, {"exp": 99}, {"gem": 0.1, "gacha_cost": 10}, {"exp": 1.125}, {"grow": 2.375},
     {"gacha_animal": 0.125}, {"gacha_animal": 0.07},
+    {"exp": 1.115}, {"grow": 2.675}, {"gacha_animal": 0.015}, {"gacha_animal": 0.025}, {"gacha_animal": 0.03125},
 ]
+
+# rate_text 를 바로 보는 값 (이진수로 반에 가깝지만 반이 아닌 값과 정확히 반인 값)
+RATE_TEXTS = [1.115, 2.675, 0.015, 0.025, 0.125, 0.375, 1.005, 2.5, 0.045, 9.995, 0.1 + 0.2, 1 / 3, 10.0, 0.0, 1.125, 2.375]
 
 
 def build_rates():
@@ -231,7 +253,7 @@ def build_rates():
     for r in RATE_CASES:
         b = rates.rates_badge(r)
         cases.append({"rates": r, "badge": None if b is None else list(b)})
-    return {"names": rates.RATE_NAMES, "cases": cases}
+    return {"names": rates.RATE_NAMES, "cases": cases, "texts": [[v, rates.rate_text(v)] for v in RATE_TEXTS]}
 
 
 def build_macro():
@@ -239,9 +261,246 @@ def build_macro():
             "SURPRISE": macro.SURPRISE, "LOCK": macro.LOCK}
 
 
+
+# ---------- 상점 줄 (view/shop.py) ----------
+def _farm(**kw):
+    f = new_farm()
+    f.update(copy.deepcopy(kw))
+    return f
+
+
+def _crop(name, level=1, stage=0, progress=0.0):
+    return {"id": name, "level": level, "stage": stage, "progress": progress}
+
+
+def _all_crops(level=1):
+    from ssalmeok.core.balance.crops import CROPS
+    return [_crop(c["name"], level) for c in CROPS]
+
+
+def _has_art(sid):
+    return any(content.file_of("skin", sid, k) for k in ("normal", "mini"))
+
+
+def _jsonable(v):
+    """튜플은 배열로 (dict·list 안까지)"""
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
+    return v
+
+
+SHOP_CASES = [
+    # (이름, 농장, 총 횟수, 미리 할 단계, 불러오지 못한 글꼴, 미리보기)
+    ("new", _farm(), 0, [], [], None),
+    ("level3_coins", _farm(coins=5000, exp=900, gems=3), 900, [], [], None),
+    ("rich", _farm(coins=10 ** 7, gems=500, exp=5 * 10 ** 6, auto=True, crops=_all_crops(3),
+                   skins=["green", "blue", "spring"], skin="spring", fonts=["default", "galmuri"], font="galmuri",
+                   effects=["rain"], animal_slots=10, walk_slots=3), 4 * 10 ** 6, [], [], None),
+    ("boosts_on", _farm(coins=10 ** 6, gems=20, exp=40000), 40000,
+     [{"op": "buy", "act": "boost", "arg": "b2"}, {"op": "level_boost", "mult": 2}], [], None),
+    ("max_level_crop", _farm(coins=123, gems=1, exp=200, crops=[_crop("데이지", 99), _crop("쌀", 2)],
+                             walk_slots=10, skins=["green", "blue"], skin="green"), 200, [], ["galmuri"],
+     {"skin": "spring", "font": "galmuri"}),
+    ("preview", _farm(coins=999999, gems=2), 0, [], [], {"skin": "blue", "effect": "rain"}),
+    # 작물이 열리는 레벨 바로 밑과 딱 그 레벨 (Lv. 40 인삼): 경계 확인
+    ("unlock_below", _farm(coins=10 ** 6, exp=LEVELS[38]), LEVELS[38], [], [], None),
+    ("unlock_at", _farm(coins=10 ** 6, exp=LEVELS[39]), LEVELS[39], [], [], None),
+]
+
+
+def build_shop():
+    gw = _web_golden()
+    cases = []
+    for name, farm, total, pre, bad, preview in SHOP_CASES:
+        keep = {k: FONT_BY_ID[k]["ok"] for k in bad}
+        try:
+            for k in bad:
+                FONT_BY_ID[k]["ok"] = False
+            clock = gw.Clock()
+            game = Game(copy.deepcopy(farm), clock=clock, rng=gw.ScriptRng([]), total=total)
+            start = copy.deepcopy(game.farm)
+            for step in pre:
+                gw.apply(game, clock, step)
+            items = [_jsonable(shop.tab_items(game, t, _has_art, preview)) for t in range(len(shop.SHOP_TAB_SECTIONS))]
+        finally:
+            for k, ok in keep.items():
+                FONT_BY_ID[k]["ok"] = ok
+        cases.append({"name": name, "farm": start, "total": total, "pre": pre, "font_bad": bad, "preview": preview,
+                      "has_art": [s["id"] for s in content.items("skin") if _has_art(s["id"])], "items": items})
+    return {"tabs": shop.SHOP_TAB_SECTIONS, "cases": cases}
+
+
+# ---------- 뽑기 글자 (view/gacha.py) ----------
+GACHA_ODDS = [None, {"gacha_animal": 0.6}, {"gacha_animal": 1.0}, {"gacha_animal": 0.01}, {"gacha_animal": 0.123},
+              {"gacha_animal": 0.333}, {"gacha_animal": 0.07}, {"gacha_animal": 0.015}, {"gacha_animal": 0.025},
+              {"gacha_animal": 0.95}, {"gacha_animal": 0.3, "gacha_cost": 2}]
+
+GACHA_FARMS = [
+    # (농장, 배율, 숨긴 펫)
+    (_farm(), None, []),
+    (_farm(gems=5), None, []),
+    (_farm(gems=49), None, []),
+    (_farm(gems=50, animals={"cat": 1, "dog": 3, "lion": 2}, animal_on=["cat", "dog"], walk_on=["lion"]), None, []),
+    (_farm(gems=1234, animals={"cat": 1, "unknown_pet": 4}, animal_on=["unknown_pet", "cat"], animal_slots=5),
+     {"gacha_cost": 1.5}, []),
+    (_farm(gems=7, animals={"cat": 2, "fox": 1}, walk_on=["fox", "cat"], walk_slots=2), {"gacha_cost": 0.1}, ["cat", "dog"]),
+]
+
+GACHA_RESULTS = [
+    {"kind": "animal", "id": "cat", "count": 1},
+    {"kind": "animal", "id": "dog", "count": 3},
+    {"kind": "animal", "id": "no_such_pet", "count": 1},
+    {"kind": "gem", "amount": 1},
+    {"kind": "gem", "amount": 1200},
+    {"kind": "coin", "amount": 12345},
+    {"kind": "coin", "amount": 10},
+]
+
+GACHA_MULTI = [
+    [],
+    [{"kind": "coin", "amount": 100}] * 10,
+    [{"kind": "animal", "id": "cat", "count": 1}, {"kind": "animal", "id": "cat", "count": 2},
+     {"kind": "coin", "amount": 7000}, {"kind": "gem", "amount": 1}, {"kind": "coin", "amount": 5345},
+     {"kind": "animal", "id": "fox", "count": 4}, {"kind": "gem", "amount": 1}, {"kind": "coin", "amount": 10},
+     {"kind": "animal", "id": "unknown_pet", "count": 1}, {"kind": "coin", "amount": 1000000}],
+    [{"kind": "gem", "amount": 1}, {"kind": "gem", "amount": 1}],
+]
+
+
+def build_gacha():
+    gw = _web_golden()
+    odds = []
+    for r in GACHA_ODDS:
+        game = Game(_farm(), clock=gw.Clock(), rng=gw.ScriptRng([]))
+        if r:
+            game.set_rates(r)
+        odds.append({"rates": r, "text": gacha.odds_text(game)})
+    farms = []
+    keep = [dict(a) for a in animal_list.ANIMALS]
+    for farm, r, hide in GACHA_FARMS:
+        if hide:
+            animal_list.set_animals([dict(a, hidden=True) if a["id"] in hide else dict(a) for a in keep])
+        try:
+            game = Game(copy.deepcopy(farm), clock=gw.Clock(), rng=gw.ScriptRng([]))
+            if r:
+                game.set_rates(r)
+            info = gacha.pull_info(game)
+            farms.append({"farm": copy.deepcopy(game.farm), "rates": r, "hide": hide, "pull_info": info,
+                          "multi_tip": gacha.multi_tip(info), "dex_modes": _jsonable(gacha.dex_modes(game.farm)),
+                          "dex_cells": [gacha.dex_cells(game.farm, False), gacha.dex_cells(game.farm, True)],
+                          "exchange_question": gacha.exchange_question(game),
+                          "exchange_button": gacha.exchange_button(game)})
+        finally:
+            if hide:
+                animal_list.set_animals(keep)
+    results = [{"res": res, "lines": gacha.result_lines(res)} for res in GACHA_RESULTS]
+    multi = [{"results": rs, "cells": gacha.multi_cells(rs), "summary": gacha.multi_summary(rs)} for rs in GACHA_MULTI]
+    toggle = [{"status": st, "walk": w, "text": gacha.toggle_message(st, w)}
+              for st in ("on", "off", "full", None) for w in (False, True)]
+    return {"odds": odds, "farms": farms, "results": results, "multi": multi,
+            "dex_hint": [gacha.dex_hint(False), gacha.dex_hint(True)], "toggle": toggle}
+
+
+# ---------- 순위 글자 (view/online.py) · 순위 정리 (net/social.py) ----------
+def _day(v):
+    """date -> 'YYYY-MM-DD' (dict·list 안까지), 그 밖은 그대로"""
+    if isinstance(v, datetime.date):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {k: _day(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_day(x) for x in v]
+    return v
+
+
+RANK_ROWS = [
+    {"rank": 1, "user_id": "u1", "nickname": "쌀먹왕", "level": 37, "total": 12345678, "animal_count": 12, "skin": "spring"},
+    {"rank": "2", "nickname": "", "level": None, "total": "9999", "animal_count": 0},
+    {"rank": 3.7, "nickname": None, "level": 2.9, "total": 10000, "animal_count": 3.2},
+    {},
+]
+
+PERIOD_ROWS = [
+    {"rank": 1, "nickname": "톡톡이", "level": 12, "presses": 4321},
+    {"rank": 2, "nickname": None, "presses": "77"},
+    {"rank": 3, "presses": -5, "level": 0},
+    {"rank": 4, "presses": "x", "nickname": "a"},
+    {"rank": 5, "presses": 12.9},
+]
+
+PRESSES = [0, 1, 999, 1000, 1234567, None, "", "12", -3, 2.5, "x", True, 10 ** 12]
+
+RANGES = [
+    ("day", "2026-12-04", "2026-12-05"), ("week", "2026-11-30", "2026-12-07"), ("month", "2026-12-01", "2027-01-01"),
+    ("month", "2026-02-01", "2026-03-01"), ("week", "2026-12-28", "2027-01-04"), ("day", None, "2026-12-05"),
+    ("day", "2026-12-05", "2026-12-05"), ("day", "2026-12-05T10:00:00+09:00", "2026-12-06"),
+    ("season", "2026-11-01", "2026-12-07"), ("month", "2026-12-03", "2027-01-01"), ("week", "bad", "2026-12-07"),
+    ("day", "2026-12-04", "2026-12-04x"),
+]
+
+TODAYS = ["2026-12-04", "2026-12-07", "2026-12-06", "2026-01-01", "2026-03-31", "2024-02-29", "2026-12-31"]
+
+MINE = [
+    None, {},
+    {"day": {"presses": 12}, "week": {"presses": 3456}, "month": {"presses": 78901}},
+    {"day": {"presses": 5}},
+]
+
+MY_PERIODS_RAW = [
+    None, [],
+    [{"period": "day", "presses": 12, "d_from": "2026-12-04", "d_to": "2026-12-05"},
+     {"period": "week", "presses": "345", "d_from": "2026-11-30", "d_to": "2026-12-07"},
+     {"period": "month", "presses": None, "d_from": "2026-12-01T00:00:00", "d_to": "bad"},
+     {"period": "day", "presses": 99}, {"period": "season", "presses": 1}, "x", None],
+    [{"period": "week", "presses": -3}],
+]
+
+PERIOD_RAW = [
+    {"rank": 1, "user_id": "u", "nickname": "a", "presses": "1234", "d_from": "2026-12-04", "d_to": "2026-12-05", "level": 3},
+    {"presses": None, "d_from": None},
+    {"presses": 7.9, "d_from": "2026-13-01", "d_to": "2026-12-01T09:00:00Z"},
+    "not a row",
+]
+
+SEASON_RAW = [
+    None, [], {}, [{"id": 2, "name": " 겨울 시즌 ", "started_at": "2026-11-30T15:00:00+00:00"}],
+    {"id": "3", "name": "", "started_at": "2026-12-01"}, {"id": 0, "name": "x"}, {"id": True, "name": "x"},
+    {"id": "x"}, [{"id": 4, "name": None, "started_at": "2026-12-01T05:00:00Z"}],
+    {"id": 5, "name": 7, "started_at": "2026-12-01T23:30:00"}, {"id": 6, "started_at": "2026-12-01T20:00:00-05:00"},
+    {"id": 7, "started_at": "bad"}, {"id": 8, "started_at": 5},
+]
+
+
+def build_ranking():
+    o = online
+    return {
+        "PERIOD_TABS": [list(t) for t in o.PERIOD_TABS], "PERIOD_EMPTY": o.PERIOD_EMPTY,
+        "rank_cells": [{"row": r, "cells": list(o.rank_cells(r))} for r in RANK_ROWS],
+        "period_cells": [{"row": r, "cells": list(o.period_cells(r))} for r in PERIOD_ROWS],
+        "presses_text": [[n, o.presses_text(n)] for n in PRESSES],
+        "range_text": [{"period": p, "from": a, "to": b, "text": o.range_text(p, a, b),
+                        "head0": o.period_head(p, 0, a, b), "head1": o.period_head(p, 1, a, b)} for p, a, b in RANGES],
+        "period_range": [{"period": p, "today": t, "back": b, "out": _day(o.period_range(p, t, b))}
+                         for t in TODAYS for p in ("day", "week", "month", "season") for b in (0, 1, 2, 13)],
+        "my_periods_text": [{"mine": m, "text": o.my_periods_text(m)} for m in MINE],
+        "season_head": [{"season": _day(s), "from": f, "text": o.season_head(s, f)}
+                        for s in [None, {}, {"name": "겨울 시즌", "start_day": datetime.date(2026, 12, 1)},
+                                  {"name": "", "start_day": None}, {"name": "봄"}]
+                        for f in [None, "2026-11-30"]],
+        "back": [{"period": p, "back": b, "has": o.has_back(p), "text": o.back_button_text(p, b)}
+                 for p in ("day", "week", "month") for b in (0, 1)],
+        "clean_my_periods": [{"rows": r, "out": _day(social.clean_my_periods(r))} for r in MY_PERIODS_RAW],
+        "clean_period_row": [{"row": r, "out": _day(social.clean_period_row(r))} for r in PERIOD_RAW],
+        "clean_season": [{"rows": r, "out": _day(social.clean_season(r))} for r in SEASON_RAW],
+    }
+
+
 def build_all():
     with _web_golden()._Tables():
-        out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro()}
+        out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
+               "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out
