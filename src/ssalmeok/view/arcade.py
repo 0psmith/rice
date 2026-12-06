@@ -3,6 +3,8 @@ import datetime
 
 from ssalmeok.core.arcade import KST
 from ssalmeok.core.balance.arcade import BONUS_KEYS, DEFAULT_CONFIG
+from ssalmeok.view.mail import granted_text, items_text
+from ssalmeok.view.wrap import break_long
 
 PODIUM = 3                  # 명예의 전당에 보이는 등수 (주간 보상을 받는 등수)
 _MODE_MESSAGES = {
@@ -107,11 +109,60 @@ def mail_row(row, game_name, claimed):
         desc = f"{_md(start)} ~ {_md(start + datetime.timedelta(days=6))} · {gems}"
     except (TypeError, ValueError):
         desc = gems
-    state = ""
-    if claimed:
-        at = row.get("claimed_at")
-        state = f"받음 · {_md(datetime.datetime.fromtimestamp(at, KST))}" if at is not None else "받음"
-    return title, desc, state
+    return title, desc, _claimed_state(row) if claimed else ""
+
+
+def _claimed_state(row):
+    """'받음 · 12월 7일' (받은 때를 모르면 '받음': 이 컴퓨터가 먼저 받고 서버에 아직 알리지 못함)"""
+    at = row.get("claimed_at")
+    return f"받음 · {_md(datetime.datetime.fromtimestamp(at, KST))}" if at is not None else "받음"
+
+
+# ----- 운영 우편 (관리자가 보낸 보석·코인·글, 이슈 #69) -----
+EXPIRED = "기한 지남"
+
+
+def reward_text(gems, coins):
+    """보상 글: '보석 30 · 코인 1,000' (0 인 것은 빼고, 둘 다 0 이면 빈 글자)"""
+    parts = [f"보석 {_n(gems)}" if gems else "", f"코인 {_n(coins)}" if coins else ""]
+    return " · ".join(p for p in parts if p)
+
+
+def expiry_text(at):
+    """기한 글: '12월 13일 23:59까지' (한국 시각)"""
+    d = datetime.datetime.fromtimestamp(at, KST)
+    return f"{_md(d)} {d:%H:%M}까지"
+
+
+def ops_mail_row(row, claimed, expired, game=None):
+    """운영 우편 한 줄 (제목, 설명, 상태). 설명은 내용, 그 아래 줄에 보상과 기한 ('보석 30 · 코인 1,000 · 12월 13일 23:59까지'),
+    물건이 있으면 그 아래 줄에 물건 ('스킨: 벚꽃 · 동물: 핫도그 ×2', view/mail.py). game 을 주고 아직 받지 않았으면 지금 받을 수
+    없는 물건에 까닭 ('(이미 가짐)'). 상태는 받았으면 '받음 · 12월 7일', 받지 않았는데 기한이 지났으면 '기한 지남', 아니면 ''"""
+    tail = " · ".join(t for t in (reward_text(row.get("gems") or 0, row.get("coins") or 0),
+                                  expiry_text(row["expires_at"]) if row.get("expires_at") is not None else "") if t)
+    things = items_text(row.get("items"), None if claimed or expired else game)
+    desc = "\n".join(t for t in ((row.get("body") or "").strip(), tail, things) if t)
+    state = _claimed_state(row) if claimed else (EXPIRED if expired else "")
+    return break_long(row.get("title") or ""), break_long(desc), state       # 띄어쓰기 없는 긴 제목도 줄을 바꿈
+
+
+def claim_label(row):
+    """받기 버튼 글자: 보상(보석·코인·물건)이 있으면 '받기', 글만 있는 우편이면 '확인'"""
+    return "받기" if (row.get("gems") or row.get("coins") or row.get("items")) else "확인"
+
+
+def ops_bonus_text(title, gems, coins, results=()):
+    """운영 우편을 받았을 때 안내: "'점검 보상' 우편을 받았어요: 보석 30 · 코인 1,000 · 스킨: 벚꽃 (이미 가짐)"
+    results: 물건 받은 결과 (Game.grant, view/mail.py 의 granted_text)"""
+    parts = [t for t in (reward_text(gems, coins), granted_text(results)) if t]
+    return break_long(f"'{title}' 우편을 받았어요: {' · '.join(parts)}")
+
+
+def post_text(title, n):
+    """운영 우편이 섞인 새 우편이 왔을 때 안내. 운영 우편 하나면 제목으로, 아니면 개수로 (title 은 None 이어도 됨)"""
+    if n == 1 and title:
+        return break_long(f"'{title}' 우편이 왔어요. 우클릭 → 우편함에서 받아요")
+    return f"우편이 {_n(n)}개 왔어요. 우클릭 → 우편함에서 받아요"
 
 
 # ----- 명예의 전당 -----

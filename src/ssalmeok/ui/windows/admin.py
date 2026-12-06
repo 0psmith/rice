@@ -13,16 +13,22 @@
   켜면 같은 사람의 판도 모두 보임 (창이 열려 있는 동안 기억). 범위 밖 값이면 문제 글이 보이고 [적용]이 꺼짐.
 - 공지: 공지 창 맨 위 글(마크다운)을 고치는 칸, 글자 수, 미리보기, [되돌리기]/[적용] (확인 뒤 admin_set_notice, 바로 바뀜).
   적용하면 이 컴퓨터도 서버 확인(PetSync.check_now)을 바로 돌려 공지 창에 반영합니다.
+- 우편: 운영 우편 보내기 (이슈 #69). 받는 사람(닉네임을 쉼표·줄바꿈으로, 또는 '전체에게 보내기' 스위치), 제목(1~40자),
+  내용(500자까지), 보석(0~1,000)·코인(0~10,000,000, 둘 다 0 이면 글만), 기한(스위치를 켜면 시각, 끄면 없음), 미리보기 한 줄.
+  [보내기] -> 받는 사람 확인(admin_mail_recipients: 모르는 닉네임이 있으면 알리고 보내지 않음) -> 받는 사람 수를 적은 확인 상자
+  -> admin_send_mail -> 결과 카드. 아래에 최근 보낸 우편(제목, 받는 사람 수, 받은 수, 보낸 때, 기한, admin_mail_list).
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractSpinBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
 from ssalmeok.core.arcade import GAMES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.admin import RATE_KEYS, Admin
 from ssalmeok.net.arcade import Arcade
+from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEMS_MAX
+from ssalmeok.net.mail import BODY_MAX, COINS_MAX, GEMS_MAX, TITLE_MAX, Mailbox, parse_names
 from ssalmeok.net.notice import NOTICE_MAX
 from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
@@ -32,16 +38,19 @@ from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
 from ssalmeok.ui.windows.sync_choice import ChoiceDialog
 from ssalmeok.update.version import VERSION
-from ssalmeok.view import admin as A
+from ssalmeok.view import admin as A, mail as M
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE = 0, 1, 2, 3, 4, 5   # 탭 번호 (ADMIN_TABS 순서)
+RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL = 0, 1, 2, 3, 4, 5, 6   # 탭 번호 (ADMIN_TABS 순서)
 NOTICE_EDIT_H = 180                     # 공지 입력 칸 높이
 NOTICE_PREVIEW_H = 150                  # 공지 미리보기 높이
 SPIN_W = 74                             # 배율 입력 칸 너비
 ARCADE_SPIN_W = 92                      # 오락실 숫자 칸 너비 (여섯 자리까지)
 ARCADE_SPIN_MAX = 10_000_000            # 오락실 숫자 칸이 받는 가장 큰 값 (범위 검사는 view.admin.arcade_problems 가 해서 문제 글을 보임)
 STATUS_EVERY_MS = 30 * 1000             # 적용 현황 탭이 보이는 동안 다시 받는 간격
+MAIL_TO_H = 64                          # 우편 받는 사람 입력 칸 높이
+MAIL_BODY_H = 110                       # 우편 내용 입력 칸 높이
+MAIL_COIN_W = 110                       # 코인 칸 너비 (천만까지)
 
 
 class RateBox(QDoubleSpinBox):
@@ -96,6 +105,35 @@ class ArcadeBox(QSpinBox):
         e.ignore()
 
 
+class PickBox(QComboBox):
+    """우편 물건 고르기 칸. 휠은 목록 스크롤로 넘김 (지나가다 값이 바뀌지 않게). 긴 이름이 있어도 칸이 창보다 넓어지지 않게
+    폭은 글자 몇 개 기준 (펼친 목록에는 다 보임)"""
+
+    def __init__(self, chars=6):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(chars)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
+class RewardBox(QSpinBox):
+    """우편 보석·코인 칸 (정수, 0 ~ hi, 천 단위 쉼표). 휠은 목록 스크롤로 넘김"""
+
+    def __init__(self, hi, width):
+        super().__init__()
+        self.setRange(0, hi)
+        self.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.setAlignment(Qt.AlignRight)
+        self.setGroupSeparatorShown(True)
+        self.setFixedWidth(width)
+        self.setKeyboardTracking(True)
+
+    def wheelEvent(self, e):
+        e.ignore()
+
+
 class SeasonDialog(ChoiceDialog):
     """새 시즌 이름을 두 번 입력받는 상자. 두 칸이 같고 비어 있지 않을 때만 [새 시즌 시작]이 켜짐.
     ask() 는 (이름, 확인 글) 또는 None(취소)"""
@@ -135,6 +173,10 @@ class SeasonDialog(ChoiceDialog):
         return self.name_edit.text(), self.confirm_edit.text()
 
 
+MAIL_EMPTY = {"to": "", "all": False, "title": "", "body": "", "gems": 0, "coins": 0, "items": [],   # 우편 탭 처음 값
+              "pick_kind": M.KIND_ORDER[0], "pick_id": None, "pick_n": 1}                       # 물건 고르기 칸
+
+
 class AdminWindow(RowsMixin, PopupWindow):
     KINDS = frozenset({"online"})
 
@@ -164,8 +206,12 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.notice = None              # 서버 공지 {"text", "updated_at"} (못 받았으면 None)
         self.notice_draft = None        # 공지 입력 칸의 글 (None 이면 서버 공지 그대로)
         self.notice_widgets = None      # 그려 둔 (입력 칸, 글자 수, 미리보기, 문제 글, [적용])
+        self.mail_draft = dict(MAIL_EMPTY)  # 우편 탭 입력 칸의 값 (다시 그려도 이어 씀)
+        self.mail_at_state = (False, None)  # 우편 기한 고르기의 값
+        self.mail_sent = None           # 최근 보낸 우편 (net.mail.clean_sent_list 모양, 못 받았으면 None)
+        self.mail_widgets = None        # 그려 둔 (미리보기, 문제 글, 글자 수, [보내기], 기한 고르기)
         self.msg = ""                   # 마지막 결과·오류 안내
-        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply'
+        self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply' / 'mail' / 'mail_check' / 'mail_send'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
         self.gacha_eg = None            # 그려 둔 뽑기 코인 미리보기 글
         self.picker = None              # 그려 둔 적용 시각 고르기 (WhenPicker)
@@ -193,6 +239,10 @@ class AdminWindow(RowsMixin, PopupWindow):
     def arc_api(self):
         return Arcade(self.svc.client, self.svc.auth)
 
+    @property
+    def mail_api(self):
+        return Mailbox(self.svc.client, self.svc.auth)
+
     def _check_user(self):
         uid = self.svc.auth.user_id if self.svc is not None else None
         if uid != self.user:
@@ -201,6 +251,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.next, self.status, self.at_state = None, None, (False, None)
             self.arc_cfg, self.arc_base, self.arc_vals, self.arc_top = None, {}, {}, None
             self.notice, self.notice_draft = None, None
+            self.mail_draft, self.mail_at_state, self.mail_sent = dict(MAIL_EMPTY), (False, None), None
             self.msg = ""
             self.loading.clear()
 
@@ -219,7 +270,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._check_user()
         if self.allowed():
             (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade,
-             self.load_notice)[self.tab]()
+             self.load_notice, self.load_mail)[self.tab]()
         self.refresh()
 
     def _run(self, key, work, done):
@@ -595,6 +646,120 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._run("notice_apply", lambda: admin.set_notice(text), done)
         self.refresh()
 
+    # ----- 우편 -----
+    def load_mail(self):
+        api = self.mail_api
+
+        def done(rows, err):
+            if not err:
+                self.mail_sent = rows
+        self._run("mail", api.admin_list, done)
+
+    def keep_mail_expiry(self):
+        """다시 그리기 전에 기한 고르기의 값을 받아 둠"""
+        picker = (self.mail_widgets or (None,) * 5)[4]
+        if picker is not None:
+            try:
+                self.mail_at_state = picker.state()
+            except RuntimeError:                    # 이미 지운 위젯
+                pass
+
+    def mail_values(self):
+        """지금 입력 값: (받는 닉네임 목록, 전체, 제목, 내용, 보석, 코인, 기한(epoch 초 또는 None), 물건 목록)"""
+        d = self.mail_draft
+        self.keep_mail_expiry()
+        names = [] if d["all"] else parse_names(d["to"])
+        return names, d["all"], d["title"], d["body"], d["gems"], d["coins"], self.mail_at_state[1], list(d["items"])
+
+    def pick_kind(self, kind):
+        """물건 종류를 고름: 그 종류의 첫 물건으로, 다시 그림"""
+        self.mail_draft.update(pick_kind=kind, pick_id=None, pick_n=1)
+        self.refresh()
+
+    def add_mail_item(self):
+        """[더하기]: 고른 물건을 목록에 (같은 것이면 개수를 더함)"""
+        d = self.mail_draft
+        choices = M.item_choices(d["pick_kind"])
+        ids = [c[0] for c in choices]
+        pid = d["pick_id"] if d["pick_id"] in ids else (ids[0] if ids else None)
+        if pid is None:
+            return
+        d["items"] = M.add_item(d["items"], d["pick_kind"], pid, d["pick_n"])
+        self.refresh()
+
+    def remove_mail_item(self, i):
+        items = list(self.mail_draft["items"])
+        if 0 <= i < len(items):
+            del items[i]
+            self.mail_draft["items"] = items
+            self.refresh()
+
+    def set_mail(self, key, value):
+        self.mail_draft[key] = value
+        self.update_mail_state()
+
+    def set_mail_all(self, on):
+        self.mail_draft["all"] = bool(on)
+        self.refresh()
+
+    def update_mail_state(self):
+        """입력이 바뀔 때마다: 미리보기·문제 글·글자 수·[보내기] (다시 그리지 않아 쓰는 중인 칸이 그대로)"""
+        if self.mail_widgets is None:
+            return
+        preview, problem, count, send, _picker = self.mail_widgets
+        names, to_all, title, body, gems, coins, at, items = self.mail_values()
+        bad = A.mail_problems(title, body, gems, coins, names, to_all, at, net_policy.server_now(), items)
+        busy = bool({"mail_check", "mail_send"} & self.loading)
+        try:
+            preview.setText(A.mail_preview(title, gems, coins, at, names, to_all, items))
+            problem.setText("\n".join(bad))
+            problem.setVisible(bool(bad))
+            count.setText(A.notice_count(body, BODY_MAX))
+            send.setEnabled(not bad and not busy)
+            set_tip(send, bad[0] if bad else "")
+        except RuntimeError:                        # 이미 지운 위젯
+            pass
+
+    def send_mail(self):
+        """[보내기]: 받는 사람 확인 -> (모르는 닉네임이 없으면) 확인 상자 -> 보내기"""
+        if {"mail_check", "mail_send"} & self.loading:
+            return
+        names, to_all, title, body, gems, coins, at, items = self.mail_values()
+        if A.mail_problems(title, body, gems, coins, names, to_all, at, net_policy.server_now(), items):
+            self.refresh()
+            return
+        self.msg = ""
+        api = self.mail_api
+
+        def checked(got, err):
+            if err:
+                return
+            if got["missing"]:
+                self.msg = A.mail_missing(got["missing"])
+            elif got["count"] <= 0:
+                self.msg = A.MAIL_NOBODY
+            else:
+                QTimer.singleShot(0, lambda: self.confirm_mail(got["count"], names, to_all, title, body, gems, coins, at,
+                                                               items))
+        self._run("mail_check", lambda: api.admin_recipients(names, to_all), checked)
+        self.refresh()
+
+    def confirm_mail(self, count, names, to_all, title, body, gems, coins, at, items=()):
+        if not self.confirm("우편 보내기", A.mail_confirm(count, to_all, title, gems, coins, items), A.MAIL_SEND):
+            return
+        api = self.mail_api
+
+        def done(res, err):
+            if err:                                 # 오류 글(모르는 닉네임이면 그 이름도)은 안내 카드에
+                return
+            self.msg = A.mail_sent_text(res)
+            self.mail_draft = dict(MAIL_EMPTY)
+            self.mail_at_state = (False, None)
+            self.mail_widgets = None
+            self.load_mail()
+        self._run("mail_send", lambda: api.admin_send(title, body, gems, coins, names, to_all, at, items), done)
+        self.refresh()
+
     def on_changed(self, kinds):
         before = self.user
         self._check_user()
@@ -613,6 +778,8 @@ class AdminWindow(RowsMixin, PopupWindow):
                 self.at_state = self.picker.state()
             except RuntimeError:                    # 이미 지운 위젯
                 pass
+        self.keep_mail_expiry()
+        self.mail_widgets = None
         self.spins = {}
         self.gacha_eg = None
         self.arc_spins, self.arc_problem, self.arc_apply = {}, None, None
@@ -631,7 +798,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
             (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade,
-             self.fill_notice)[self.tab](lay)
+             self.fill_notice, self.fill_mail)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
@@ -951,4 +1118,155 @@ class AdminWindow(RowsMixin, PopupWindow):
         lay.addWidget(bar)
         self.notice_widgets = (edit, count, preview, problem, ap, rv)
         self.update_notice_state()
+
+    def mail_spin(self, key, hi, width):
+        spin = RewardBox(hi, width)
+        spin.setValue(int(self.mail_draft[key]))
+        spin.valueChanged.connect(lambda v, k=key: self.set_mail(k, int(v)))
+        return spin
+
+    def fill_mail(self, lay):
+        ml, _ = self.card(lay)
+        self.text_block(ml, A.MAIL_HEAD, A.MAIL_DESC)
+        d = self.mail_draft
+        busy = bool({"mail_check", "mail_send"} & self.loading)
+        ml, rl = self.card(lay)
+        self.text_block(ml, A.MAIL_ALL, A.MAIL_ALL_DESC)
+        rl.addWidget(Switch(self.ctl, d["all"], self.set_mail_all, not busy), 0, Qt.AlignRight)
+        if not d["all"]:
+            lay.addWidget(label(A.MAIL_TO, "tbold"))
+            to = QPlainTextEdit()
+            to.setPlaceholderText(A.MAIL_TO_HINT)
+            to.setPlainText(d["to"])
+            to.setFixedHeight(MAIL_TO_H)
+            to.textChanged.connect(lambda e=to: self.set_mail("to", e.toPlainText()))
+            lay.addWidget(to)
+        lay.addWidget(label(A.MAIL_TITLE, "tbold"))
+        title = QLineEdit()
+        title.setMaxLength(TITLE_MAX)
+        title.setPlaceholderText(A.MAIL_TITLE_HINT)
+        title.setText(d["title"])
+        title.textChanged.connect(lambda t: self.set_mail("title", t))
+        lay.addWidget(title)
+        lay.addWidget(label(A.MAIL_BODY, "tbold"))
+        body = QPlainTextEdit()
+        body.setPlaceholderText(A.MAIL_BODY_HINT)
+        body.setPlainText(d["body"])
+        body.setFixedHeight(MAIL_BODY_H)
+        body.textChanged.connect(lambda e=body: self.set_mail("body", e.toPlainText()))
+        lay.addWidget(body)
+        count = label("", "lsub")
+        lay.addWidget(count, 0, Qt.AlignRight)
+        ml, _ = self.card(lay)
+        self.text_block(ml, A.MAIL_REWARD_HEAD, A.MAIL_REWARD_DESC)
+        box = clear(QWidget())
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        hl.addWidget(label(A.MAIL_GEMS, "lsub"))
+        hl.addWidget(self.mail_spin("gems", GEMS_MAX, ARCADE_SPIN_W))
+        hl.addSpacing(8)
+        hl.addWidget(label(A.MAIL_COINS, "lsub"))
+        hl.addWidget(self.mail_spin("coins", COINS_MAX, MAIL_COIN_W))
+        hl.addStretch(1)
+        ml.addWidget(box)
+        self.fill_mail_items(lay)
+        ml, _ = self.card(lay)
+        self.text_block(ml, A.MAIL_EXPIRY, A.MAIL_EXPIRY_DESC)
+        picker = WhenPicker(self.ctl, text=A.MAIL_EXPIRY_SWITCH, start=A.expiry_start, steps=A.MAIL_EXPIRY_STEPS)
+        picker.restore(self.mail_at_state)
+        ml.addWidget(picker)
+        self.note(ml, A.MAIL_EXPIRY_NONE)
+        preview = label("", "ltext")
+        preview.setWordWrap(True)
+        lay.addWidget(preview)
+        problem = label("", "gold9")
+        problem.setWordWrap(True)
+        lay.addWidget(problem)
+        bar = clear(QWidget())
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(0, 4, 0, 0)
+        bl.setSpacing(6)
+        if "mail_check" in self.loading:
+            bl.addWidget(label(A.MAIL_CHECKING, "lsub"))
+        elif "mail_send" in self.loading:
+            bl.addWidget(label(A.MAIL_SENDING, "lsub"))
+        bl.addStretch(1)
+        send = button(A.MAIL_SEND, "buy", lambda _=False: self.send_mail())
+        bl.addWidget(send)
+        lay.addWidget(bar)
+        self.mail_widgets = (preview, problem, count, send, picker)
+        picker.changed.connect(self.update_mail_state)
+        self.update_mail_state()
+        self.fill_mail_sent(lay)
+
+    def fill_mail_items(self, lay):
+        """물건 카드: 종류·물건·개수 고르기와 [더하기], 고른 물건 줄마다 [빼기]"""
+        d = self.mail_draft
+        ml, _ = self.card(lay)
+        self.text_block(ml, A.MAIL_ITEMS_HEAD, A.MAIL_ITEMS_DESC)
+        row = clear(QWidget())
+        hl = QHBoxLayout(row)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        kinds = PickBox()
+        for k in M.KIND_ORDER:
+            kinds.addItem(M.KIND_NAMES[k], k)
+        kinds.setCurrentIndex(M.KIND_ORDER.index(d["pick_kind"]))
+        kinds.currentIndexChanged.connect(lambda i, c=kinds: self.pick_kind(c.itemData(i)))
+        hl.addWidget(kinds)
+        choices = M.item_choices(d["pick_kind"])
+        what = PickBox()
+        for cid, name in choices:
+            what.addItem(name, cid)
+        ids = [c[0] for c in choices]
+        if d["pick_id"] in ids:
+            what.setCurrentIndex(ids.index(d["pick_id"]))
+        what.setEnabled(len(choices) > 1)
+        what.currentIndexChanged.connect(lambda i, c=what: d.__setitem__("pick_id", c.itemData(i)))
+        hl.addWidget(what, 1)
+        n = RewardBox(MAIL_ITEM_N_MAX, ARCADE_SPIN_W)
+        n.setMinimum(1)
+        n.setValue(max(1, int(d["pick_n"])))
+        n.setEnabled(M.has_count(d["pick_kind"]))
+        n.valueChanged.connect(lambda v: d.__setitem__("pick_n", int(v)))
+        hl.addWidget(n)
+        full = len(d["items"]) >= MAIL_ITEMS_MAX
+        add = button(A.MAIL_ITEM_ADD, "ghost", lambda _=False: self.add_mail_item())
+        add.setEnabled(bool(choices) and not full)
+        hl.addWidget(add)
+        ml.addWidget(row)
+        if not d["items"]:
+            ml.addWidget(label(A.MAIL_ITEMS_EMPTY, "lsub"))
+        for i, it in enumerate(d["items"]):
+            line = clear(QWidget())
+            ll = QHBoxLayout(line)
+            ll.setContentsMargins(0, 0, 0, 0)
+            t = label(M.item_text(it), "ltext")
+            t.setWordWrap(True)
+            ll.addWidget(t, 1)
+            ll.addWidget(button(A.MAIL_ITEM_REMOVE, "ghost", lambda _=False, j=i: self.remove_mail_item(j)))
+            ml.addWidget(line)
+
+    def fill_mail_sent(self, lay):
+        head = clear(QWidget())
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(label(A.MAIL_SENT_HEAD, "hdr"), 1)
+        hl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()), 0, Qt.AlignVCenter)
+        lay.addSpacing(6)
+        lay.addWidget(head)
+        if self.mail_sent is None:
+            self.busy_note(lay, "mail", A.MAIL_SENT_FAILED)
+            return
+        if not self.mail_sent:
+            self.note(lay, A.MAIL_SENT_EMPTY)
+            return
+        for r in self.mail_sent:
+            title, line, when = A.sent_row(r)
+            ml, _ = self.card(lay)
+            self.text_block(ml, title, line)
+            w = label(when, "rdesc")
+            w.setWordWrap(True)
+            ml.addWidget(w)
 

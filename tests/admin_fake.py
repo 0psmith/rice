@@ -3,9 +3,11 @@
 예약에서) / admin_policy_status / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
 기간 순위의 'season', 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
 admin_arcade_void, 사람별 최고 판 p_per_user 는 20261221000000_arcade_top_per_user.sql.
-사용자용 arcade_* 는 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+사용자용 arcade_* 는 online_fake.FakeCloud), 운영 우편 관리(supabase/migrations/20261222000000_mail.sql 의
+admin_mail_recipients / admin_send_mail / admin_mail_list. 사용자용 mail_inbox / mail_claim 은 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
 import json
+import re
 
 from online_fake import FakeCloud, err, iso, parse_iso
 
@@ -38,6 +40,10 @@ class AdminCloud(FakeCloud):
         s.on("POST", "/rest/v1/rpc/admin_arcade_top", self._arcade_top)
         s.on("POST", "/rest/v1/rpc/admin_arcade_void", self._arcade_void)
         s.on("POST", "/rest/v1/rpc/admin_set_notice", self._set_notice)
+        s.on("POST", "/rest/v1/rpc/admin_mail_recipients", self._mail_recipients)
+        s.on("POST", "/rest/v1/rpc/admin_send_mail", self._send_mail)
+        s.on("POST", "/rest/v1/rpc/admin_mail_list", self._mail_list)
+        self.mail_sends = []            # admin_send_mail 로 받은 요청 본문
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -258,3 +264,82 @@ class AdminCloud(FakeCloud):
             kst = datetime.timezone(datetime.timedelta(hours=9))
             return start.astimezone(kst).date(), self.today + datetime.timedelta(days=1)
         return super().period_range(period, back)
+
+    # ----- 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내) -----
+    TRIM = " \t\r\n　"
+
+    def mail_targets(self, names, to_all):
+        """서버 private.mail_targets: (받을 uid 목록, 모르는 닉네임 목록, None) 또는 (None, None, 오류 답)"""
+        if to_all:
+            return list(self.users), [], None
+        clean, seen = [], set()
+        for n in names or []:
+            n = (n or "").strip(self.TRIM)
+            if n and n.lower() not in seen:
+                seen.add(n.lower())
+                clean.append(n)
+        if not 1 <= len(clean) <= 100:
+            return None, None, err("mail_to_invalid")
+        by_nick = {u["profile"]["nickname"].lower(): uid for uid, u in self.users.items() if u.get("profile")}
+        return ([by_nick[n.lower()] for n in clean if n.lower() in by_nick],
+                [n for n in clean if n.lower() not in by_nick], None)
+
+    @staticmethod
+    def items_ok(items):
+        """서버 private.mail_items_ok"""
+        kinds = ("animal", "skin", "effect", "font", "crop", "level", "auto", "basket", "boost", "lboost", "slot", "walk_slot")
+        return isinstance(items, list) and len(items) <= 20 and all(
+            isinstance(it, dict) and set(it) == {"kind", "id", "n"} and it["kind"] in kinds and isinstance(it["id"], str)
+            and re.fullmatch(r"[a-z0-9_]{0,32}", it["id"]) and isinstance(it["n"], int) and not isinstance(it["n"], bool)
+            and 1 <= it["n"] <= 100 for it in items)
+
+    def _mail_recipients(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        uids, missing, bad = self.mail_targets(b.get("p_nicknames"), b.get("p_all"))
+        if bad:
+            return bad
+        return 200, {"count": len(set(uids)), "missing": missing}
+
+    def _send_mail(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        self.mail_sends.append(b)
+        title = (b.get("p_title") or "").strip(self.TRIM)
+        body = (b.get("p_body") or "").replace("\r\n", "\n").rstrip(" \t\n")
+        gems, coins = b.get("p_gems"), b.get("p_coins")
+        items = b.get("p_items") or []
+        if (not 1 <= len(title) <= 40 or len(body) > 500 or not isinstance(gems, int) or not 0 <= gems <= 1000
+                or not isinstance(coins, int) or not 0 <= coins <= 10_000_000 or not self.items_ok(items)):
+            return err("mail_invalid")
+        at = parse_iso(b.get("p_expires_at"))
+        now = self.server_time()
+        if at is not None and not now + 600 <= at <= now + 365 * 86400:
+            return err("mail_expiry_invalid")
+        uids, missing, bad = self.mail_targets(b.get("p_nicknames"), b.get("p_all"))
+        if bad:
+            return bad
+        if missing:
+            return err("mail_unknown_nickname", details=", ".join(missing))
+        me = self.uid_of(req)
+        mid = self.add_ops_mail(uids, title, body, gems, coins, at, bool(b.get("p_all")),
+                                by=(self.users[me].get("profile") or {}).get("nickname"), items=items)
+        return 200, {"id": mid, "recipients": len(set(uids))}
+
+    def _mail_list(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        with self.lock:
+            out = []
+            for m in sorted(self.ops_mail.values(), key=lambda m: -m["id"])[:30]:
+                box = [b for b in self.ops_box if b["mail_id"] == m["id"]]
+                out.append({"id": m["id"], "title": m["title"], "body": m["body"], "gems": m["gems"], "coins": m["coins"],
+                            "items": m["items"], "to_all": m["to_all"], "recipients": len(box),
+                            "claimed": sum(b["claimed_at"] is not None for b in box), "created_at": iso(m["created_at"]),
+                            "expires_at": None if m["expires_at"] is None else iso(m["expires_at"]), "by": m["by"]})
+            return 200, out

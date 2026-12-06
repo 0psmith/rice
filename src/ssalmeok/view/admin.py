@@ -1,7 +1,8 @@
 """쌀먹 - 관리 창(ui/windows/admin.py)에 보일 글자와 줄 계산 (Qt 없음).
-탭 다섯: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실. 서버 일은 net/admin.py, 설계는 docs/plans/2026-12-04-관리자-기능.md,
+탭: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실 / 공지 / 우편. 서버 일은 net/admin.py (오락실 net/arcade.py, 우편 net/mail.py), 설계는 docs/plans/2026-12-04-관리자-기능.md,
 docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고, 남은 시간은 서버 시각 추정값(net/policy.py)으로 셉니다.
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
+import datetime
 import math
 
 from ssalmeok.core.arcade import GAME_BY_ID
@@ -10,7 +11,10 @@ from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
 from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
                                 SEASON_NAME_MAX, SOON_SECONDS)
+from ssalmeok.net.mail import send_problems
 from ssalmeok.view.online import TAMPER_REASONS, day_text, when_text
+from ssalmeok.view.mail import items_text
+from ssalmeok.view.wrap import break_long
 
 NOT_ADMIN = "관리자만 쓸 수 있어요."
 NOT_ADMIN_DESC = "관리 창은 관리자나 주인 계정으로 로그인했을 때만 쓸 수 있어요."
@@ -536,3 +540,100 @@ def notice_updated(n):
     at = (n or {}).get("updated_at")
     return f"마지막으로 바꾼 때: {when_text(at)}" if at else ""
 
+
+
+# ---------- 우편 탭 (운영 우편, 이슈 #69) ----------
+MAIL_HEAD = "운영 우편"
+MAIL_DESC = ("보석·코인·물건(또는 글만)을 여러 사람이나 전체에게 보내요. 받는 사람은 우편함에서 [받기]를 눌러 받고, "
+             "켜 있는 앱에는 1분 안에 보여요. 보낸 우편은 되돌릴 수 없어요.")
+MAIL_TO = "받는 사람"
+MAIL_TO_HINT = "닉네임을 쉼표나 줄바꿈으로 나눠 써요 (한 번에 100명까지)"
+MAIL_ALL = "전체에게 보내기"
+MAIL_ALL_DESC = "보내는 지금 있는 모든 계정이 받아요. 나중에 생긴 계정은 받지 않아요."
+MAIL_TITLE = "제목"
+MAIL_TITLE_HINT = "예: 점검 보상"
+MAIL_BODY = "내용"
+MAIL_BODY_HINT = "우편함에 보일 글 (비워도 돼요)"
+MAIL_GEMS = "보석"
+MAIL_COINS = "코인"
+MAIL_REWARD_HEAD = "보상"
+MAIL_REWARD_DESC = "보석·코인이 0이고 물건도 없으면 글만 있는 우편이에요. 코인은 시즌이 바뀌면 처음으로 돌아가요."
+MAIL_ITEMS_HEAD = "물건"
+MAIL_ITEMS_DESC = ("상점에서 파는 것과 동물을 보낼 수 있어요 (20줄까지). 이미 가진 스킨·작물이나 최대인 칸은 받을 때 건너뛰고, "
+                   "작물은 레벨 조건 없이 열려요. 부스트는 받는 순간 켜져요 (다른 부스트가 켜져 있으면 못 받음).")
+MAIL_ITEMS_EMPTY = "고른 물건이 없어요."
+MAIL_ITEM_ADD = "더하기"
+MAIL_ITEM_REMOVE = "빼기"
+MAIL_EXPIRY = "기한"
+MAIL_EXPIRY_SWITCH = "기한 정하기"
+MAIL_EXPIRY_NONE = "기한을 정하지 않으면 언제든 받을 수 있어요."
+MAIL_EXPIRY_DESC = "기한이 지나면 받지 못하고 우편함에 '기한 지남'으로 보여요. 지금부터 10분 뒤부터 365일 안까지 정할 수 있어요."
+MAIL_EXPIRY_STEPS = ((-24 * 3600, "-1일"), (24 * 3600, "+1일"), (7 * 24 * 3600, "+7일"))
+MAIL_EXPIRY_DAYS = 7                    # 기한을 처음 켤 때: 지금부터 이만큼 뒤 날의 23:59
+MAIL_SEND = "보내기"
+MAIL_SENDING = "보내는 중..."
+MAIL_CHECKING = "받는 사람을 확인하는 중..."
+MAIL_NOBODY = "받을 계정이 없어요."
+MAIL_SENT_HEAD = "최근 보낸 우편"
+MAIL_SENT_EMPTY = "아직 보낸 우편이 없어요."
+MAIL_SENT_FAILED = "보낸 우편을 불러오지 못했어요."
+
+
+def expiry_start(now):
+    """기한을 처음 켤 때 넣어 둘 값: 지금(이 컴퓨터 시계)부터 7일 뒤 날의 23:59 (이 컴퓨터 시간대, epoch 초)"""
+    d = datetime.datetime.fromtimestamp(now) + datetime.timedelta(days=MAIL_EXPIRY_DAYS)
+    return float(d.replace(hour=23, minute=59, second=0, microsecond=0).timestamp())
+
+
+def mail_reward(gems, coins, items=()):
+    """'보석 30 · 코인 1,000 · 스킨: 벚꽃' (0 인 것은 빼고, 아무것도 없으면 '보상 없음 (글만)'). 물건 글은 view/mail.py"""
+    parts = [f"보석 {int(gems):,}" if gems else "", f"코인 {int(coins):,}" if coins else "", items_text(items)]
+    return " · ".join(p for p in parts if p) or "보상 없음 (글만)"
+
+
+def mail_to_text(names, to_all, count=None):
+    """받는 사람 글: '전체' / '전체 (123명)' / '닉네임 3명'"""
+    if to_all:
+        return "전체" if count is None else f"전체 ({int(count):,}명)"
+    return f"닉네임 {len(names or []):,}명"
+
+
+def mail_preview(title, gems, coins, expires_at, names, to_all, items=()):
+    """보내기 전 한 줄: "닉네임 2명 · '점검 보상' · 보석 30 · 코인 1,000 · 12월 13일 23:59까지" (기한 없음이면 '기한 없음')"""
+    until = f"{when_text(expires_at)}까지" if expires_at is not None else "기한 없음"
+    t = (title or "").strip() or "(제목 없음)"
+    return f"{mail_to_text(names, to_all)} · '{t}' · {mail_reward(gems, coins, items)} · {until}"
+
+
+def mail_problems(title, body, gems, coins, names, to_all, expires_at, now, items=()):
+    """보내기 전 검사의 문제 글 목록 (net.mail.send_problems 를 한국어로, 없으면 [])"""
+    return [ADMIN_MESSAGES[p] for p in send_problems(title, body, gems, coins, names, to_all, expires_at, now, items)]
+
+
+def mail_confirm(count, to_all, title, gems, coins, items=()):
+    """[보내기] 확인 상자 글"""
+    who = f"지금 있는 모든 계정 {int(count):,}명" if to_all else f"{int(count):,}명"
+    return (f"{who}에게 '{(title or '').strip()}' 우편({mail_reward(gems, coins, items)})을 보낼까요?\n"
+            "보낸 우편은 되돌릴 수 없어요.")
+
+
+def mail_missing(names):
+    """모르는 닉네임 안내"""
+    return f"{ADMIN_MESSAGES['mail_unknown_nickname']} 확인해 주세요: {', '.join(names)}"
+
+
+def mail_sent_text(res):
+    """[보내기] 결과 글"""
+    return f"{int((res or {}).get('recipients') or 0):,}명에게 보냈어요. 켜 있는 앱에는 1분 안에 보여요."
+
+
+def sent_row(r):
+    """보낸 우편 한 줄 (제목, '닉네임 3명 · 받음 1명 · 보석 30', '12월 6일 14:00 보냄 · 12월 13일 23:59까지 · 보낸 사람 관리자')"""
+    to = "전체" if r.get("to_all") else "닉네임"
+    line = (f"{to} {int(r.get('recipients') or 0):,}명 · 받음 {int(r.get('claimed') or 0):,}명 · "
+            f"{mail_reward(r.get('gems') or 0, r.get('coins') or 0, r.get('items'))}")
+    tail = [f"{when_text(r.get('created_at'))} 보냄",
+            f"{when_text(r['expires_at'])}까지" if r.get("expires_at") is not None else "기한 없음"]
+    if r.get("by"):
+        tail.append(f"보낸 사람 {r['by']}")
+    return break_long(r.get("title") or ""), line, " · ".join(tail)

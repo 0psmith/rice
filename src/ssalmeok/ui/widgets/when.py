@@ -1,4 +1,5 @@
-"""쌀먹 Qt - 적용 시각 고르기 (관리 창의 배율 탭, 콘텐츠 관리 창의 편집기가 같이 씀).
+"""쌀먹 Qt - 적용 시각 고르기 (관리 창의 배율 탭, 콘텐츠 관리 창의 편집기가 같이 씀. 관리 창 우편 탭의 기한도 글자·처음 값·옮기기
+버튼만 바꿔 씀).
 [스위치] 시각 직접 정하기
     [2026-12-04 14:30] [-10분] [+10분] [+1시간]      (켰을 때만, 좁은 창에서도 넘치지 않게 둘째 줄)
 - 스위치를 끄면(기본) value() 는 None 이고, 서버가 2분 뒤(분 단위로 올림)로 정합니다.
@@ -51,11 +52,13 @@ class WhenPicker(QWidget):
     """적용 시각 고르기. changed() 는 켜고 끄거나 시각이 바뀔 때"""
     changed = Signal()
 
-    def __init__(self, ctl, clock=time.time):
-        """ctl: Controller (스위치 색). clock: 이 컴퓨터 시계 (처음 값, 테스트에서 바꿈)"""
+    def __init__(self, ctl, clock=time.time, text=A.AT_SWITCH, start=A.start_at, steps=A.AT_STEPS):
+        """ctl: Controller (스위치 색). clock: 이 컴퓨터 시계 (처음 값, 테스트에서 바꿈).
+        text: 스위치 글자, start(지금) -> 켤 때 넣을 처음 값(epoch 초), steps: 옮기기 버튼 ((초, 글자), ...)"""
         super().__init__()
         clear(self)
         self.clock = clock
+        self.start = start
         self.on = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -65,7 +68,7 @@ class WhenPicker(QWidget):
         top.setSpacing(6)
         self.switch = Switch(ctl, False, self.set_on)
         top.addWidget(self.switch)
-        top.addWidget(label(A.AT_SWITCH, "ltext"))
+        top.addWidget(label(text, "ltext"))
         top.addStretch(1)
         outer.addLayout(top)
         self.row = clear(QWidget())         # 켰을 때만 보이는 둘째 줄: 시각 칸과 옮기기 버튼
@@ -76,8 +79,8 @@ class WhenPicker(QWidget):
         self.edit.dateTimeChanged.connect(lambda _dt: self.changed.emit())
         lay.addWidget(self.edit)
         self.step_btns = []
-        for secs, text in A.AT_STEPS:
-            b = button(text, "ghost", lambda _=False, s=secs: self.step(s))
+        for secs, name in steps:
+            b = button(name, "ghost", lambda _=False, s=secs: self.step(s))
             self.step_btns.append(b)
             lay.addWidget(b)
         lay.addStretch(1)
@@ -90,7 +93,7 @@ class WhenPicker(QWidget):
         self.switch.on = self.on
         self.switch.update()
         if self.on:
-            self.set_value(A.start_at(self.clock()))
+            self.set_value(self.start(self.clock()))
         self._sync()
         self.changed.emit()
 
