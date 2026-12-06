@@ -104,7 +104,7 @@ class FakeMotion implements MotionSource {
   }
 }
 
-function setup(o: { kind?: 'ask' | 'ok' | 'none'; store?: MemStore; active?: boolean; rate?: number } = {}) {
+function setup(o: { kind?: 'ask' | 'ok' | 'none'; store?: MemStore; active?: boolean; rate?: number; log?: (m: string) => void } = {}) {
   const store = o.store ?? new MemStore()
   store.setItem(SHAKE_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 0, wait: 0 })) // 다음 tick 에 바로 열림
   const motion = new FakeMotion(o.kind ?? 'ok')
@@ -135,6 +135,7 @@ function setup(o: { kind?: 'ask' | 'ok' | 'none'; store?: MemStore; active?: boo
     hidden: () => env.hide,
     rng: () => 0,
     motion,
+    log: o.log,
   })
   const step = (ms: number) => {
     env.t += ms
@@ -227,6 +228,58 @@ describe('ShakeController', () => {
     expect(x.ctl.mode).toBe('shake')
     x.ctl.firstTouch() // 다시 묻지 않음
     expect(x.motion.asked).toBe(1)
+  })
+
+  it('아이폰: 한 번 누름에 touchend·click 으로 두 번 불러도 한 번만 묻고, 허락이 남음', async () => {
+    const x = setup({ kind: 'ask' })
+    let answer: (v: boolean) => void = () => {}
+    x.motion.request = () => {
+      x.motion.asked++
+      return new Promise<boolean>((r) => (answer = r))
+    }
+    expect(x.ctl.wantsFirstTouch).toBe(true)
+    x.ctl.firstTouch() // touchend
+    expect(x.ctl.wantsFirstTouch).toBe(false) // 묻는 중: 문서 터치를 뗌
+    x.ctl.firstTouch() // click
+    const again = x.ctl.requestPermission() // 설정의 '권한 다시 묻기'가 겹쳐도 같은 요청
+    expect(x.motion.asked).toBe(1)
+    answer(true)
+    expect(await again).toBe(true)
+    expect(x.motion.cb).not.toBe(null)
+    x.motion.emit(still(0))
+    expect(x.ctl.mode).toBe('shake')
+    expect(x.ctl.wantsFirstTouch).toBe(false)
+  })
+
+  it('요청이 던지면 거절로 봄', async () => {
+    const x = setup({ kind: 'ask' })
+    x.motion.request = () => Promise.reject(new Error('NotAllowedError'))
+    expect(await x.ctl.requestPermission()).toBe(false)
+    expect(x.ctl.mode).toBe('tap')
+  })
+
+  it('꺼 둔 동안은 처음 터치에 묻지 않음 (문서 터치도 듣지 않음)', () => {
+    const x = setup({ kind: 'ask' })
+    x.ctl.setEnabled(false)
+    expect(x.ctl.wantsFirstTouch).toBe(false)
+    x.ctl.firstTouch()
+    expect(x.motion.asked).toBe(0)
+    x.ctl.setEnabled(true)
+    expect(x.ctl.wantsFirstTouch).toBe(true)
+  })
+
+  it('보석 보내기가 던져도 띠는 그대로 (기록만 남김)', () => {
+    const logs: string[] = []
+    const x = setup({ log: (m) => logs.push(m) })
+    x.host.sendGems = () => {
+      throw new Error('boom')
+    }
+    openBand(x)
+    for (let i = 0; i < S.SHAKE_TAP_NEED - 1; i++) x.ctl.tap()
+    expect(x.ctl.tap()).toBe(1)
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain('boom')
+    expect(x.ctl.view().reward).toBe(1)
   })
 
   it('아이폰에서 거절하면 누르기로 대신, "권한 다시 묻기"로 다시 물을 수 있음', async () => {
