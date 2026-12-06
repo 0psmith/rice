@@ -1,11 +1,14 @@
 """쌀먹 Qt - 뽑기 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
-탭: 뽑기 / 픽업(준비 중) / 내 동물(도감) (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
-누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다."""
+탭: 뽑기 / 픽업(준비 중) / 내 동물(도감) / 이력 (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
+누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다.
+이력 탭(이슈 #110)은 ctl.game_log(ui/game_log.py)의 load_history 로 서버 이력(로그인했을 때) 또는 이 컴퓨터 이력을 받아 보여 주고,
+글자는 view.gacha_history 가 만듭니다. 탭을 열 때·창을 다시 열 때·뽑은 뒤·로그인이 바뀔 때 다시 받습니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core import animals as core_animals
+from ssalmeok.net.game_log import HISTORY_PAGE
 from ssalmeok.ui.main.animals import _zoom
 from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, MULTI_COLS, MULTI_PIC,
                                       POP_MS, PULL10_BTN_W, PULL_BTN_W)
@@ -15,7 +18,9 @@ from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.view.gacha import (PICKUP_SOON, PICKUP_TITLE, dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
                                  multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
-PULL_TAB, PICKUP_TAB, DEX_TAB = (GACHA_TABS.index(n) for n in ("뽑기", "픽업", "내 동물"))   # 탭 번호는 이름으로 찾음
+from ssalmeok.view.gacha_history import (HIST_EMPTY, HIST_LOADING, HIST_MORE, HIST_MORE_FAILED, HIST_MORE_LOADING, HIST_REFRESH,
+                                         entry_lines, more_visible, source_lines)
+PULL_TAB, PICKUP_TAB, DEX_TAB, HIST_TAB = (GACHA_TABS.index(n) for n in ("뽑기", "픽업", "내 동물", "이력"))   # 탭 번호는 이름으로 찾음
 
 
 class PopPicture(QWidget):
@@ -77,12 +82,12 @@ class DexBox(QFrame):
 
 
 class GachaWindow(PopupWindow):
-    KINDS = frozenset({"money", "animals"})
+    KINDS = frozenset({"money", "animals", "online"})
 
     def __init__(self, win):
         """win: MainWindow (부모로 두면 같은 스타일시트(스킨·글꼴)를 물려받아 스킨을 바꾸면 같이 바뀜)"""
         super().__init__(win, "뽑기", "gachawin")
-        self.tab = 0                    # GACHA_TABS 의 번호: 뽑기 / 픽업 / 내 동물
+        self.tab = 0                    # GACHA_TABS 의 번호: 뽑기 / 픽업 / 내 동물 / 이력
         self.dex_mode = 0               # 도감 선택 대상: 0 = 화면 안 동물 칸, 1 = 작업표시줄 동물 칸
         self.result = None              # 가장 최근 뽑기 결과 (저장 안 함): 1회면 dict, 연속 뽑기면 결과 list
         self._pulls = 0                 # 뽑은 횟수 (결과가 바뀌면 다시 그리려는 표시)
@@ -92,6 +97,13 @@ class GachaWindow(PopupWindow):
         self._to_top = False
         self._stills = {}
         self._stills_gen = core_animals.generation()
+        self.hist = None                # 이력 탭 자료 (net.game_log.gacha_history 결과). None 이면 다음에 보일 때 받음
+        self.hist_loading = False
+        self.hist_gen = 0               # 받기 번호 (늦게 온 답은 버림)
+        self.hist_shown = HISTORY_PAGE  # 보이는 줄 수 ([더 보기]로 늘림)
+        self.hist_more = None           # 서버 다음 쪽 받기: None / "loading" / "failed"
+        self.hist_uid = None            # 이력을 받을 때 로그인한 사용자 (바뀌면 다시 받음)
+        self.hist_dev = ""              # 이 기기 번호 (다른 기기에서 뽑은 줄을 알아보려고)
         self.head_lay.setContentsMargins(14, 12, 10, 8)
         self.gem_box = MoneyBox("gem", "gem")
         self.add_head_widget(self.gem_box)
@@ -106,6 +118,7 @@ class GachaWindow(PopupWindow):
     def closeEvent(self, e):
         self.result = None              # 닫으면 결과 그림은 다음에 홍보 그림으로 돌아감
         self.dex_msg = ""
+        self.drop_history()             # 다시 열면 이력을 새로 받음
         super().closeEvent(e)
 
     # ----- 탭 -----
@@ -118,6 +131,8 @@ class GachaWindow(PopupWindow):
             self.tab = i
             if i != PULL_TAB:
                 self.result = None      # 뽑기 탭을 나가면 결과 그림은 홍보 그림으로 돌아감
+            if i == HIST_TAB:
+                self.drop_history()     # 이력 탭을 열 때마다 새로 받음
             self.dex_msg = ""
             self._to_top = True
         self.style_tabs()
@@ -137,7 +152,10 @@ class GachaWindow(PopupWindow):
             self.result = None
             self.dex_msg = ""
             self._stills.clear()                   # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
-        self.refresh("all" in kinds or (self.tab == DEX_TAB and "animals" in kinds))
+        login = "online" in kinds and self.tab == HIST_TAB and self.hist is not None and self._uid() != self.hist_uid
+        if login:                                  # 로그인·로그아웃·다른 계정: 이력 출처가 바뀌므로 다시 받음
+            self.drop_history()
+        self.refresh("all" in kinds or login or (self.tab == DEX_TAB and "animals" in kinds))
 
     def shape(self):
         """지금 탭의 '모양'. 같으면 다시 만들지 않습니다 (보석 숫자만 바뀐 경우)."""
@@ -148,7 +166,7 @@ class GachaWindow(PopupWindow):
         도감은 동물이 바뀔 때만 다시 만듭니다 (보석이 늘 때마다 스크롤 위치가 튀지 않게)."""
         self.take_pending()
         self.gem_box.set_amount(self.game.gems)
-        if self.tab != PULL_TAB:                   # 픽업(정적)·내 동물(도감)은 모양 비교 없이 force일 때만
+        if self.tab != PULL_TAB:                   # 픽업(정적)·내 동물(도감)·이력은 모양 비교 없이 force일 때만
             if force:
                 self._sig = None
                 self.rebuild()
@@ -166,6 +184,10 @@ class GachaWindow(PopupWindow):
             content = self.build_pull()
         elif self.tab == PICKUP_TAB:
             content = self.build_pickup()
+        elif self.tab == HIST_TAB:
+            if self.hist is None and not self.hist_loading:
+                self.load_history()
+            content = self.build_history()
         else:
             content = self.build_dex()
         self.swap(self.scroll, content, keep)
@@ -182,6 +204,153 @@ class GachaWindow(PopupWindow):
         lay.addWidget(label(PICKUP_SOON, "sub"), 0, Qt.AlignHCenter)
         lay.addStretch(2)
         return content
+
+    # ----- 이력 탭 -----
+    def _uid(self):
+        on = getattr(self.ctl, "online", None)
+        try:
+            return on.auth.user_id if on is not None and on.logged_in else None
+        except Exception:
+            return None
+
+    def drop_history(self):
+        """받아 둔 이력을 버림 (다음에 이력 탭을 그릴 때 새로 받음). 받는 중인 답도 버림"""
+        self.hist = None
+        self.hist_loading = False
+        self.hist_more = None
+        self.hist_gen += 1
+
+    def load_history(self):
+        """이력 첫 쪽을 받습니다 (서버 이력은 스레드에서, 로그인하지 않았으면 이 컴퓨터 이력을 바로). 답이 오면 다시 그림"""
+        self.hist_gen += 1
+        gen = self.hist_gen
+        self.hist_loading = True
+        self.hist_more = None
+        self.hist_shown = HISTORY_PAGE
+        self.hist_uid = self._uid()
+        svc = getattr(self.ctl, "game_log", None)
+        self.hist_dev = svc.my_device() if svc is not None else ""
+        now = [True]                                # 답이 바로 왔는지 (그리는 중이면 다시 그리지 않음)
+
+        def done(res):
+            if gen != self.hist_gen:
+                return
+            self.hist = res
+            self.hist_loading = False
+            if not now[0] and self.tab == HIST_TAB:
+                self.refresh(True)
+        if svc is None:
+            done({"source": "local", "rows": [], "more": False, "why": "login"})
+        else:
+            svc.load_history(done)
+        now[0] = False
+
+    def reload_history(self):
+        self.drop_history()
+        self._to_top = True
+        self.refresh(True)
+
+    def show_more(self):
+        """[더 보기]: 받아 둔 줄을 더 보이고, 다 보였으면 서버에서 다음 쪽을 받음"""
+        h = self.hist
+        if h is None:
+            return
+        rows = h["rows"]
+        if self.hist_shown < len(rows):
+            self.hist_shown += HISTORY_PAGE
+            self.refresh(True)
+            return
+        svc = getattr(self.ctl, "game_log", None)
+        ids = [r["id"] for r in rows if r.get("id")]
+        if not h.get("more") or not ids or svc is None or self.hist_more == "loading":
+            return
+        gen = self.hist_gen
+        self.hist_more = "loading"
+
+        def done(res):
+            if gen != self.hist_gen:
+                return
+            if res is None:
+                self.hist_more = "failed"
+            else:
+                known = {r["cid"] for r in h["rows"] if r.get("cid")}
+                h["rows"] = h["rows"] + [r for r in res["rows"] if not r.get("cid") or r["cid"] not in known]
+                h["more"] = res["more"]
+                self.hist_more = None
+                self.hist_shown += HISTORY_PAGE
+            self.refresh(True)
+        self.refresh(True)                          # '불러오는 중...' 으로
+        svc.more_history(min(ids), done)
+
+    def build_history(self):
+        content = QWidget()
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(14, 8, 14, 12)
+        lay.setSpacing(6)
+        top = clear(QWidget())
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(6)
+        texts = clear(QWidget())
+        xl = QVBoxLayout(texts)
+        xl.setContentsMargins(0, 0, 0, 0)
+        xl.setSpacing(0)
+        h = self.hist
+        if h is not None:
+            name, note = source_lines(h)
+            xl.addWidget(label(name, "tbold"))
+            sub = label(note, "sub")
+            sub.setWordWrap(True)
+            xl.addWidget(sub)
+        tl.addWidget(texts, 1)
+        self.hist_refresh_btn = button(HIST_REFRESH, "ghost", lambda _=False: self.reload_history())
+        self.hist_refresh_btn.setEnabled(not self.hist_loading)
+        tl.addWidget(self.hist_refresh_btn, 0, Qt.AlignTop)
+        lay.addWidget(top)
+        self.hist_more_btn = None
+        if h is None:
+            lay.addWidget(label(HIST_LOADING, "sub"))
+            lay.addStretch(1)
+            return content
+        rows = h["rows"]
+        if not rows:
+            lay.addWidget(label(HIST_EMPTY, "sub"))
+            lay.addStretch(1)
+            return content
+        for r in rows[:self.hist_shown]:
+            lay.addWidget(self.history_card(entry_lines(r, self.hist_dev)))
+        if self.hist_more == "loading":
+            lay.addWidget(label(HIST_MORE_LOADING, "sub"), 0, Qt.AlignHCenter)
+        elif more_visible(self.hist_shown, rows, h.get("more")):
+            if self.hist_more == "failed":
+                fail = label(HIST_MORE_FAILED, "sub")
+                fail.setWordWrap(True)
+                lay.addWidget(fail)
+            self.hist_more_btn = button(HIST_MORE, "ghost", lambda _=False: self.show_more())
+            lay.addWidget(self.hist_more_btn, 0, Qt.AlignHCenter)
+        lay.addStretch(1)
+        return content
+
+    def history_card(self, e):
+        """이력 한 줄 카드: 때·회수·쓴 보석 / 결과 요약 / 받은 합 / 뽑은 순서대로 결과 / 다른 기기"""
+        fr = QFrame()
+        fr.setObjectName("shoprow")
+        vl = QVBoxLayout(fr)
+        vl.setContentsMargins(12, 8, 12, 8)
+        vl.setSpacing(2)
+        vl.addWidget(label(e["head"], "rdesc"))
+        summary = label(e["summary"], "hdr" if e["new"] and not e["items"] else "rname")
+        summary.setWordWrap(True)
+        vl.addWidget(summary)
+        if e["total"]:
+            vl.addWidget(label(e["total"], "gcoin"))
+        if e["items"]:
+            items = label(" · ".join(t for t, _ in e["items"]), "rdesc")
+            items.setWordWrap(True)
+            vl.addWidget(items)
+        if e["device"]:
+            vl.addWidget(label(e["device"], "rdesc"))
+        return fr
 
     # ----- 뽑기 탭 -----
     def still(self, aid, zoom):
@@ -413,6 +582,7 @@ class GachaWindow(PopupWindow):
         with self.ctl.hold():
             res = self.ctl.pull()
             if res is not None:
+                self.drop_history()                   # 이력은 다음에 이력 탭을 열 때 새로 받음
                 self.result = res
                 self._pop = True
                 self._pulls += 1
@@ -422,6 +592,7 @@ class GachaWindow(PopupWindow):
         with self.ctl.hold():
             res = self.ctl.pull_many(pull_info(self.game)["multi"])
             if res is not None:
+                self.drop_history()
                 self.result = res
                 self._pop = True
                 self._pulls += 1

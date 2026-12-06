@@ -107,7 +107,7 @@ class GachaTabsTest(WindowCase):
         win.open_gacha()
         APP.processEvents()
         g = win.gacha_win
-        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "픽업", "내 동물"])
+        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "픽업", "내 동물", "이력"])
         self.assertEqual(g.tab, 0)                                            # 처음은 뽑기 탭
         self.assertTrue(any("모은 동물" in t for t in texts(g.scroll.widget())))
         shot(g, "gacha_pull")

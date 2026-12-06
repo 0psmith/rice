@@ -255,7 +255,7 @@ class GachaPickupTabTest(ShotCase):
     def test_pickup_tab_is_coming_soon(self):
         from ssalmeok.ui.theme.consts import GACHA_TABS
         from ssalmeok.view.gacha import PICKUP_SOON, PICKUP_TITLE
-        self.assertEqual(GACHA_TABS, ["뽑기", "픽업", "내 동물"])
+        self.assertEqual(GACHA_TABS, ["뽑기", "픽업", "내 동물", "이력"])
         self.write_save(0, {"auto_update": False}, new_farm())
         win = self.make_window()
         win.show()
