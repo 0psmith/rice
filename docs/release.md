@@ -50,7 +50,7 @@
      - `ssalmeok_mac.zip`, `ssalmeok_mac.zip.sha256`: Mac 앱
 
    실행 중인 앱은 켤 때나 30분마다(2.8.0 전 버전은 1시간, 2.4.1 이하는 6시간) 이 릴리스를 찾아 업데이트 창을 띄웁니다. 포터블은 exe를 받아 바꾸고, 설치판은 설치 파일을 받아 조용히 설치한 뒤 다시 켜집니다([ADR 0002](adr/0002-인스톨러.md)). Mac 앱은 zip을 받아 `.app`을 바꾼 뒤 다시 켜집니다([ADR 0003](adr/0003-macOS.md)).
-   - `deploy-web` job(`ubuntu-latest`): `release`가 성공한 **뒤에** 태그일 때만 돌아 웹을 `https://0psmith.github.io/rice/`에 올린다. `pages: write`, `id-token: write`는 이 job에만 있다. 웹 버전은 PC 버전과 같아야 해서(서버가 PC보다 높은 버전 기록을 보면 PC가 `outdated`로 멈춤) PC 릴리스가 실패하면 웹도 올라가지 않게 순서를 이렇게 했다([ADR 0005](adr/0005-웹-버전.md)).
+   - `deploy-web` job(`ubuntu-latest`): `release`가 성공한 **뒤에** 태그일 때만 돌아 웹을 `https://ssalmeok.ndev.io.kr/`(GitHub Pages 커스텀 도메인)에 올린다. `pages: write`, `id-token: write`는 이 job에만 있다. 웹 버전은 PC 버전과 같아야 해서(서버가 PC보다 높은 버전 기록을 보면 PC가 `outdated`로 멈춤) PC 릴리스가 실패하면 웹도 올라가지 않게 순서를 이렇게 했다([ADR 0005](adr/0005-웹-버전.md)).
 
    `build-mac`이나 `web`이 실패하면 릴리스가 만들어지지 않습니다(Windows 자산도 함께 멈춤). 릴리스는 됐는데 `deploy-web`만 실패하면 같은 태그를 지우지 않고 Actions 화면에서 그 job만 다시 실행(Re-run)합니다.
 
@@ -58,8 +58,8 @@
 
 - GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿔 둡니다. 안 하면 `deploy-web`이 실패합니다.
 - `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
-- Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`를 넣고, 웹용 마이그레이션 `20261220000000_inbox_gems.sql`을 올립니다([online-setup.md](online-setup.md)의 4절, 4-1절).
-- 새 버전을 게시하면 PC와 웹이 같은 번호로 함께 나갑니다. 웹만 따로 올리는 길은 없습니다. 올라간 웹이 새 번호인지는 `https://0psmith.github.io/rice/version.json`으로 볼 수 있습니다.
+- Supabase Auth Redirect URLs에 `https://ssalmeok.ndev.io.kr/`와 `http://localhost:5173/`를 넣고, 웹용 마이그레이션 `20261220000000_inbox_gems.sql`을 올립니다([online-setup.md](online-setup.md)의 4절, 4-1절).
+- 새 버전을 게시하면 PC와 웹이 같은 번호로 함께 나갑니다. 웹만 따로 올리는 길은 없습니다. 올라간 웹이 새 번호인지는 `https://ssalmeok.ndev.io.kr/version.json`으로 볼 수 있습니다.
 
 ## 서버 마이그레이션 확인
 

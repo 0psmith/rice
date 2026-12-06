@@ -4,7 +4,7 @@ PC에서 키우던 농장을 폰 브라우저에서 보고, 상점·뽑기를 �
 
 ## 쓰는 사람
 
-- 주소: `https://0psmith.github.io/rice/`. 로그인(Google·카카오·디스코드)하면 PC와 같은 농장이 보입니다.
+- 주소: `https://ssalmeok.ndev.io.kr/` (GitHub Pages 커스텀 도메인. DNS `ssalmeok.ndev.io.kr` CNAME → `0psmith.github.io`, 예전 주소 `0psmith.github.io/rice/`는 이 주소로 넘어감). 로그인(Google·카카오·디스코드)하면 PC와 같은 농장이 보입니다.
 - **홈 화면에 추가:** 아이폰 Safari는 공유 → "홈 화면에 추가", 안드로이드 Chrome은 메뉴 → "홈 화면에 추가"(또는 "앱 설치"). 아이콘으로 앱처럼 켜집니다.
 - **키우기:** 화면을 누르면 PC의 키 입력 1번으로 칩니다. 키보드 입력칸은 없습니다.
 - **바구니:** PC처럼 다 자란 작물을 수확하면(손·자동 수확) 코인이 아니라 바구니에 담기고, 팔아야 코인이 됩니다. 농장 탭 맨 위 바구니 막대(`30/100`)를 누르면 바구니가 열리고, 작물마다 [판매]와 [모두 팔기](웹에만 있음)가 있습니다. 바구니가 꽉 차면 팔 때까지 수확되지 않습니다. 칸은 상점 > 기능의 "바구니 확장"으로 늘립니다.
@@ -45,6 +45,6 @@ npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwrigh
 ## 처음 한 번 해야 하는 설정 (저장소 주인)
 
 1. 서버 마이그레이션 적용 + pgTAP 점검: [online-setup.md](online-setup.md)의 1절과 "웹 버전 서버 설정".
-2. Supabase Auth Redirect URLs에 `https://0psmith.github.io/rice/`와 `http://localhost:5173/` 추가: [online-setup.md](online-setup.md) 4절.
-3. GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꾸기. 안 하면 `deploy-web` job이 실패합니다.
-4. `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
+2. Supabase Auth Redirect URLs에 `https://ssalmeok.ndev.io.kr/`와 `http://localhost:5173/` 추가(2026-12-06 함): [online-setup.md](online-setup.md) 4절.
+3. GitHub 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꾸기. 안 하면 `deploy-web` job이 실패합니다. Custom domain은 `ssalmeok.ndev.io.kr`, Enforce HTTPS 켬(2026-12-06 함. Actions로 배포하므로 `CNAME` 파일은 필요 없음)
+4. `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다(2026-12-06 함). (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)

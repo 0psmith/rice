@@ -146,11 +146,11 @@ http://localhost:53684/callback
 웹 버전(폰, [web.md](web.md))도 같은 Redirect URLs 목록을 씁니다. 다음 두 줄도 추가합니다. Google·카카오·디스코드 쪽 설정은 바꾸지 않아도 됩니다.
 
 ```
-https://0psmith.github.io/rice/
+https://ssalmeok.ndev.io.kr/
 http://localhost:5173/
 ```
 
-첫 줄은 배포된 웹 주소(GitHub Pages), 둘째 줄은 `npm run dev`로 개발할 때 씁니다. 주소 끝의 `/`까지 정확히 같아야 합니다.
+첫 줄은 배포된 웹 주소(GitHub Pages 커스텀 도메인, 2026-12-06 추가함), 둘째 줄은 `npm run dev`로 개발할 때 씁니다. 주소 끝의 `/`까지 정확히 같아야 합니다.
 
 ## 4-1. 웹 버전 서버 설정 (웹을 처음 게시하기 전에)
 
@@ -192,7 +192,7 @@ http://localhost:5173/
    - 끝나면 `migration list`로 모든 줄에 Remote가 있는지, 위 SQL의 첫째 줄에서 17번이 `notice`, 19번이 `arcade_whack`, 20번이 `inbox_gems`인지 다시 봅니다. CLI 버전에 따라 `repair`로 적은 줄의 `name`이 비어 있을 수 있는데, 그때는 `saves`에 `absorbed_gems` 열이 있는지로 inbox_gems 가 들어 있는지 확인합니다.
    - 예전 번호로 올린 적이 없으면(`absorbed_gems` 열이 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
    - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
-4. **Redirect URLs 추가:** 위 4절의 `https://0psmith.github.io/rice/`와 `http://localhost:5173/`.
+4. **Redirect URLs 추가:** 위 4절의 `https://ssalmeok.ndev.io.kr/`와 `http://localhost:5173/` (2026-12-06 추가함).
 5. **GitHub Pages 켜기(한 번만):** 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿉니다. 안 하면 새 버전 게시 때 `deploy-web` job이 실패합니다([release.md](release.md)).
    `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
 
