@@ -70,8 +70,8 @@ class ExportWebDataTest(unittest.TestCase):
                           d["basket"]["BASKET_LEVEL_MAX"], d["basket"]["BASKET_SANE_MAX"]),
                          (basket.BASKET_START, basket.BASKET_STEP, basket.BASKET_MAX, basket.BASKET_LEVEL_MAX,
                           basket.BASKET_SANE_MAX))
-        self.assertEqual(d["arcade"], {"ARCADE_GEMS_MAX": arcade.ARCADE_GEMS_MAX, "CLAIMED_KEEP": arcade.CLAIMED_KEEP,
-                                       "GAMES": list(arcade.GAME_DEFAULTS)})
+        self.assertEqual(d["arcade"], {"ARCADE_GEMS_MAX": arcade.ARCADE_GEMS_MAX, "CLAIMED_KEEP": arcade.CLAIMED_KEEP})
+        self.assertEqual(d["farm"]["LEGACY_ARCADE_GAME"], farm.LEGACY_ARCADE_GAME)
 
     def test_shake_numbers(self):
         s = self.data["shake"]

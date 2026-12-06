@@ -129,9 +129,12 @@ def countdown_text(seconds):
     return f"정산까지 {m}분"
 
 
-def prize_text(cfg):
-    """주간 보상 한 줄: '보상 1등 50 · 2등 30 · 3등 15'"""
-    return "보상 " + " · ".join(f"{i}등 {_n(cfg.get(k, DEFAULT_CONFIG[k]))}" for i, k in enumerate(BONUS_KEYS, 1))
+def rules_text(cfg):
+    """목록 안내 한 줄: 하루 보석 상한과 주간 1~3등 보상은 둘 다 게임마다 따로 (서버 설정 값)
+    '보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요'"""
+    cap = _n(cfg.get("daily_cap", DEFAULT_CONFIG["daily_cap"]))
+    prizes = "·".join(_n(cfg.get(k, DEFAULT_CONFIG[k])) for k in BONUS_KEYS)
+    return f"보석은 게임마다 하루 {cap}개까지 · 주간 1~3등 보상({prizes})도 게임마다 따로예요"
 
 
 def podium_rows(board, nickname=None):

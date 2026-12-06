@@ -102,11 +102,10 @@ def build():
                  "SEASON_KEEP": list(farm.SEASON_KEEP), "ID_RE": content.ID_RE.pattern,
                  "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),
                  "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern, "ARCADE_GAME_RE": farm.ARCADE_GAME_RE.pattern,
+                 "LEGACY_ARCADE_GAME": farm.LEGACY_ARCADE_GAME,
                  "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern},
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).
-        # GAMES: GAME_DEFAULTS 의 게임 id 차례. by_game 이 없는 예전 기록을 채울 때 씀 (dict.fromkeys(GAME_DEFAULTS, gems))
-        "arcade": {**_consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
-                   "GAMES": list(arcade_balance.GAME_DEFAULTS)},
+        "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
         # 바구니 (core/balance/basket.py): 칸 수·확장 가격·그림 단계, 농장 basket 정리에 쓰는 상한
         "basket": _consts(basket, ("BASKET_START", "BASKET_STEP", "BASKET_MAX", "BASKET_CURRENCY", "BASKET_PRICES",
                                    "BASKET_STAGES", "BASKET_FULL", "BASKET_EMPTY", "BASKET_LEVEL_MAX", "BASKET_SANE_MAX")),

@@ -29,7 +29,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.whack import WhackView
 from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
-from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, prize_text,
+from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, rules_text,
                                   result_lines, today_text)
 
 LIST_H = FIELD_H + 90           # 목록 화면 높이 (게임 화면과 비슷하게: 화면을 바꿔도 창 크기가 그대로)
@@ -398,7 +398,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             for g in GAMES:
                 bl.addWidget(label(g["name"], "rname"))
                 self.fame_game(bl, g["id"], nick, note)
-        note(prize_text(self.arcade.cfg))
+        note(rules_text(self.arcade.cfg))
 
     def fame_game(self, bl, game_id, nick, note):
         """게임 하나: 이번 주 1~3등 | 지난 주 1~3등 (두 칸)"""

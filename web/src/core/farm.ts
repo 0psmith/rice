@@ -206,10 +206,10 @@ export function newArcade(): Arcade {
   return { day: '', gems: 0, claimed: [], by_game: {} }
 }
 
-/** 파이썬 dict.fromkeys(GAME_DEFAULTS, gems): by_game 이 없거나 망가진 기록은 모든 게임이 gems 만큼 쓴 것으로 (보수적으로) */
+/** 파이썬 {LEGACY_ARCADE_GAME: gems}: by_game 이 없거나 망가진 기록은 2.9.0 전 유일한 게임(word_rain)으로 gems 만큼 번 것으로 읽음 */
 function fillByGame(gems: number): Record<string, number> {
   const out: Record<string, number> = {}
-  for (const g of ARCADE.GAMES) setOwn(out, g, gems)
+  setOwn(out, FARM.LEGACY_ARCADE_GAME, gems)
   return out
 }
 
@@ -444,7 +444,7 @@ function readCounts(d: Dict, problems: string[]): Counts {
  * (한 번만). day 는 'YYYY-MM-DD' 모양이거나 "", gems 는 0 이상 ARCADE_GEMS_MAX 이하의 정수, claimed 는 0 이상의 정수 목록
  * (이상한 항목은 빼고, 같은 번호는 한 번만, 뒤에서 CLAIMED_KEEP 개). 모르는 칸은 조용히 뺍니다.
  * by_game 은 게임 id 모양의 키와 0 이상 ARCADE_GEMS_MAX 이하의 정수 값만 남기고(아닌 칸만 빼고 문제), gems 보다 큰 값은 gems 로 줄입니다
- * (조용히). by_game 이 아예 없으면(예전 저장 파일·예전 앱이 지움) 보수적으로 GAME_DEFAULTS 의 모든 게임이 gems 만큼 쓴 것으로 채웁니다
+ * (조용히). by_game 이 아예 없으면(예전 저장 파일) 2.9.0 전 유일한 게임이던 word_rain 이 gems 만큼 번 것으로 채웁니다
  * (문제로 적지 않음). dict 가 아니게 망가졌을 때도 같게 채우되 문제로 적습니다 (파이썬 _read_arcade 그대로).
  * 웹은 오락실이 없지만, 이 칸을 지우면 웹이 올린 기록이 PC 의 게임별 셈을 지우므로 똑같이 정리해 남깁니다. */
 function readArcade(d: Dict, problems: string[]): Arcade {
@@ -475,7 +475,7 @@ function readArcade(d: Dict, problems: string[]): Arcade {
   if (!Object.hasOwn(raw, 'by_game')) {
     out.by_game = fillByGame(out.gems)
   } else if (!isDict(raw.by_game)) {
-    bad = true // 망가진 by_game 도 없는 것처럼 보수적으로 채움 (상한을 다시 열지 않음)
+    bad = true // 망가진 by_game 도 없는 것처럼 채움
     out.by_game = fillByGame(out.gems)
   } else {
     for (const [gid, v] of Object.entries(raw.by_game)) {
