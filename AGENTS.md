@@ -172,6 +172,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          admin(관리 창 글자), rates(상단 바 배율 표시 글자), record(설정 창 기록 탭의 평생 기록 한 줄),
                          cards(설정 card_clear: 기본 화면 작물 칸 투명도 %, 예전 스위치 card_translucent 이어 받기),
                          scale(설정 ui_scale: 화면 크기 %, QT_SCALE_FACTOR 넣기·빼기, 큰 모니터 안내 판단),
+                         elevation(설정 일반 탭 '관리자 권한으로 다시 켜기' 줄의 글자),
                          content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
                          arcade(오락실·우편함 창 글자: 카드·결과·순위 줄, 명예의 전당·남은 시간, 우편 줄·안내),
                          game_log(관리 창 기록 탭 글자: 종류별 줄(뽑기 결과·산 것·우편 물건별 결과·기록이 바뀌기 전후)·기기·늦게 닿음·요약),
@@ -179,7 +180,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          nickname(닉네임 자동완성 규칙: 찾을 때(0.3초·1자), 여러 이름 칸에서 지금 치는 이름 자리·바꾸기·', ' 붙이기, 목록 글),
                          menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online),
                          basket(바구니 창 글자: 저장량·그림 단계·작물 줄·펼친 레벨별 개수, 카드 수확 말풍선, 상단 바 바구니 표시와 '+N 🧺'·'바구니 가득' 규칙)
-platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
+platform/                운영체제 API: keys, single_instance, log, autostart, elevation (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
@@ -267,6 +268,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - `keys.py`: `GetAsyncKeyState`를 10ms마다 읽어 전체 키 입력을 감지합니다. 새로 눌린 키만 셉니다. CPU를 아끼려고 먼저 `GetLastInputInfo`(마지막 입력 시각)를 보고, 입력이 없고 눌린 키도 없으면 그 검사는 건너뜁니다(입력 뒤 5번과 10번마다 한 번은 늘 전부 검사). `make_poller`가 운영체제에 맞는 폴러를 만듭니다.
 - `single_instance.py`: 뮤텍스(`Local\ssalmeok`)로 두 번 실행을 막고, 이미 켜진 창을 앞으로 가져옵니다. 설치 파일(`AppMutex`)도 이 이름으로 앱이 켜져 있는지 봅니다.
 - `autostart.py`: `HKCU\...\Run`의 값 `ssalmeok`으로 윈도우 시작 시 자동 실행을 켜고 끕니다. 설정 창 스위치는 저장한 설정이 아니라 이 레지스트리 값을 보여 줍니다.
+- `elevation.py`(이슈 #108): 설정 > 일반의 **[관리자 권한으로 다시 켜기]**(글자 `view/elevation.py`)가 씁니다. 일부 컴퓨터는 일반 권한으로는 키보드·마우스 입력을 셀 수 없어서 관리자 권한이 필요합니다. 줄은 Windows에서 지금 일반 권한이고 UAC로 같은 계정을 올릴 수 있을 때만 보입니다(`offered`: `IsUserAnAdmin` 거짓 + 토큰 올림 종류 `Limited`. macOS·이미 관리자·표준 사용자(다른 계정 암호를 물어 저장 폴더 `%APPDATA%`가 갈라짐)에서는 숨김). 누르면 `MainWindow.restart_app(admin=True)`가 기존 다시 켜기와 같이 부스트 넘김·저장을 한 뒤 같은 명령줄(`updater.relaunch_command`, `--restart <pid>`)을 `ShellExecuteW`의 `runas`로 띄웁니다(`relaunch_as_admin`, 띄우는 동안만 환경 변수를 `clean_env`로 바꿈). 성공(`OK`)이면 이 프로세스가 끝나고 새 프로그램이 `--restart`로 기다렸다가 켜집니다. UAC에서 [아니요](`CANCELLED`, ShellExecute 5 또는 오류 1223)나 실패(`FAILED`)면 넘길 파일만 지우고 그대로 계속 실행하며 말풍선 한 줄만 보입니다. 윈도우 시작 시 자동 실행은 일반 권한 그대로입니다(관리자 자동 실행은 작업 스케줄러가 필요해 범위 밖). 관리자 권한으로 켠 쌀먹의 뮤텍스는 일반 권한 프로세스가 열지 못하므로(접근 거부) `single_instance`는 그것을 '이미 켜져 있음'으로 봅니다. 테스트 `tests/test_elevation.py`(`shell_execute`를 바꿔 끼워 진짜 UAC는 띄우지 않음).
 - `log.py`: 파이썬 오류는 `%APPDATA%\쌀먹\qt_log.txt`, 프로그램이 갑자기 꺼지는 오류는 `crash.log`에 남깁니다(Mac은 저장 폴더 `~/Library/Application Support/쌀먹/`). exe에는 콘솔이 없으니 빌드한 exe를 디버깅할 때는 이 두 파일부터 봅니다.
 - `mac/` (macOS 전용, pyobjc는 함수 안에서만 import하므로 Windows에서도 import·테스트 가능):
   - `events.py`: 이벤트 종류만 보고 키/클릭/탭 다시 켜기/무시를 고르는 순수 규칙과 횟수 카운터. 키 코드는 읽지 않고, 길게 눌러 생긴 반복(autorepeat)은 세지 않습니다.
