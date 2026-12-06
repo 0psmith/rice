@@ -1,6 +1,7 @@
 """쌀먹 - 상점 줄 목록 계산 (화면 없이 계산만). Tk 버전 TA.py 의 shop_entries / shop_sig 와 같은 결과입니다.
 game 은 core.game.Game 이고, 읽기만 합니다. 스킨에 배경 그림이 있는지(has_art)는 그림 파일을 아는 화면 쪽이 넘겨 줍니다.
 작물·스킨·효과·글꼴은 지금 표(내장 + 서버 콘텐츠, core/content.py)를 씁니다. 숨긴 것은 이미 가진 것만 보입니다(새로 팔지 않음)."""
+from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_STEP
 from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
 from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
@@ -12,7 +13,7 @@ from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_s
 SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "effect", "font"]
 
 # 줄의 act -> 산 뒤에도 같은 줄을 찾는 열쇠의 종류 (사면 act 가 skin -> equip 처럼 바뀌어도 같은 줄)
-ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "boost": "boost", "lboost": "lboost",
+ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "basket": "basket", "boost": "boost", "lboost": "lboost",
                "slot": "slot", "walk_slot": "walk_slot",
                "skin": "skin", "equip": "skin", "font": "font", "equip_font": "font", "font_missing": "font",
                "effect": "effect", "effect_have": "effect"}
@@ -58,9 +59,14 @@ def shop_entries(game, has_art):
                 f"작물 Lv. {st['level']} → Lv. {st['level'] + 1} · 수확 {cur:,} → {nxt:,}코인",
                 "level", st["id"], crop=st["id"])
     out.append(("header", "feature", "기능"))
-    out.append(("sub", "작물"))                      # 코인으로 삼 (바구니 확장(#31)도 이 묶음에 한 줄로 더하면 됨)
-    row("자동 수확", "다 자란 작물을 알아서 수확해요 (모든 작물)", "auto", None,
+    out.append(("sub", "작물"))                      # 코인으로 삼
+    row("자동 수확", "다 자란 작물을 알아서 바구니에 담아요 (모든 작물)", "auto", None,
         "구매 완료" if farm["auto"] else "")
+    cap = game.basket_cap()                         # 바구니 확장 (#31): 코인으로 칸을 늘림, 시즌이 바뀌면 처음으로
+    row("바구니 확장",
+        (f"바구니를 확장합니다.({cap:,}칸→{cap + BASKET_STEP:,}칸)" if game.basket_price() is not None
+         else f"최대({BASKET_MAX:,}칸)까지 늘렸어요"),
+        "basket", None, "" if game.basket_price() is not None else "최대")
     for b in BOOSTS:
         note = ""
         if game.boost_active():

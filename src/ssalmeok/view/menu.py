@@ -11,7 +11,7 @@ MENU_COLS = 3                        # 펼침 판 한 줄 칸 수 (3 x 3)
 MENU_ITEMS = (
     {"id": "shop", "name": "상점", "icon": "shop", "ready": True, "online": False},
     {"id": "gacha", "name": "뽑기", "icon": "gacha", "ready": True, "online": False},
-    {"id": "basket", "name": "바구니", "icon": "basket", "ready": False, "online": False},
+    {"id": "basket", "name": "바구니", "icon": "basket", "ready": True, "online": False},
     {"id": "arcade", "name": "오락실", "icon": "arcade", "ready": True, "online": False},
     {"id": "achievements", "name": "도전과제", "icon": "trophy", "ready": False, "online": False},
     {"id": "account", "name": "계정", "icon": "friends", "ready": True, "online": True},

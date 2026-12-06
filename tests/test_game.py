@@ -61,14 +61,15 @@ class GrowTest(unittest.TestCase):
         self.assertIsNone(g.harvest("데이지"))          # 아직 안 자람
         self.assertIsNone(g.harvest("호두"))            # 없는 작물
         g.count_presses(300)
-        self.assertEqual(g.harvest("데이지"), 10)
-        self.assertEqual(g.farm["coins"], 10)
+        self.assertEqual(g.harvest("데이지"), 10)       # 담긴 값 (코인은 바구니에서 팔 때)
+        self.assertEqual(g.farm["coins"], 0)
+        self.assertEqual(g.farm["basket"]["crops"]["데이지"], {"n": {"1": 1}, "coins": 10})
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
     def test_auto_harvest(self):
         g = make(auto=True)
-        self.assertEqual(g.count_presses(300), 1)          # 데이지만 다 자라 바로 수확
-        self.assertEqual(g.farm["coins"], 10)
+        self.assertEqual(g.count_presses(300), 1)          # 데이지만 다 자라 바로 수확 (바구니로)
+        self.assertEqual((g.farm["coins"], g.basket_value(), g.basket_used()), (0, 10, 1))
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
     def test_auto_count(self):

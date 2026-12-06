@@ -146,7 +146,7 @@ docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사�
 __main__.py  app.py      python -m ssalmeok / exe 진입점, main()
 paths.py                 APP_ROOT, resource_path, release_path
 core/                    게임 규칙과 데이터 (Qt 없음)
-  balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴), account(닉네임 바꾸기 보석) 표 (crops·cosmetics 는 내장 기본값, 서버 콘텐츠와 합쳐 씀)
+  balance/               levels, crops, boosts, gacha, cosmetics(스킨·효과·글꼴), account(닉네임 바꾸기 보석), basket(바구니 칸·확장 가격·그림 단계) 표 (crops·cosmetics 는 내장 기본값, 서버 콘텐츠와 합쳐 씀)
   content.py             서버 콘텐츠 규칙: 스킨·효과·글꼴·작물 검사, 파일 검사, 내장 목록, 내장 + 서버 합치기, 파일 자리 찾기
   animals.py farm.py game.py fmt.py
   arcade/                미니게임 오락실 규칙: __init__(GAMES 게임 목록, clean_config 서버 설정 정리, kst_day, gems_for 점수 -> 보석), word_rain(단어 소나기: 단어 뽑기·단계·점수·글자 맞춰 보기), whack(두더지 잡기: 두더지·병아리 나오는 순서, 단계, 콤보·점수). 숫자는 balance/arcade.py
@@ -168,7 +168,8 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          cards(설정 card_clear: 기본 화면 작물 칸 투명도 %, 예전 스위치 card_translucent 이어 받기),
                          content_admin(콘텐츠 관리 창: 목록 글자·표시, 입력 칸 <-> 정보, 저장 전 검사, 보낼 파일, 버튼을 켤지),
                          arcade(오락실·우편함 창 글자: 카드·결과·순위 줄, 명예의 전당·남은 시간, 우편 줄·안내),
-                         menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online)
+                         menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online),
+                         basket(바구니 창 글자: 저장량·그림 단계·작물 줄·펼친 레벨별 개수, 카드 수확 말풍선)
 platform/                운영체제 API: keys, single_instance, log, autostart (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows
 ui/                      Qt 화면
@@ -186,7 +187,8 @@ ui/                      Qt 화면
                          account, social(친구·순위), roles(권한), admin(관리: 배율·시즌·매크로 의심), sync_choice(동기화 고르기 상자),
                          pets/(펫 화면: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음. 콘텐츠 관리 창의 펫 탭·디버그 창이 씀),
                          content/(콘텐츠 관리: window 탭별 목록(펫 탭은 pets/ 를 넣음), editor 편집기, previews 작은 미리보기),
-                         arcade/(오락실: window 목록·순위 펼침·결과, word_rain 단어 소나기 게임 화면, whack 두더지 잡기 게임 화면)
+                         arcade/(오락실: window 목록·순위 펼침·결과, word_rain 단어 소나기 게임 화면, whack 두더지 잡기 게임 화면),
+                         basket(바구니: 저장량·그림, 작물 줄 펼침, [판매])
   debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭). 펫 탭은 ui/windows/pets 를 LocalPetStore 로 씀
 ```
 
@@ -205,6 +207,7 @@ ui/                      Qt 화면
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
   - `account.py`: 닉네임 바꾸기에 드는 보석(`NICK_GEMS` 10). 처음 정하는 닉네임은 무료입니다(아래 계정 창).
+  - `basket.py`: 바구니(이슈 #31) 처음 칸 `BASKET_START` 100, `BASKET_STEP` 100씩 `BASKET_MAX` 2000까지, 확장 가격 `BASKET_PRICES`(코인 19칸, 누적 4,456,800), 그림 단계 경계 `BASKET_STAGES`(30% 미만 empty / 30% third / 60% two_thirds / 꽉 참 full).
   - `rates.py`: 서버 배율(`RATE_KEYS` = 배수 `MULT_KEYS` exp·grow·coin·gem + 뽑기 `GACHA_KEYS` gacha_animal·gacha_coin·gacha_cost, `clean_rates`). 배수는 기본 1, 0.1~10. `gacha_animal`은 배수가 아니라 동물이 나올 확률 그대로(기본 `ANIMAL_CHANCE` 0.2, 0.01~1). 범위는 `RATE_RANGES`, 이상한 값은 기본값. 관리자가 서버에서 바꿉니다(예약 적용, 아래 `ui/pet_sync.py`).
 - `core/content.py`: 서버 콘텐츠(스킨·효과·글꼴·작물, `docs/plans/2026-12-04-서버-콘텐츠.md`) 규칙을 한 곳에 둡니다.
   - 처음 import 할 때 `core/balance` 표를 내장 목록(`bundled(kind)`)으로 복사해 두고, 서버 항목과 합친 결과로 그 표(`SKINS`/`SKIN_BY_ID`, `EFFECTS`/`EFFECT_BY_ID`, `FONTS`/`FONT_BY_ID`, `CROPS`/`CROP_BY_NAME`)를 **그 자리에서** 다시 채웁니다(`apply_server`, `reload`, `core/animals.py`와 같은 방식). 같은 kind·id면 서버가 이기고, 서버에만 있는 것은 내장 뒤에 `sort` 순서로 붙습니다.
@@ -216,12 +219,14 @@ ui/                      Qt 화면
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.
   지금 표에 없는 작물·스킨·글꼴·효과(서버 콘텐츠를 아직 못 받음, 다른 버전)도 **기록에서 지우지 않습니다**(id 모양인 것만). 작물은 `known_crops`(= `Game.crops()`)로 표에 있는 것만 보이고 자라며, 표가 바뀌면 `fit_crops`가 레벨을 표 안으로 맞춥니다. 고른 스킨·글꼴이 표에 없으면 기록은 그대로이고 화면만 기본 모양입니다.
   항목 `arcade`(`{"day", "gems", "claimed", "by_game"}`)는 오락실 보석 셈입니다: `day`(한국 시간 날짜)에 번 보석 수(`gems`, 모든 게임을 합친 그날 합계이고 이 칸만 아는 예전 앱도 읽음)와 이미 받은 주간 보상 번호(최근 20개만). 하루 상한은 게임마다 따로 세므로 `by_game`(`{게임 id: 그날 그 게임으로 번 수}`)도 있습니다(2.9.0, 날짜가 오늘이 아니면 0으로 봄, 어느 칸이든 `gems`를 넘지 않게 정리). `by_game`이 없는 기록(예전 저장 파일, 이 칸을 모르는 예전 앱이 올릴 때 지움)은 보수적으로 읽어, `GAME_DEFAULTS`의 모든 게임이 그날 `gems`만큼 쓴 것으로 봅니다(상한을 넘겨 받지 못하게). `record_hash`는 `by_game`을 빼고 계산합니다(게임이 늘 때마다 모양이 달라지므로). 시즌 초기화에도 남고(`SEASON_KEEP`), 예전 파일에는 없어 기본값으로 읽으며, 비어 있으면 `net/sync.py`의 `record_hash`에서 뺍니다. 규칙은 `core/arcade/`(`clean_config`, `kst_day`, `week_end`, `gems_for`, `bonus_for`)와 `Game.arcade_left(게임 id, cfg)`/`arcade_reward(n, 게임 id, cfg)`(하루 상한 `daily_cap`은 게임마다 따로)/`arcade_bonus`(저장·알림은 부른 쪽이 함), 숫자표는 `core/balance/arcade.py`입니다. `day`가 오늘이거나 미래면 번 수를 그대로 쓰므로(시계를 되돌려도 상한을 피하지 못함) 날짜가 지난 기록만 새로 셉니다. 이 항목을 모르는 예전 앱은 올릴 때 빼 버리지만(`counts`와 같은 알고 있는 빈틈), 진짜 하루 상한과 보너스는 서버가 지킵니다.
+  항목 `basket`(`{"cap": 칸, "crops": {작물 이름: {"n": {"레벨": 개수}, "coins": 다 팔면 받는 코인}}}`)은 바구니입니다(이슈 #31, 설계 `docs/plans/2026-12-06-바구니.md`). 수확한 작물은 코인 대신 여기에 쌓이고, 값(`coins`)은 수확할 때의 작물 레벨 값×서버 코인 배율로 정해져 나중에 레벨을 올려도 바뀌지 않습니다. 작물 이름은 `crops[].id`와 같은 저장 키이고 표에 없는 작물도 지우지 않습니다(값이 있어 팔 수 있음). 정리(`_read_basket`): 없으면 빈 바구니(`new_basket`), `cap`은 100~2000의 100 배수만(아니면 아래로 맞춤, 문제 `basket.cap`), 이상한 레벨 칸·값은 그 칸/작물만 빼고 문제 `basket.<이름>`, 담긴 수가 `cap`보다 많아도 지우지 않음(수확만 막힘), 합이 `BASKET_SANE_MAX`를 넘으면 내용을 비움. `Game`·`replace`가 `fit_basket`으로 채웁니다. 시즌 초기화에서는 내용·칸 모두 처음으로 돌아갑니다(`SEASON_KEEP`에 없음). 빈 기본값이면 `record_hash`에서 빼고, 고르기 상자 요약(`summary`)에 담긴 수가 보입니다. 이 항목을 모르는 예전 앱은 버립니다(예전 exe로 되돌리면 팔지 않은 값이 사라지는 알고 있는 빈틈, 게시 뒤 `min_app_version`을 올리기로 함).
   `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`·`counts`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
   `counts` `{"keys": 정수, "clicks": 정수}`는 평생 센 키 입력·클릭입니다(통계·명예의 전당 준비, 주인 결정 2026-12-04). 시즌 초기화에도 남고 기록 초기화(`new_farm`)에서만 0이 됩니다. 정리 규칙: 없으면(예전 파일) 0, dict 가 아니면 0(`counts` 문제), 칸마다 0 이상 `COUNT_MAX`(10^12) 이하의 정수만(아니면 그 칸만 0, `counts.keys`/`counts.clicks` 문제), 모르는 칸은 조용히 뺌. 늘 `keys >= total`이도록 `fit_counts(farm, total)`가 맞춥니다(`Game` 만들 때·`replace`, 동기화 `normalize`). 그래서 이 항목이 생기기 전 기록은 지금 total부터, 클릭은 0부터 셉니다. 이 항목을 모르는 예전 앱은 읽을 때 빼 버립니다(알고 있는 빈틈). 동기화 해시(`net/sync.py`의 `record_hash`)는 counts가 `{keys: total, clicks: 0}`이면 빼고 계산해 예전 앱이 만든 해시와 같게 봅니다.
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
+  바구니: `harvest(name)`은 다 자란 작물을 바구니에 담고(`_store`) 담긴 값을 돌려줍니다(코인은 그대로, 다 자라지 않았으면 None, 꽉 찼으면 `"full"`이고 작물은 다 자란 채 멈춤). 자동 수확(`grow`)과 같이 치는 기기 입력(`_grow_many`, 칸이 모자라면 (입력 번호, 작물 순서)로 앞의 것만 담아 `grow(1)` n번과 같은 결과)도 바구니로 가고 꽉 차면 멈춥니다. `sell(name)`은 그 작물을 한꺼번에 팔아 코인을 더합니다. `basket_used`/`basket_cap`/`basket_free`/`basket_value`, 칸 늘리기는 `price_for("basket")`/`buy("basket")`(코인, 최대면 None). 배율 소수점은 작물마다(`_coin_frac` dict) 모읍니다. 화면은 `Controller.harvest`(꽉 차면 `note` 시그널 → `MainWindow.show_note`가 말풍선 창으로 잠깐 안내, 상자 없음)·`Controller.sell`(같이 치는 기기는 `guard`로 막힘)이고, 창은 `ui/windows/basket.py`의 `BasketWindow`(대메뉴 > 바구니, `MainWindow.open_basket`, `basket_win`, 글자는 `view/basket.py`), 상점 > 기능 탭에 "바구니 확장" 줄, 작물 카드 버튼 글자는 `수확`. 디버그 창 게임 탭에 바구니 채우기(`dev: "debug"`)·비우기.
   자동 수확은 다 자란 순간 바로 수확해 화면이 수확 그림을 못 그리므로, 작물마다 자동 수확한 횟수(`auto_count`, 저장 안 함)를 세고 카드·미니 칸(`ui/main/flash.py`)이 늘어난 것을 보면 수확 그림을 잠깐(0.7초) 보여 줍니다.
   평생 횟수(`keys`, `clicks`, 농장 `counts`): 센 키 입력은 `count_presses`(`press`가 센 것도 여기로)와 `remote_input`이 `total`과 같이 더하고, 클릭은 `click()`이 초당 `CLICK_CAP` 안에서 센 것(보석이 나왔는지와 상관없음)과 `remote_input`의 클릭을 더합니다. 같이 치는 기기의 클릭은 그 기기에서 세지 않고 주 기기가 `remote_input`으로 셉니다. 설정 창 기록 탭 맨 위에 "평생 타이핑 1,234,567 · 클릭 89,012"(`view/record.py`)로 보이고, 키 입력·클릭(`money`)에는 그 글자만 고칩니다. 서버는 `stats.keys_all`·`clicks_all`, `stats_daily.clicks`에 모읍니다(`supabase/migrations/20261215000000_counts.sql`, 아직 화면·순위 RPC 없음).
-  서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_earn_coins`, 손·자동 수확), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 뽑기는 `gacha_cost()`(가격 `GACHA_COST`×`gacha_cost`를 반올림(0.5는 올림), 1보다 작게 하지 않음. 화면 가격 `view/gacha.py`와 실제로 빼는 값이 모두 이것), `animal_chance()`(`gacha_animal` 그대로), `gacha_coins()`(코인 보상×`gacha_coin`)를 씁니다. 뽑기 결과는 동물·코인·보석 1개(`GACHA_GEMS`, 배율과 상관없음)이고, 동물이 아닌 나머지 확률을 코인 : 보석 = 7 : 1(`COIN_GEM_SPLIT`)로 나눕니다(기본 20/70/10, `gacha_odds()`). 10연속 뽑기는 `do_pulls(n)`(가격×n을 먼저 다 빼고 1회와 같은 규칙으로 n번, 모자라면 아무것도 안 바뀜)이고 `do_pull()`도 이것을 씁니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
+  서버 배율은 `set_rates`로 넣습니다(저장 안 함, `replace`해도 그대로). 경험치(`_add_exp`, 레벨 부스터와 곱), 작물 자람(`grow_mult`, 작물 부스트와 곱), 수확 코인(`_coin_value`, 손·자동 수확 때 바구니에 담기는 값), 클릭 보석(`gem_chance`, 1을 넘지 않음)에 쓰고, 총 횟수에는 쓰지 않습니다. 뽑기는 `gacha_cost()`(가격 `GACHA_COST`×`gacha_cost`를 반올림(0.5는 올림), 1보다 작게 하지 않음. 화면 가격 `view/gacha.py`와 실제로 빼는 값이 모두 이것), `animal_chance()`(`gacha_animal` 그대로), `gacha_coins()`(코인 보상×`gacha_coin`)를 씁니다. 뽑기 결과는 동물·코인·보석 1개(`GACHA_GEMS`, 배율과 상관없음)이고, 동물이 아닌 나머지 확률을 코인 : 보석 = 7 : 1(`COIN_GEM_SPLIT`)로 나눕니다(기본 20/70/10, `gacha_odds()`). 10연속 뽑기는 `do_pulls(n)`(가격×n을 먼저 다 빼고 1회와 같은 규칙으로 n번, 모자라면 아무것도 안 바뀜)이고 `do_pull()`도 이것을 씁니다. 경험치·코인의 소수점 아래는 모았다가 1이 되면 더합니다(저장 안 함). 가격(`income_per_1000`)은 배율 없는 `base_coins`로, 카드에 보이는 수확 코인(`harvest_coins`)은 배율을 곱해 반올림한 값입니다. 배율이 모두 1이면 계산은 예전과 같습니다.
 - `core/fmt.py`: 숫자 표시(`fmt`)와 읽기 쉬운 가격으로 반올림(`round_price`).
 - `paths.py`: `resource_path`(`resources/` 기준)와 `release_path`(`releases/` 기준).
 - `storage/save.py`: `%APPDATA%\쌀먹\data.json`(Mac: `~/Library/Application Support/쌀먹/data.json`, `default_save_dir`) 저장·불러오기와 내보내기·가져오기. `NOT_EXPORTED` / `KEEP_ON_IMPORT`에 컴퓨터마다 다른 창 설정 목록이 있습니다.

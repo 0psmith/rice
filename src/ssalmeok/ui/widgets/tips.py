@@ -6,10 +6,13 @@
 말풍선 글자는 위젯의 setToolTip(set_tip)으로 정하고, 이 모듈은 보여 주는 때와 자리만 맡습니다.
 이벤트 필터는 앱 전체가 아니라 set_tip 으로 말풍선을 단 위젯에만 붙입니다 (모든 위젯의 모든 이벤트를 파이썬이 보지 않게).
 그래서 말풍선은 꼭 set_tip 으로 답니다 (setToolTip 만 부르면 Qt 기본 말풍선이 뜸)."""
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtWidgets import QLabel, QWidget
 
 TIP_GAP = 2                # 말풍선과 위젯 사이 간격 (px)
+NOTE_MS = 2200             # show_note 안내가 보이는 시간 (ms)
+_note_timer = None         # show_note 를 숨기는 타이머
+_note_text = [""]          # 마지막으로 보인 안내 글 (그 사이 다른 말풍선으로 바뀌었으면 숨기지 않음)
 
 _current = None            # 지금 말풍선을 보여 주는 위젯
 _filter = None             # 이벤트 필터 (살아 있게 붙들어 둠)
@@ -93,6 +96,33 @@ def hide_all():
     _current = None
     if _tip is not None:
         _tip.hide()
+
+
+def show_note(w, text, ms=NOTE_MS):
+    """위젯 w 위쪽에 짧은 안내 글을 말풍선 창으로 잠깐(ms) 보입니다 (예: 바구니가 꽉 차 수확하지 못함). 상자를 띄우지 않습니다.
+    마우스가 w 를 떠나거나 시간이 지나면 숨습니다."""
+    global _current, _note_timer
+    if not text:
+        return
+    _current = w
+    tip = _window()
+    tip.setText(text)
+    tip.adjustSize()
+    _place(w, tip)
+    tip.show()
+    tip.raise_()
+    if _note_timer is None:
+        _note_timer = QTimer(QCoreApplication.instance())
+        _note_timer.setSingleShot(True)
+        _note_timer.timeout.connect(_end_note)
+    _note_text[0] = text
+    _note_timer.start(ms)
+
+
+def _end_note():
+    """안내 시간이 끝남: 아직 그 안내가 보이면 숨깁니다 (그 사이 다른 말풍선으로 바뀌었으면 그대로)."""
+    if _tip is not None and _tip.isVisible() and _tip.text() == _note_text[0]:
+        hide_all()
 
 
 def hide_if_within(container):

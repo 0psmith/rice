@@ -137,6 +137,8 @@ class GameRatesTest(unittest.TestCase):
         self.assertEqual(g.harvest_coins(daisy), base * 3)      # 카드에 보이는 값도 배율 반영
         before = g.income_per_1000()
         self.assertEqual(g.harvest("데이지"), base * 3)
+        self.assertEqual(g.basket_value(), base * 3)            # 수확 때 배율을 곱해 바구니에 담음 (D3)
+        self.assertEqual(g.sell("데이지"), base * 3)
         self.assertEqual(g.farm["coins"], base * 3)
         self.assertEqual(make().income_per_1000(), before)      # 가격 계산은 배율 없이
 
@@ -155,7 +157,8 @@ class GameRatesTest(unittest.TestCase):
         g, base = make({"coin": 2}, auto=True), make(auto=True)
         play(g, 3000, 3)
         play(base, 3000, 3)
-        self.assertEqual(g.farm["coins"], base.farm["coins"] * 2)
+        self.assertGreater(base.basket_value(), 0)
+        self.assertEqual(g.basket_value(), base.basket_value() * 2)
         self.assertEqual(g.total, base.total)
 
     def test_gem_rate(self):
@@ -206,7 +209,8 @@ def rich_farm():
     f = new_farm()
     f.update(coins=777, auto=True, exp=5000, gems=42, skins=["green", "pink"], skin="pink",
              effects=["rain"], fonts=["default"], font="default", animals={"cat": 2, "dog": 1},
-             animal_slots=4, animal_on=["cat"], walk_slots=7, walk_on=["dog"], dev="debug", season=1)
+             animal_slots=4, animal_on=["cat"], walk_slots=7, walk_on=["dog"], dev="debug", season=1,
+             basket={"cap": 300, "crops": {"데이지": {"n": {"3": 2}, "coins": 24}}})
     f["crops"][0].update(level=3, stage=2, progress=5.0)
     return f
 
@@ -241,7 +245,9 @@ class SeasonFarmTest(unittest.TestCase):
             self.assertEqual(r[k], f[k], k)
         self.assertEqual(r["season"], 2)
         self.assertEqual(set(r), set(f))                        # 모든 항목을 정함 (새 항목이 생기면 이 테스트가 알려 줌)
-        self.assertEqual(set(SEASON_KEEP) | {"coins", "crops", "auto", "exp", "season"}, set(new_farm()) | {"dev"})
+        self.assertEqual(r["basket"], fresh["basket"])         # 바구니는 내용·칸 모두 처음으로 (주인 결정 D4)
+        self.assertEqual(set(SEASON_KEEP) | {"coins", "crops", "auto", "exp", "season", "basket"},
+                         set(new_farm()) | {"dev"})
         self.assertEqual(clean_farm(r), r)
         r["animals"]["cat"] = 9
         self.assertEqual(f["animals"]["cat"], 2)                # 복사본

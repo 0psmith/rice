@@ -10,7 +10,8 @@ from ssalmeok.ui.widgets.popup import PopupWindow
 
 WINDOWS = [("open_shop", "shop_win"), ("open_gacha", "gacha_win"), ("open_settings", "settings_win"),
            ("open_account", "account_win"), ("open_social", "social_win"), ("open_roles", "roles_win"),
-           ("open_admin", "admin_win"), ("open_content_admin", "content_win"), ("open_arcade", "arcade_win")]
+           ("open_admin", "admin_win"), ("open_content_admin", "content_win"), ("open_arcade", "arcade_win"),
+           ("open_basket", "basket_win")]
 
 
 def too_wide(w):
@@ -33,6 +34,9 @@ class WindowFitTest(AdminUICase):
         win = self.window()
         self.login_as("u1")
         win.game.coins, win.game.gems = 123456789, 12345
+        win.game.farm["basket"] = {"cap": 2000, "crops": {          # 바구니 창: 큰 숫자, 표에 없는 긴 이름
+            "데이지": {"n": {str(lv): 99 for lv in range(1, 21)}, "coins": 987654321},
+            "아주아주긴이름의서버작물" * 3: {"n": {"999": 1}, "coins": 10 ** 12}}}
         for opener, attr in WINDOWS:
             getattr(win, opener)()
             self.idle()
