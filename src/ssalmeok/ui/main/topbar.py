@@ -275,6 +275,8 @@ class TopBar(QWidget):
         tip: 말풍선 글자 (앱이 직접 그리는 말풍선이라 스킨 색과 글꼴을 따름)"""
         btn = make_pixel_button(key, BTN_IMG, text, command, tip or text, "hot" if primary else "plain")
         self.buttons[key] = btn
+        if key == "menu" and hasattr(btn, "set_hold_on_release"):
+            btn.set_hold_on_release(True)      # 누르면 판이 열림: 뗄 때 평소 모양이 한 번 그려지지 않게 (이슈 #107)
         return btn
 
     def _text(self, key, widget, text):
