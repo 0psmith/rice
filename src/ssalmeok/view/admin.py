@@ -4,7 +4,7 @@ docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고,
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
 import math
 
-from ssalmeok.core.arcade import GAME_BY_ID, GAMES
+from ssalmeok.core.arcade import GAME_BY_ID
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, GAME_RANGES
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
@@ -345,13 +345,14 @@ ARCADE_ORDER = "보상은 1등 ≥ 2등 ≥ 3등이어야 해요."
 ARCADE_RANGES = dict(CONFIG_RANGES, gem_score=(100, 100000))      # 점수당 보석은 관리 창에서 100 부터
 # (키, 이름, 설명, 단위)
 ARCADE_ROWS = (("gem_score", "점수당 보석", "점수가 이만큼 쌓일 때마다 보석 1개를 줘요.", "점"),
-               ("daily_cap", "하루 상한", "한 사람이 하루(한국 시간 자정부터)에 오락실로 벌 수 있는 보석이에요. 0이면 못 벌어요.", "개"),
+               ("daily_cap", "게임마다 하루 상한", "한 사람이 하루(한국 시간 자정부터)에 게임 하나로 벌 수 있는 보석이에요. 게임이 늘면 하루에 풀리는 보석도 늘어요. 0이면 못 벌어요.", "개"),
                ("weekly_bonus", "1등 보상", "매주 1등에게 주는 보석이에요. 하루 상한과 따로 줘요.", "개"),
                ("weekly_bonus_2", "2등 보상", "매주 2등에게 주는 보석이에요. 1등보다 많을 수 없어요.", "개"),
                ("weekly_bonus_3", "3등 보상", "매주 3등에게 주는 보석이에요. 2등보다 많을 수 없어요.", "개"),
                ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 보석을 주지 않아요.", "초"))
-GAME_ROWS = (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
-             ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개"))
+GAME_ROWS = {"word_rain": (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
+                           ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개")),
+             "whack": (("max_cps", "초당 최대 클릭", "이보다 빠르게 누른 판은 인정하지 않아요.", "번"),)}
 
 
 def arcade_range(key):
@@ -366,13 +367,14 @@ def arcade_name(key):
     if "." in key:
         gid, field = key.split(".", 1)
         game = (GAME_BY_ID.get(gid) or {}).get("name", gid)
-        return f"{game} {next((n for k, n, _, _ in GAME_ROWS if k == field), field)}"
+        return f"{game} {next((n for k, n, _, _ in GAME_ROWS.get(gid, ()) if k == field), field)}"
     return next((n for k, n, _, _ in ARCADE_ROWS if k == key), key)
 
 
 def arcade_unit(key):
-    rows = GAME_ROWS if "." in key else ARCADE_ROWS
-    return next((u for k, _, _, u in rows if k == key.split(".", 1)[-1]), "")
+    gid, _, field = key.rpartition(".")
+    rows = GAME_ROWS.get(gid, ()) if gid else ARCADE_ROWS
+    return next((u for k, _, _, u in rows if k == field), "")
 
 
 def arcade_range_line(key):
@@ -385,7 +387,7 @@ def arcade_keys(advanced=True):
     """입력 칸 키 차례: 공통 칸, (advanced 면) 게임마다 'id.칸'"""
     keys = list(ARCADE_CONFIG_KEYS)
     if advanced:
-        keys += [f"{g['id']}.{k}" for g in GAMES for k, _, _, _ in GAME_ROWS]
+        keys += [f"{gid}.{k}" for gid, rows in GAME_ROWS.items() for k, *_ in rows]
     return keys
 
 
@@ -447,11 +449,11 @@ def arcade_problems(cfg):
                 out.append("게임 설정 모양이 맞지 않아요.")
                 continue
             for gid, fields in v.items():
-                if gid not in GAME_BY_ID or not isinstance(fields, dict):
+                if gid not in GAME_ROWS or not isinstance(fields, dict):
                     out.append(f"모르는 게임이에요: {gid}")
                     continue
                 for f, fv in fields.items():
-                    if f not in GAME_RANGES:
+                    if f not in [k for k, *_ in GAME_ROWS[gid]]:
                         out.append(f"모르는 항목이에요: {arcade_name(gid)} {f}")
                         continue
                     p = _range_problem(f"{gid}.{f}", fv)

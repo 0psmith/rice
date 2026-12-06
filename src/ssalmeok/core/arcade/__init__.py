@@ -1,5 +1,5 @@
 """쌀먹 - 미니게임 오락실 (Qt 없음). 게임 목록, 서버 설정 정리, 점수 -> 보석 계산이 여기 있습니다.
-게임 하나의 규칙은 같은 폴더의 파일(예: word_rain.py)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
+게임 하나의 규칙은 같은 폴더의 파일(word_rain.py, whack.py)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
 
 하루는 한국 시간(KST, UTC+9) 자정에, 주는 한국 시간 월요일 0시에 바뀝니다(kst_day, week_end). 하루 상한과 보너스 받기는 Game.arcade_* 가 맡습니다."""
 import datetime
@@ -11,6 +11,9 @@ GAMES = [
     {"id": "word_rain", "name": "단어 소나기",
      "desc": "위에서 떨어지는 단어를 바닥에 닿기 전에 똑같이 쳐서 없애요. 오래 버틸수록 빨라져요.",
      "icon": "arcade/word_rain/icon.png"},
+    {"id": "whack", "name": "두더지 잡기",
+     "desc": "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 병아리는 때리면 안 돼요! 60초 동안 점점 빨라져요.",
+     "icon": "arcade/whack/icon.png"},
 ]
 GAME_BY_ID = {g["id"]: g for g in GAMES}
 
