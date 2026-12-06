@@ -24,7 +24,8 @@ arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜, 게임): 
 arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내): mail_inbox / mail_claim (관리자 보내기·목록은 tests/admin_fake.py).
 상태: ops_mail {id: 우편 {id, title, body, gems, coins, items, to_all, created_at, expires_at(epoch 초 또는 None), by}},
-ops_box [{mail_id, user_id, claimed_at}]. mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
+ops_box [{mail_id, user_id, claimed_at}]. mail_inbox 줄의 sender 는 system 우편(환영 우편)이면 'SYSTEM'.
+mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
 시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만."""
 import datetime
 import hashlib
@@ -1090,13 +1091,15 @@ class FakeCloud:
             return 200, n
 
     # ----- 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내) -----
-    def add_ops_mail(self, uids, title="점검 보상", body="", gems=0, coins=0, expires_at=None, to_all=False, by=None, items=None):
-        """운영 우편 하나를 uids 에게 넣음 (관리자 보내기 없이). 우편 번호"""
+    def add_ops_mail(self, uids, title="점검 보상", body="", gems=0, coins=0, expires_at=None, to_all=False, by=None, items=None,
+                     system=False):
+        """운영 우편 하나를 uids 에게 넣음 (관리자 보내기 없이). 우편 번호. system 이면 서버가 보낸 우편(환영 우편,
+        20261226000000_welcome_mail.sql: 보낸 관리자 없음) -> mail_inbox 의 sender 가 'SYSTEM'"""
         with self.lock:
             mid = max(self.ops_mail, default=0) + 1
             self.ops_mail[mid] = {"id": mid, "title": title, "body": body, "gems": gems, "coins": coins, "to_all": to_all,
                                   "created_at": self.server_time() + mid * 0.001, "expires_at": expires_at, "by": by,
-                                  "items": list(items or [])}
+                                  "items": list(items or []), "system": system}
             for u in dict.fromkeys(uids):
                 self.ops_box.append({"mail_id": mid, "user_id": u, "claimed_at": None})
             return mid
@@ -1146,7 +1149,7 @@ class FakeCloud:
             for b in box:
                 m = self.ops_mail[b["mail_id"]]
                 mail.append({"id": m["id"], "title": m["title"], "body": m["body"], "gems": m["gems"], "coins": m["coins"],
-                             "items": m["items"],
+                             "items": m["items"], "sender": "SYSTEM" if m.get("system") else None,
                              "created_at": iso(m["created_at"]),
                              "expires_at": None if m["expires_at"] is None else iso(m["expires_at"]),
                              "claimed_at": None if b["claimed_at"] is None else iso(b["claimed_at"])})

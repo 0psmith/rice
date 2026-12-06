@@ -500,6 +500,22 @@ class OpsMailTest(MailCase):
         self.assertFalse(self.ctl.arcade_bonus(MAIL_KEY_BASE + mid, 30, 1000))
         self.assertEqual(self.ctl.game.gems, gems + 30)
 
+    def test_welcome_mail_unknown_pet(self):
+        """환영 우편(이슈 #112): 보낸 이 SYSTEM, 이 앱이 아직 받지 못한 서버 펫(달팽이)도 기록에 id 로 넣고 한 번만 받음"""
+        from ssalmeok.core.animals import ANIMAL_BY_ID
+        pet = "snail_test_only"
+        self.assertNotIn(pet, ANIMAL_BY_ID)
+        mid = self.ops(title="달팽이 선물", items=[{"kind": "animal", "id": pet, "n": 1}], system=True)
+        self.service("u1")
+        self.refresh()
+        self.assertEqual(self.arc.mail[0]["sender"], "SYSTEM")
+        self.assertTrue(self.claim())
+        self.assertEqual(self.ctl.game.farm["animals"].get(pet), 1)
+        self.assertEqual(self.read_save()["farm"]["animals"].get(pet), 1)  # 저장해도 지우지 않음 (펫을 받으면 보임)
+        self.assertIsNotNone(self.box(mid)["claimed_at"])
+        self.assertFalse(self.claim())
+        self.assertEqual(self.ctl.game.farm["animals"].get(pet), 1)
+
     def test_claim_items_once(self):
         """물건(동물·스킨·바구니·자동 수확)을 값 없이 넣고, 알림 종류에 animals·cosmetics·crops, 다시 받지 않음"""
         items = [{"kind": "animal", "id": "cat", "n": 2}, {"kind": "skin", "id": "green", "n": 1},
