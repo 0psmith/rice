@@ -100,18 +100,18 @@ class ShopFeatureTabTest(WindowCase):
 
 
 class GachaTabsTest(WindowCase):
-    def test_only_pull_and_dex(self):
+    def test_pull_pickup_and_dex(self):
         self.write_save(0, {"auto_update": False}, new_farm())
         win = self.make_window()
         win.show()
         win.open_gacha()
         APP.processEvents()
         g = win.gacha_win
-        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "내 동물"])
+        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "픽업", "내 동물"])
         self.assertEqual(g.tab, 0)                                            # 처음은 뽑기 탭
         self.assertTrue(any("모은 동물" in t for t in texts(g.scroll.widget())))
         shot(g, "gacha_pull")
-        g.select_tab(1)
+        g.select_tab(2)
         APP.processEvents()
         self.assertTrue(any("동물을 고르세요" in t for t in texts(g.scroll.widget())))
         shot(g, "gacha_dex")

@@ -311,14 +311,14 @@ class RefreshTest(WindowCase):
         sw.select_tab(SETTINGS_TABS.index("동물"))
         self.assertTrue(any("켜 둔 동물 0/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.open_gacha(0)
-        win.gacha_win.select_tab(1)
+        win.gacha_win.select_tab(GACHA_TABS.index("내 동물"))
         win.gacha_win.toggle_animal(A0)
         APP.processEvents()
         self.assertTrue(any("켜 둔 동물 1/3마리" in t for t in self.labels(sw.scroll.widget())))
         win.gacha_win.select_tab(0)
         btn = next(b for b in sw.scroll.widget().findChildren(QPushButton) if b.text() == "뽑기 창 열기")
         btn.click()
-        self.assertEqual(win.gacha_win.tab, 1)
+        self.assertEqual(win.gacha_win.tab, GACHA_TABS.index("내 동물"))
 
     @mock.patch("ssalmeok.ui.windows.shop.SHOP_FLASH_MS", 60_000)   # 느린 컴퓨터(CI)에서 확인 전에 반짝임이 끝나지 않게
     def test_u12_flash_for_cosmetics(self):
