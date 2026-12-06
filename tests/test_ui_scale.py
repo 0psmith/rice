@@ -82,6 +82,35 @@ class RulesTest(unittest.TestCase):
         self.assertFalse(scale.should_hint({}, 2560, 1.0, {"QT_SCALE_FACTOR": "1"}))
 
 
+class FitTest(unittest.TestCase):
+    SIZE = (1008, 400)
+
+    def test_fits(self):
+        self.assertTrue(scale.fits(200, 100, self.SIZE, (2560, 1400)))
+        self.assertFalse(scale.fits(200, 100, self.SIZE, (1920, 1040)))         # 1920x1080 에서 200% (너비 2016)
+        self.assertTrue(scale.fits(175, 100, self.SIZE, (1920, 1040)))          # 1764
+        self.assertTrue(scale.fits(100, 200, self.SIZE, (960, 520)))            # 200% 로 켠 1920 화면: 100% 로는 들어감
+        self.assertFalse(scale.fits(200, 200, self.SIZE, (960, 520)))
+        self.assertTrue(scale.fits(150, 100, self.SIZE, None))                  # 화면을 못 읽으면 막지 않음
+        self.assertFalse(scale.fits(150, 100, (1008, 800), (2000, 1100)))       # 높이가 넘침
+
+    def test_options(self):
+        opts = scale.options(100, 100, self.SIZE, (1366, 728))                 # 작은 노트북: 125% 까지
+        self.assertEqual([(v, e) for v, e, _ in opts],
+                         [(100, True), (125, True), (150, False), (175, False), (200, False)])
+        opts = {v: (e, ok) for v, e, ok in scale.options(200, 100, self.SIZE, (1366, 728))}
+        self.assertEqual(opts[200], (True, False))                              # 저장한 값은 고른 채 (말풍선만)
+        self.assertEqual(opts[100], (True, True))
+        opts = {v: (e, ok) for v, e, ok in scale.options(150, 150, self.SIZE, (500, 300))}
+        self.assertEqual(opts[100], (True, False))                              # 100% 는 늘 누를 수 있음
+
+    def test_effective_scale(self):
+        self.assertEqual(scale.effective_scale({}), 100)
+        self.assertEqual(scale.effective_scale({"QT_SCALE_FACTOR": "1.5", scale.SCALE_MARK_ENV: "150"}), 150)
+        self.assertAlmostEqual(scale.effective_scale({"QT_SCALE_FACTOR": "1.3"}), 130)
+        self.assertEqual(scale.effective_scale({"QT_SCALE_FACTOR": "이상함"}), 100)
+
+
 class ReadSettingsTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -175,6 +204,9 @@ class SettingsRowTest(WindowCase):
         return [lb.text() for lb in w.findChildren(QLabel) if lb.isVisibleTo(w)]
 
     def test_row_and_restart_note(self):
+        p = mock.patch("ssalmeok.ui.windows.settings.SettingsWindow.screen_avail", return_value=(3840, 2100))
+        p.start()                                       # offscreen 화면(800x600)은 작아서 큰 화면인 척
+        self.addCleanup(p.stop)
         win = self.make_window()
         win.open_settings(0)
         w = win.settings_win
@@ -201,6 +233,26 @@ class SettingsRowTest(WindowCase):
             self.assertIsNone(w.restart_btn)
             w.scale_btns[100].click()                                               # 같은 값을 다시 눌러도 표시 유지
             self.assertTrue(w.scale_btns[100].isChecked())
+
+    def test_too_big_disabled(self):
+        win = self.make_window()
+        win.ctl.settings["ui_scale"] = 200
+        win.open_settings(0)
+        w = win.settings_win
+        with mock.patch.object(type(w), "screen_avail", return_value=(1366, 728)):
+            w.refresh()
+            APP.processEvents()
+            btns = w.scale_btns
+            self.assertTrue(btns[100].isEnabled())
+            self.assertTrue(btns[125].isEnabled())
+            self.assertFalse(btns[150].isEnabled())
+            self.assertFalse(btns[175].isEnabled())
+            self.assertTrue(btns[200].isEnabled() and btns[200].isChecked())    # 저장한 값은 그대로 고른 채
+            self.assertEqual(btns[200].toolTip(), scale.TOO_BIG_TIP)
+            self.assertEqual(btns[150].parentWidget().toolTip(), scale.TOO_BIG_TIP)
+            self.assertEqual(btns[125].toolTip(), "")
+            if os.environ.get("SSALMEOK_SHOTS"):
+                w.grab().save(os.path.join(os.environ["SSALMEOK_SHOTS"], "settings_small_screen.png"))
 
     def test_hint_once(self):
         win = self.make_window()

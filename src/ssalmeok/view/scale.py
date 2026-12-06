@@ -95,6 +95,42 @@ def running_scale(environ):
     return DEFAULT_SCALE
 
 
+def effective_scale(environ):
+    """지금 실행에 실제로 곱해진 배율 % (사용자가 QT_SCALE_FACTOR 를 정했으면 그 값, 못 읽으면 100)"""
+    run = running_scale(environ)
+    if run is not None:
+        return run
+    try:
+        v = float(environ.get(SCALE_ENV)) * 100
+    except (TypeError, ValueError):
+        return DEFAULT_SCALE
+    return v if v > 0 else DEFAULT_SCALE
+
+
+def fits(option, current, size, avail):
+    """배율 option % 로 다시 켰을 때 창(size=(너비, 높이), 지금 배율 current % 에서의 논리 px)이
+    화면 작업 영역(avail=(너비, 높이), 지금 배율의 논리 px) 안에 들어가면 True. 값을 못 읽으면 True (막지 않음)."""
+    try:
+        k = clean_scale(option) / float(current)
+        return size[0] * k <= avail[0] + 0.5 and size[1] * k <= avail[1] + 0.5
+    except (TypeError, ValueError, ZeroDivisionError, IndexError):
+        return True
+
+
+TOO_BIG_TIP = "이 화면에는 너무 커요"
+
+
+def options(saved, current, size, avail):
+    """설정 줄의 버튼들: [(배율, 누를 수 있는지, 화면에 들어가는지)].
+    화면에 안 들어가는 배율은 막되, 저장한 값과 100% 는 늘 누를 수 있음 (저장한 값이 안 들어가면 그대로 고른 채 말풍선만)."""
+    saved = clean_scale(saved)
+    out = []
+    for v in SCALES:
+        ok = fits(v, current, size, avail)
+        out.append((v, ok or v == saved or v == DEFAULT_SCALE, ok))
+    return out
+
+
 def needs_restart(settings, environ):
     """저장한 화면 크기가 지금 실행과 달라 다시 켜야 적용되면 True (환경 변수로 정해져 있으면 False)"""
     run = running_scale(environ)

@@ -5,15 +5,16 @@ import os
 import sys
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import export_name, read_import
-from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_LIST_H, SETTINGS_TABS
+from ssalmeok.ui.theme.consts import GACHA_TABS, NORMAL_W, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import has_art, skin_colors
-from ssalmeok.ui.widgets.common import button, clear, label, swatch_row
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip, swatch_row
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: 예전 자리에서 import 하는 곳이 있어 남겨 둠)
 from ssalmeok.update.version import VERSION
@@ -131,11 +132,20 @@ class SettingsWindow(RowsMixin, PopupWindow):
         hl.setSpacing(2)
         cur = ctl.ui_scale()
         self.scale_btns = {}
-        for v in scale.SCALES:
+        for v, enabled, ok in scale.options(cur, scale.effective_scale(os.environ), self.win_size(), self.screen_avail()):
             b = button(scale.scale_text(v), "tab", lambda _=False, v=v: self.pick_scale(v))
             b.setCheckable(True)
             b.setChecked(v == cur)
-            hl.addWidget(b)
+            b.setEnabled(enabled)
+            holder = b
+            if not enabled:                     # 막힌 버튼은 마우스 이벤트를 못 받으므로 감싼 칸에 말풍선
+                holder = clear(QWidget())
+                bl = QHBoxLayout(holder)
+                bl.setContentsMargins(0, 0, 0, 0)
+                bl.addWidget(b)
+            if not ok:
+                set_tip(holder, scale.TOO_BIG_TIP)
+            hl.addWidget(holder)
             self.scale_btns[v] = b
         hl.addStretch(1)
         ml.addWidget(row)
@@ -143,6 +153,19 @@ class SettingsWindow(RowsMixin, PopupWindow):
         if ctl.scale_needs_restart():
             self.restart_btn = self.action(lay, scale.restart_note(cur), "", scale.RESTART_BTN,
                                            lambda _=False: self.win.restart_app(), obj="buy")
+
+    def win_size(self):
+        """기본 화면의 바깥 크기 (지금 배율의 논리 px). 미니보다 커서 이것으로 화면에 들어가는지 봄"""
+        return NORMAL_W, self.win.normal_h or self.win.height()
+
+    def screen_avail(self):
+        """기본 창이 있는 화면의 작업 영역 (지금 배율의 논리 px). 못 읽으면 None (막지 않음)"""
+        try:
+            scr = self.win.screen() or QGuiApplication.primaryScreen()
+            a = scr.availableGeometry()
+            return a.width(), a.height()
+        except Exception:
+            return None
 
     def pick_scale(self, value):
         """배율 버튼: 저장하고(바뀌면 controller 가 settings 를 알려 다시 그림), 같은 값을 다시 눌러도 표시는 그대로"""
