@@ -339,15 +339,20 @@ def relaunch_command(pid=None, argv=None, executable=None, frozen=None, platform
     return [executable, "-m", "ssalmeok", *args, *tail]
 
 
+def relaunch_cwd(cmd):
+    """relaunch_command 로 만든 명령을 띄울 작업 폴더 (exe 는 exe 옆, 소스 실행은 지금 폴더, Mac open 은 지정 안 함)"""
+    return None if cmd[0] == MAC_OPEN else (os.path.dirname(cmd[0]) if can_self_update() else os.getcwd())
+
+
 def relaunch():
     """설정의 [지금 다시 켜기]: 같은 프로그램을 새로 띄웁니다. 새 프로그램은 이 프로세스가 끝나기를 기다렸다가 켜집니다
-    (호출한 쪽은 저장하고 바로 끝나야 함). 환경 변수는 clean_env 로 (쌀먹이 넣은 화면 크기도 빼서 새 설정을 읽게). 실패하면 OSError."""
+    (호출한 쪽은 저장하고 바로 끝나야 함). 환경 변수는 clean_env 로 (쌀먹이 넣은 화면 크기도 빼서 새 설정을 읽게). 실패하면 OSError.
+    관리자 권한으로 켜는 [관리자 권한으로 다시 켜기]는 같은 명령줄(relaunch_command)을 platform/elevation.py 가 runas 로 띄웁니다."""
     cmd = relaunch_command()
     flags = 0
     if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    cwd = None if cmd[0] == MAC_OPEN else (os.path.dirname(cmd[0]) if can_self_update() else os.getcwd())
-    subprocess.Popen(cmd, env=clean_env(), cwd=cwd or None, close_fds=True, creationflags=flags)
+    subprocess.Popen(cmd, env=clean_env(), cwd=relaunch_cwd(cmd) or None, close_fds=True, creationflags=flags)
 
 
 def setup_command(setup_path, pid=None):

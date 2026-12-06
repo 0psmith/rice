@@ -117,14 +117,9 @@ export class GachaTab implements TabDef {
 
   // ---------- 뽑기 ----------
   private pull(n: number): void {
-    const g = this.app.game
-    const got: { res: PullResult[] | null } = { res: null }
-    this.app.act(n > 1 ? 'pull_many' : 'pull', () => {
-      got.res = g.doPulls(n)
-      return got.res !== null
-    })
-    if (got.res === null) return
-    this.last = got.res
+    const res = this.app.session.pull(n) // 뽑으면 플레이 기록도 남김 (app/session.ts)
+    if (res === null) return
+    this.last = res
     this.renderResult()
   }
 
@@ -240,7 +235,7 @@ export class GachaTab implements TabDef {
       ],
     })
     if (v !== 'ok') return
-    const before = this.app.game.gems
-    if (this.app.act('exchange', () => this.app.game.exchangeDups() > 0)) this.app.toast(`보석 ${this.app.game.gems - before}개를 받았어요`)
+    const got = this.app.session.exchange() // 바꾸면 플레이 기록도 남김 (app/session.ts)
+    if (got !== null) this.app.toast(`보석 ${got}개를 받았어요`)
   }
 }

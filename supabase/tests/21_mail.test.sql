@@ -5,6 +5,8 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(37);
 delete from public.app_config where key = 'min_app_version';
+-- 새 프로필에 넣는 환영 우편(20261226000000_welcome_mail.sql)은 25_welcome_mail 에서 봄: 여기서는 끔
+delete from private.mail_welcome;
 
 insert into auth.users (id, aud, role, email, created_at, updated_at) values
   ('a2100000-0000-0000-0000-00000000000a', 'authenticated', 'authenticated', 'a21@test.local', now(), now()),
@@ -89,8 +91,8 @@ select is(jsonb_array_length(public.mail_inbox() -> 'mail'), 3, 'MailA 우편 �
 select is(public.mail_inbox() -> 'mail' -> 1 -> 'items', '[]'::jsonb, '물건이 없으면 빈 목록');
 select is((public.mail_inbox() -> 'mail' -> 2) - 'id' - 'created_at' - 'expires_at',
           '{"title": "점검 보상", "body": "불편을 드려 죄송해요", "gems": 30, "coins": 1000, "items": [{"kind": "animal", "id": "cat", "n": 2}, {"kind": "basket", "id": "", "n": 1}],
-            "claimed_at": null}'::jsonb,
-          '우편 칸 (최근 것이 위)');
+            "sender": null, "claimed_at": null}'::jsonb,
+          '우편 칸 (최근 것이 위, 관리자가 보낸 우편은 보낸 이 없음)');
 select is(public.mail_claim(array[current_setting('mail.one')::bigint, current_setting('mail.one')::bigint]), 1, '받기는 한 번만 셈');
 select is(public.mail_claim(array[current_setting('mail.one')::bigint]), 0, '이미 받은 우편은 다시 받지 못함');
 select is(public.mail_claim(array[current_setting('mail.old')::bigint]), 0, '기한이 지난 우편은 받지 못함');

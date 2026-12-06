@@ -2469,6 +2469,44 @@
   "POLICY_LIVE_MS": 600000,
   "POLICY_BELL_SPREAD_MS": 8000
  },
+ "game_log": {
+  "KINDS": [
+   "gacha",
+   "buy",
+   "sell",
+   "exchange",
+   "mail",
+   "arcade",
+   "sync",
+   "season",
+   "import",
+   "reset",
+   "revert",
+   "debug"
+  ],
+  "RESULT_KINDS": [
+   "animal",
+   "coin",
+   "gem"
+  ],
+  "BATCHES": [
+   1,
+   10
+  ],
+  "QUEUE_VERSION": 1,
+  "QUEUE_MAX": 1000,
+  "SEND_MAX": 20,
+  "FLUSH_ROUNDS": 50,
+  "COIN_MAX": 1000000000000,
+  "ANIMAL_N_MAX": 100000,
+  "GEM_N_MAX": 1000,
+  "COST_MAX": 1000000,
+  "DATA_MAX": 1500,
+  "FIRST_MS": 60000,
+  "EVERY_MS": 300000,
+  "ID_RE": "^[a-z0-9_]{1,32}$",
+  "CID_RE": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+ },
  "server": {
   "url": "https://qepvhfqbvqljtemtwfpv.supabase.co",
   "key": "sb_publishable_Ws_7RLf16nyJl6QXxaEKPw_ChTdfCmD",

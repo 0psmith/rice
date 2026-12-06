@@ -114,19 +114,8 @@ export class ShopTab implements TabDef {
 
   /** 구매 버튼 (파이썬 press_buy + Controller.buy: 스킨·글꼴은 사면 바로 적용) */
   private buy(r: ShopItem): void {
-    const g = this.app.game
-    const arg = r.arg
     this.flash = JSON.stringify(r.key)
-    const ok = this.app.act(`buy_${r.act}`, () => {
-      if (r.act === 'lboost') return g.buyLevelBoost(Number(arg)) === 'ok'
-      if (r.act === 'slot') return g.buySlot()
-      if (r.act === 'walk_slot') return g.buyWalkSlot()
-      const id = arg === null ? null : String(arg)
-      if (!g.buy(r.act, id)) return false
-      if (r.act === 'skin' && id) g.selectSkin(id)
-      if (r.act === 'font' && id) g.selectFont(id)
-      return true
-    })
+    const ok = this.app.session.buy(r.act, r.arg) // 사면 플레이 기록도 남김 (app/session.ts)
     if (ok) this.app.toast(`${r.name} 샀어요`)
     else {
       this.flash = null

@@ -163,6 +163,13 @@ class CleanTest(unittest.TestCase):
         self.assertEqual((ops["title"], ops["gems"], ops["coins"], ops["items"]), ("점검", N.GEMS_MAX, 7, [it("animal", "cat")]))
         self.assertEqual(got["mail"][1]["items"], [])
 
+    def test_clean_mailbox_sender(self):
+        """서버가 보낸 우편(환영 우편, 20261226000000_welcome_mail.sql)은 sender 'SYSTEM', 관리자 우편·예전 서버는 None"""
+        rows = [{"id": 1, "title": "달팽이 선물", "sender": "SYSTEM"}, {"id": 2, "title": "점검", "sender": None},
+                {"id": 3, "title": "예전"}, {"id": 4, "title": "이상", "sender": 5}]
+        got = {m["id"]: m["sender"] for m in N.clean_ops_rows(rows)}
+        self.assertEqual(got, {1: "SYSTEM", 2: None, 3: None, 4: None})
+
     def test_reward_and_expiry(self):
         self.assertFalse(N.has_reward({"gems": 0, "coins": 0, "items": []}))
         self.assertTrue(N.has_reward({"items": [it("auto")]}))
@@ -288,6 +295,16 @@ class TextTest(unittest.TestCase):
         self.assertEqual(V.ops_bonus_text("t", 0, 0, [{"kind": "auto", "id": "", "n": 1, "got": 1, "why": None}]),
                          "'t' 우편을 받았어요: 자동 수확")
         self.assertEqual(V.ops_mail_row(row, False, True)[2], V.EXPIRED)
+
+    def test_ops_row_sender(self):
+        """보낸 이가 있으면(서버가 보낸 우편) 설명 맨 아래 줄에 '보낸 이: SYSTEM', 없으면 줄 없음"""
+        row = {"title": "달팽이 선물", "body": "환영해요", "gems": 0, "coins": 0, "expires_at": None,
+               "items": [it("animal", "snail")], "claimed_at": None, "sender": "SYSTEM"}
+        desc = V.ops_mail_row(row, False, False)[1]
+        self.assertEqual(desc.splitlines()[0], "환영해요")
+        self.assertEqual(desc.splitlines()[-1], "보낸 이: SYSTEM")
+        self.assertNotIn("보낸 이", V.ops_mail_row(dict(row, sender=None), False, False)[1])
+        self.assertEqual(V.sender_text(None), "")
 
     def test_admin_texts(self):
         self.assertEqual(A.mail_reward(0, 0), "보상 없음 (글만)")
