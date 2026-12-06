@@ -38,6 +38,10 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py (그리고 shop�
                   "cases": [{"text", "clean", "count", "problem", "check": [닉네임, null] | [null, 오류 글]}]}
                   count = nick_count_text, problem = nick_problem(text) (처음 정하기: current·gems 없음, 빈 칸이면 null),
                   check = net/account.py 의 check_nickname (보내기 전 검사). 바꾸기(보석 NICK_GEMS 개)는 웹에 없음
+  game_log.json  플레이 기록 줄 규칙 (net/game_log.py, 웹 web/src/net/gameLog.ts): {"consts": {KINDS, DATA_MAX},
+                  "results": [{"res", "out": result_entry}], "gacha": [{"results", "cost", "out": gacha_data}],
+                  "fit": [{"data", "out": fit_data}], "rows": [{"row", "problem": row_problem}],
+                  "make": [{"kind", "data", "device_id", "at"(epoch 초), "out": make_event(..., '2.10.1', at, 'u1', 정해 둔 cid)}]}
 
 [난수 ScriptRng] 정해 둔 숫자를 차례로 내놓습니다. 웹도 같은 것을 만들어 씁니다.
   random()        -> 다음 숫자
@@ -60,6 +64,7 @@ from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.net import account, social
+from ssalmeok.net import game_log
 from ssalmeok.view import basket, cosmetics, gacha, macro, online, progress, rates, shop, sprites
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -547,6 +552,99 @@ def build_nickname():
     }
 
 
+# ---------- 플레이 기록 (net/game_log.py, 웹 web/src/net/gameLog.ts, 이슈 #75) ----------
+_CID = "0b7e3c1a-1f2e-4d5c-9a8b-7c6d5e4f3a2b"
+_A = {"kind": "animal", "id": "cat", "count": 1}
+_C = {"kind": "coin", "amount": 120}
+_G = {"kind": "gem", "amount": 1}
+GL_RESULTS = [
+    _A, {"kind": "animal", "id": "cat", "count": 3}, {"kind": "animal", "id": "cat", "count": 0},
+    {"kind": "animal", "id": "cat", "count": 200000}, {"kind": "animal", "id": "Bad-ID", "count": 1},
+    {"kind": "animal", "id": "cat", "count": True}, {"kind": "animal", "id": "cat", "count": 1.5},
+    {"kind": "animal", "id": "x" * 33, "count": 1}, {"kind": "animal", "count": 1}, _C, {"kind": "coin", "amount": 12.7},
+    {"kind": "coin", "amount": 0}, {"kind": "coin", "amount": -5}, {"kind": "coin", "amount": 10 ** 13},
+    {"kind": "coin", "amount": True}, {"kind": "coin", "amount": "5"}, _G, {"kind": "gem", "amount": 2000},
+    {"kind": "dice", "amount": 1}, "coin", None, [],
+]
+GL_GACHA = [
+    ([_A], 10), ([_C] * 10, 10), ([_C] * 11, 10), ([_A, _C, _G], 10), ([_A, {"kind": "dice"}, _G], 10),
+    ([_G] * 10, 0), ([_C] * 10, 2_000_000), ([_C], None), ([_C], 2.7), ([_C], -3), ([], 10), (None, 10),
+    ([_A] * 25, 7),
+]
+GL_FIT = [
+    {"item": "crop", "id": "쌀", "price": 100, "cur": "coin", "gems": [5, 5], "coins": [300, 200]},
+    {"before": {"lv": 3}, "after": {"lv": 1}, "pets_lost": ["cat"] * 30, "pets_new": ["dog"] * 30},
+    {"before": "가" * 1400, "pets_new": ["dog_dog_dog"] * 30},
+    {"before": "가" * 1400, "pets_new": ["dog"] * 30, "pets_lost": ["cat"] * 30, "items": ["x" * 50] * 10},
+    {"big": "가" * 2000}, {"n": 1.5, "ok": True, "none": None, "list": [1, [2, {"a": "b"}]]},
+    [], "text", None, {},
+]
+
+
+def _gl_row(**kw):
+    row = {"uid": "u1", "cid": _CID, "device_id": "dev", "app_version": "2.10.1", "at": "2026-12-06T01:02:03+00:00",
+           "kind": "buy", "data": {"item": "auto"}}
+    row.update(kw)
+    return {k: v for k, v in row.items() if v is not _DROP}
+
+
+_DROP = object()
+_GD = {"batch": 1, "cost": 10, "results": [{"kind": "animal", "id": "cat", "n": 1, "dup": False}]}
+
+
+def _gd(**kw):
+    d = copy.deepcopy(_GD)
+    d.update(kw)
+    return d
+
+
+def _gl_rows():
+    return [
+        _gl_row(), _gl_row(uid=_DROP), _gl_row(cid="0B7E3C1A-1F2E-4D5C-9A8B-7C6D5E4F3A2B"), _gl_row(cid="nope"),
+        _gl_row(cid=_DROP), _gl_row(cid=5), _gl_row(device_id=None), _gl_row(device_id="d" * 100), _gl_row(device_id="d" * 101),
+        _gl_row(device_id=3), _gl_row(app_version="v" * 32), _gl_row(app_version="v" * 33), _gl_row(app_version=_DROP),
+        _gl_row(at="2026-12-06T01:02:03Z"), _gl_row(at="nope"), _gl_row(at=""), _gl_row(at=1765000000), _gl_row(at=_DROP),
+        _gl_row(kind="dance"), _gl_row(kind=None), _gl_row(data=[]), _gl_row(data=None), _gl_row(data={"s": "가" * 1490}),
+        _gl_row(data={"s": "가" * 1491}), _gl_row(kind="sync", data={}),
+        _gl_row(kind="gacha", data=_GD), _gl_row(kind="gacha", data={}), _gl_row(kind="gacha", data=_gd(extra=1)),
+        _gl_row(kind="gacha", data=_gd(batch=2)), _gl_row(kind="gacha", data=_gd(batch=True)),
+        _gl_row(kind="gacha", data=_gd(cost=True)), _gl_row(kind="gacha", data=_gd(cost=-1)),
+        _gl_row(kind="gacha", data=_gd(cost=1_000_001)), _gl_row(kind="gacha", data=_gd(cost=1.5)),
+        _gl_row(kind="gacha", data=_gd(results=[])), _gl_row(kind="gacha", data=_gd(results={})),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "animal", "id": "cat", "n": 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "animal", "id": "cat", "n": 1, "dup": 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "animal", "id": "cat", "n": 100001}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "animal", "id": "C", "n": 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "animal", "n": 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "coin", "n": 10 ** 12}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "coin", "n": 10 ** 12 + 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "coin", "n": 5, "id": "x"}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "coin", "n": 5, "dup": False}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "gem", "n": 1000}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "gem", "n": 1001}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "gem", "n": 0}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "gem", "n": True}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "gem", "n": 1, "more": 1}])),
+        _gl_row(kind="gacha", data=_gd(results=[{"kind": "dice", "n": 1}])), _gl_row(kind="gacha", data=_gd(results=["x"])),
+        _gl_row(kind="gacha", data=_gd(batch=10, cost=100, results=[{"kind": "coin", "n": 7}] * 10)),
+        "row", None,
+    ]
+
+
+def build_game_log():
+    return {
+        "consts": {"KINDS": list(game_log.KINDS), "DATA_MAX": game_log.DATA_MAX},
+        "results": [{"res": r, "out": game_log.result_entry(r)} for r in GL_RESULTS],
+        "gacha": [{"results": r, "cost": c, "out": game_log.gacha_data(r, c)} for r, c in GL_GACHA],
+        "fit": [{"data": d, "out": game_log.fit_data(d)} for d in GL_FIT],
+        "rows": [{"row": r, "problem": game_log.row_problem(r)} for r in _gl_rows()],
+        "make": [{"kind": k, "data": d, "device_id": dev, "at": at,
+                  "out": game_log.make_event(k, d, dev, "2.10.1", at, "u1", new_cid=lambda: _CID)}
+                 for k, d, dev, at in [("buy", {"item": "auto"}, "dev", 1765000000.4), ("sell", {}, "", 1765000000.5),
+                                       ("sync", [], None, 1765000001.6), ("dance", {}, "dev", 0), ("gacha", _GD, "d", 0)]],
+    }
+
+
 # ---------- 바구니 (view/basket.py) ----------
 BASKET_STAGES = [(0, 100), (29, 100), (30, 100), (59, 100), (60, 100), (99, 100), (100, 100), (150, 100), (0, 0), (5, 0),
                  (1, 3), (2, 3), (299, 1000), (300, 1000), (599, 1000), (600, 1000), (1999, 2000), (2000, 2000)]
@@ -619,6 +717,7 @@ def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
                "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname(),
+               "game_log": build_game_log(),
                "basket": build_basket()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)

@@ -12,6 +12,7 @@ from ssalmeok.core import content, farm
 from ssalmeok.core.balance import arcade, basket, gacha, levels, macro, rates, shake
 from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.net import config
+from ssalmeok.net import game_log as net_game_log
 from ssalmeok.net import pets as net_pets
 from ssalmeok.update.version import VERSION
 
@@ -91,6 +92,15 @@ class ExportWebDataTest(unittest.TestCase):
         self.assertEqual(d["sync"]["REMOTE_MAX_GEMS"], 1000)
         self.assertEqual((d["sync"]["MIRROR_LIVE_EVERY"], d["sync"]["ABSORB_LIVE_EVERY"]), (120, 120))   # 실시간 알림 중
         self.assertEqual(d["sync"]["LEASE_SECS"], 120)
+
+    def test_game_log(self):
+        """웹 플레이 기록(web/src/net/gameLog.ts)이 읽는 숫자 (이슈 #75)"""
+        g = self.data["game_log"]
+        self.assertEqual(g["KINDS"], list(net_game_log.KINDS))
+        self.assertEqual((g["QUEUE_MAX"], g["SEND_MAX"], g["DATA_MAX"]), (1000, 20, 1500))
+        self.assertEqual((g["FIRST_MS"], g["EVERY_MS"]), (60_000, 300_000))
+        self.assertEqual(g["CID_RE"], net_game_log.CID_RE.pattern)
+        self.assertEqual(g["BATCHES"], [1, 10])
 
     def test_cosmetics_have_relative_files_only(self):
         d = self.data

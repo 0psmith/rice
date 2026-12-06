@@ -10,14 +10,17 @@
 //    같이 치는 기기면 밀린 몫으로 보냄. 화면 숫자는 온라인 서비스가 서버 기록 + 밀린 몫으로 맞춤: Game.mirror).
 //  - 농장을 바꾸는 동작은 act(): online.guard 로 막고(같이 치는 기기면 묻기), 하면 바로 저장하고 online.farmChanged().
 //  - 저장: 터치는 SAVE_SOON_MS 뒤에 모아서, 동작은 바로. 화면을 떠날 때는 온라인 서비스가 저장함 (flush).
+//  - 플레이 기록 (app/gameLog.ts, 이슈 #75): 사기·뽑기·팔기·중복 교환을 마치면 한 줄씩 남김 (로그인한 주 기기만, 게임은 막지 않음).
+//    화면은 이 동작들을 buy / pull / sell / sellAll / exchange 로 부릅니다 (파이썬 Controller 의 같은 이름).
 import { ContentTables } from '../core/content'
 import { cleanFarm, newFarm } from '../core/farm'
-import { Game } from '../core/game'
+import { Game, type PullResult } from '../core/game'
 import type { Api } from '../net/api'
 import type { Auth } from '../net/auth'
 import type { ServerClock } from '../net/clock'
 import type { LiveTransport } from '../net/live'
 import { type StorageLike, SyncStore, browserStorage } from '../net/store'
+import { PlayLog, petTotal } from './gameLog'
 import { LOGIN_LOST_TEXT, Online, type PageLike, type TabLock } from './online'
 import { PolicySync } from './policySync'
 import { Once, Repeat, type Scheduler, realScheduler } from './scheduler'
@@ -81,6 +84,8 @@ export class Session {
   readonly policy: PolicySync
   readonly game: Game
   readonly online: Online
+  /** 플레이 기록 (로그인한 주 기기에서 한 일을 서버 game_log 에) */
+  readonly playLog: PlayLog
   readonly auth: Auth
   /** 로그인 상태를 처음 알았음 (그 전에는 '불러오는 중') */
   authKnown = false
@@ -151,6 +156,8 @@ export class Session {
       live: deps.live,
     })
     this.policy.online = this.online
+    this.playLog = new PlayLog({ online: this.online, scheduler: this.scheduler, log })
+    this.online.playLog = this.playLog
     this.saveTimer = new Once(this.scheduler, () => this.save())
     this.ticker = new Repeat(this.scheduler, () => this.tick())
   }
@@ -203,6 +210,7 @@ export class Session {
     )
     if (this.onStorage) this.unsubs.push(this.onStorage((key) => this.storageChanged(key)))
     this.policy.start()
+    this.playLog.start()
     this.ticker.start(TICK_MS)
     return started
   }
@@ -212,6 +220,7 @@ export class Session {
     this.saveTimer.stop()
     for (const u of this.unsubs.splice(0)) u()
     this.policy.stop()
+    this.playLog.stop()
     this.online.stop()
     this.live?.close()
   }
@@ -274,10 +283,21 @@ export class Session {
   sell(name: string): number | null {
     let got: number | null = null
     this.act('sell', () => {
-      got = this.game.sell(name)
+      got = this.sellOne(name)
       return got !== null
     })
     return got
+  }
+
+  /** 작물 하나를 팔고 플레이 기록(sell)을 남김 (파이썬 Controller.sell: 판 수, 받은 코인, 앞뒤 코인) */
+  private sellOne(name: string): number | null {
+    const e = Object.hasOwn(this.game.farm.basket.crops, name) ? this.game.farm.basket.crops[name] : null
+    const count = e ? Object.values(e.n).reduce((a, b) => a + b, 0) : 0
+    const coins0 = this.game.farm.coins
+    const coins = this.game.sell(name)
+    if (coins === null) return null
+    this.playLog.record('sell', { crop: name, count, coins, bal: [coins0, this.game.farm.coins] })
+    return coins
   }
 
   /** 바구니에 담긴 작물을 모두 팖 (웹의 [모두 팔기]: 작물마다 Game.sell 을 차례로 부름, 저장·올리기는 한 번).
@@ -288,11 +308,66 @@ export class Session {
       const names = Object.keys(this.game.farm.basket.crops)
       if (!names.length) return false
       let total = 0
-      for (const name of names) total += this.game.sell(name) ?? 0
+      for (const name of names) total += this.sellOne(name) ?? 0 // 작물마다 한 줄씩 기록
       got = total
       return true
     })
     return got
+  }
+
+  /** 상점에서 사기 (파이썬 Controller.buy / buy_level_boost / buy_slot): act 는 상점 줄의 act (lboost 는 arg 가 배수,
+   * slot·walk_slot 은 arg 없음). 스킨·글꼴은 사면 바로 적용. 샀으면 플레이 기록(buy: 값, 재화, 앞뒤 코인·보석)을 남기고 true */
+  buy(act: string, arg: string | number | null): boolean {
+    const g = this.game
+    const coins0 = g.farm.coins
+    const gems0 = g.gems
+    const ok = this.act(`buy_${act}`, () => {
+      if (act === 'lboost') return g.buyLevelBoost(Number(arg)) === 'ok'
+      if (act === 'slot') return g.buySlot()
+      if (act === 'walk_slot') return g.buyWalkSlot()
+      const id = arg === null ? null : String(arg)
+      if (!g.buy(act, id)) return false
+      if (act === 'skin' && id) g.selectSkin(id)
+      if (act === 'font' && id) g.selectFont(id)
+      return true
+    })
+    if (ok) {
+      const id = act === 'slot' || act === 'walk_slot' ? '' : arg === null ? null : String(arg)
+      const dg = gems0 - g.gems
+      const dc = coins0 - g.farm.coins
+      this.playLog.record('buy', {
+        item: act,
+        id,
+        price: dg || dc,
+        cur: dg ? 'gem' : 'coin',
+        gems: [gems0, g.gems],
+        coins: [coins0, g.farm.coins],
+      })
+    }
+    return ok
+  }
+
+  /** 뽑기 n회 (파이썬 Controller.pull / pull_many): 결과 목록, 보석이 모자라거나 막혔으면 null. 뽑았으면 플레이 기록(gacha) */
+  pull(n: number): PullResult[] | null {
+    let res: PullResult[] | null = null
+    this.act(n > 1 ? 'pull_many' : 'pull', () => {
+      res = this.game.doPulls(n)
+      return res !== null
+    })
+    if (res !== null) this.playLog.recordGacha(res, this.game.gachaCost())
+    return res
+  }
+
+  /** 중복 동물을 보석으로 바꿈 (파이썬 Controller.exchange_dups): 받은 보석 수, 바꿀 게 없거나 막혔으면 null.
+   * 바꿨으면 플레이 기록(exchange: 중복 수, 받은 보석, 앞뒤 보석·마릿수) */
+  exchange(): number | null {
+    const g = this.game
+    const before = g.gems
+    const pets0 = petTotal(g.farm)
+    let dup = 0
+    if (!this.act('exchange', () => (dup = g.exchangeDups()) > 0)) return null
+    this.playLog.record('exchange', { dups: dup, gems: g.gems - before, gems_bal: [before, g.gems], pets: [pets0, petTotal(g.farm)] })
+    return g.gems - before
   }
 
   /** 이 브라우저에 게임 기록을 저장 (맞추는 탭만. 다른 탭이 맞추는 중이면 저장하지 않음: 판정 16). 저장했으면 true */
@@ -346,6 +421,7 @@ export class Session {
     if (uid !== null) this.userId = uid
     if (o.leader && !this.wasLeader) {
       this.wasLeader = true
+      this.playLog.reload() // 그사이 다른 탭이 모아 둔 플레이 기록도
       this.reloadRecord() // 보기만 하던 탭이 맞추는 탭이 됨: 그사이 다른 탭이 저장한 기록부터 (켤 때는 같은 기록이라 그대로)
     }
     this.emit('online')

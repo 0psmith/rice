@@ -83,6 +83,7 @@ import {
   serverNewer,
 } from '../net/syncRules'
 import { VERSION } from '../net/version'
+import type { PlayLog } from './gameLog'
 import { Bell, Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
 
 // ---------- 숫자 (파이썬 ui/online.py 와 같은 값. 엔진 쪽 간격은 net/sync.py 에서 뽑은 syncRules 의 *_EVERY_MS) ----------
@@ -331,6 +332,8 @@ export class Online {
   otherTab = false
   /** 기록 맞추기 엔진 (처음 로그인해 맞출 때 만듦: 로그인하지 않으면 동기화 상태를 만들지 않음) */
   engine: SyncEngine | null = null
+  /** 플레이 기록 (app/gameLog.ts, Session 이 넣음. 없으면 남기지 않음) */
+  playLog: PlayLog | null = null
 
   // ----- 안쪽 상태 -----
   private syncStatus: Exclude<Status, 'stale_web'> = 'off'
@@ -1327,11 +1330,14 @@ export class Online {
   }
 
   // ----- 기록 바꾸기 -----
-  /** 서버에서 받은 기록으로 바꿉니다 (불러오기와 같은 길: replace, 저장, 'all') */
-  private applySynced(rec: SyncRecord | [number, Farm, number]): void {
+  /** 서버에서 받은 기록으로 바꿉니다 (불러오기와 같은 길: replace, 저장, 'all'). why: 플레이 기록의 종류 (sync 서버 기록 받기,
+   * season 시즌 초기화. 파이썬 Controller.apply_synced / apply_season): 바뀌기 전후 요약과 줄거나 새로 생긴 동물을 남깁니다 */
+  private applySynced(rec: SyncRecord | [number, Farm, number], why: 'sync' | 'season' = 'sync'): void {
+    const before = this.playLog?.capture(this.game) ?? null
     this.game.replace(Math.trunc(rec[0]), rec[1])
     this.saveGame()
     this.emitGame('all')
+    if (before !== null) this.playLog?.replaced(why, before, this.game)
   }
 
   /** 켤 때 판단이 지금 시즌으로 바꾼 이 기기 기록(d.record)을 씁니다. 성장을 초기화했으면 통째로(밀린 횟수도 버림), 번호만 바뀌었으면 번호만 */
@@ -1339,7 +1345,7 @@ export class Online {
     const rec = d.record
     if (rec === null) return
     if (d.localReset || rec[0] !== this.game.total) {
-      this.applySynced(rec)
+      this.applySynced(rec, 'season')
       this.engine?.dropUnsent()
     } else {
       this.game.farm.season = seasonOf(rec[1])
