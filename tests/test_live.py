@@ -240,15 +240,21 @@ class MainDeviceTest(LiveCase):
 
     def test_token_refresh_reaches_joined_channels(self):
         svc = self.start_main()
-        self.assertTrue(until(lambda: svc.live.policy_live))
+        self.assertTrue(until(lambda: svc.live.policy_live and svc.live.user_live))
+        # 정책 채널은 로그인 전(토큰 없이) 먼저 들어갈 수 있어, 로그인 토큰을 처음 알릴 수 있음: 그 뒤부터 셈
         svc.fast_tick()
         time.sleep(0.2)
-        self.assertEqual(self.rt.events("access_token"), [])             # 토큰이 그대로면 보내지 않음
+        before = len(self.rt.events("access_token"))
+        svc.fast_tick()
+        time.sleep(0.2)
+        self.assertEqual(len(self.rt.events("access_token")), before)   # 토큰이 그대로면 다시 보내지 않음
         svc.auth.session.access_token = "acc-u1-new"                     # REST 가 토큰을 새로 받은 것처럼
         svc.fast_tick()
-        self.assertTrue(until(lambda: {d["topic"] for d in self.rt.events("access_token")}
-                              == {"realtime:policy", "realtime:user:u1"}))
-        self.assertTrue(all(d["payload"]["access_token"] == "acc-u1-new" for d in self.rt.events("access_token")))
+
+        def fresh():
+            return self.rt.events("access_token")[before:]
+        self.assertTrue(until(lambda: {d["topic"] for d in fresh()} == {"realtime:policy", "realtime:user:u1"}))
+        self.assertTrue(all(d["payload"]["access_token"] == "acc-u1-new" for d in fresh()))
 
     def test_logout_leaves_user_channel(self):
         svc = self.start_main()
