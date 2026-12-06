@@ -192,7 +192,7 @@ class Arcade:
         return clean_config(_first(self._rpc("arcade_config", login=False)))
 
     def start(self, game):
-        """판 시작 -> 판 번호 (정수, 읽지 못하면 0). 1시간에 20번을 넘으면 arcade_busy"""
+        """판 시작 -> 판 번호 (정수, 읽지 못하면 0). 그 게임으로 1시간에 60번을 넘으면 arcade_busy"""
         return clean_run_id(self._rpc("arcade_start", {"p_game": self._game(game)}))
 
     def finish(self, run_id, score, counts, game):

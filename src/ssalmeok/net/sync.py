@@ -52,7 +52,7 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import clean_farm_report, fit_counts, new_counts, season_of, season_reset
+from ssalmeok.core.farm import clean_farm_report, fit_counts, new_arcade, new_counts, season_of, season_reset
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -163,7 +163,7 @@ def record_hash(total, farm):
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
     farm["arcade"] = {k: v for k, v in farm["arcade"].items() if k != "by_game"}
-    if farm["arcade"] == {"day": "", "gems": 0, "claimed": []}:      # 오락실 셈도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+    if farm["arcade"] == {k: v for k, v in new_arcade().items() if k != "by_game"}:      # 오락실 셈도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["arcade"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

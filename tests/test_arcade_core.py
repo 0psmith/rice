@@ -160,68 +160,68 @@ class KstDayTest(unittest.TestCase):
 class RewardTest(unittest.TestCase):
     def test_reward_cap(self):
         g = make()
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
-        self.assertEqual(g.arcade_reward(25, CFG, "word_rain"), 25)
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 5)
-        self.assertEqual(g.arcade_reward(10, CFG, "word_rain"), 5)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
+        self.assertEqual(g.arcade_reward(25, "word_rain", CFG), 25)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 5)
+        self.assertEqual(g.arcade_reward(10, "word_rain", CFG), 5)
         self.assertEqual(g.farm["arcade"]["gems"], 30)
         self.assertEqual(g.farm["arcade"]["day"], kst_day(T0))
         self.assertEqual(g.gems, 30)
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 0)
-        self.assertEqual(g.arcade_reward(3, CFG, "word_rain"), 0)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 0)
+        self.assertEqual(g.arcade_reward(3, "word_rain", CFG), 0)
         self.assertEqual(g.gems, 30)
 
     def test_next_day_resets(self):
         clock = Clock()
         g = make(clock)
-        g.arcade_reward(30, CFG, "word_rain")
+        g.arcade_reward(30, "word_rain", CFG)
         clock.t += DAY
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
-        self.assertEqual(g.arcade_reward(4, CFG, "word_rain"), 4)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
+        self.assertEqual(g.arcade_reward(4, "word_rain", CFG), 4)
         self.assertEqual(g.farm["arcade"], {"day": kst_day(clock.t), "gems": 4, "claimed": [], "by_game": {"word_rain": 4}})
         self.assertEqual(g.gems, 34)
 
     def test_day_changes_at_kst_midnight(self):
         clock = Clock(1733324399)
         g = make(clock)
-        g.arcade_reward(30, CFG, "word_rain")
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 0)
+        g.arcade_reward(30, "word_rain", CFG)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 0)
         clock.t = 1733324400
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
 
     def test_zero_and_negative(self):
         g = make()
-        self.assertEqual(g.arcade_reward(0, CFG, "word_rain"), 0)
-        self.assertEqual(g.arcade_reward(-5, CFG, "word_rain"), 0)
+        self.assertEqual(g.arcade_reward(0, "word_rain", CFG), 0)
+        self.assertEqual(g.arcade_reward(-5, "word_rain", CFG), 0)
         self.assertEqual(g.gems, 0)
 
     def test_cap_zero_gives_nothing(self):
         g = make()
         cfg = clean_config({"daily_cap": 0})
-        self.assertEqual(g.arcade_left(cfg, "word_rain"), 0)
-        self.assertEqual(g.arcade_reward(5, cfg, "word_rain"), 0)
+        self.assertEqual(g.arcade_left("word_rain", cfg), 0)
+        self.assertEqual(g.arcade_reward(5, "word_rain", cfg), 0)
 
     def test_cap_lowered_after_earning(self):
         g = make()
-        g.arcade_reward(20, CFG, "word_rain")
-        self.assertEqual(g.arcade_left(clean_config({"daily_cap": 10}), "word_rain"), 0)
+        g.arcade_reward(20, "word_rain", CFG)
+        self.assertEqual(g.arcade_left("word_rain", clean_config({"daily_cap": 10})), 0)
 
     def test_left_does_not_write(self):
         g = make()
         before = copy.deepcopy(g.farm)
-        g.arcade_left(CFG, "word_rain")
+        g.arcade_left("word_rain", CFG)
         self.assertEqual(g.farm, before)
 
     def test_does_not_touch_claimed(self):
         g = make()
         g.arcade_bonus(7, 50)
-        g.arcade_reward(5, CFG, "word_rain")
+        g.arcade_reward(5, "word_rain", CFG)
         self.assertEqual(g.farm["arcade"]["claimed"], [7])
 
     def test_does_not_save_or_emit(self):
         """Game 은 상태만 바꿉니다 (저장·알림은 Controller 몫)."""
         g = make()
-        self.assertIsInstance(g.arcade_reward(1, CFG, "word_rain"), int)
+        self.assertIsInstance(g.arcade_reward(1, "word_rain", CFG), int)
         self.assertEqual(g.farm["arcade"]["gems"], 1)
 
 
@@ -231,10 +231,10 @@ class PerGameCapTest(unittest.TestCase):
     def test_caps_are_per_game(self):
         g = make()
         cfg = clean_config({"daily_cap": 30})
-        self.assertEqual(g.arcade_reward(30, cfg, "whack"), 30)
-        self.assertEqual(g.arcade_left(cfg, "whack"), 0)
-        self.assertEqual(g.arcade_left(cfg, "word_rain"), 30)
-        self.assertEqual(g.arcade_reward(10, cfg, "word_rain"), 10)
+        self.assertEqual(g.arcade_reward(30, "whack", cfg), 30)
+        self.assertEqual(g.arcade_left("whack", cfg), 0)
+        self.assertEqual(g.arcade_left("word_rain", cfg), 30)
+        self.assertEqual(g.arcade_reward(10, "word_rain", cfg), 10)
         a = g.farm["arcade"]
         self.assertEqual((a["gems"], a["by_game"]), (40, {"whack": 30, "word_rain": 10}))
         self.assertEqual(g.gems, 40)
@@ -243,10 +243,10 @@ class PerGameCapTest(unittest.TestCase):
         clock = Clock()
         g = make(clock)
         cfg = clean_config({"daily_cap": 30})
-        g.arcade_reward(30, cfg, "whack")
+        g.arcade_reward(30, "whack", cfg)
         clock.t += DAY
-        self.assertEqual(g.arcade_left(cfg, "whack"), 30)
-        self.assertEqual(g.arcade_reward(5, cfg, "whack"), 5)
+        self.assertEqual(g.arcade_left("whack", cfg), 30)
+        self.assertEqual(g.arcade_reward(5, "whack", cfg), 5)
         a = g.farm["arcade"]
         self.assertEqual((a["day"], a["gems"], a["by_game"]), (kst_day(clock.t), 5, {"whack": 5}))
 
@@ -257,8 +257,8 @@ class PerGameCapTest(unittest.TestCase):
         self.assertNotIn("arcade", problems)
         g = Game(farm, clock=Clock())                      # 같은 날: 두 게임 모두 18 남음
         cfg = clean_config({"daily_cap": 30})
-        self.assertEqual(g.arcade_left(cfg, "word_rain"), 18)
-        self.assertEqual(g.arcade_left(cfg, "whack"), 18)
+        self.assertEqual(g.arcade_left("word_rain", cfg), 18)
+        self.assertEqual(g.arcade_left("whack", cfg), 18)
 
     def test_by_game_bad_parts(self):
         f = new_farm()
@@ -269,8 +269,20 @@ class PerGameCapTest(unittest.TestCase):
         self.assertEqual(problems.count("arcade"), 1)
         f["arcade"] = {"day": "", "gems": 0, "claimed": [], "by_game": [1]}
         farm, problems = clean_farm_report(f)
-        self.assertEqual(farm["arcade"]["by_game"], {})
+        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 0, "whack": 0})
         self.assertEqual(problems.count("arcade"), 1)
+
+    def test_by_game_not_dict_conservative(self):
+        """by_game 이 dict 가 아니게 망가져도 없는 것처럼 gems 만큼 쓴 것으로 채움 (앱 쪽 상한을 다시 열지 않음). 문제로는 적음."""
+        f = new_farm()
+        f["arcade"] = {"day": "2024-12-05", "gems": 12, "claimed": [], "by_game": "oops"}
+        farm, problems = clean_farm_report(f)
+        self.assertEqual(farm["arcade"]["by_game"], {"word_rain": 12, "whack": 12})
+        self.assertEqual(problems.count("arcade"), 1)
+        g = Game(farm, clock=Clock())
+        cfg = clean_config({"daily_cap": 30})
+        self.assertEqual(g.arcade_left("word_rain", cfg), 18)
+        self.assertEqual(g.arcade_left("whack", cfg), 18)
 
     def test_by_game_clamped_quietly(self):
         f = new_farm()
@@ -300,25 +312,25 @@ class ClockBackTest(unittest.TestCase):
     def test_clock_back_does_not_reset_cap(self):
         clock = Clock()
         g = make(clock)
-        g.arcade_reward(30, CFG, "word_rain")
+        g.arcade_reward(30, "word_rain", CFG)
         today = g.farm["arcade"]["day"]
         clock.t -= DAY                                   # 시계를 하루 되돌림
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 0)
-        self.assertEqual(g.arcade_reward(5, CFG, "word_rain"), 0)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 0)
+        self.assertEqual(g.arcade_reward(5, "word_rain", CFG), 0)
         self.assertEqual(g.farm["arcade"], {"day": today, "gems": 30, "claimed": [], "by_game": {"word_rain": 30}})
         clock.t += DAY                                   # 다시 오늘
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 0)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 0)
         clock.t += DAY                                   # 진짜 다음 날
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
 
     def test_clock_back_adds_to_future_record(self):
         clock = Clock()
         g = make(clock)
-        g.arcade_reward(10, CFG, "word_rain")
+        g.arcade_reward(10, "word_rain", CFG)
         today = g.farm["arcade"]["day"]
         clock.t -= 3 * DAY
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 20)
-        self.assertEqual(g.arcade_reward(5, CFG, "word_rain"), 5)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 20)
+        self.assertEqual(g.arcade_reward(5, "word_rain", CFG), 5)
         self.assertEqual(g.farm["arcade"]["day"], today)     # 날짜를 뒤로 옮기지 않음
         self.assertEqual(g.farm["arcade"]["gems"], 15)
 
@@ -329,8 +341,8 @@ class MissingArcadeTest(unittest.TestCase):
         del farm["arcade"]
         g = Game(farm, clock=Clock())
         self.assertEqual(g.farm["arcade"], {"day": "", "gems": 0, "claimed": [], "by_game": {}})
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
-        self.assertEqual(g.arcade_reward(2, CFG, "word_rain"), 2)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
+        self.assertEqual(g.arcade_reward(2, "word_rain", CFG), 2)
         self.assertTrue(g.arcade_bonus(1, 5))
 
     def test_replace_fills_missing(self):
@@ -338,12 +350,12 @@ class MissingArcadeTest(unittest.TestCase):
         farm = new_farm()
         del farm["arcade"]
         g.replace(0, farm)
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 30)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 30)
 
     def test_not_dict_arcade(self):
         farm = new_farm()
         farm["arcade"] = "x"
-        self.assertEqual(Game(farm, clock=Clock()).arcade_left(CFG, "word_rain"), 30)
+        self.assertEqual(Game(farm, clock=Clock()).arcade_left("word_rain", CFG), 30)
 
 
 class BonusTest(unittest.TestCase):
@@ -365,11 +377,11 @@ class BonusTest(unittest.TestCase):
 
     def test_bonus_ignores_daily_cap(self):
         g = make()
-        g.arcade_reward(30, CFG, "word_rain")
+        g.arcade_reward(30, "word_rain", CFG)
         self.assertTrue(g.arcade_bonus(1, 50))
         self.assertEqual(g.gems, 80)
         self.assertEqual(g.farm["arcade"]["gems"], 30)      # 하루 상한 셈에는 넣지 않음
-        self.assertEqual(g.arcade_left(CFG, "word_rain"), 0)
+        self.assertEqual(g.arcade_left("word_rain", CFG), 0)
 
     def test_bad_args(self):
         g = make()
@@ -452,7 +464,7 @@ class FarmArcadeTest(unittest.TestCase):
 
     def test_replace_keeps_working(self):
         g = make()
-        g.arcade_reward(3, CFG, "word_rain")
+        g.arcade_reward(3, "word_rain", CFG)
         g.reset()
         self.assertEqual(g.farm["arcade"], new_farm()["arcade"])
 

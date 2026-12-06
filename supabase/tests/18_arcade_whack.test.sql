@@ -131,7 +131,7 @@ select is((select gems from public.arcade_runs where id = current_setting('arc.w
 
 -- ---------- 순위와 우편함에 두더지가 낌 ----------
 set local role authenticated;
-select is(public.arcade_board('whack') -> 'top' -> 0 ->> 'nickname', 'Whk1', '두더지 순위 (1500점 동점이면 판 번호가 앞선 사람이 위)');
+select is(public.arcade_board('whack') -> 'top' -> 0 ->> 'nickname', 'Whk1', '두더지 순위 (1500점 동점이고 끝낸 때도 같으면 user_id 순이라 a1… 인 Whk1 이 위)');
 select is(public.arcade_board('whack') -> 'me' ->> 'best', '1500', '내 최고');
 select is(public.arcade_inbox(), '[]'::jsonb, '우편함은 두더지가 있어도 부름');
 reset role;

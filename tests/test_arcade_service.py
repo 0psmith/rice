@@ -167,7 +167,7 @@ class RunTest(ArcadeCase):
         self.assertEqual(res["gems"], 2)
         self.assertTrue(res["capped"])
         self.assertEqual(self.ctl.game.gems, gems + 2)
-        self.assertEqual(self.ctl.game.arcade_left(self.arc.cfg, GAME), 0)
+        self.assertEqual(self.ctl.game.arcade_left(GAME, self.arc.cfg), 0)
 
     def test_server_grant_capped_per_game(self):
         """서버가 준 보석은 그 판의 게임 칸에만 쌓이고, 다른 게임의 남은 수는 그대로"""

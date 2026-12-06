@@ -585,7 +585,7 @@ class Controller(QObject):
     def arcade_reward(self, n, game, cfg=None):
         """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다.
         더했으면 알리고 바로 저장. cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
-        added = self.game.arcade_reward(n, cfg if cfg is not None else self._arcade_cfg(), game)
+        added = self.game.arcade_reward(n, game, cfg if cfg is not None else self._arcade_cfg())
         if added:
             self.emit({"money"}, save_now=True)
         return added

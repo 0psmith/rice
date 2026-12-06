@@ -76,7 +76,7 @@ class ArcadeService(QObject):
 
     def left(self, game):
         """오늘 그 게임(게임 id)으로 오락실에서 더 받을 수 있는 보석 수 (이 컴퓨터의 농장 기준, 하루 상한은 게임마다)"""
-        return self.ctl.game.arcade_left(self.cfg, game)
+        return self.ctl.game.arcade_left(game, self.cfg)
 
     def today(self, game):
         """(오늘 그 게임으로 받은 보석, 하루 상한) (view.arcade.today_text 에 그대로)"""
