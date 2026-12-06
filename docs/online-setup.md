@@ -33,6 +33,7 @@
 5. `migrations` 폴더의 나머지 파일도 **이름 순서대로** 하나씩 3~4번처럼 실행합니다(새 query에 붙여 넣고 Run).
    - `20261205000000_save_version_guard.sql`: 더 새 버전 기록 보호
    - `20261206000000_press_inbox.sql`: 여러 기기에서 같이 치기. **2.5.0을 게시하기 전에** 실행해야 합니다. 없으면 2.5.0 앱이 서버 기록을 올리지 못합니다(`absorbed` 열이 없음).
+   - `20261220000000_inbox_gems.sql`: 우편함에 흔들기 보석 칸(웹 버전). **웹 버전을 게시하기 전에** 올려야 합니다. 없어도 PC 앱은 그대로 돌아가지만, 폰에서 흔들어 얻은 보석이 주 기기로 가지 않습니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -52,6 +53,7 @@ npx supabase db push                                    # migrations 폴더의 S
 > (2026-12-04: 이 둘과 `20261208000000_period_stats.sql`(일·주·월 순위 하루 칸), `20261209000000_min_version.sql`(최소 버전 막기), `20261210000000_tamper_guard.sql`(기록 변조 막기), `20261211000000_admin.sql`(관리자·배율·시즌·의심 풀기), `20261212000000_content.sql`(서버 콘텐츠)은 실제 서버에 적용했습니다. `20261213000000_press_rate.sql`(매크로 막기 초당 90)과 `20261214000000_policy.sql`(정책 예약 적용, 펫 담당 권한 없앰)은 아직 적용 여부를 확인해야 합니다.)
 > (2026-12-05: `20261217000000_notice.sql`(서버 공지, 관리 창 공지 탭)이 새로 생겼습니다. 올리기 전에는 관리 창 공지 탭이 "서버에 아직 공지 기능이 없어요"를 보이고, 앱은 앱에 들어 있는 공지를 보여 줍니다.)
 > (2026-12-05: `20261218000000_arcade_podium.sql`(오락실 주간 보상 1~3등, 지난 주 1~3등, 우편함)이 새로 생겼습니다. 올리기 전에 실제 서버의 오락실 설정(`app_config` 'arcade'의 `weekly_bonus`)을 확인합니다(1등 보상이 30보다 작으면 2·3등을 그 아래로 맞춤). 올리기 전에는 새 앱의 우편함이 예전 `arcade_inbox`로 받을 우편만 보여 주고, 명예의 전당의 지난 주 칸은 비어 있습니다.)
+> (2026-12-06: 웹 버전의 `20261220000000_inbox_gems.sql`(우편함 흔들기 보석 칸)은 처음에 `20261217000000`이었으나 서버 공지(`20261217000000_notice.sql`)와, 그다음 `20261219000000`이었으나 두더지 잡기(`20261219000000_arcade_whack.sql`)와 번호가 겹쳐 두 번 바꿨습니다. **예전 번호로 이미 올린 서버라면 "already exists" 오류보다 더 위험한 일이 생깁니다.** 서버에 그 번호가 "적용됨"으로 기록돼 있어서 `npx supabase db push`가 같은 번호의 서버 공지나 두더지 잡기 파일을 **조용히 건너뜁니다.** 아래 "웹 버전 서버 설정"의 3번을 따릅니다. 예전 번호로 올린 적이 없으면 아무것도 할 필요 없습니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -140,6 +142,61 @@ http://localhost:53684/callback
 ```
 
 **Site URL**은 바꾸지 않아도 됩니다.
+
+웹 버전(폰, [web.md](web.md))도 같은 Redirect URLs 목록을 씁니다. 다음 두 줄도 추가합니다. Google·카카오·디스코드 쪽 설정은 바꾸지 않아도 됩니다.
+
+```
+https://ssalmeok.ndev.io.kr/
+http://localhost:5173/
+```
+
+첫 줄은 배포된 웹 주소(GitHub Pages 커스텀 도메인, 2026-12-06 추가함), 둘째 줄은 `npm run dev`로 개발할 때 씁니다. 주소 끝의 `/`까지 정확히 같아야 합니다.
+
+## 4-1. 웹 버전 서버 설정 (웹을 처음 게시하기 전에)
+
+웹 버전(폰)을 올리기 전에 서버에서 해 둘 일입니다. 순서대로 합니다.
+
+1. **마이그레이션 적용:** `supabase/migrations/20261220000000_inbox_gems.sql`(우편함 `gems` 칸, `saves.absorbed_gems`, `push_presses(p_gems)`)을 올립니다. 1절의 방법 A나 B로 합니다. **이 SQL은 여러 번 실행해도 되는 모양(idempotent)이 아닙니다.** 이미 올린 서버에 다시 실행하면 열이 이미 있다는 오류(`already exists`)로 멈춥니다. 올리기 전에 `npx supabase migration list`로 이미 올렸는지 보고, 한 번만 실행합니다. 앞의 마이그레이션이 빠져 있으면 `npx supabase migration list`로 보고 함께 올립니다.
+2. **pgTAP 점검:** 올리기 전에 로컬에서 점검해 둡니다(Docker 필요, 아래 "로컬에서 서버 점검하기"). 이 마이그레이션의 점검은 `supabase/tests/19_inbox_gems.test.sql`입니다.
+   ```powershell
+   npx supabase test db
+   ```
+   모두 통과해야 합니다. 예전 PC 앱의 `push_presses` 호출(`p_gems` 없음)이 그대로 되는지도 이 점검이 봅니다.
+3. **예전 번호(`20261217000000` 또는 `20261219000000`)로 inbox_gems를 올린 적이 있다면:** 먼저 확인합니다.
+   inbox_gems는 번호를 두 번 바꿨습니다. 처음은 `20261217000000`(서버 공지 `20261217000000_notice.sql`과 겹침), 그다음 `20261219000000`(두더지 잡기 `20261219000000_arcade_whack.sql`과 겹침), 지금은 `20261220000000`입니다. 예전 번호로 올린 서버는 그 번호가 "적용됨"으로 기록돼 있어서, `db push`가 같은 번호의 master 파일(서버 공지나 두더지 잡기)을 **조용히 건너뜁니다.**
+   ```powershell
+   npx supabase migration list
+   ```
+   `migration list`는 번호만 보여 주므로, 그 번호에 실제로 무엇이 올라갔는지는 대시보드 **SQL Editor**에서 봅니다.
+   ```sql
+   select version, name from supabase_migrations.schema_migrations
+    where version in ('20261217000000', '20261219000000', '20261220000000') order by version;
+   select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'saves' and column_name = 'absorbed_gems';
+   ```
+   둘째 줄(두 번째 select)이 `absorbed_gems`를 돌려주면 inbox_gems가 이미 들어 있는 서버입니다. 첫째 줄의 `name`이 `inbox_gems`인 번호가 예전 번호입니다.
+   (`name`이 비어 있으면 아래로 가립니다: `select to_regclass('public.notice');`가 비어 있으면(null) 경우 1, 아니면 `select to_regprocedure('private.arcade_game_spec()');`가 비어 있을 때 경우 2입니다.)
+   - **경우 1: `20261217000000`의 name이 `inbox_gems`** (`20261220000000`은 Remote가 비어 있음). 서버 공지가 아직 안 올라갔습니다.
+     ```powershell
+     npx supabase migration repair --status reverted 20261217000000   # 기록에서 17번을 '안 올림'으로
+     npx supabase migration repair --status applied 20261220000000    # inbox_gems 는 이미 들어 있으니 20번을 '올림'으로
+     npx supabase db push --include-all                               # notice(17번)와 빠진 18·19번이 올라감
+     ```
+   - **경우 2: `20261219000000`의 name이 `inbox_gems`** (`20261220000000`은 Remote가 비어 있음). 두더지 잡기(`arcade_whack`)가 아직 안 올라갔습니다.
+     ```powershell
+     npx supabase migration repair --status reverted 20261219000000   # 기록에서 19번을 '안 올림'으로
+     npx supabase migration repair --status applied 20261220000000    # inbox_gems 는 이미 들어 있으니 20번을 '올림'으로
+     npx supabase db push --include-all                               # arcade_whack(19번)이 올라감
+     ```
+   - `repair`는 기록만 고치고 SQL은 실행하지 않습니다. 마지막 `db push --include-all`이 빠진 파일을 실제로 실행합니다. 그냥 `db push`는 안 됩니다: repair 뒤에는 로컬의 17번이나 19번이 서버에 마지막으로 올라간 20번보다 앞 번호라서, CLI가 "Found local migration files to be inserted before the last migration on remote database" 오류로 거절합니다. `--include-all`이 그렇게 뒤늦게 끼워 넣는 파일도 올립니다. inbox_gems(20번)는 '올림'으로 적었으므로 다시 실행되지 않습니다(다시 실행하면 `already exists`로 멈춤).
+   - 끝나면 `migration list`로 모든 줄에 Remote가 있는지, 위 SQL의 첫째 줄에서 17번이 `notice`, 19번이 `arcade_whack`, 20번이 `inbox_gems`인지 다시 봅니다. CLI 버전에 따라 `repair`로 적은 줄의 `name`이 비어 있을 수 있는데, 그때는 `saves`에 `absorbed_gems` 열이 있는지로 inbox_gems 가 들어 있는지 확인합니다.
+   - 예전 번호로 올린 적이 없으면(`absorbed_gems` 열이 없음) 이 단계는 필요 없습니다. 그냥 1번대로 올립니다.
+   - 방법 A(SQL Editor에 붙여 넣기)로만 올렸다면 마이그레이션 기록이 서버에 없으므로 `repair`는 필요 없습니다. 이미 만든 열을 다시 만들지 않게 파일을 두 번 실행하지만 않으면 됩니다.
+4. **Redirect URLs 추가:** 위 4절의 `https://ssalmeok.ndev.io.kr/`와 `http://localhost:5173/` (2026-12-06 추가함).
+5. **GitHub Pages 켜기(한 번만):** 저장소 Settings → Pages → Source를 **GitHub Actions**로 바꿉니다. 안 하면 새 버전 게시 때 `deploy-web` job이 실패합니다([release.md](release.md)).
+   `github-pages` 환경의 배포 규칙도 한 번 고칩니다. 자동으로 만들어지는 이 환경은 **기본 브랜치(master)에서 도는 배포만** 허용하는데, `deploy-web`은 `v*` 태그에서 돌아서 그대로면 배포가 거절됩니다. Settings → Environments → `github-pages` → Deployment branches and tags에서 **Add deployment branch or tag rule**로 종류 Tag, 이름 `v*`를 추가합니다. (환경은 첫 `deploy-web` 실행 때 만들어지므로 목록에 없으면 먼저 Settings → Environments에서 `github-pages`를 만들어도 됩니다. 규칙이 맞는지는 처음 게시하는 태그에서 `deploy-web`이 통과하는지로 확인합니다. 거절되면 Actions 화면의 오류 글에 이 규칙을 보라고 나옵니다.)
+
+올린 뒤 이 문서 1절의 적용 기록에 날짜와 함께 적어 둡니다.
 
 ## 5. 로그인 방법 직접 연결 허용
 
@@ -234,8 +291,8 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | 표 | 열 | 로그인한 사용자가 할 수 있는 것 |
 |---|---|---|
 | `profiles` | `user_id uuid`, `nickname text`, `role text`(`user`/`admin`/`owner`. 예전 `pet_admin`은 20261214에 없앰), `public_rank bool`, `created_at` | 모두 읽기. 본인 줄의 `nickname`, `public_rank`만 PATCH. 만들기는 `create_profile` |
-| `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`는 객체, 16KB 이하 |
-| `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
+| `saves` | `user_id`(기본값 본인), `farm jsonb`, `level int`, `total bigint`, `app_version`, `device_id`, `device_name`(각 32/100/100자까지), `absorbed jsonb`(같이 치기 반영 위치, 기본 `{}`), `absorbed_gems jsonb`(같이 치기 보석 반영 위치 `{기기 id: 개수}`, 기본 `{}`), `updated_at`(서버 시계, 트리거가 덮어씀) | 본인 줄만 읽기·쓰기. 처음 넣기: `POST /rest/v1/saves?on_conflict=user_id` + `Prefer: resolution=merge-duplicates`. 2.5부터 있는 줄은 `PATCH /rest/v1/saves?user_id=eq.<나>&updated_at=eq.<마지막으로 본 시각>`(빈 결과면 그 사이 다른 기기가 씀). 지우기 없음. `farm`은 객체, 256KB 이하. `absorbed`·`absorbed_gems`는 객체, 16KB 이하. `absorbed_gems`는 `absorbed`와 따로 두어, 이 칸을 모르는 예전 앱이 올려도 그대로 남음 |
+| `press_inbox` | `user_id`, `device_id`, `device_name`, `presses bigint`, `clicks bigint`(기기마다 보낸 누적), `gems bigint`(폰 웹이 보낸 흔들기 보석 누적, 기본 0), `seq bigint`(마지막으로 더한 묶음 번호), `updated_at` | 본인 줄 읽기만. 쓰기는 `push_presses`. 한 사람당 20줄 |
 | `stats` | `user_id`, `nickname`, `level`, `total`, `animal_count`, `animals text[]`, `skin`, `flagged`, `updated_at` (+ 읽을 수 없는 `day_start`, `day_base`, `day_allow`) | 위 열만 읽기(본인, 수락된 친구, `public_rank`인 사람). `select=*`는 `42501`이므로 열 이름을 적어서 읽음. 쓰기는 `saves` 트리거뿐 |
 | `devices` | `user_id`, `device_id`(1~100자, `sync.json`의 기기 id), `device_name`(100자), `app_version`(32자), `os`(16자: `windows`/`mac`/그 밖은 `sys.platform`), `edition`(16자: `installed`/`portable`/`source`/`mac`), `first_seen`, `last_seen` | 본인 줄 읽기만. 쓰기는 `report_device`. 한 사람당 20줄 |
 | `friendships` | `id bigint`, `requester`, `addressee`, `status`(`pending`/`accepted`), `created_at` | 당사자만 읽기·지우기. 요청·수락은 RPC |
@@ -265,7 +322,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
 | `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
 | `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열, `day_*` 칸은 뺌). 기록이 없으면 `null` |
-| `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null)` | `{presses, clicks, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고 `applied: false`. 한 번에 키 입력 200000, 클릭 20000까지 |
+| `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null, p_gems bigint = 0)` | `{presses, clicks, gems, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고(보석도) `applied: false`. 한 번에 키 입력 200000, 클릭 20000, 보석 100까지. `p_gems`를 모르는 예전 앱의 호출도 그대로 됨 |
 | `report_device(p_device_id text, p_device_name text, p_app_version text, p_os text, p_edition text)` | 없음. 이 기기 줄을 넣거나 고치고 `last_seen`을 지금으로. `null`로 보낸 칸은 전 값을 그대로 둠. 이름은 100자로 자름. 새 기기가 21번째면 가장 오래 보지 못한 줄을 지움 |
 | `touch_save(p_device_id text)` | 이 기기가 `saves.device_id`면 `updated_at`을 새로 하고 그 시각, 아니면 `null`. 기록 내용·순위 요약은 그대로 |
 
@@ -391,8 +448,8 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `pet_id_immutable` | pets 고치기 | `id`를 바꾸려 함 |
 | `device_invalid` | `push_presses`, `report_device` | 기기 id가 없거나 1~100자가 아님 |
 | `device_info_invalid` | `report_device` | 버전이 32자, 운영체제나 판이 16자를 넘음 |
-| `presses_invalid` | `push_presses` | 횟수가 없거나 음수, 또는 묶음 번호가 1보다 작음 |
-| `presses_too_many` | `push_presses` | 한 번에 키 입력 200000 또는 클릭 20000을 넘음 |
+| `presses_invalid` | `push_presses` | 횟수·보석이 없거나 음수, 또는 묶음 번호가 1보다 작음 |
+| `presses_too_many` | `push_presses` | 한 번에 키 입력 200000, 클릭 20000, 보석 100을 넘음 |
 
 서버 함수의 오류 코드(`{"error": ...}`)는 다음과 같습니다.
 

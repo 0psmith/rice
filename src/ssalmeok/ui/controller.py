@@ -237,9 +237,9 @@ class Controller(QObject):
         cc.append(now)
         return True
 
-    def remote_input(self, presses, clicks):
-        """주 기기: 같이 치는 기기에서 온 횟수를 반영합니다 (Game.remote_input). 화면은 키 입력처럼 flush() 에서 모아서."""
-        res = self.game.remote_input(presses, clicks)
+    def remote_input(self, presses, clicks, gems=0):
+        """주 기기: 같이 치는 기기에서 온 횟수·보석을 반영합니다 (Game.remote_input). 화면은 키 입력처럼 flush() 에서 모아서."""
+        res = self.game.remote_input(presses, clicks, gems)
         if res["presses"] or res["clicks"] or res["gems"]:      # 클릭은 보석이 없어도 평생 클릭에 들어감
             self.unsaved = True
             self._pending.add("money")

@@ -729,16 +729,18 @@ class OnlineService(QObject):
         helpers = S.active_devices(rows, self.sync.device_id, self.clock())
         old = self.sync.absorbed()
         dp, dc, new = S.inbox_delta(rows, old)
-        if dp or dc:
-            self.ctl.remote_input(dp, dc)
+        old_g = self.sync.absorbed_gems()
+        dg, new_g = S.inbox_gem_delta(rows, old_g)     # 흔들기 보석 (예전 서버면 gems 칸이 없어 늘 0)
+        if dp or dc or dg:
+            self.ctl.remote_input(dp, dc, dg)
             self.ctl.flush()
             self.ctl.save_now()                     # 반영한 농장을 먼저 저장하고, 그다음 반영 위치를 적음
-        if new != old:
-            self.sync.set_absorbed(new)
+        if new != old or new_g != old_g:            # 두 반영 위치를 sync.json 에 한 번에 씀
+            self.sync.set_positions(new if new != old else None, new_g if new_g != old_g else None)
         if helpers != self.helpers:
             self.helpers = helpers
             self.changed()
-        if dp or dc:
+        if dp or dc or dg:
             self.periodic()
 
     def touch(self):
@@ -1377,7 +1379,7 @@ class OnlineService(QObject):
             if session.user_id == self.auth.user_id:
                 raise AccountError("same_user", "지금 로그인한 계정과 같은 계정이에요. 다른 계정으로 로그인해 주세요.")
             other = mauth.client.rpc("my_profile")
-            rows = mauth.client.select("saves", S.COLUMNS, {"user_id": eq(session.user_id)}, limit=1)
+            rows = mauth.client.select("saves", S.OLD_COLUMNS, {"user_id": eq(session.user_id)}, limit=1)  # 요약만 (예전 서버도)
             mine = self.sync.fetch_server()
             row = rows[0] if rows else None
             return {"step": "choose", "provider": provider,

@@ -109,6 +109,7 @@ class FakeCloud:
         self.stats_fail = False     # stats 읽기를 서버 오류(500)로 답함 (표시를 못 읽는 경우)
         self.flag_reasons = {}      # uid -> 표시한 까닭 (stats.flag_reason: 'speed' / 'debug' / 'edited' ...)
         self.old_stats = False      # flag_reason 열이 없는 예전 서버 흉내 (그 열을 고르면 400)
+        self.old_gems = False       # 흔들기 보석 열(saves.absorbed_gems, press_inbox.gems)이 없는 예전 서버 흉내
         self.devices = []           # 받은 report_device (사용자, 인자)
         self.devices_fail = False   # report_device 를 서버 오류(500)로 답함
         # 기간 순위 (period_leaderboard / my_periods). 날짜는 today(한국 시각 날짜 흉내) 기준으로 서버와 같은 규칙으로 셈
@@ -294,7 +295,21 @@ class FakeCloud:
         prof.update(values)
         return 200, [prof]
 
+    def _no_gem_column(self, req, name):
+        """예전 서버 흉내: 없는 열을 고르거나(42703) 쓰면(PGRST204) 400"""
+        if not self.old_gems:
+            return None
+        if name in req.query.get("select", "").split(","):
+            return 400, {"code": "42703", "message": f"column {name} does not exist"}
+        body = req.json() if req.method in ("POST", "PATCH") else None
+        if isinstance(body, dict) and name in body:
+            return 400, {"code": "PGRST204", "message": f"Could not find the '{name}' column in the schema cache"}
+        return None
+
     def _get_save(self, req):
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = req.query.get("user_id", "")[3:]
         if uid != self.uid_of(req):
             return 200, []
@@ -403,9 +418,15 @@ class FakeCloud:
     def _put_save(self, req):
         if self.slow_save:
             time.sleep(self.slow_save)
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = self.uid_of(req)
         with self.lock:
-            row = dict({"absorbed": {}, "season": 1}, **req.json(), updated_at=iso())
+            row = dict({"absorbed": {}, "absorbed_gems": {}, "season": 1}, **req.json(), updated_at=iso())
+            old = self.users[uid].get("save")
+            if old and "absorbed_gems" not in req.json():
+                row["absorbed_gems"] = old.get("absorbed_gems", {})      # 열이 없는 쪽(예전 앱)이 올려도 그대로 (merge-duplicates)
             bad = self._season_guard(uid, row)
             if bad:
                 return bad
@@ -416,6 +437,9 @@ class FakeCloud:
         """PATCH saves?user_id=eq.<나>&updated_at=eq.<시각>: 시각이 그대로일 때만 고침 (아니면 빈 목록)"""
         if self.slow_save:
             time.sleep(self.slow_save)
+        bad = self._no_gem_column(req, "absorbed_gems")
+        if bad:
+            return bad
         uid = self.uid_of(req)
         if req.query.get("user_id", "")[3:] != uid:
             return 200, []
@@ -466,41 +490,52 @@ class FakeCloud:
         return 204, None
 
     def _get_inbox(self, req):
+        bad = self._no_gem_column(req, "gems")
+        if bad:
+            return bad
         uid = req.query.get("user_id", "")[3:]
         if uid != self.uid_of(req):
             return 200, []
         with self.lock:
             rows = [dict(r) for _, r in sorted(self.inbox.get(uid, {}).items())]
-        return 200, [{k: r[k] for k in ("device_id", "device_name", "presses", "clicks", "updated_at")} for r in rows]
+        cols = ["device_id", "device_name", "presses", "clicks", "updated_at"]
+        if "gems" in req.query.get("select", "").split(","):
+            cols.append("gems")      # 서버 열 gems: select 에 적었을 때만 (예전 앱은 안 적음)
+        return 200, [{k: r.get(k, 0) if k == "gems" else r[k] for k in cols} for r in rows]
 
     def _push_presses(self, req):
-        """서버 push_presses 와 같은 규칙: 기기마다 누적, 같은 번호(seq)는 한 번만 더함"""
+        """서버 push_presses 와 같은 규칙: 기기마다 누적, 같은 번호(seq)는 한 번만 더함.
+        p_gems(없으면 0, 0~100)는 흔들기 보석: 기기마다 누적하고 같은 번호면 더하지 않음"""
         if self.slow_push:
             time.sleep(self.slow_push)
         uid = self.uid_of(req)
         b = req.json() or {}
         if uid is None:
             return err("not_logged_in")
-        p, c, seq = b.get("p_presses"), b.get("p_clicks"), b.get("p_seq")
-        if not isinstance(p, int) or not isinstance(c, int) or p < 0 or c < 0 or (seq is not None and seq < 1):
+        p, c, seq, g = b.get("p_presses"), b.get("p_clicks"), b.get("p_seq"), b.get("p_gems", 0)
+        if not isinstance(p, int) or not isinstance(c, int) or not isinstance(g, int) or isinstance(g, bool) \
+                or p < 0 or c < 0 or g < 0 or (seq is not None and seq < 1):
             return err("presses_invalid")
-        if p > 200000 or c > 20000:
+        if p > 200000 or c > 20000 or g > 100:
             return err("presses_too_many")
         with self.lock:
             self.pushes.append(dict(b))
             box = self.inbox.setdefault(uid, {})
             cur = box.setdefault(b["p_device_id"], {"device_id": b["p_device_id"], "device_name": b.get("p_device_name"),
-                                                    "presses": 0, "clicks": 0, "seq": 0, "updated_at": iso()})
+                                                    "presses": 0, "clicks": 0, "gems": 0, "seq": 0,
+                                                    "updated_at": iso()})
             if seq is not None and seq <= cur["seq"]:
-                return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "seq": cur["seq"], "applied": False}
-            cur.update(presses=cur["presses"] + p, clicks=cur["clicks"] + c, seq=seq if seq is not None else cur["seq"],
-                       updated_at=iso())
+                return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "gems": cur.get("gems", 0),
+                             "seq": cur["seq"], "applied": False}
+            cur.update(presses=cur["presses"] + p, clicks=cur["clicks"] + c, gems=cur.get("gems", 0) + g,
+                       seq=seq if seq is not None else cur["seq"], updated_at=iso())
             if b.get("p_device_name"):
                 cur["device_name"] = b["p_device_name"]
             if self.drop_push_reply:
                 self.drop_push_reply -= 1
                 return 503, {"message": "응답을 잃음"}
-            return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "seq": cur["seq"], "applied": True}
+            return 200, {"presses": cur["presses"], "clicks": cur["clicks"], "gems": cur["gems"], "seq": cur["seq"],
+                         "applied": True}
 
     def _touch_save(self, req):
         uid = self.uid_of(req)

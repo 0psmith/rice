@@ -129,12 +129,14 @@
 1_build_mac.command              Mac .app 빌드·서명·zip (bash, 줄바꿈 LF, 실행 권한 필요)
 2_run_mac.command                Mac 소스로 실행
 src/ssalmeok/                    프로그램 (패키지 ssalmeok, 아래 "패키지 구조")
+web/                             폰 웹 버전 (Vite + TypeScript, 아래 "웹 버전")
 resources/                       그림·글꼴·아이콘 (images, fonts, animals, effects, skins, icon.ico)
 releases/                        공지.md, <버전>.md (패치노트)
 installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
-scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일)
+scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일),
+                                 export_web_data.py·web_golden.py·web_view_golden.py (웹이 읽는 숫자·정답 파일 뽑기)
 tests/                           단위 테스트 (unittest)
-docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내)
+docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내), web.md (웹 버전 안내)
 .github/workflows/build.yml      빌드·릴리스 CI
 ```
 
@@ -269,7 +271,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - `ui/online.py`의 `OnlineService`(`ctl.online`, `Controller.start_online`이 만듦): 온라인 기능(계정, 기록 동기화, 친구·순위, 권한)의 입구입니다. 통신은 `net/`이 하고, 여기서는 스레드에서 부른 결과를 `finished` 시그널로 받아 상태(`status`: `off`/`synced`/`syncing`/`offline`/`conflict`/`outdated`/`helper`, `profile`, `error`, `notice`, 같이 치기 `helping`/`helpers`)를 바꾸고 `changed({"online"})`를 알립니다.
   - 켤 때 기억해 둔 로그인(`platform/secret_store.py`)을 되살리고, 프로필을 받고, 동기화 시작 판단(`SyncEngine.check_start`)을 합니다. 서버에 닿지 않으면 `offline`만 보이고 오류 상자는 띄우지 않습니다. 60초마다 바뀐 기록이 있을 때만 올리고, 창을 닫을 때 최대 약 2.5초 한 번 더 올립니다(`shutdown`).
   - 서버 기록을 받아 쓸 때는 불러오기와 같은 길(`Controller.apply_synced` → `Game.replace`, 저장, `changed(all)`)입니다. 충돌과 같이 치는 중 막힌 동작은 `asker`(`ui/windows/sync_choice.py`의 `DialogAsker`)로 묻고, 고르지 않은 기록은 저장 폴더에 `data.json.sync-<시각>-<local|server>.bak`으로 남습니다.
-  - **여러 기기에서 같이 치기(2.5):** 같은 계정의 다른 기기가 주 기기로 켜 있으면 묻지 않고 '같이 치는 기기'(`helping`)가 됩니다. 같이 치는 기기는 키 입력·클릭 **횟수만** 우편함(`press_inbox`)에 보내고(10초마다, 끌 때도), 20초마다 서버 기록으로 화면을 맞추며(`Controller.apply_mirror`), 서버 기록을 올리지 않습니다. 농장을 바꾸는 동작은 `Controller.guard`가 막고 `blocked` 시그널 → 안내 상자([여기를 주 기기로]). 주 기기는 우편함을 읽어 `Controller.remote_input`(→ `Game.remote_input`)으로 반영하고 바로 올리며, 30초마다 '켜 있음'(`touch_save`)을 알립니다. 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 이어 받습니다. 밀린 횟수는 `sync.json`에 남아 다시 켜도 보냅니다. 정확히 한 번 세기(누적 우편함 + `saves.absorbed` 반영 위치 + 묶음 번호 + 비교해서 고치기)와 알고 있는 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 여러 기기에서 같이 치기".
+  - **여러 기기에서 같이 치기(2.5):** 같은 계정의 다른 기기가 주 기기로 켜 있으면 묻지 않고 '같이 치는 기기'(`helping`)가 됩니다. 같이 치는 기기는 키 입력·클릭 **횟수만** 우편함(`press_inbox`)에 보내고(10초마다, 끌 때도), 20초마다 서버 기록으로 화면을 맞추며(`Controller.apply_mirror`), 서버 기록을 올리지 않습니다. 농장을 바꾸는 동작은 `Controller.guard`가 막고 `blocked` 시그널 → 안내 상자([여기를 주 기기로]). 주 기기는 우편함을 읽어 `Controller.remote_input`(→ `Game.remote_input`)으로 반영하고 바로 올리며, 30초마다 '켜 있음'(`touch_save`)을 알립니다. 주 기기가 꺼져 2분이 지나면 같이 치던 기기가 이어 받습니다. 같이 치는 기기(웹 앱의 폰 흔들기)는 보석도 우편함으로 보낼 수 있고, 주 기기는 그 수를 확률 없이 그대로 더합니다(어디까지 더했는지는 `saves.absorbed_gems`, 이 칸이 없는 예전 서버면 빼고 씀. PC는 보석을 보내지 않음). 밀린 횟수는 `sync.json`에 남아 다시 켜도 보냅니다. 정확히 한 번 세기(누적 우편함 + `saves.absorbed` 반영 위치 + 묶음 번호 + 비교해서 고치기)와 알고 있는 빈틈은 `docs/plans/2026-12-04-온라인-계정-동기화-친구-펫서버.md`의 "변경: 여러 기기에서 같이 치기".
   - **시즌:** 켤 때 판단(`SyncEngine.check_start`)이 지금 시즌(`current_season`)도 읽어 `net/sync.py`의 `season_plan`으로 맞춥니다. 이 컴퓨터 기록이 지난 시즌이면 `data.json.season-<번호>.bak`(있으면 `-2`, `-3`…, 덮어쓰지 않음)을 남기고 `season_reset`한 기록을 `Controller.apply_season`으로 쓰고 올립니다. 서버 기록이 지난 시즌이면 받을 때도 초기화하고 다시 올립니다. 올리기가 `season_changed`로 거절되면(`SeasonChangedError`) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인이 새 시즌을 알려 주면(`Controller.set_server_season` → `OnlineService.season_seen`) 바로 다시 판단합니다. 성장이 초기화되면 안내를 시즌마다 한 번(`notice`와 묻지 않는 상자 `DialogAsker.season_started`). 새 계정 첫 올리기(서버 기록 없음, 이 기기에서 맞춘 적 없음)는 초기화하지 않고 번호만 바꿉니다. 같이 치는 기기·더 새 버전 기록은 건드리지 않습니다. 시즌 함수가 없는 서버면 예전처럼 동작하고 `season` 칸도 보내지 않습니다.
   - 로그인하지 않았으면 서버에 아무것도 묻지 않고 `sync.json`도 만들지 않습니다(시즌 초기화도 없음). 토큰·로그인 코드는 어디에도 적지 않습니다.
 - `ui/pet_sync.py`의 `PetSync`(로그인 없이, 설계 `docs/plans/2026-12-04-정책-예약-적용.md`): 켤 때 받아 둔 펫·콘텐츠·`rates.json`(배율·다음 예약·정책 번호·서버 시각 차이, 없으면 기본값)을 바로 쓰고, 잠시 뒤(`PET_SYNC_FIRST_MS`) 한 번 전체(`game_policy`·펫·콘텐츠·시즌·공지)를 받습니다. 그 뒤 1분마다(`POLICY_CHECK_MS`) `policy_head`로 **정책 번호만** 묻고, 마지막으로 다 받은 번호와 다를 때만 전체를 다시 받습니다(`check_now()`는 늘 전체). 펫·콘텐츠·배율·공지를 모두 잘 받았을 때만 그 번호를 적습니다(공지 함수가 없는 서버면 공지는 건너뜀). 공지 글이 바뀌면 `notice_changed`를 보내 열린 공지 창이 다시 그립니다.
@@ -299,11 +301,26 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 게임 하나를 더할 때 고칠 곳은 다음과 같습니다. 창·서버 표·보석 흐름(`ui/arcade.py`)은 그대로 씁니다.
 
-1. `core/arcade/__init__.py`의 `GAMES`에 항목(`id`, `name`, `desc`, `icon`)을 더하고, 규칙은 `core/arcade/<id>.py`에 따로 둡니다(Qt 없음). 게임마다의 설정 숫자와 범위는 `core/balance/arcade.py`의 `GAME_DEFAULTS`·`GAME_RANGES`에 더합니다. 서버로 보내는 확인용 횟수 칸은 `net/arcade.py`의 `COUNT_KEYS`(게임마다 다름)에 더합니다.
+1. `core/arcade/__init__.py`의 `GAMES`에 항목(`id`, `name`, `desc`, `icon`)을 더하고, 규칙은 `core/arcade/<id>.py`에 따로 둡니다(Qt 없음). 게임마다의 설정 숫자와 범위는 `core/balance/arcade.py`의 `GAME_DEFAULTS`·`GAME_RANGES`에 더합니다. 서버로 보내는 확인용 횟수 칸은 `net/arcade.py`의 `COUNT_KEYS`(게임마다 다름)에 더합니다. `GAME_DEFAULTS`를 바꾸면 웹이 그 게임 목록으로 농장 `arcade.by_game`을 채우므로 `uv run python scripts/export_web_data.py`를 다시 돌립니다(안 하면 `check.py`가 실패).
 2. 서버: 새 마이그레이션에서 `private.arcade_check_<id>(p_score, p_counts, p_seconds, p_cfg)`를 만들고(문제가 없으면 null, 있으면 이유), 서버 설정(`arcade_config`)의 `games`에 그 게임 칸을 더합니다. 서버는 이 함수가 있는 게임만 '아는 게임'으로 칩니다. 하루 상한(`arcade_daily`의 키는 사용자·날짜·게임)과 판 시작 제한(1시간에 그 게임으로 60판)은 게임마다 따로 셉니다. 서버로 가는 것은 점수와 확인용 횟수뿐이고 친 글자는 보내지 않습니다.
 3. 화면: `ui/windows/arcade/<id>.py`에 게임 화면 클래스를 만들고 창(`window.py`)의 게임 연결에 더합니다. 판이 끝나면 `ctl.arcade.end(게임 id, 점수, 횟수, 걸린 초)`를 부릅니다. 목록·결과·순위 글자는 `view/arcade.py`가 게임 id로 같이 만듭니다.
 4. 그림과 단어 같은 파일은 `resources/arcade/<id>/`에 둡니다(`icon.png` 등).
 5. 관리 창 오락실 탭의 '고급'에 게임별 칸을 `view/admin.py`의 `GAME_ROWS`에 더하고, 테스트를 씁니다. `tests/test_arcade_core.py`가 `GAMES`·`COUNT_KEYS`·`GAME_ROWS`·`GAME_DEFAULTS`의 게임이 같은지 확인하므로 하나라도 빠뜨리면 실패합니다(`tests/test_arcade_core.py`, `test_word_rain.py` 같은 규칙 테스트, `test_arcade_service.py`, `test_arcade_ui.py`, `test_net_arcade.py`).
+
+## 웹 버전 (`web/`)
+
+폰 브라우저에서 같은 계정·같은 서버 기록(`saves`)으로 하는 쌀먹입니다(설계 `docs/plans/2026-12-05-웹-버전.md`, 결정 `docs/adr/0005-웹-버전.md`, 사용·개발 안내 `docs/web.md`). 게임 규칙·동기화를 TypeScript로 다시 쓴 것이라 규칙이 파이썬과 웹 두 군데에 있습니다. 아래를 지킵니다.
+
+- **웹 버전 = PC 버전.** 웹은 `update/version.py`의 `VERSION`을 `game-data.json`으로만 읽고, 웹 안에 버전을 따로 적지 않습니다. 서버는 `saves.app_version`이 예전 행보다 낮으면 거절하고 PC는 더 높은 서버 기록을 보면 `outdated`로 멈추므로, 웹은 **새 버전 게시(태그) 때만**, PC 릴리스가 성공한 뒤에 Pages에 올라갑니다(`build.yml`의 `deploy-web`). master·PR에서는 웹 점검·빌드만 합니다. 웹만 따로 게시하지 않습니다.
+- **숫자와 표의 원본은 파이썬**(`core/balance/*`, `core/content.py`의 내장 목록, `resources/animals/animals.json`)입니다. 웹은 뽑아 낸 JSON만 읽습니다. 다음 파일은 **손으로 고치지 않고** 스크립트로 다시 만듭니다(`scripts/check.py`가 최신인지 확인하고, 다르면 실패하며 어느 스크립트를 돌릴지 알려 줌).
+  - `web/src/data/game-data.json`: `uv run python scripts/export_web_data.py`
+  - `web/test/golden/*.json`(`Game` 규칙 정답): `uv run python scripts/web_golden.py`
+  - `web/test/golden_view/*.json`(`view/` 계산 정답): `uv run python scripts/web_view_golden.py`
+- **새 게임 기능·규칙·숫자를 바꾸면 웹 쪽도 같이 고칩니다.** 파이썬에서 `Game`·`core/`·`view/`·`core/balance/`·농장 기록 형식을 바꾸면 (1) 숫자·표면 `export_web_data.py`를 다시 돌리고, (2) 규칙이면 `web/src/core/`(또는 `net/`)에 같은 변경을 하고, (3) 정답 파일(`web_golden.py`·`web_view_golden.py`)을 다시 만들고 `cd web; npm test`를 통과시킵니다. 웹에 안 넣기로 한 기능(오락실, 관리 창 등)은 `docs/plans/2026-12-05-웹-버전.md`의 "목표 아님"에 적습니다. 농장 기록에 칸을 더하면 웹의 `farm.ts`도 같이 고쳐야 웹이 그 칸을 지우지 않습니다(웹도 파이썬처럼 모르는 최상위 칸은 지우고, 모르는 id(작물·스킨 등)와 `dev`만 그대로 둠. `dev`를 붙이지 않음).
+- **흔들기 숫자**(간격 8~12분, 창 30초, 3번 흔들기, 하루 10개, 대신 누르기 5번)는 `core/balance/shake.py`에 둡니다. PC 앱은 쓰지 않고 웹이 `game-data.json`으로 읽습니다. 하루 몇 개 받았는지는 브라우저(localStorage)에만 기록합니다(농장 기록에 칸을 넣으면 예전 PC 앱의 `clean_farm`이 지움).
+- **우편함 보석 칸:** 같이 치는 웹은 흔들기 보석을 `press_inbox.gems`(누적)로 보내고(`push_presses(p_gems)`), 주 기기는 그 수를 확률 없이 `farm.gems`에 더하며 어디까지 더했는지는 `saves.absorbed_gems`에 둡니다(`saves.absorbed` 안에 넣지 않음: 예전 PC 앱이 모르는 칸을 버려 두 번 들어감). 서버 `supabase/migrations/20261220000000_inbox_gems.sql`, 점검 `supabase/tests/19_inbox_gems.test.sql`. 이 칸을 모르는 예전 PC 앱·서버와도 같이 돌아야 합니다.
+- 자동 빌드: `web` job(ubuntu)이 `npm ci`, 타입 점검, 테스트, 빌드를 합니다. 그래서 `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뜁니다(`check_web_workflow`가 `web` job이 있는지 확인). 파이썬 쪽 웹 점검(숫자·정답 파일 최신인지)은 건너뛰지 않습니다. 로컬에서는 Node 24 이상이 있으면 `check.py`가 npm 점검도 돌리고, 없거나 24 미만이면 건너뜁니다(`CI`가 있으면 실패).
+- 시험은 가짜 서버(`web/test/fakeServer.ts`)로 합니다. 실제 서버에 쓰는 시험은 하지 않습니다.
 
 ## 디버그 모드
 
@@ -339,7 +356,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 2. `releases/<새 버전>.md`를 씁니다.
 3. `release/v<새 버전>` 갈래에 커밋하고 PR을 열어 승인을 받아 합친 뒤, master에서 `git tag v<새 버전>`, `git push origin v<새 버전>`
 
-GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. master 푸시·PR에서는 `check` job(Windows에서 `check.py`)만 돌고, 빌드는 새 버전 게시(태그)와 직접 실행(workflow_dispatch)에서만 합니다(비용, 주인 결정 2026-12-05). Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 둘을 모아 붙입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
+GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지 합니다. master 푸시·PR에서는 `check` job(Windows에서 `check.py`)과 `web` job(ubuntu, 웹 타입 점검·테스트·빌드)만 돌고, 앱 빌드는 새 버전 게시(태그)와 직접 실행(workflow_dispatch)에서만 합니다(비용, 주인 결정 2026-12-05). Windows는 `build` job, Mac은 `build-mac` job(`macos-latest`)이 만들고, `release` job이 `build`·`build-mac`·`web`이 모두 성공한 뒤 붙입니다. 태그일 때는 `release` 다음에 `deploy-web` job이 웹을 GitHub Pages에 올립니다(`pages: write`는 이 job에만, 웹 버전 = PC 버전이라 릴리스가 실패하면 웹도 올리지 않음). `check`·`build`·`build-mac`의 `check.py`는 `SSALMEOK_SKIP_WEB=1`로 npm 점검만 건너뜁니다(웹 job이 함). Pages 설정은 `docs/release.md`의 "웹 버전 (처음 한 번)"입니다. 빌드 바로 전에 GitHub secret `SAVE_SEAL_KEY`로 봉인 키 파일을 만들고(`scripts/write_seal_key.py`, PR 빌드에는 넘기지 않음), 새 버전 게시(태그) 빌드에서 이 secret이 비어 있으면 실패합니다. 릴리스 자산은 포터블 `ssalmeok_qt.exe`, 설치 파일 `ssalmeok_setup.exe`, Mac 앱 `ssalmeok_mac.zip`과 각각의 `.sha256`입니다. 자산 이름은 `update/updater.py`의 `ASSET_NAME`/`SETUP_ASSET_NAME`/`MAC_ASSET_NAME`과 `build.yml`의 `env`가 같아야 하고, `check.py`가 확인합니다. 포터블 이름을 바꾸면 이미 깔린 포터블 앱이 업데이트를 찾지 못합니다.
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
@@ -353,6 +370,18 @@ uv sync                                   # .venv 만들기/맞추기
 .\1_build.bat setup                       # 폴더 방식 빌드 + Inno Setup -> dist\ssalmeok_setup.exe (ISCC 필요)
 uv run python scripts/check.py            # 버전 일치 + 모든 모듈 import + 층 규칙 + 단위 테스트 (CI와 같음)
 uv run python -m unittest discover tests  # 단위 테스트만
+```
+
+웹 버전(`web/`, Node 24 이상, 자세한 것은 "웹 버전"과 `docs/web.md`):
+
+```powershell
+cd web
+npm ci                  # 설치
+npm test                # 테스트 (파이썬 정답 파일과 같은지 포함)
+npm run typecheck       # 타입 점검
+npm run build           # web/dist/ 만들기
+npm run dev             # 개발 서버 http://localhost:5173/
+npm run shots           # 폰 크기 화면 그림을 .ai/ 에 저장 (Playwright, 자동 점검에는 없음)
 ```
 
 Mac(터미널, 프로젝트 폴더에서):

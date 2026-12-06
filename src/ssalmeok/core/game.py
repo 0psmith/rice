@@ -26,6 +26,7 @@ from ssalmeok.core.fmt import round_price
 CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
 REMOTE_MAX_PRESSES = 1_000_000       # 같이 치는 기기에서 온 키 입력을 한 번에 반영하는 상한 (넘는 것은 다음 번에)
 REMOTE_MAX_CLICKS = 100_000          # 같이 치는 기기에서 온 클릭을 한 번에 반영하는 상한
+REMOTE_MAX_GEMS = 1000               # 같이 치는 기기에서 온 (흔들기) 보석을 한 번에 반영하는 상한
 BATCH_SPREAD_MAX = 10.0              # 시각 없이 한 번에 많이 온 키 입력을 나눠 놓는 가장 긴 시간(초). Game.press 참고
 # 업데이트로 넘겨받은 부스트를 확인하는 표: 지금 파는 것 + 없앤 것 (없앤 5배도 남은 시간까지는 이어 켬)
 _CARRY_BOOST_BY_ID = {**{b["id"]: b for b in RETIRED_BOOSTS}, **BOOST_BY_ID}
@@ -609,16 +610,18 @@ class Game:
             self._secs.clear()
             self._fast = 0
 
-    def remote_input(self, presses, clicks=0):
+    def remote_input(self, presses, clicks=0, gems=0):
         """같이 치는 다른 기기에서 온 키 입력·클릭 '횟수'를 이 기록에 반영합니다 (주 기기만 부름, 어떤 키인지는 원래 모름).
         키 입력은 이 컴퓨터에서 한 번씩 친 것과 같게 셉니다: 총 횟수, 평생 키 입력, 경험치(지금 켜진 레벨 부스터 배수),
         작물 성장(지금 켜진 작물 부스트), 자동 수확(한 번에 많이 와도 다 자랄 때마다 바구니에 담음, 꽉 차면 멈춤). 배율도 이 기기(주 기기)의 것을 씁니다.
         클릭은 평생 클릭에 더하고, 클릭마다 gem_chance() 확률로 보석 1개입니다. 초당 클릭 제한(CLICK_CAP)은 그 기기가 셀 때 이미 걸렀으므로
         여기서는 보지 않고, 한 번에 받는 양만 REMOTE_MAX_PRESSES / REMOTE_MAX_CLICKS 로 자릅니다.
+        gems: 같이 치는 기기(폰 흔들기)가 보낸 보석. 확률 없이 그대로 더하고(한 번에 REMOTE_MAX_GEMS 까지), 평생 클릭에는 넣지 않습니다.
         초당 횟수·최고 기록·마지막 입력 시각은 이 컴퓨터에서 친 것만 보여 주므로 바꾸지 않습니다.
-        반영한 양 {"presses", "clicks", "gems", "harvested"(실제로 바구니에 담은 수)} 를 돌려줍니다."""
+        반영한 양 {"presses", "clicks", "gems", "harvested"(실제로 바구니에 담은 수)} 를 돌려줍니다 (gems = 클릭으로 나온 보석 + 받은 보석)."""
         presses = max(0, min(int(presses or 0), REMOTE_MAX_PRESSES))
         clicks = max(0, min(int(clicks or 0), REMOTE_MAX_CLICKS))
+        sent_gems = max(0, min(int(gems or 0), REMOTE_MAX_GEMS))
         harvested = 0
         if presses:
             self.total += presses
@@ -630,6 +633,7 @@ class Game:
         for _ in range(clicks):
             if self.rng.random() < chance:
                 gems += 1
+        gems += sent_gems
         self.gems += gems
         return {"presses": presses, "clicks": clicks, "gems": gems, "harvested": harvested}
 

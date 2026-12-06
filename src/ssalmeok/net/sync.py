@@ -25,6 +25,9 @@ last_synced_local_hash}. 올리는 것은 농장 기록(farm)과 총 입력 횟�
 - 주 기기는 우편함을 읽어 기기마다 어디까지 반영했는지(absorbed)와의 차이만 반영하고(inbox_delta), absorbed 를 기록과
   같은 줄(saves.absorbed)에 같이 올립니다. 반영한 농장과 반영 위치가 한 번에 저장되므로, 응답이 끊기거나 주 기기가
   바뀌는 순간에도 두 번 세거나 잃어버리지 않습니다 (주 기기가 바뀌면 새 주 기기의 반영 위치부터 다시 반영).
+- 같이 치는 기기(웹 앱의 폰 흔들기)는 보석도 우편함(press_inbox.gems, 기기마다 누적)에 보낼 수 있습니다. 주 기기는 같은 방식으로
+  차이만(inbox_gem_delta) 확률 없이 그대로 더하고, 반영 위치는 saves.absorbed_gems 에 같이 올립니다. PC 앱은 보석을 보내지 않습니다.
+  이 칸들이 없는 예전 서버면(없는 칸 오류) 예전 칸 목록으로 다시 읽고, 그 뒤로는 absorbed_gems 를 빼고 올립니다 (old_gems).
 - 기록 올리기는 마지막으로 본 서버 시각(updated_at)이 그대로일 때만 합니다(PATCH ... updated_at=eq.). 그 사이 다른 기기가
   썼으면 LeaseLostError 로 멈추고, 화면이 다시 판단합니다 (다른 기기가 주 기기가 됐으면 이 기기는 같이 치기로).
 - 밀린 횟수(outbox)는 sync.json 에 남아, 오프라인이거나 갑자기 꺼져도 다음에 보냅니다.
@@ -53,7 +56,7 @@ from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import clean_farm_report, fit_counts, new_arcade, new_basket, new_counts, season_of, season_reset
-from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
+from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
 from ssalmeok.storage.save import build_export, write_season_backup
@@ -65,10 +68,12 @@ BACKUP_PREFIX = "data.json.sync-"
 UPLOAD_EVERY = 60               # 바뀐 것이 있으면 이 간격(초)으로 올림
 LEASE_SECS = 120                # 다른 기기가 이 시간 안에 올렸으면 그 기기가 쓰는 중으로 봄
 TABLE = "saves"
-COLUMNS = "user_id,farm,level,total,app_version,device_id,device_name,updated_at,absorbed"
+OLD_COLUMNS = "user_id,farm,level,total,app_version,device_id,device_name,updated_at,absorbed"   # 보석 칸이 없는 예전 서버
+COLUMNS = OLD_COLUMNS + ",absorbed_gems"
 META_COLUMNS = "device_id,device_name,updated_at,app_version"     # 올리기 전 확인용 (가벼운 읽기)
 INBOX = "press_inbox"                                           # 같이 치는 기기의 우편함 (기기마다 누적 횟수)
-INBOX_COLUMNS = "device_id,device_name,presses,clicks,updated_at"
+INBOX_OLD_COLUMNS = "device_id,device_name,presses,clicks,updated_at"
+INBOX_COLUMNS = INBOX_OLD_COLUMNS + ",gems"
 
 # 여러 기기에서 같이 치기
 MAIN, HELPER = "main", "helper"         # 이 기기의 역할 (sync.json 의 role)
@@ -80,6 +85,7 @@ ABSORB_IDLE_EVERY = 30                  # 주 기기: 같이 치는 기기가 �
 TOUCH_EVERY = 30                        # 주 기기: 올리지 않은 채 이만큼 지나면 '켜 있음'만 새로 함 (LEASE_SECS 보다 충분히 짧게)
 PUSH_MAX_PRESSES = 200_000              # 한 번에 보내는 키 입력 상한 (서버 push_presses 와 같음)
 PUSH_MAX_CLICKS = 20_000                # 한 번에 보내는 클릭 상한 (서버와 같음)
+PUSH_MAX_GEMS = 100                     # 한 번에 보내는 흔들기 보석 상한 (서버 push_presses 의 p_gems 와 같음. PC 앱은 보석을 보내지 않고 웹이 씀)
 ABSORBED_MAX = 20                       # 반영 위치를 기억하는 기기 수 상한 (서버 우편함도 한 사람당 20줄)
 
 UPLOAD, DOWNLOAD, CONFLICT, NOTHING, OTHER_DEVICE = "upload", "download", "conflict", "nothing", "other_device"
@@ -385,6 +391,50 @@ def inbox_delta(rows, absorbed, max_presses=REMOTE_MAX_PRESSES, max_clicks=REMOT
     return tp, tc, clean_absorbed(new)
 
 
+def clean_absorbed_gems(value):
+    """보석 반영 위치 {기기 id: n} 를 정리합니다 (모양이 틀린 칸은 버리고, 기기는 ABSORBED_MAX 개까지 큰 것부터)."""
+    out = {}
+    if not isinstance(value, dict):
+        return out
+    for dev, v in value.items():
+        if not isinstance(dev, str) or not dev or len(dev) > 100 or isinstance(v, (dict, list)):
+            continue
+        out[dev] = _count(v)
+    if len(out) > ABSORBED_MAX:
+        keep = sorted(out, key=lambda d: (out[d], d), reverse=True)[:ABSORBED_MAX]
+        out = {d: out[d] for d in sorted(keep)}
+    return out
+
+
+def inbox_gem_delta(rows, absorbed_gems, max_gems=REMOTE_MAX_GEMS):
+    """주 기기가 이번에 더할 보석. rows: 우편함 줄(기기마다 누적 gems, 칸이 없으면 0), absorbed_gems: 지금까지 반영한 위치.
+    (보석, 새 반영 위치) 를 돌려줍니다. 규칙은 inbox_delta 와 같음: 누적이 줄면 처음부터, 한 번에 max_gems 까지
+    (나머지는 위치를 덜 옮겨 다음 번에), 우편함에 없는 기기의 위치는 지움."""
+    old = clean_absorbed_gems(absorbed_gems)
+    new = {}
+    total = 0
+    seen = [r for r in (rows or []) if isinstance(r, dict) and isinstance(r.get("device_id"), str) and r["device_id"]]
+    for r in sorted(seen, key=lambda r: r["device_id"]):
+        dev = r["device_id"]
+        cur = _count(r.get("gems"))
+        base = old.get(dev, 0)
+        if cur < base:
+            base = 0
+        d = min(cur - base, max_gems - total)
+        new[dev] = base + d
+        total += d
+    return total, clean_absorbed_gems(new)
+
+
+def old_gem_columns(e):
+    """예전 서버라 보석 칸(saves.absorbed_gems, press_inbox.gems)이 없다는 오류인지 (PostgREST 42703 / PGRST204 / PGRST100).
+    다른 칸 오류나 검사 오류(23514 등)는 아님: 예전 서버로 잘못 보면 반영 위치를 빼고 올려 두 번 셀 수 있음"""
+    if not isinstance(e, ApiError):
+        return False
+    text = f"{e.message} {e.details or ''}".lower()
+    return e.code in ("42703", "PGRST204", "PGRST100") and "gems" in text
+
+
 def active_devices(rows, device_id, now, lease=LEASE_SECS):
     """우편함 줄 중 lease 초 안에 보낸 다른 기기의 이름 목록 (같이 치는 중인 기기, 이름순)"""
     names = []
@@ -477,6 +527,7 @@ class SyncEngine:
         self.last_upload = None             # 마지막으로 올린 시각 (due 판단용)
         self.last_touch = None              # 마지막으로 '켜 있음'을 새로 한 시각
         self.season = None                  # 서버의 지금 시즌 번호 (fetch_season / 거절 응답으로 앎, 모르면 None)
+        self.old_gems = False               # 서버에 보석 칸(absorbed_gems, 우편함 gems)이 없음 (예전 서버, 한 번 알면 기억)
         self._saved_outbox = self._outbox_key()
 
     @property
@@ -559,8 +610,23 @@ class SyncEngine:
             return clean_absorbed(self.state.get("absorbed"))
 
     def set_absorbed(self, absorbed):
+        self.set_positions(absorbed=absorbed)
+
+    def absorbed_gems(self):
+        """주 기기: 기기마다 보석을 반영한 위치 (복사본)"""
         with self._lock:
-            self.state["absorbed"] = clean_absorbed(absorbed)
+            return clean_absorbed_gems(self.state.get("absorbed_gems"))
+
+    def set_absorbed_gems(self, absorbed_gems):
+        self.set_positions(absorbed_gems=absorbed_gems)
+
+    def set_positions(self, absorbed=None, absorbed_gems=None):
+        """주 기기: 키 입력·클릭 반영 위치와 보석 반영 위치를 sync.json 에 한 번에 씁니다 (None 인 쪽은 그대로)"""
+        with self._lock:
+            if absorbed is not None:
+                self.state["absorbed"] = clean_absorbed(absorbed)
+            if absorbed_gems is not None:
+                self.state["absorbed_gems"] = clean_absorbed_gems(absorbed_gems)
             self._save()
 
     def pending(self, row):
@@ -575,7 +641,7 @@ class SyncEngine:
         """다른 사용자의 같이 치기 정보(밀린 횟수 등)가 남아 있으면 지움 (다른 계정으로 로그인)"""
         with self._lock:
             if self.state.get("multi_user") not in (None, uid):
-                for k in ("role", "outbox", "inflight", "push_seq", "pushed", "absorbed"):
+                for k in ("role", "outbox", "inflight", "push_seq", "pushed", "absorbed", "absorbed_gems"):
                     self.state.pop(k, None)
             self.state["multi_user"] = uid
 
@@ -601,9 +667,20 @@ class SyncEngine:
         return path
 
     # ----- 서버 -----
+    def _select_new(self, table, columns, old_columns, filters, **kw):
+        """보석 칸을 넣어 읽고, 예전 서버(그 칸이 없음)면 예전 칸으로 다시 읽습니다 (그 뒤로는 바로 예전 칸으로)"""
+        if not self.old_gems:
+            try:
+                return self.client.select(table, columns, filters, **kw)
+            except ApiError as e:
+                if not old_gem_columns(e):
+                    raise
+                self.old_gems = True
+        return self.client.select(table, old_columns, filters, **kw)
+
     def fetch_server(self):
         """내 서버 기록 (없으면 None)"""
-        rows = self.client.select(TABLE, COLUMNS, {"user_id": eq(self._user())}, limit=1)
+        rows = self._select_new(TABLE, COLUMNS, OLD_COLUMNS, {"user_id": eq(self._user())}, limit=1)
         return rows[0] if rows else None
 
     def fetch_meta(self):
@@ -640,7 +717,8 @@ class SyncEngine:
 
     def fetch_inbox(self):
         """주 기기: 내 우편함 줄 목록 (기기마다 누적 횟수, RLS 로 내 것만)"""
-        return self.client.select(INBOX, INBOX_COLUMNS, {"user_id": eq(self._user())}, order="device_id") or []
+        return self._select_new(INBOX, INBOX_COLUMNS, INBOX_OLD_COLUMNS, {"user_id": eq(self._user())},
+                                order="device_id") or []
 
     # ----- 판단 -----
     def check_start(self, total, farm, local_time=None, prefer_server=False):
@@ -699,7 +777,8 @@ class SyncEngine:
         checked: 방금 읽은 서버 행(전체 또는 기기·시각·버전, 없으면 None). 주지 않으면 올리기 전에 새로 읽습니다.
         서버 행이 있으면 그 행의 시각(updated_at)이 그대로일 때만 고칩니다 (그 사이 다른 기기가 썼으면 LeaseLostError).
         서버 행이 없으면 새로 넣습니다. 서버 기록을 더 새 버전이 썼으면 올리지 않고 ServerNewerError.
-        반영 위치(absorbed)도 같이 올리고, 이 기기를 주 기기로 적습니다. counted: tick 과 같음."""
+        반영 위치(absorbed, 보석은 absorbed_gems: 예전 서버면 빼고)도 같이 올리고, 이 기기를 주 기기로 적습니다.
+        counted: tick 과 같음."""
         uid = self._user()
         if checked is _FETCH:
             checked = self.fetch_meta()
@@ -708,17 +787,19 @@ class SyncEngine:
         row = {"user_id": uid, "farm": farm, "level": level_of(farm["exp"]), "total": total,
                "app_version": self.app_version, "device_id": self.device_id, "device_name": self.device_name,
                "absorbed": self.absorbed()}
+        if not self.old_gems:
+            row["absorbed_gems"] = self.absorbed_gems()
         if self.season is not None or farm["season"] != 1:  # 시즌을 아는 서버에만 (예전 서버에는 이 칸이 없음)
             row["season"] = farm["season"]
         try:
-            seen = checked.get("updated_at") if isinstance(checked, dict) else None
-            if seen:
-                values = {k: v for k, v in row.items() if k != "user_id"}
-                rows = self.client.update(TABLE, values, {"user_id": eq(uid), "updated_at": eq(seen)})
-                if not rows:
-                    raise LeaseLostError()
-            else:
-                rows = self.client.upsert(TABLE, row, on_conflict="user_id")
+            try:
+                rows = self._write(uid, row, checked)
+            except ApiError as e:
+                if "absorbed_gems" not in row or not old_gem_columns(e):
+                    raise
+                self.old_gems = True                # 예전 서버: 그 칸을 빼고 한 번 더 (실패한 쓰기는 아무것도 바꾸지 않음)
+                row.pop("absorbed_gems")
+                rows = self._write(uid, row, checked)
         except ApiError as e:
             if e.matches("save_version_older"):     # 확인한 뒤 올리기 전 사이에 새 버전이 씀 (서버 트리거가 막음)
                 raise ServerNewerError(str(e.details or "?")) from e
@@ -738,6 +819,17 @@ class SyncEngine:
         self.last_upload = self.clock()
         return back
 
+    def _write(self, uid, row, checked):
+        """서버 기록 쓰기: 본 행이 있으면 시각이 그대로일 때만 고치고(아니면 LeaseLostError), 없으면 새로 넣음"""
+        seen = checked.get("updated_at") if isinstance(checked, dict) else None
+        if seen:
+            values = {k: v for k, v in row.items() if k != "user_id"}
+            rows = self.client.update(TABLE, values, {"user_id": eq(uid), "updated_at": eq(seen)})
+            if not rows:
+                raise LeaseLostError()
+            return rows
+        return self.client.upsert(TABLE, row, on_conflict="user_id")
+
     def download(self, server=None):
         """서버 기록을 (total, farm) 으로 받아 동기화 상태를 고칩니다. 화면은 Game.replace 와 저장을 합니다.
         server 를 주면 다시 받지 않고 그 행을 씁니다. 서버 기록이 없으면 None.
@@ -752,6 +844,7 @@ class SyncEngine:
         with self._lock:
             self._mark(uid, server.get("updated_at"), record_hash(total, farm))
             self.state["absorbed"] = clean_absorbed(server.get("absorbed"))
+            self.state["absorbed_gems"] = clean_absorbed_gems(server.get("absorbed_gems"))
             self._clear_outbox()
             self._save()
         self.last_upload = self.clock()
@@ -855,6 +948,7 @@ class SyncEngine:
         total, farm = normalize(server.get("total"), server.get("farm"))
         with self._lock:
             self.state["absorbed"] = clean_absorbed(server.get("absorbed"))
+            self.state["absorbed_gems"] = clean_absorbed_gems(server.get("absorbed_gems"))
         self.upload(total, farm, checked=server)
         return total, farm
 

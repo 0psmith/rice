@@ -5,9 +5,11 @@
 import ast
 import faulthandler
 import importlib
+import importlib.util
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -191,6 +193,144 @@ def check_mac_imports():
                 fail(f"{rel}:{line} 이(가) {mod} 를 맨 위에서 import 해요 (macOS 전용이라 함수 안에서 import 해야 함)")
 
 
+def check_web_data():
+    """웹 버전이 읽는 숫자 파일(web/src/data/game-data.json)이 지금 파이썬 숫자와 같은지 봄.
+    숫자나 표를 바꾸고 파일을 다시 뽑지 않으면 웹이 옛 숫자로 돌기 때문 (scripts/export_web_data.py)"""
+    print("웹 숫자 파일: web/src/data/game-data.json")
+    spec = importlib.util.spec_from_file_location("export_web_data", ROOT / "scripts" / "export_web_data.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 숫자 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
+def check_web_golden():
+    """웹 버전 규칙 점검용 정답 파일(web/test/golden/*.json)이 지금 파이썬 Game 규칙으로 다시 만든 것과 같은지 봄.
+    규칙이나 숫자를 바꾸고 파일을 다시 만들지 않으면 웹이 옛 규칙을 정답으로 믿기 때문 (scripts/web_golden.py)"""
+    print("웹 정답 파일: web/test/golden/*.json")
+    spec = importlib.util.spec_from_file_location("web_golden", ROOT / "scripts" / "web_golden.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 정답 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
+def check_web_view_golden():
+    """웹 화면 점검용 정답 파일(web/test/golden_view/*.json: 동물 걷기·작물 %·레벨 진행·배율 표시·매크로 글)이 지금 파이썬 view/ 로
+    다시 만든 것과 같은지 봄 (scripts/web_view_golden.py)"""
+    print("웹 화면 정답 파일: web/test/golden_view/*.json")
+    spec = importlib.util.spec_from_file_location("web_view_golden", ROOT / "scripts" / "web_view_golden.py")
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+        msg = mod.stale_message()
+    except Exception as e:
+        fail(f"웹 화면 정답 파일을 확인하지 못했어요: {e!r}")
+        return
+    if msg:
+        fail(msg)
+
+
+# npm 호출마다 기다리는 최대 시간(초). 넘으면 멈춘 것으로 보고 실패로 칩니다 (설치가 네트워크에서 멈추는 경우 등)
+WEB_TIMEOUTS = {"ci": 600, "run": 300, "test": 300}
+# 환경 변수로 웹 점검(npm)을 건너뜀: 자동 빌드의 `web` job 이 따로 하므로 build / build-mac / check job 은 이 값을 줌 (check_web_workflow 가 확인)
+SKIP_WEB_ENV = "SSALMEOK_SKIP_WEB"
+JOB_RE = r"^  {}:[ \t]*\n((?:(?:[ \t]{{4,}}[^\n]*|[ \t]*)\n?)*)"    # build.yml 의 job 하나 (들여쓰기 2칸 이름 + 그 아래 줄들)
+
+
+def check_web_workflow():
+    """build.yml 이 SSALMEOK_SKIP_WEB 으로 웹 점검(npm)을 건너뛰게 한 곳이 있으면, 그것을 대신하는 `web` job 이 있는지 봄.
+    (파이썬 쪽 웹 점검 check_web_data·check_web_golden·check_web_view_golden 은 건너뛰지 않으므로 그대로 모든 job 에서 돎)
+    web job 이 지워지거나 타입 점검·테스트를 안 하게 되면 웹 점검이 조용히 사라지므로 여기서 실패로 칩니다"""
+    text = (ROOT / WORKFLOW_FILE).read_text(encoding="utf-8")
+    if SKIP_WEB_ENV not in text:
+        return
+    print(f"웹 job: {WORKFLOW_FILE} 의 web job (건너뛴 웹 점검을 대신함)")
+    m = re.search(JOB_RE.format("web"), text, re.M)
+    if not m:
+        fail(f"{WORKFLOW_FILE} 에서 {SKIP_WEB_ENV} 로 웹 점검을 건너뛰는데, 대신할 web job 이 없어요")
+        return
+    for need in ("npm ci", "npm run typecheck", "npm test", "npm run build"):
+        if need not in m.group(1):
+            fail(f"{WORKFLOW_FILE} 의 web job 에 '{need}' 단계가 없어요")
+    rel = re.search(JOB_RE.format("release"), text, re.M)
+    needs = re.search(r"^[ \t]+needs:[ \t]*\[([^\]]*)\]", rel.group(1), re.M) if rel else None
+    if not needs or "web" not in [x.strip() for x in needs.group(1).split(",")]:
+        fail(f"{WORKFLOW_FILE} 의 release job 이 web job 을 기다리지 않아요 (needs 에 web 이 있어야 해요)")
+
+
+WEB_NODE_MIN = 24     # web/package.json 의 engines.node 와 같게
+
+
+def _node_major():
+    """`node --version`(예: v24.14.0)의 큰 숫자. 못 알아내면 None"""
+    node = shutil.which("node")
+    try:
+        r = subprocess.run([node, "--version"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        return int(r.stdout.strip().lstrip("v").split(".")[0])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_web():
+    """웹 버전(web/)의 타입 점검과 테스트: npm run typecheck, npm test (테스트에는 파이썬 정답 파일과 같은지 보는 것도 있음).
+    처음이라 web/node_modules 가 없으면 npm ci 로 먼저 설치합니다. Node 가 없으면 건너뜁니다(실패 아님).
+    환경 변수 CI 가 있으면(GitHub 의 자동 빌드) Node 가 없을 때 실패로 칩니다.
+    환경 변수 SSALMEOK_SKIP_WEB=1 이면 통째로 건너뜁니다 (자동 빌드의 web job 이 이미 하는 job 에서 두 번 하지 않으려고)."""
+    web = ROOT / "web"
+    print("웹 점검: web/ (타입 점검, 테스트)")
+    if os.environ.get(SKIP_WEB_ENV):
+        print(f"  - {SKIP_WEB_ENV} 이(가) 있어 건너뛰었어요 (자동 빌드의 web job 이 따로 해요)")
+        return
+    npm = shutil.which("npm")         # Windows 에서는 npm.cmd 의 전체 경로 (그대로 실행할 수 있음)
+    if npm is None or shutil.which("node") is None:
+        if os.environ.get("CI"):
+            fail("Node가 없어 웹 점검을 하지 못했어요 (자동 빌드에서는 Node 가 있어야 해요)")
+        else:
+            print("  - Node가 없어 웹 점검은 건너뛰었어요")
+        return
+    major = _node_major()
+    if major is None or major < WEB_NODE_MIN:
+        found = "버전을 알 수 없는 Node" if major is None else f"Node {major}"
+        msg = f"웹 점검에는 Node {WEB_NODE_MIN} 이상이 필요한데 {found} 만 있어요"
+        if os.environ.get("CI"):
+            fail(msg + " (자동 빌드에서는 맞는 Node 가 있어야 해요)")
+        else:
+            print(f"  - {msg}. 웹 점검은 건너뛰었어요")
+        return
+    steps = [] if (web / "node_modules").is_dir() else [("ci",)]
+    steps += [("run", "typecheck"), ("test",)]
+    env = dict(os.environ, FORCE_COLOR="0", NO_COLOR="1")
+    for args in steps:
+        what = "npm " + " ".join(args)
+        limit = WEB_TIMEOUTS.get(args[0], 300)
+        try:
+            r = subprocess.run([npm, *args], cwd=web, env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=limit)
+        except subprocess.TimeoutExpired:
+            fail(f"웹 점검: {what} 이(가) {limit}초 안에 끝나지 않아 멈췄어요")
+            return
+        except OSError as e:
+            fail(f"웹 점검: {what} 을(를) 실행하지 못했어요: {e!r}")
+            return
+        if r.returncode != 0:
+            tail = (r.stdout + r.stderr).strip().splitlines()[-30:]
+            print("\n".join("    " + line for line in tail))
+            fail(f"웹 점검 실패: {what}")
+            return
+        print(f"  - {what}: 통과")
+
+
 class _NowResult(unittest.TextTestResult):
     """실패·오류를 그 자리에서 바로 찍음: 뒤에서 프로세스가 갑자기 죽어도(CI) 무엇이 왜 실패했는지 남게"""
 
@@ -224,6 +364,11 @@ def main():
     check_imports()
     check_layers()
     check_mac_imports()
+    check_web_data()
+    check_web_golden()
+    check_web_view_golden()
+    check_web_workflow()
+    check_web()
     run_tests()
     if errors:
         print(f"\n실패 {len(errors)}건")

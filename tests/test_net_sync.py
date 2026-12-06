@@ -245,6 +245,38 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(S.active_devices(rows, "me", NOW), ["MAC"])
 
 
+class InboxGemDeltaTest(unittest.TestCase):
+    """흔들기 보석: 우편함 gems(기기마다 누적) -> 이번에 더할 보석과 새 반영 위치 (inbox_delta 와 같은 규칙)"""
+
+    def test_delta_and_positions(self):
+        rows = [{"device_id": "a", "gems": 5}, {"device_id": "b", "gems": 2}]
+        self.assertEqual(S.inbox_gem_delta(rows, {"a": 3}), (4, {"a": 5, "b": 2}))
+        self.assertEqual(S.inbox_gem_delta(rows, {"a": 5, "b": 2}), (0, {"a": 5, "b": 2}))   # 다시 읽어도 0
+
+    def test_restart_cap_prune_and_missing(self):
+        self.assertEqual(S.inbox_gem_delta([{"device_id": "a", "gems": 1}], {"a": 3}), (1, {"a": 1}))  # 줄이 새로 생김
+        rows = [{"device_id": "a", "gems": 5}, {"device_id": "b", "gems": 2}]
+        g, new = S.inbox_gem_delta(rows, {}, max_gems=3)
+        self.assertEqual(g, 3)                                      # 한 번에 상한까지, 위치는 덜 옮김
+        self.assertEqual(sum(new.values()), 3)
+        self.assertEqual(S.inbox_gem_delta(rows, new, max_gems=3)[0], 3)
+        self.assertEqual(S.inbox_gem_delta([{"device_id": "a", "gems": 2}], {"gone": 4}), (2, {"a": 2}))   # 없는 기기는 지움
+        self.assertEqual(S.inbox_gem_delta([{"device_id": "a", "presses": 9}], {}), (0, {"a": 0}))       # gems 칸 없음 = 0
+        self.assertEqual(S.inbox_gem_delta([{"device_id": "a", "gems": "x"}, {"device_id": "b", "gems": -4}], {}),
+                         (0, {"a": 0, "b": 0}))
+
+    def test_clean_absorbed_gems(self):
+        self.assertEqual(S.clean_absorbed_gems({"x": -3, "y": "a", "": 2, 5: 1, "z": {"n": 1}, "w": 7, "t": True}),
+                         {"x": 0, "y": 0, "w": 7, "t": 0})
+        self.assertEqual(S.clean_absorbed_gems(None), {})
+        many = {f"d{i}": i for i in range(30)}
+        kept = S.clean_absorbed_gems(many)
+        self.assertEqual(len(kept), S.ABSORBED_MAX)
+        self.assertNotIn("d0", kept)                                # 큰 것부터 남김
+        self.assertIn("d29", kept)
+        self.assertEqual(S.REMOTE_MAX_GEMS, 1000)
+
+
 class FakeAuth:
     def __init__(self, user_id="u"):
         self.user_id = user_id
@@ -300,6 +332,80 @@ class EngineTest(unittest.TestCase):
         with open(os.path.join(self.dir, S.STATE_NAME), encoding="utf-8") as f:
             return json.load(f)
 
+    def test_absorbed_gems_travel_with_record(self):
+        self.eng.set_absorbed_gems({"phone": 4, "bad": -1})
+        self.assertEqual(self.eng.absorbed_gems(), {"phone": 4, "bad": 0})
+        self.eng.upload(*A)
+        self.assertEqual(self.server_row["absorbed_gems"], {"phone": 4, "bad": 0})
+        self.server_row = dict(self.server_row, absorbed_gems={"pad": 7, "x": "y"})
+        self.eng.download()
+        self.assertEqual(self.eng.absorbed_gems(), {"pad": 7, "x": 0})      # 받은 기록의 반영 위치로
+        self.assertEqual(self.state_file()["absorbed_gems"], {"pad": 7, "x": 0})
+        self.auth.user_id = "other"                                         # 다른 계정: 같이 치기 정보와 같이 지움
+        self.eng.set_role(S.MAIN)
+        self.assertEqual(self.eng.absorbed_gems(), {})
+
+    def test_old_server_without_absorbed_gems(self):
+        posted = []
+
+        def old_post(req):
+            body = req.json()
+            posted.append(body)
+            if "absorbed_gems" in body:
+                return 400, {"code": "PGRST204", "message": "Could not find the 'absorbed_gems' column"}
+            self.server_row = dict(body, updated_at=iso(NOW))
+            return 201, [self.server_row]
+
+        def old_get(req):
+            if "absorbed_gems" in req.query.get("select", "").split(","):
+                return 400, {"code": "42703", "message": "column saves.absorbed_gems does not exist"}
+            r = self.server_row
+            return 200, [] if r is None else [dict(r)]
+        self.srv.on("POST", "/rest/v1/saves", old_post)
+        self.srv.on("GET", "/rest/v1/saves", old_get)
+        self.eng.upload(*A)                                     # 쓰기에서 알게 됨: 그 칸을 빼고 한 번 더
+        self.assertEqual(len(posted), 2)
+        self.assertNotIn("absorbed_gems", posted[1])
+        self.assertTrue(self.eng.old_gems)
+        self.assertEqual(self.eng.fetch_server()["total"], A[0])
+        fresh = S.SyncEngine(self.client, self.auth, self.dir, clock=self.clock, app_version="9.9")
+        self.assertIsNotNone(fresh.fetch_server())              # 읽기에서 알게 됨: 예전 칸으로 다시 읽음
+        self.assertTrue(fresh.old_gems)
+        self.server_row = None
+        fresh.upload(*A)
+        self.assertNotIn("absorbed_gems", posted[-1])           # 그 뒤 올리기에서는 빼고 보냄
+        self.assertEqual(len(posted), 3)
+
+    def test_check_violation_is_not_old_server(self):
+        from ssalmeok.net.client import ApiError
+        bad = ApiError(400, "23514", 'new row for relation "saves" violates check constraint "saves_absorbed_gems_check"')
+        self.assertFalse(S.old_gem_columns(bad))
+        self.assertTrue(S.old_gem_columns(ApiError(400, "42703", "column saves.absorbed_gems does not exist")))
+        self.assertFalse(S.old_gem_columns(ApiError(400, "PGRST204", "Could not find the 'season' column")))
+        posted = []
+
+        def refuse(req):
+            posted.append(req.json())
+            return 400, {"code": "23514", "message": bad.message}
+        self.srv.on("POST", "/rest/v1/saves", refuse)
+        with self.assertRaises(ApiError):
+            self.eng.upload(*A)
+        self.assertEqual(len(posted), 1)                        # 빼고 다시 올리지 않음
+        self.assertFalse(self.eng.old_gems)
+
+    def test_positions_written_once(self):
+        saves = []
+        real = S.save_state
+        S.save_state = lambda d, st: (saves.append(dict(st)), real(d, st))[1]
+        try:
+            self.eng.set_positions({"a": {"presses": 3, "clicks": 1}}, {"a": 2})
+        finally:
+            S.save_state = real
+        self.assertEqual(len(saves), 1)
+        self.assertEqual((self.eng.absorbed(), self.eng.absorbed_gems()), ({"a": {"presses": 3, "clicks": 1}}, {"a": 2}))
+        self.eng.set_positions(absorbed_gems={"a": 5})          # None 인 쪽은 그대로
+        self.assertEqual((self.eng.absorbed()["a"]["presses"], self.eng.absorbed_gems()), (3, {"a": 5}))
+
     def test_device_id_created_once(self):
         dev = self.eng.device_id
         self.assertEqual(self.state_file()["device_id"], dev)
@@ -320,7 +426,7 @@ class EngineTest(unittest.TestCase):
         post = self.srv.find("POST", "/rest/v1/saves")[0]
         body = post.json()
         self.assertEqual(set(body), {"user_id", "farm", "level", "total", "app_version", "device_id", "device_name",
-                                     "absorbed"})
+                                     "absorbed", "absorbed_gems"})
         self.assertEqual((body["user_id"], body["total"], body["level"], body["device_name"], body["app_version"]),
                          ("u", 100, S.summary(*A)["level"], "테스트PC", "9.9"))
         self.assertNotIn("settings", body)

@@ -1,0 +1,32 @@
+{
+"consts": {"SHEET_ROWS": ["walk", "idle", "rest"], "SHEET_FPS": {"walk": 6, "idle": 6, "rest": 4}, "ANIMAL_BASE": 32, "ANIMAL_ZOOM": 2, "ANIMAL_DISPLAY": 64, "ANIMAL_FACE_RIGHT": true, "ANIMAL_SPEED_MIN": 20, "ANIMAL_SPEED_MAX": 150, "ANIMAL_SPEED_PER_CPS": 12, "ANIMAL_ACCEL": 400, "ANIMAL_DECEL": 70, "ANIMAL_REST_SEC": 30, "DEFAULT_PERIOD": {"walk": 0.13, "idle": 0.32, "rest": 0.44}},
+"cut_plan": [
+{"sw": 128, "sh": 96, "want": {}, "empty": [], "out": [32, {"walk": [[0, 0], [32, 0], [64, 0], [96, 0]], "idle": [[0, 32], [32, 32], [64, 32], [96, 32]], "rest": [[0, 64], [32, 64], [64, 64], [96, 64]]}]},
+{"sw": 128, "sh": 96, "want": {}, "empty": [[2, 0], [3, 0], [1, 2]], "out": [32, {"walk": [[0, 0], [32, 0]], "idle": [[0, 32], [32, 32], [64, 32], [96, 32]], "rest": [[0, 64]]}]},
+{"sw": 128, "sh": 96, "want": {"walk": 2}, "empty": [[0, 0], [1, 0]], "out": [32, {"walk": [[0, 0], [32, 0]], "idle": [[0, 32], [32, 32], [64, 32], [96, 32]], "rest": [[0, 64], [32, 64], [64, 64], [96, 64]]}]},
+{"sw": 128, "sh": 96, "want": {"walk": 9, "rest": 1}, "empty": [], "out": [32, {"walk": [[0, 0], [32, 0], [64, 0], [96, 0]], "idle": [[0, 32], [32, 32], [64, 32], [96, 32]], "rest": [[0, 64]]}]},
+{"sw": 192, "sh": 96, "want": {}, "empty": [[0, 0], [0, 1]], "out": null},
+{"sw": 100, "sh": 96, "want": {}, "empty": [[3, 2]], "out": [32, {"walk": [[0, 0], [32, 0], [64, 0]], "idle": [[0, 32], [32, 32], [64, 32]], "rest": [[0, 64], [32, 64], [64, 64]]}]},
+{"sw": 128, "sh": 2, "want": {}, "empty": [], "out": null},
+{"sw": 20, "sh": 96, "want": {}, "empty": [], "out": null},
+{"sw": 96, "sh": 96, "want": {"idle": "2"}, "empty": [[1, 1], [2, 1]], "out": [32, {"walk": [[0, 0], [32, 0], [64, 0]], "idle": [[0, 32], [32, 32]], "rest": [[0, 64], [32, 64], [64, 64]]}]}
+],
+"fit_plan": [
+{"w": 32, "h": 32, "target": 64, "out": ["zoom", 2]},
+{"w": 16, "h": 16, "target": 64, "out": ["zoom", 4]},
+{"w": 48, "h": 48, "target": 64, "out": ["zoom", 1]},
+{"w": 64, "h": 64, "target": 64, "out": ["zoom", 1]},
+{"w": 24, "h": 32, "target": 64, "out": ["zoom", 2]},
+{"w": 96, "h": 96, "target": 64, "out": ["shrink", 64, 64]},
+{"w": 128, "h": 96, "target": 64, "out": ["shrink", 85, 64]},
+{"w": 100, "h": 70, "target": 64, "out": ["shrink", 91, 64]},
+{"w": 5, "h": 128, "target": 64, "out": ["shrink", 2, 64]},
+{"w": 7, "h": 128, "target": 64, "out": ["shrink", 4, 64]},
+{"w": 0, "h": 10, "target": 64, "out": ["zoom", 1]},
+{"w": 10, "h": 0, "target": 64, "out": ["zoom", 1]},
+{"w": 33, "h": 65, "target": 64, "out": ["shrink", 32, 64]},
+{"w": 200, "h": 128, "target": 64, "out": ["shrink", 100, 64]},
+{"w": 32, "h": 32, "target": 48, "out": ["zoom", 1]},
+{"w": 64, "h": 64, "target": 48, "out": ["shrink", 48, 48]}
+]
+}

@@ -1,5 +1,6 @@
 # 빌드와 릴리스.
-# - master 푸시 / PR: check job 만 (Windows 에서 scripts/check.py). 빌드는 하지 않음 (Actions 비용: 특히 Mac 은 분당 비용이 큼)
+# - master 푸시 / PR: check job (Windows 에서 scripts/check.py)과 web job (ubuntu 에서 웹 타입 점검·테스트·빌드)만. 앱 빌드는 하지 않음
+#   (Actions 비용: 특히 Mac 은 분당 비용이 큼. web 은 ubuntu 라 쌈)
 # - v* 태그 푸시 / 직접 실행(workflow_dispatch): 아래 빌드 전부. Mac 쪽을 크게 바꿨으면 태그 전에 직접 실행으로 한 번 빌드해 봄
 # - 빌드: 확인(scripts/check.py) -> 포터블 exe 빌드(1_build.bat) -> 설치 파일 빌드(1_build.bat setup)
 #   -> 결과물 4개(포터블 exe, 설치 파일, 각각의 sha256)를 Actions 아티팩트로 올림
@@ -10,6 +11,12 @@
 #   쓰기 권한(contents: write)은 이 release job 에만 줌. PR 코드가 도는 build / build-mac job 은 읽기 전용
 #   Mac 서명 인증서(secret MAC_CERT_P12, MAC_CERT_PASSWORD)는 PR 빌드에는 넘기지 않음 (없으면 ad-hoc 서명)
 #   릴리스 본문은 releases/<버전>.md 그대로 (앱의 업데이트 창이 이 본문을 노트로 보여 줌, docs/adr/0001-자동-업데이트.md)
+#   web job (ubuntu, 항상 돎): 웹 버전(web/)의 npm ci -> 타입 점검 -> 테스트 -> 빌드. 태그면 빌드 결과(web/dist)를 Pages 아티팩트로 올림
+#   웹 점검(npm)은 web job 이 하므로 check / build / build-mac 은 SSALMEOK_SKIP_WEB=1 로 건너뜀 (scripts/check.py 의 check_web).
+#   웹 숫자·정답 파일이 파이썬 규칙과 같은지(파이썬 쪽 점검)는 건너뛰지 않고 check.py 가 모든 job 에서 봄 (scripts/check.py 의 check_web_workflow 가 web job 이 있는지 확인)
+#   deploy-web job (태그만): release 가 끝난 뒤에 웹을 GitHub Pages 에 올림. 웹 버전 = PC 버전이라, PC 릴리스가 실패했는데 웹만 올라가면
+#   서버에 PC 보다 높은 버전이 올라가 모든 PC 가 outdated 로 멈춤. 그래서 release 뒤에 올림 (docs/adr/0005-웹-버전.md)
+#   Pages 쓰기 권한(pages: write, id-token: write)은 이 deploy-web job 에만 줌
 #   저장 파일 봉인 키(secret SAVE_SEAL_KEY, 16진수)는 확인 단계 뒤, 빌드 바로 전에 src/ssalmeok/storage/_seal_key.py 로 씀
 #   (scripts/write_seal_key.py. 테스트는 키 없이 돎). PR 빌드에는 넘기지 않음. 태그 빌드에서 비어 있으면 실패
 name: build
@@ -51,7 +58,50 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
+          SSALMEOK_SKIP_WEB: "1"        # 웹 npm 점검은 web job 이 함
         run: uv run --frozen python scripts/check.py
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 설치 (npm ci)
+        working-directory: web
+        run: npm ci
+
+      - name: 타입 점검
+        working-directory: web
+        run: npm run typecheck
+
+      - name: 테스트 (파이썬 정답 파일과 같은지 포함)
+        working-directory: web
+        run: npm test
+
+      - name: 빌드
+        working-directory: web
+        run: npm run build
+
+      - name: 버전 확인 (태그와 web/dist/version.json 이 같은지)
+        if: github.ref_type == 'tag'
+        run: |
+          ver=$(node -p "require('./web/dist/version.json').version")
+          if [ "v$ver" != "${{ github.ref_name }}" ]; then
+            echo "웹 빌드의 버전(v$ver)이 태그(${{ github.ref_name }})와 달라요"; exit 1
+          fi
+
+      - name: Pages 아티팩트 올리기 (태그만)
+        if: github.ref_type == 'tag'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+          retention-days: 7       # deploy-web 만 다시 실행(Re-run)해도 아티팩트가 남아 있게 (기본 1일이면 그 뒤엔 실패)
 
   build:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -73,6 +123,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
+          SSALMEOK_SKIP_WEB: "1"        # 웹 npm 점검은 web job 이 함
         run: |
           $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "" }
           uv run --frozen python scripts/check.py $tag
@@ -149,6 +200,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
+          SSALMEOK_SKIP_WEB: "1"        # 웹 npm 점검은 web job 이 함
         run: |
           tag=""
           if [ "${{ github.ref_type }}" = "tag" ]; then tag="${{ github.ref_name }}"; fi
@@ -207,7 +259,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, build-mac]
+    needs: [build, build-mac, web]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -234,3 +286,20 @@ jobs:
             "out/$env:ASSET" "out/$env:ASSET.sha256" "out/$env:SETUP_ASSET" "out/$env:SETUP_ASSET.sha256" `
             "out/$env:MAC_ASSET" "out/$env:MAC_ASSET.sha256" `
             --title "쌀먹 v$ver" --notes-file "releases/$ver.md" --verify-tag
+
+  deploy-web:
+    if: github.ref_type == 'tag'
+    needs: [release]               # release 는 build, build-mac, web 이 모두 성공해야 돎
+    runs-on: ubuntu-latest
+    concurrency:                   # Pages 배포는 한 번에 하나만 (앞의 배포를 도중에 끊지 않음)
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5

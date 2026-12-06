@@ -1,0 +1,125 @@
+// 웹이 읽는 숫자 파일(game-data.json)을 타입을 붙여 내보냅니다.
+// 이 파일의 값은 파이썬에서 scripts/export_web_data.py 로 뽑은 것이라 손으로 고치지 않습니다.
+// 숫자나 표를 바꾸려면 파이썬 원본을 고치고 그 스크립트를 다시 돌립니다.
+import raw from '../data/game-data.json'
+
+/** 작물 표의 한 줄 (core/content.py 의 내장 작물). name 은 농장 저장 키, levels 는 [코인, 필요한 횟수] 목록 */
+export interface CropRow {
+  id: string
+  name: string
+  unlock: number
+  price: number
+  steps: number[]
+  levels: number[][]
+  /** 그림 칸(seed, growing, harvest) -> resources/ 기준 상대 경로 */
+  files: Record<string, string | null>
+}
+
+/** 서버 콘텐츠 검사·합치기 규칙 (core/content.py). *_RE 는 파이썬 정규식 글자 그대로 */
+export interface ContentConsts {
+  ACTIVE: string
+  HIDDEN: string
+  SLOTS: Record<string, string[]>
+  REQUIRED: Record<string, string[]>
+  COLOR_KEYS: string[]
+  MAX_PRICE: number
+  MAX_NAME: number
+  MAX_CROP_NAME: number
+  MAX_LEVELS: number
+  MAX_STEP: number
+  FPS_RANGE: number[]
+  SCALE_RANGE: number[]
+  PIXEL_RANGE: number[]
+  EFFECT_GROUPS: string[]
+  STAGE_SLOTS: (string | null)[]
+  ID_RE: string
+  FILE_RE: string
+  COLOR_RE: string
+  SPROUT_FILE: string
+}
+
+/** 서버 펫 행 읽기 규칙 (net/pets.py). *_RE 는 파이썬 정규식 글자 그대로 */
+export interface PetConsts {
+  MOTIONS: string[]
+  SHEET: string
+  ACTIVE: string
+  HIDDEN: string
+  ID_RE: string
+  FILE_RE: string
+  SHEET_RE: string
+}
+
+/** 내장 콘텐츠 한 줄 (스킨·효과·글꼴): 정보와 그림 칸(resources/ 기준 상대 경로, 파일이 없으면 null) */
+export interface BundledRow {
+  id: string
+  data: Record<string, unknown>
+  files: Record<string, string | null>
+}
+
+/** 내장 펫 한 줄 (resources/animals/animals.json) */
+export interface AnimalRow {
+  id: string
+  name: string
+  weight: number
+  fps?: Record<string, number>
+  frames?: Record<string, number>
+}
+
+/** 농장 기록을 정리할 때 쓰는 숫자 */
+export interface FarmConsts {
+  COUNT_MAX: number
+  UNKNOWN_CROP_NAME: number
+  SEASON_KEEP: string[]
+  ID_RE: string
+  DEV_MARKS: string[]
+  COUNT_KEYS: string[]
+  ARCADE_DAY_RE: string
+  /** 농장 arcade.by_game 의 게임 id 모양 (파이썬 farm.ARCADE_GAME_RE, fullmatch) */
+  ARCADE_GAME_RE: string
+  /** 농장 basket.crops[].n 의 레벨 열쇠 모양 (파이썬 farm.BASKET_LEVEL_RE, fullmatch) */
+  BASKET_LEVEL_RE: string
+}
+
+/** 바구니 숫자 (core/balance/basket.py). BASKET_PRICES[i]: (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 코인.
+ * BASKET_STAGES: [담긴 수 / 칸 이 이 값 이상, 그림 단계] (위에서부터 봄) */
+export interface BasketConsts {
+  BASKET_START: number
+  BASKET_STEP: number
+  BASKET_MAX: number
+  BASKET_CURRENCY: string
+  BASKET_PRICES: number[]
+  BASKET_STAGES: [number, string][]
+  BASKET_FULL: string
+  BASKET_EMPTY: string
+  BASKET_LEVEL_MAX: number
+  BASKET_SANE_MAX: number
+}
+
+export interface GachaConsts {
+  SLOT_START: number
+  SLOT_MAX: number
+  WALK_SLOT_START: number
+  WALK_SLOT_MAX: number
+  [name: string]: number | number[]
+}
+
+/** 뽑아 낸 값 전체 (모양은 JSON 이 정함) */
+export const DATA = raw
+
+/** 내장 작물 표 */
+export const CROPS: CropRow[] = raw.crops
+export const CONTENT: ContentConsts = raw.content
+export const PETS: PetConsts = raw.pets
+export const BUNDLED: { skin: BundledRow[]; effect: BundledRow[]; font: BundledRow[] } = {
+  skin: raw.skins,
+  effect: raw.effects,
+  font: raw.fonts,
+}
+export const ANIMALS: AnimalRow[] = raw.animals
+export const SERVER: { url: string; key: string; providers: string[] } = raw.server
+export const FARM: FarmConsts = raw.farm
+export const GACHA: GachaConsts = raw.gacha
+/** 농장 arcade 를 정리할 때 쓰는 숫자. GAMES: 파이썬 GAME_DEFAULTS 의 게임 id 차례 (by_game 이 없는 예전 기록을 채울 때) */
+export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number; GAMES: string[] } = raw.arcade
+export const BASKET: BasketConsts = raw.basket as BasketConsts
+export const DEFAULTS: { DEFAULT_SKIN: string; DEFAULT_FONT: string } = raw.defaults

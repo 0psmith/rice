@@ -269,6 +269,18 @@ class RemoteInputTest(unittest.TestCase):
         g2 = make(rng=FakeRng(0.99))
         self.assertEqual(g2.remote_input(5, 3)["gems"], 0)
 
+    def test_gems_added_as_is(self):
+        g = make(rng=FakeRng(0.0))                       # 확률을 굴리지 않음 (늘 당첨이어도 보석은 보낸 수 그대로)
+        before = (g.total, g.farm["counts"]["clicks"], g.farm["counts"]["keys"])
+        res = g.remote_input(0, 0, gems=3)
+        self.assertEqual(g.gems, 3)
+        self.assertEqual(res["gems"], 3)
+        self.assertEqual((g.total, g.farm["counts"]["clicks"], g.farm["counts"]["keys"]), before)
+        from ssalmeok.core.game import REMOTE_MAX_GEMS
+        g2 = make()
+        self.assertEqual(g2.remote_input(0, 0, gems=REMOTE_MAX_GEMS * 5)["gems"], REMOTE_MAX_GEMS)
+        self.assertEqual(make().remote_input(0, 0, gems=-2)["gems"], 0)
+
     def test_caps_and_bad_values(self):
         from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_PRESSES
         g = make()
