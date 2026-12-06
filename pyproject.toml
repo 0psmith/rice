@@ -8,6 +8,8 @@ dependencies = [
     "pyside6-essentials>=6.10",
     # macOS 에서만: 키 입력 세기(Quartz 이벤트 탭)와 입력 모니터링 권한 확인. Windows 에는 설치되지 않음 (docs/adr/0003-macOS.md)
     "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
+    # 실시간 알림(Supabase Realtime 웹소켓) 동기 클라이언트. net/ 의 표준 라이브러리 원칙에서 이것만 예외 (docs/adr/0006-실시간-연결.md)
+    "websockets>=17.4",
 ]
 
 [project.gui-scripts]
