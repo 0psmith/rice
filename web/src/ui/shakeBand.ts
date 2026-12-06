@@ -1,11 +1,13 @@
-// "흔들어!" 이벤트 띠: 화면이 보이는 동안 8~12분마다 30초짜리 띠가 뜨고, 폰을 3번 흔들거나(또는 띠를 5번 누르면) 보석을 받습니다.
+// "흔들어!" 이벤트 띠: 화면을 열면 1~2분 안에, 그 뒤로는 3~5분마다 30초짜리 띠가 뜨고, 폰을 3번 흔들거나(또는 띠를 5번 누르면)
+// 보석 1~2개를 받습니다. 화면이 숨겨진 시간은 절반만 기다림으로 세고(숨겨진 동안에는 띄우지 않음), 띠가 뜰 때 되는 기기는 진동합니다.
 // 시간표·하루 한도는 core/shake.ts 의 ShakeSchedule (순수 규칙), 여기서는 센서·누르기·그리기와 보석 보내기만 합니다.
 //
 // 나눈 층:
 //  - detectShake: 흔들기 감지 (순수 함수). devicemotion 의 accelerationIncludingGravity 크기가 SHAKE_DELTA 보다 크게 바뀌면 1번,
 //    SHAKE_DEBOUNCE_MS(0.3초) 안에는 다시 세지 않음.
 //  - ShakeController: 화면 없이 도는 흐름 (시계·센서·저장소를 넣어 시험). 보이는 시간만 셈(숨김·보기 전용·입력 못 받음이면 멈춤),
-//    받으면 같은 동기 흐름에서 claim(배율) -> host.sendGems(n) (= online.count(0, n) + online.hurryGems(), 판정 19).
+//    숨겨졌다 돌아오면 숨겨진 시간(벽시계)을 schedule.away 로 넘김, 받으면 같은 동기 흐름에서 claim(배율) -> host.sendGems(n)
+//    (= online.count(0, n) + online.hurryGems(), 판정 19).
 //  - ShakeBand: DOM 띠 (app.slots.event 안). mountShakeBand(app) 로 붙임.
 //
 // 설정 화면에서 쓰는 법 (app.shake 가 ShakeBand):
@@ -27,6 +29,8 @@ export const SHAKE_DELTA = 14
 export const SHAKE_DEBOUNCE_MS = 300
 /** 받은 뒤 "💎 +n" 을 보여 줄 시간 (ms) */
 export const REWARD_SHOW_MS = 2500
+/** 띠가 뜰 때 진동 모양 (ms: 진동, 쉼, 진동) */
+export const VIBRATE_PATTERN: readonly number[] = [200, 100, 200]
 /** 띠 시간을 셀 간격 (ms) */
 export const STEP_MS = 250
 /** 흔들기 켜기/끄기 저장 키 ('1' / '0', 없으면 켜짐) */
@@ -119,7 +123,7 @@ export interface ShakeHost {
 
 export interface ShakeEnv {
   storage: ShakeStore | null
-  /** 벽시계 (epoch ms, 한국 시간 날짜용) */
+  /** 벽시계 (epoch ms, 한국 시간 날짜용, 숨겨진 시간 재기용: 단조 시계는 절전 중 멈출 수 있어 숨긴 시간을 못 잼) */
   now(): number
   /** 단조 시계 (ms, 보이는 시간 재기) */
   mono(): number
@@ -127,6 +131,8 @@ export interface ShakeEnv {
   hidden(): boolean
   rng(): number
   motion: MotionSource
+  /** 띠가 뜰 때 진동 (없으면 안 함: 아이폰 Safari 는 진동 API 가 없음) */
+  vibrate?: (pattern: readonly number[]) => void
   /** 오류 기록 (없으면 console.warn) */
   log?: (message: string) => void
 }
@@ -166,6 +172,8 @@ export class ShakeController {
   private unlisten: (() => void) | null = null
   private det: DetectState = DETECT_START
   private last: number | null = null
+  /** 화면이 숨겨진 것을 처음 본 때 (벽시계 ms). 보이면 null */
+  private hiddenSince: number | null = null
   private reward: { n: number; until: number } | null = null
   private readonly listeners = new Set<() => void>()
 
@@ -248,16 +256,22 @@ export class ShakeController {
     if (this.on && this.permission === 'ask' && this.asking === null) void this.requestPermission()
   }
 
-  /** STEP_MS 마다: 보이는 동안 흐른 시간만 시간표에 넘김 (숨김·보기 전용·꺼짐 동안은 재지 않음) */
+  /** STEP_MS 마다(그리고 화면이 숨겨지거나 다시 보일 때): 보이는 동안 흐른 시간만 시간표에 넘김 (숨김·보기 전용·꺼짐 동안은 재지 않음).
+   * 숨겨져 있던 시간은 돌아왔을 때 켜 있고 입력을 받을 수 있으면 schedule.away 로 넘김 (그 동안에는 띠를 열지 않음). */
   step(): void {
     const t = this.env.mono()
     if (this.reward !== null && t >= this.reward.until) this.reward = null
+    this.trackHidden()
     if (!this.live()) {
       this.last = null
       this.emit()
       return
     }
-    if (this.last !== null) this.schedule.tick(t - this.last)
+    if (this.last !== null) {
+      const wasOpen = this.schedule.open()
+      this.schedule.tick(t - this.last)
+      if (!wasOpen && this.schedule.open()) this.buzz()
+    }
     this.last = t
     this.emit()
   }
@@ -308,6 +322,27 @@ export class ShakeController {
   }
 
   // ---- 안쪽 ----
+
+  /** 숨겨진 때를 적어 두고, 다시 보이면 숨겨진 시간을 시간표에 넘김 */
+  private trackHidden(): void {
+    if (this.env.hidden()) {
+      if (this.hiddenSince === null) this.hiddenSince = this.env.now()
+      return
+    }
+    if (this.hiddenSince === null) return
+    const away = this.env.now() - this.hiddenSince
+    this.hiddenSince = null
+    if (this.on && this.host.active()) this.schedule.away(away)
+  }
+
+  /** 띠가 뜰 때 진동 (되는 기기만, 실패해도 무시) */
+  private buzz(): void {
+    try {
+      this.env.vibrate?.(VIBRATE_PATTERN)
+    } catch {
+      // 진동이 막혀 있어도 띠는 그대로
+    }
+  }
 
   private live(): boolean {
     return this.on && !this.env.hidden() && this.host.active()
@@ -388,6 +423,10 @@ export function browserEnv(): ShakeEnv {
     hidden: () => document.hidden,
     rng: Math.random,
     motion: browserMotion(),
+    vibrate: (pattern) => {
+      // 안드로이드 Chrome 등. 아이폰 Safari 는 navigator.vibrate 가 없어 아무 일도 안 함 (화면을 만진 뒤에만 허용되는 브라우저도 있음)
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate([...pattern])
+    },
   }
 }
 
@@ -411,6 +450,8 @@ export class ShakeBand {
   private readonly slot: HTMLElement
   private readonly timer: ReturnType<typeof setInterval>
   private readonly first = () => this.ctl.firstTouch()
+  /** 숨겨지거나 다시 보이는 순간 바로 시간을 맞춤 (타이머가 멈춰 있어도 숨긴 시간을 잴 수 있게) */
+  private readonly visible = () => this.ctl.step()
   private touching = false
   private drawn = ''
 
@@ -434,6 +475,7 @@ export class ShakeBand {
     })
     this.syncTouch()
     this.timer = setInterval(() => this.ctl.step(), STEP_MS)
+    document.addEventListener('visibilitychange', this.visible)
     this.render()
   }
 
@@ -458,6 +500,7 @@ export class ShakeBand {
 
   dispose(): void {
     clearInterval(this.timer)
+    document.removeEventListener('visibilitychange', this.visible)
     this.setTouch(false)
     this.ctl.dispose()
     this.el.remove()
@@ -518,14 +561,18 @@ export class ShakeBand {
   }
 }
 
-/** 농장 화면에 흔들어! 띠를 붙임 (app.slots.event). 보석은 online.count(0, n) 으로만 보냄 (판정 19) */
+/** 받은 보석을 농장에 넣음 (흔들어!와 터치 보석이 같이 씀): online.count(0, n) 으로만 보냄 (판정 19, game.addGems 부르지 않음).
+ * 주 기기면 바로 farm.gems, 같이 치는 기기면 우편함(press_inbox.gems) */
+export function grantGems(app: App, n: number): void {
+  app.online.count(0, n)
+  app.online.hurryGems()
+}
+
+/** 농장 화면에 흔들어! 띠를 붙임 (app.slots.event). 보석은 grantGems 로 보냄 */
 export function mountShakeBand(app: App): ShakeBand {
   return new ShakeBand(app.slots.event, {
     active: () => !app.session.viewOnly && app.session.canInput(),
     gemRate: () => app.game.rates.gem,
-    sendGems: (n) => {
-      app.online.count(0, n)
-      app.online.hurryGems()
-    },
+    sendGems: (n) => grantGems(app, n),
   })
 }

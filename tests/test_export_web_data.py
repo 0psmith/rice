@@ -77,9 +77,11 @@ class ExportWebDataTest(unittest.TestCase):
     def test_shake_numbers(self):
         s = self.data["shake"]
         self.assertEqual(s["SHAKE_DAY_MAX"], 10)
-        self.assertEqual(s, {"SHAKE_GAP_MIN": 480, "SHAKE_GAP_MAX": 720, "SHAKE_WINDOW": 30, "SHAKE_NEED": 3,
-                             "SHAKE_DAY_MAX": 10, "SHAKE_TAP_NEED": 5})
-        self.assertEqual(shake.SHAKE_GAP_MIN, 480)
+        self.assertEqual(s, {"SHAKE_FIRST_MIN": 60, "SHAKE_FIRST_MAX": 120, "SHAKE_GAP_MIN": 180, "SHAKE_GAP_MAX": 300,
+                             "SHAKE_AWAY_RATE": 0.5, "SHAKE_WINDOW": 30, "SHAKE_NEED": 3, "SHAKE_GEMS_MIN": 1,
+                             "SHAKE_GEMS_MAX": 2, "SHAKE_DAY_MAX": 10, "SHAKE_TAP_NEED": 5, "TAP_GEM_MIN": 50,
+                             "TAP_GEM_MAX": 150, "TAP_GEM_DAY_MAX": 20})
+        self.assertEqual(shake.SHAKE_GAP_MIN, 180)
 
     def test_server_and_policy(self):
         d = self.data

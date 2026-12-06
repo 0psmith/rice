@@ -1,4 +1,4 @@
-// 흔들어! 띠의 흐름 시험 (화면 없음): 흔들기 감지(순수), 보이는 시간만 세기, 판정 16·19, 권한·누르기 대신, 켜기/끄기 저장.
+// 흔들어! 띠의 흐름 시험 (화면 없음): 흔들기 감지(순수), 보이는 시간만 세기, 숨긴 시간 절반 셈, 뜰 때 진동, 판정 16·19, 권한·누르기 대신, 켜기/끄기 저장.
 import { describe, expect, it } from 'vitest'
 import { DATA } from '../src/core/data'
 import { SHAKE_STORE_KEY, type ShakeStore } from '../src/core/shake'
@@ -12,6 +12,7 @@ import {
   SHAKE_DELTA,
   SHAKE_ON_KEY,
   ShakeController,
+  VIBRATE_PATTERN,
   type ShakeHost,
   detectShake,
   shakeHint,
@@ -104,14 +105,26 @@ class FakeMotion implements MotionSource {
   }
 }
 
-function setup(o: { kind?: 'ask' | 'ok' | 'none'; store?: MemStore; active?: boolean; rate?: number; log?: (m: string) => void } = {}) {
+function setup(
+  o: {
+    kind?: 'ask' | 'ok' | 'none'
+    store?: MemStore
+    active?: boolean
+    rate?: number
+    log?: (m: string) => void
+    wait?: number
+    vibrate?: 'ok' | 'none' | 'throws'
+  } = {},
+) {
   const store = o.store ?? new MemStore()
-  store.setItem(SHAKE_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 0, wait: 0 })) // 다음 tick 에 바로 열림
+  store.setItem(SHAKE_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 0, wait: o.wait ?? 0 })) // 기본은 다음 tick 에 바로 열림
   const motion = new FakeMotion(o.kind ?? 'ok')
   const env = {
     t: 0,
+    wall: Date.UTC(2026, 11, 5, 3, 0, 0),
     hide: false,
   }
+  const vibrated: (readonly number[])[] = []
   const sent: number[] = []
   const calls: string[] = []
   const host: ShakeHost & { on: boolean; rate: number } = {
@@ -130,18 +143,26 @@ function setup(o: { kind?: 'ask' | 'ok' | 'none'; store?: MemStore; active?: boo
   }
   const ctl = new ShakeController(host, {
     storage: store,
-    now: () => Date.UTC(2026, 11, 5, 3, 0, 0),
+    now: () => env.wall,
     mono: () => env.t,
     hidden: () => env.hide,
     rng: () => 0,
     motion,
     log: o.log,
+    vibrate:
+      o.vibrate === 'none'
+        ? undefined
+        : (p) => {
+            vibrated.push(p)
+            if (o.vibrate === 'throws') throw new Error('vibrate blocked')
+          },
   })
   const step = (ms: number) => {
     env.t += ms
+    env.wall += ms
     ctl.step()
   }
-  return { ctl, store, motion, env, host, sent, calls, step }
+  return { ctl, store, motion, env, host, sent, calls, step, vibrated }
 }
 
 /** 띠를 엶 (첫 step 은 시작점만 잡고, 다음 step 이 시간을 넘김) */
@@ -204,6 +225,129 @@ describe('ShakeController', () => {
     expect(x.ctl.schedule.windowLeft()).toBe(left)
     x.step(1000)
     expect(x.ctl.schedule.windowLeft()).toBe(left - 1000)
+  })
+
+  it('숨겨진 동안엔 안 열리고, 돌아와서 기다림이 끝났으면 다음 tick 에 열림', () => {
+    const x = setup({ wait: 10_000 })
+    x.step(0)
+    x.step(250)
+    x.env.hide = true
+    x.step(0) // 숨겨진 것을 처음 봄
+    for (let i = 0; i < 10; i++) x.step(60_000) // 10분 숨음
+    expect(x.ctl.schedule.open()).toBe(false)
+    expect(x.ctl.view().show).toBe(false)
+    expect(x.vibrated).toEqual([])
+    x.env.hide = false
+    x.step(0) // 돌아옴: 숨긴 시간(10분의 절반)을 넘김. 아직 열지 않음 (시작점만)
+    expect(x.ctl.schedule.open()).toBe(false)
+    x.step(250) // 다음 tick
+    expect(x.ctl.schedule.open()).toBe(true)
+    expect(x.ctl.view().open).toBe(true)
+  })
+
+  it('숨긴 시간은 절반만 셈: 8초 숨으면 4초 줄어듦', () => {
+    const x = setup({ wait: 10_000 }) // 6초가 남게
+    x.step(0)
+    x.env.hide = true
+    x.step(0)
+    x.step(8000)
+    x.env.hide = false
+    x.step(0)
+    x.step(5000) // 보이는 5초
+    expect(x.ctl.schedule.open()).toBe(false) // 1초 남음
+    x.step(1000)
+    expect(x.ctl.schedule.open()).toBe(true)
+  })
+
+  it('보이는 시간과 숨긴 시간을 이중으로 세지 않음', () => {
+    const x = setup({ wait: 10_000 })
+    x.step(0)
+    x.step(2000) // 보이는 2초 -> 8초 남음
+    x.env.hide = true
+    x.step(0)
+    x.step(4000) // 숨긴 4초 -> 2초 줄어 6초 남음
+    x.env.hide = false
+    x.step(0)
+    x.step(5000)
+    expect(x.ctl.schedule.open()).toBe(false) // 1초 남음
+    x.step(1000)
+    expect(x.ctl.schedule.open()).toBe(true)
+  })
+
+  it('타이머가 멈춰 있어도(숨김 중 step 이 한 번도 안 불림) 돌아올 때 숨긴 시간을 셈', () => {
+    const x = setup({ wait: 10_000 })
+    x.step(0)
+    x.env.hide = true
+    x.step(0) // visibilitychange 가 숨겨지는 순간 한 번 부름
+    x.env.t += 600_000 // 그 뒤 타이머가 멈춰 step 이 불리지 않음
+    x.env.wall += 600_000
+    x.env.hide = false
+    x.step(0) // visibilitychange 가 돌아오는 순간 부름
+    x.step(250)
+    expect(x.ctl.schedule.open()).toBe(true)
+  })
+
+  it('입력을 못 받거나 꺼져 있으면 숨긴 시간을 안 셈', () => {
+    const off = setup({ wait: 10_000 })
+    off.step(0)
+    off.env.hide = true
+    off.step(0)
+    off.step(100_000)
+    off.ctl.setEnabled(false)
+    off.env.hide = false
+    off.step(0)
+    off.ctl.setEnabled(true)
+    off.step(0)
+    off.step(250)
+    expect(off.ctl.schedule.open()).toBe(false) // 10초 그대로
+
+    const inactive = setup({ wait: 10_000 })
+    inactive.step(0)
+    inactive.env.hide = true
+    inactive.step(0)
+    inactive.step(100_000)
+    inactive.host.on = false // 돌아왔을 때 보기 전용
+    inactive.env.hide = false
+    inactive.step(0)
+    inactive.host.on = true
+    inactive.step(0)
+    inactive.step(250)
+    expect(inactive.ctl.schedule.open()).toBe(false)
+  })
+
+  it('띠가 뜰 때 한 번 진동 (되는 기기만, 그 뒤 step 에서는 안 울림)', () => {
+    const x = setup()
+    expect(x.vibrated).toEqual([])
+    x.step(0)
+    expect(x.vibrated).toEqual([]) // 시작점만 잡음
+    x.step(250)
+    expect(x.ctl.view().open).toBe(true)
+    expect(x.vibrated).toEqual([VIBRATE_PATTERN])
+    x.step(250)
+    x.step(250)
+    expect(x.vibrated).toHaveLength(1)
+  })
+
+  it('진동을 쓸 수 없거나 던져도 띠는 그대로 열림', () => {
+    const none = setup({ vibrate: 'none' })
+    openBand(none)
+    expect(none.ctl.view().open).toBe(true)
+    const bad = setup({ vibrate: 'throws' })
+    openBand(bad)
+    expect(bad.ctl.view().open).toBe(true)
+    expect(bad.vibrated).toHaveLength(1)
+  })
+
+  it('꺼져 있거나 입력을 못 받을 때는 진동하지 않음', () => {
+    const off = setup()
+    off.ctl.setEnabled(false)
+    off.step(0)
+    off.step(250)
+    expect(off.vibrated).toEqual([])
+    const view = setup({ active: false })
+    view.step(0)
+    view.step(250)
+    expect(view.vibrated).toEqual([])
   })
 
   it('타이머가 늦게 와도 한 번에 5초까지만 셈', () => {

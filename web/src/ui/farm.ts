@@ -10,6 +10,7 @@ import type { Refresh } from '../app/session'
 import { FULL_NOTE } from '../view/basketText'
 import { type App, type TabDef, h } from './app'
 import { BasketPanel } from './basket'
+import { grantGems } from './shakeBand'
 import { Backdrop } from './theme'
 import { CARD_TEXT, LOCK, boostText, commas, cropCard, fullText, levelProgress, ratesBadge, statusTip, syncDot } from './view'
 import { AnimalArt, Walkers } from './walkers'
@@ -227,14 +228,18 @@ export class FarmTab implements TabDef {
   private onPointer(e: PointerEvent): void {
     if (e.pointerType === 'mouse' && e.button !== 0) return
     const n = this.app.session.press()
-    if (n > 0) this.pop(e)
+    if (n <= 0) return
+    // 센 터치만 쌓음 (입력을 못 받거나 매크로 의심이면 press 가 0). 채우면 보석 1개: 흔들어!와 같은 길로 농장에 넣음
+    const gems = this.app.tapGems.add(n)
+    if (gems > 0) grantGems(this.app, gems)
+    this.pop(e, gems > 0 ? `+${gems} 💎` : '+1')
   }
 
-  /** 누른 자리에 잠깐 '+1' */
-  private pop(e: PointerEvent): void {
+  /** 누른 자리에 잠깐 '+1' (보석을 받으면 '+1 💎') */
+  private pop(e: PointerEvent, text = '+1'): void {
     if (this.pops.childElementCount >= MAX_POPS) this.pops.firstElementChild?.remove()
     const r = this.touch.getBoundingClientRect()
-    const p = h('span', { class: 'pop', text: '+1' })
+    const p = h('span', { class: text === '+1' ? 'pop' : 'pop pop-gem', text })
     p.style.left = `${e.clientX - r.left}px`
     p.style.top = `${e.clientY - r.top}px`
     p.addEventListener('animationend', () => p.remove())

@@ -19,6 +19,8 @@ import { OTHER_TAB_TEXT, TAKE_OVER, message, type AskInfo, type AskKind, type Bl
 import { type Refresh, Session, type SessionDeps } from '../app/session'
 import { FarmTab, TopBar } from './farm'
 import { type ShakeBand, mountShakeBand, shakeStatus } from './shakeBand'
+import { TapGems, browserStore } from '../core/tapGems'
+import type { ShakeStore } from '../core/shake'
 import { GachaTab } from './gacha'
 import { type InstallGuide, mountInstall } from './install'
 import { RankingTab } from './ranking'
@@ -79,6 +81,12 @@ interface TabState {
   button: HTMLButtonElement
 }
 
+/** localStorage 가 막혀 있을 때 쓰는 이 화면 안의 임시 저장소 */
+function memoryStore(): ShakeStore {
+  const m = new Map<string, string>()
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) }
+}
+
 export class App {
   readonly session: Session
   readonly root: HTMLElement
@@ -86,6 +94,8 @@ export class App {
   readonly slots: { banner: HTMLElement; event: HTMLElement; bottom: HTMLElement }
   /** 흔들어! 띠 (설정 화면: shake.setEnabled / requestPermission, ui/shakeBand.ts) */
   readonly shake: ShakeBand
+  /** 터치 보석 (농장 화면 터치 50~150번마다 보석 1개, core/tapGems.ts. 농장 화면이 센 터치마다 add) */
+  readonly tapGems: TapGems
   /** 설정 탭 (흔들기 작업이 app.settings.shake = {...} 로 이어 붙임) */
   readonly settings: SettingsTab
   /** 홈 화면에 앱으로 설치 안내 (아래 띠·설정 탭 '앱으로 설치', ui/install.ts) */
@@ -132,6 +142,7 @@ export class App {
     root.append(this.toastEl)
     session.onRefresh((kinds) => this.queue(kinds))
     session.online.onAsk((kind, info) => this.ask(kind, info))
+    this.tapGems = new TapGems(Math.random, browserStore() ?? memoryStore(), () => Date.now())
     this.addTab(new FarmTab(this))
     this.addTab(new ShopTab(this))
     this.addTab(new GachaTab(this))

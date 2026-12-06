@@ -9,6 +9,10 @@ describe('game-data.json', () => {
   it('흔들기 숫자가 파이썬 원본과 같다', () => {
     expect(data.shake.SHAKE_DAY_MAX).toBe(10)
     expect(data.shake.SHAKE_NEED).toBe(3)
+    expect([data.shake.SHAKE_FIRST_MIN, data.shake.SHAKE_FIRST_MAX]).toEqual([60, 120])
+    expect([data.shake.SHAKE_GAP_MIN, data.shake.SHAKE_GAP_MAX]).toEqual([180, 300])
+    expect([data.shake.SHAKE_GEMS_MIN, data.shake.SHAKE_GEMS_MAX]).toEqual([1, 2])
+    expect(data.shake.SHAKE_AWAY_RATE).toBe(0.5)
   })
 
   it('버전은 세 자리 숫자다', () => {

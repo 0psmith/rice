@@ -4,6 +4,8 @@ import { DATA } from '../src/core/data'
 import { ShakeSchedule, type ShakeStore, TICK_MAX_MS } from '../src/core/shake'
 
 const S = DATA.shake
+const FIRST_MIN_MS = S.SHAKE_FIRST_MIN * 1000
+const FIRST_MAX_MS = S.SHAKE_FIRST_MAX * 1000
 const GAP_MIN_MS = S.SHAKE_GAP_MIN * 1000
 const GAP_MAX_MS = S.SHAKE_GAP_MAX * 1000
 const WINDOW_MS = S.SHAKE_WINDOW * 1000
@@ -53,26 +55,34 @@ function earn(sch: ShakeSchedule, rate: number): number {
 }
 
 describe('ShakeSchedule 시간표', () => {
-  it('보이는 시간 8분(최소 간격) 전엔 안 열림', () => {
+  it('들어오고 보이는 시간 1분(처음 기다림 최소) 전엔 안 열림', () => {
     const { sch } = make(() => 0)
-    expect(run(sch, GAP_MIN_MS - 1)).toBe('idle')
+    expect(run(sch, FIRST_MIN_MS - 1)).toBe('idle')
     expect(sch.open()).toBe(false)
     expect(run(sch, 1)).toBe('open')
     expect(sch.open()).toBe(true)
   })
 
-  it('12분(최대 간격) 안엔 늘 열림, 간격은 난수로 8~12분 사이', () => {
+  it('처음엔 2분(처음 기다림 최대) 안에 늘 열림, 시간은 난수로 1~2분 사이', () => {
     const { sch } = make(() => 0.999999)
-    expect(run(sch, GAP_MAX_MS - 1000)).toBe('idle') // 난수가 거의 1이면 12분 가까이 기다림
-    expect(run(sch, 1000)).toBe('open') // 12분 안에는 열림
+    expect(run(sch, FIRST_MAX_MS - 1000)).toBe('idle') // 난수가 거의 1이면 2분 가까이 기다림
+    expect(run(sch, 1000)).toBe('open') // 2분 안에는 열림
     const mid = make(() => 0.5)
-    expect(run(mid.sch, (GAP_MIN_MS + GAP_MAX_MS) / 2 - 1)).toBe('idle')
+    expect(run(mid.sch, (FIRST_MIN_MS + FIRST_MAX_MS) / 2 - 1)).toBe('idle')
     expect(run(mid.sch, 1)).toBe('open')
   })
 
-  it('숨긴 시간은 안 셈: 시계가 가도 tick 에 안 넘기면 그대로', () => {
+  it('숫자: 처음 1~2분, 간격 3~5분 (처음 기다림이 간격보다 짧음)', () => {
+    expect(FIRST_MIN_MS).toBe(60_000)
+    expect(FIRST_MAX_MS).toBe(120_000)
+    expect(GAP_MIN_MS).toBe(180_000)
+    expect(GAP_MAX_MS).toBe(300_000)
+    expect(FIRST_MAX_MS).toBeLessThan(GAP_MIN_MS)
+  })
+
+  it('숨긴 시간은 tick 으로는 안 셈: 시계가 가도 tick 에 안 넘기면 그대로', () => {
     const { sch, clock } = make(() => 0)
-    run(sch, GAP_MIN_MS - 1000)
+    run(sch, FIRST_MIN_MS - 1000)
     clock.t += 3_600_000 // 화면이 숨겨진 한 시간 (tick 을 부르지 않음)
     expect(sch.open()).toBe(false)
     expect(run(sch, 0)).toBe('idle')
@@ -84,7 +94,7 @@ describe('ShakeSchedule 시간표', () => {
     const { sch } = make(() => 0)
     expect(run(sch, -5000)).toBe('idle')
     expect(run(sch, Number.NaN)).toBe('idle')
-    expect(run(sch, GAP_MIN_MS - 1)).toBe('idle')
+    expect(run(sch, FIRST_MIN_MS - 1)).toBe('idle')
     expect(run(sch, 1)).toBe('open')
   })
 
@@ -99,26 +109,31 @@ describe('ShakeSchedule 시간표', () => {
     expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX)
   })
 
-  it('닫힌 뒤 다음 이벤트는 다시 8~12분 뒤', () => {
+  it('닫힌 뒤 다음 이벤트는 3~5분 뒤 (난수로)', () => {
     const { sch } = make(() => 0)
-    run(sch, GAP_MIN_MS) // 열림
+    run(sch, FIRST_MIN_MS) // 열림
     run(sch, WINDOW_MS) // 닫힘
     expect(run(sch, GAP_MIN_MS - 1)).toBe('idle')
     expect(run(sch, 1)).toBe('open')
+    const hi = make(() => 0.999999)
+    run(hi.sch, FIRST_MAX_MS) // 열림
+    run(hi.sch, WINDOW_MS) // 닫힘
+    expect(run(hi.sch, GAP_MAX_MS - 1000)).toBe('idle')
+    expect(run(hi.sch, 1000)).toBe('open')
   })
 
-  it('나눠 흘려 보내면 간격과 창을 차례로 지남 (창이 이미 지났으면 닫힘)', () => {
+  it('나눠 흘려 보내면 처음 기다림과 창을 차례로 지남 (창이 이미 지났으면 닫힘)', () => {
     const { sch } = make(() => 0)
-    expect(run(sch, GAP_MIN_MS + WINDOW_MS + 1)).toBe('idle')
+    expect(run(sch, FIRST_MIN_MS + WINDOW_MS + 1)).toBe('idle')
     expect(sch.open()).toBe(false)
     const b = make(() => 0)
-    expect(run(b.sch, GAP_MIN_MS + WINDOW_MS - 1)).toBe('open')
+    expect(run(b.sch, FIRST_MIN_MS + WINDOW_MS - 1)).toBe('open')
   })
 
   it('tick 한 번은 TICK_MAX_MS 까지만 셈: 절전에서 깨어나 큰 값이 와도 창이 끝까지 보임', () => {
     const { sch } = make(() => 0)
-    expect(sch.tick(GAP_MIN_MS + WINDOW_MS + 1)).toBe('idle') // 5초만 셈
-    expect(run(sch, GAP_MIN_MS - TICK_MAX_MS - 1)).toBe('idle')
+    expect(sch.tick(FIRST_MIN_MS + WINDOW_MS + 1)).toBe('idle') // 5초만 셈
+    expect(run(sch, FIRST_MIN_MS - TICK_MAX_MS - 1)).toBe('idle')
     expect(run(sch, 1)).toBe('open')
     // 열린 뒤 한 시간짜리 tick 이 와도 5초만 줄어듦
     expect(sch.tick(3_600_000)).toBe('open')
@@ -129,7 +144,7 @@ describe('ShakeSchedule 시간표', () => {
   it('windowLeft: 열린 창의 남은 시간, 닫혀 있으면 0', () => {
     const { sch } = make(() => 0)
     expect(sch.windowLeft()).toBe(0)
-    run(sch, GAP_MIN_MS)
+    run(sch, FIRST_MIN_MS)
     expect(sch.windowLeft()).toBe(WINDOW_MS)
     run(sch, 4000)
     expect(sch.windowLeft()).toBe(WINDOW_MS - 4000)
@@ -137,9 +152,9 @@ describe('ShakeSchedule 시간표', () => {
     expect(sch.windowLeft()).toBe(0)
   })
 
-  it('난수가 NaN 이면 가운데(0.5) 간격', () => {
+  it('난수가 NaN 이면 가운데(0.5) 시간', () => {
     const { sch } = make(() => Number.NaN)
-    const mid = (GAP_MIN_MS + GAP_MAX_MS) / 2
+    const mid = (FIRST_MIN_MS + FIRST_MAX_MS) / 2
     expect(run(sch, mid - 1)).toBe('idle')
     expect(run(sch, 1)).toBe('open')
   })
@@ -186,6 +201,45 @@ describe('ShakeSchedule 받기와 보석', () => {
     expect(earn(make().sch, 0.1)).toBe(1)
     expect(earn(make().sch, Number.NaN)).toBe(1)
     expect(earn(make().sch, 3)).toBe(3)
+  })
+
+  it('기본 보석 수는 1~2개 무작위, 배율을 곱함', () => {
+    let x = 0
+    const { sch } = make(() => x)
+    expect(earn(sch, 1)).toBe(1) // 난수 0 -> 1개
+    x = 0.4999
+    expect(earn(sch, 1)).toBe(1)
+    x = 0.5
+    expect(earn(sch, 1)).toBe(2)
+    x = 0.999999
+    expect(earn(sch, 1)).toBe(2)
+    expect(earn(sch, 1.5)).toBe(3) // 2 * 1.5
+    expect(S.SHAKE_GEMS_MIN).toBe(1)
+    expect(S.SHAKE_GEMS_MAX).toBe(2)
+  })
+
+  it('보석 수를 뽑는 난수가 NaN 이어도 1~2개', () => {
+    const { sch } = make(() => Number.NaN)
+    const n = earn(sch, 1)
+    expect(n).toBeGreaterThanOrEqual(1)
+    expect(n).toBeLessThanOrEqual(2)
+  })
+
+  it('하루 한도: 2개씩 받아도 10개를 넘지 않음 (마지막은 남은 만큼만)', () => {
+    const { sch } = make(() => 0.999999) // 늘 2개
+    let total = 0
+    for (let i = 0; i < 5; i++) total += earn(sch, 1)
+    expect(total).toBe(S.SHAKE_DAY_MAX)
+    expect(sch.todayLeft()).toBe(0)
+    const nine = make(() => 0.999999)
+    for (let i = 0; i < 4; i++) earn(nine.sch, 1) // 8개
+    expect(nine.sch.todayLeft()).toBe(2)
+    expect(earn(nine.sch, 1.5)).toBe(2) // 2 * 1.5 = 3 이지만 남은 2개만
+    expect(nine.sch.todayLeft()).toBe(0)
+    const odd = make(() => 0.999999)
+    for (let i = 0; i < 4; i++) earn(odd.sch, 1) // 8개
+    earn(odd.sch, 0.1) // 2 * 0.1 -> 최소 1개
+    expect(odd.sch.todayLeft()).toBe(1)
   })
 
   it('오늘 9개 받은 뒤 배율 2.0이면 남은 1개만', () => {
@@ -248,7 +302,7 @@ describe('ShakeSchedule 받기와 보석', () => {
     }
     expect(sch.progress()).toBe(0)
     expect(sch.claim(1)).toBe(0)
-    expect(run(sch, GAP_MIN_MS)).toBe('open')
+    expect(run(sch, FIRST_MIN_MS)).toBe('open')
     expect(sch.progress()).toBe(0) // 앞의 흔들기는 이번 이벤트에 안 셈
   })
 
@@ -296,26 +350,42 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
     expect(b.todayLeft()).toBe(S.SHAKE_DAY_MAX)
   })
 
-  it('다음 이벤트까지 남은 시간도 남음: 새로 고쳐도 8분이 다시 시작되지 않음', () => {
+  it('다음 이벤트까지 남은 시간도 남음: 처음 기다림보다 짧게 남았으면 새로 고쳐도 그대로 (다시 시작되지 않음)', () => {
     const store = new MemStore()
     const clock = new Clock()
     const a = make(() => 0, { store, clock }).sch
-    run(a, GAP_MIN_MS - 60_000) // 1분 남김
+    run(a, FIRST_MIN_MS) // 열림
+    run(a, WINDOW_MS) // 닫힘 -> 간격(3분) 시작
+    run(a, GAP_MIN_MS - 10_000) // 10초 남김
     const b = make(() => 0.999999, { store, clock }).sch // 난수가 달라도 저장한 시간을 씀
-    expect(run(b, 59_999)).toBe('idle')
+    expect(run(b, 9999)).toBe('idle')
     expect(run(b, 1)).toBe('open')
   })
 
-  it('열려 있을 때 새로 고치면 창은 사라지고, 바로 다시 열리지도 않음', () => {
+  it('길게 남은 시간은 새로 고치면 처음 기다림(1~2분)으로 줄어듦', () => {
     const store = new MemStore()
     const clock = new Clock()
     const a = make(() => 0, { store, clock }).sch
-    run(a, GAP_MIN_MS)
+    run(a, FIRST_MIN_MS)
+    run(a, WINDOW_MS) // 3분 남음
+    const b = make(() => 0, { store, clock }).sch // 처음 기다림 1분
+    expect(run(b, FIRST_MIN_MS - 1)).toBe('idle')
+    expect(run(b, 1)).toBe('open')
+    const c = make(() => 0.999999, { store, clock }).sch // 열린 채 새로 고침 -> 간격 남음 -> 처음 기다림 2분으로
+    expect(run(c, FIRST_MAX_MS - 1000)).toBe('idle')
+    expect(run(c, 1000)).toBe('open')
+  })
+
+  it('열려 있을 때 새로 고치면 창은 사라지고, 바로 다시 열리지도 않음 (1~2분 뒤에 다시)', () => {
+    const store = new MemStore()
+    const clock = new Clock()
+    const a = make(() => 0, { store, clock }).sch
+    run(a, FIRST_MIN_MS)
     expect(a.open()).toBe(true)
     const b = make(() => 0, { store, clock }).sch
     expect(b.open()).toBe(false)
     expect(run(b, 0)).toBe('idle')
-    expect(run(b, GAP_MIN_MS - 1)).toBe('idle')
+    expect(run(b, FIRST_MIN_MS - 1)).toBe('idle')
     expect(run(b, 1)).toBe('open')
   })
 
@@ -325,7 +395,8 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
     const a = make(() => 0, { store, clock }).sch
     earn(a, 1)
     const b = make(() => 0, { store, clock }).sch
-    expect(run(b, GAP_MIN_MS - 1)).toBe('idle')
+    expect(b.open()).toBe(false)
+    expect(run(b, FIRST_MIN_MS - 1)).toBe('idle')
   })
 
   it('저장 글이 깨졌거나 이상한 값이면 기본값으로 시작', () => {
@@ -335,8 +406,8 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
       const { sch } = make(() => 0, { store })
       expect(sch.todayLeft()).toBeGreaterThanOrEqual(0)
       expect(sch.todayLeft()).toBeLessThanOrEqual(S.SHAKE_DAY_MAX)
-      // 이상한 남은 시간은 새 간격(8분)으로
-      expect(run(sch, GAP_MIN_MS - 1)).toBe('idle')
+      // 이상한 남은 시간은 새로 뽑고, 들어온 뒤 처음 기다림(1분)이 됨
+      expect(run(sch, FIRST_MIN_MS - 1)).toBe('idle')
       expect(run(sch, 1)).toBe('open')
     }
     // 받은 수가 한도를 넘게 적혀 있으면 한도로 봄 (그날은 안 열림)
@@ -354,8 +425,77 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
     }
     const clock = new Clock()
     const sch = new ShakeSchedule(() => 0, store, clock.now)
-    expect(run(sch, GAP_MIN_MS)).toBe('open')
+    expect(run(sch, FIRST_MIN_MS)).toBe('open')
     for (let i = 0; i < S.SHAKE_NEED; i++) sch.hit()
     expect(sch.claim(1)).toBe(1)
+  })
+})
+
+describe('ShakeSchedule 숨긴 시간 (away)', () => {
+  it('숨긴 시간의 절반을 기다림에서 뺌', () => {
+    const { sch } = make(() => 0) // 처음 기다림 60초
+    expect(S.SHAKE_AWAY_RATE).toBe(0.5)
+    sch.away(40_000) // 20초만 셈 -> 40초 남음
+    expect(run(sch, 39_999)).toBe('idle')
+    expect(run(sch, 1)).toBe('open')
+  })
+
+  it('숨긴 시간만으로는 열리지 않음: 아무리 길어도 열기는 tick 에서', () => {
+    const { sch } = make(() => 0)
+    sch.away(10 * 3_600_000)
+    expect(sch.open()).toBe(false)
+    expect(sch.progress()).toBe(0)
+    expect(sch.windowLeft()).toBe(0)
+    expect(run(sch, 0)).toBe('open') // 다음 tick 에 열림 (기다림 0)
+    expect(sch.windowLeft()).toBe(WINDOW_MS)
+  })
+
+  it('간격(3~5분) 중에도 절반만 셈: 4분 숨었다 오면 2분 줄어듦', () => {
+    const { sch } = make(() => 0)
+    run(sch, FIRST_MIN_MS) // 열림
+    run(sch, WINDOW_MS) // 닫힘, 간격 3분
+    sch.away(4 * 60_000) // 2분 -> 1분 남음
+    expect(run(sch, 59_999)).toBe('idle')
+    expect(run(sch, 1)).toBe('open')
+  })
+
+  it('열려 있는 동안엔 아무것도 안 바꿈 (창 시간도, 닫힌 뒤 간격도)', () => {
+    const { sch } = make(() => 0)
+    run(sch, FIRST_MIN_MS)
+    run(sch, 4000)
+    const left = sch.windowLeft()
+    sch.away(600_000)
+    expect(sch.open()).toBe(true)
+    expect(sch.windowLeft()).toBe(left)
+    run(sch, left) // 닫힘
+    expect(run(sch, GAP_MIN_MS - 1)).toBe('idle') // 간격은 그대로 3분
+    expect(run(sch, 1)).toBe('open')
+  })
+
+  it('음수·NaN·0 은 무시', () => {
+    const { sch } = make(() => 0)
+    sch.away(-1000)
+    sch.away(Number.NaN)
+    sch.away(0)
+    expect(run(sch, FIRST_MIN_MS - 1)).toBe('idle')
+    expect(run(sch, 1)).toBe('open')
+  })
+
+  it('새로 고쳐도 줄어든 시간이 남음', () => {
+    const store = new MemStore()
+    const clock = new Clock()
+    const a = make(() => 0, { store, clock }).sch
+    a.away(100_000) // 50초 -> 10초 남음
+    const b = make(() => 0.999999, { store, clock }).sch
+    expect(run(b, 9999)).toBe('idle')
+    expect(run(b, 1)).toBe('open')
+  })
+
+  it('하루 한도를 다 받았으면 숨긴 시간을 채워도 안 열림', () => {
+    const { sch } = make(() => 0)
+    for (let i = 0; i < S.SHAKE_DAY_MAX; i++) earn(sch, 1)
+    sch.away(10 * 3_600_000)
+    expect(run(sch, 1000)).toBe('idle')
+    expect(sch.open()).toBe(false)
   })
 })
