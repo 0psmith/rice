@@ -18,7 +18,7 @@ _spec.loader.exec_module(wg)
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_table"]
+         "farm_life", "farm_boosts", "farm_table"]
 
 
 def load(name):
@@ -357,6 +357,28 @@ class ScenarioTest(unittest.TestCase):
         seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
         self.assertEqual(g["after"][seasons[0]]["farm"]["life"], g["after"][seasons[0] - 1]["farm"]["life"])
         self.assertEqual(g["after"][loads[1]]["farm"]["life"]["animals"], {"cat": 9, "dog": 2})
+
+    def test_farm_boosts(self):
+        """진행 중인 부스트(boosts, 이슈 #179): 정리 문제 이름, 사면 끝나는 시각이 적히고, 다시 읽어도 이어지며, 끝나면 칸에서 빠지고,
+        모르는 것은 켜지 않아도 칸은 남고, 시즌 초기화에도 남음"""
+        g = load("farm_boosts")
+        problems = {p for _, r in results(g, "clean") for p in r["problems"]}
+        self.assertEqual(problems, {"boosts", "boosts.crop", "boosts.level"})
+        kept = [r["farm"]["boosts"] for _, r in results(g, "clean")]
+        self.assertIn({"crop": {"id": "b2", "until": 1800}, "level": {"mult": 2, "until": 300}}, kept)
+        self.assertIn({"crop": {"id": "nope", "until": 5}, "level": {"mult": 2.5, "until": 5}}, kept)
+        steps, after = g["steps"], g["after"]
+        first = next(i for i, s in enumerate(steps) if s["op"] == "count")
+        self.assertEqual(after[first]["farm"]["boosts"], {"crop": {"id": "b2", "until": 1800}, "level": {"mult": 2, "until": 600}})
+        loads = [i for i, s in enumerate(steps) if s["op"] == "load"]
+        self.assertEqual(after[loads[0] + 1]["farm"]["boosts"], after[first]["farm"]["boosts"])      # 다시 읽어도 그대로
+        self.assertFalse(after[loads[0] + 2]["result"])                                                # 켜져 있어 다시 못 삼
+        self.assertEqual(after[loads[0] + 4]["farm"]["boosts"], {"crop": {"id": "b2", "until": 1800}})   # 레벨 끝남
+        self.assertEqual(after[loads[0] + 6]["farm"]["boosts"], {})                                  # 작물도 끝남
+        self.assertEqual(after[loads[2] + 1]["farm"]["boosts"]["crop"]["id"], "nope")                # 모르는 것은 칸 그대로
+        self.assertEqual(after[loads[2] + 2]["farm"]["boosts"]["crop"]["id"], "b2")                  # 사면 덮어씀
+        season = next(i for i, s in enumerate(steps) if s["op"] == "season")
+        self.assertEqual(after[season]["farm"]["boosts"], after[season - 1]["farm"]["boosts"])
 
     def test_farm_table(self):
         """레벨디자인 v2 로 옮기기 (이슈 #153): 표시 정리, 회수·환불, 한 번만, 해금 레벨 경계, 시즌 초기화 뒤에도 표시"""

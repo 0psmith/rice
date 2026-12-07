@@ -9,7 +9,8 @@ import pathlib
 from ssalmeok.core import animals, content, farm
 from ssalmeok.core.balance import arcade as arcade_balance
 from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, legacy_v1, levels, macro, rates, shake
-from ssalmeok.core.game import BATCH_SPREAD_MAX, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
+from ssalmeok.core.game import (BATCH_SPREAD_MAX, CARRY_LEVEL_MAX_SECS, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS,
+                                REMOTE_MAX_PRESSES)
 from ssalmeok.net import config
 from ssalmeok.net import game_log as net_game_log
 from ssalmeok.net import pets as net_pets
@@ -86,6 +87,10 @@ def build():
         "auto_price": crops.AUTO_PRICE,
         "boosts": plain(boosts.BOOSTS),
         "level_boosts": plain(boosts.LEVEL_BOOSTS),
+        # 농장 'boosts' 칸에서 이어 켤 때 확인하는 표: 없앤 부스트도 남은 시간까지 (Game._load_boosts, 이슈 #179)
+        "retired_boosts": plain(boosts.RETIRED_BOOSTS),
+        "retired_level_boosts": plain(boosts.RETIRED_LEVEL_BOOSTS),
+        "carry_level_max_secs": CARRY_LEVEL_MAX_SECS,
         "gem_chance": boosts.GEM_CHANCE,
         "click_cap": boosts.CLICK_CAP,
         # 뽑기: 동물이 안 나온 나머지를 코인 : 보석 = COIN_GEM_SPLIT 로 나눔, 보석이 나오면 GACHA_GEMS 개, 연속 뽑기 MULTI_PULL 회
@@ -107,6 +112,8 @@ def build():
                  "LEGACY_ARCADE_GAME": farm.LEGACY_ARCADE_GAME,
                  "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern,
                  "LIFE_MAPS": list(farm.LIFE_MAPS), "LIFE_SUMS": list(farm.LIFE_SUMS),
+                 "BOOST_KINDS": list(farm.BOOST_KINDS), "BOOST_UNTIL_MAX": farm.BOOST_UNTIL_MAX,
+                 "BOOST_MULT_MAX": farm.BOOST_MULT_MAX,
                  "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX},
         # 레벨디자인 v1 작물 표 (core/balance/legacy_v1.py, 이슈 #153): v1 기록을 v2 로 옮길 때 환불 코인 셈에만 씀
         "legacy_crops": plain(legacy_v1.CROPS_V1),

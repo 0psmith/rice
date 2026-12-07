@@ -172,6 +172,7 @@ def record_hash(total, farm):
     (예전 기록은 word_rain 으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
     바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게).
     평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은 지금 가진 수 그대로)이면 넣지 않습니다.
+    진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로).
     레벨디자인 표 판 번호(table)는 넣지 않습니다: normalize 가 예전 기록을 지금 표로 옮기고 번호를 적으므로 늘 같은 값이고,
     옮기며 회수·환불한 것이 없으면 예전 앱이 만든 해시와 같게 봅니다 (업데이트만 했는데 바뀐 것으로 보지 않게)."""
     total, farm = normalize(total, farm)
@@ -184,6 +185,8 @@ def record_hash(total, farm):
         del farm["basket"]
     if farm["life"] == dict(new_life(), animals=dict(farm["animals"])):    # 평생 누적도 같은 까닭
         del farm["life"]
+    if not farm["boosts"]:                      # 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["boosts"]
     farm.pop("table", None)                     # 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
