@@ -223,7 +223,7 @@ async function sha256Hex(text: string): Promise<string> {
  * (그 항목을 모르는 예전 앱이 쓴 서버 기록과 같게 보이게). 게임별 셈(arcade.by_game)은 게임이 늘 때마다 모양이 달라지고
  * (예전 기록은 word_rain 으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다. 바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면
  * 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게). 평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은
- * 지금 가진 수 그대로)이면 넣지 않습니다. 레벨디자인 표 판 번호(table)도 넣지 않습니다 (normalize 가 늘 지금 판으로 옮김).
+ * 지금 가진 수 그대로)이면 넣지 않습니다. 진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다. 레벨디자인 표 판 번호(table)도 넣지 않습니다 (normalize 가 늘 지금 판으로 옮김).
  * 퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음, 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
  * 파이썬 record_hash 와 같음. */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
@@ -235,6 +235,7 @@ export async function recordHash(total: unknown, farm: unknown, crops?: readonly
   else out.arcade = arcade
   if (canonicalJson(f.basket) === canonicalJson(newBasket())) delete out.basket // 바구니도 같은 까닭: 빈 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
   if (canonicalJson(f.life) === canonicalJson({ ...newLife(), animals: f.animals })) delete out.life // 평생 누적도 같은 까닭
+  if (Object.keys(f.boosts).length === 0) delete out.boosts // 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
   if (canonicalJson(f.quest) === canonicalJson(freshQuest(f))) delete out.quest // 퀘스트 진행도도 같은 까닭 (아직 센 날이 없는 값)
   delete out.table // 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
   return sha256Hex(canonicalJson({ total: t, farm: out }))
@@ -258,6 +259,14 @@ export function summary(total: unknown, farm: unknown, when: unknown = null, cro
   let basket = 0
   for (const e of Object.values(f.basket.crops)) for (const k of Object.values(e.n)) basket += k
   return { level: levelOf(f.exp), coins: f.coins, gems: f.gems, animals: Object.keys(f.animals).length, basket, total: t, time: when }
+}
+
+/** 서버 시각 두 개가 같은 때인지 (글자가 같거나 읽어서 같은 시각, 파이썬 same_time). 하나라도 읽지 못하면 false */
+export function sameTime(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && a !== '' && a === b) return true
+  const ta = toMs(a)
+  const tb = toMs(b)
+  return ta !== null && tb !== null && ta === tb
 }
 
 // ---------- 판단 ----------

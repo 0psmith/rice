@@ -104,12 +104,15 @@ class Controller(QObject):
         clock 은 벽시계(생략하면 time.time). 부스트와 초당 입력·클릭 제한은 단조 시계(mono, 기본 time.monotonic)로 잽니다.
         농장을 읽기 전에 받아 둔 서버 콘텐츠(저장 폴더의 content/)를 먼저 표에 반영합니다 (ui/content_sync.py).
         서버 작물·스킨이 표에 있어야 산 것이 바로 보이기 때문입니다 (표에 없어도 기록에서 지우지는 않음, core/farm.py)."""
-        from ssalmeok.net.policy import server_now
+        from ssalmeok.net import policy as net_policy
         from ssalmeok.ui import content_sync
         content_sync.apply_cached()             # 실패해도 내장 콘텐츠로 계속 (조용히)
+        content_sync.server_now()               # 받아 둔 서버 시각 차이를 먼저 씀 (부스트 끝나는 시각을 읽기 전에)
         total, settings, farm = load()
-        # 퀘스트 하루 경계는 서버 시각 추정값 (컴퓨터 시계가 틀려도 서버의 날짜와 같게. 시계를 넣은 테스트는 그 시계)
-        game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total, day_clock=None if clock else server_now)
+        # 부스트가 끝나는 시각(농장 'boosts')은 서버 시각 추정값으로 적고 읽음: 기기 시계가 달라도 같은 때 끝나게 (이슈 #179)
+        # 퀘스트 하루 경계도 서버 시각 추정값 (컴퓨터 시계가 틀려도 서버의 날짜와 같게. 시계를 넣은 테스트는 그 시계)
+        game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total,
+                    wall=None if clock else net_policy.server_now, day_clock=None if clock else net_policy.server_now)
         ctl = cls(game, settings, parent)
         ctl.remember_load(store.last_load_edited, store.last_load_used_edited)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
@@ -331,10 +334,12 @@ class Controller(QObject):
             self.suspect_changed.emit(on)
 
     def check_expired(self):
-        """시간이 다 돼 끝난 부스트가 있으면 알립니다 (상점·뽑기 창의 '사용 중' 표시)."""
+        """시간이 다 돼 끝난 부스트가 있으면 알립니다 (상점·뽑기 창의 '사용 중' 표시).
+        끝난 부스트는 농장 'boosts' 칸에서도 빠지므로 저장할 것으로 표시합니다."""
         self.game.boost_active()                # 시간이 다 됐으면 여기서 끝나고 expired 에 적힘
         self.game.lboost_active()
         if self.game.pop_expired():
+            self.unsaved = True
             self._pending.add("money")
             self.flush()
 

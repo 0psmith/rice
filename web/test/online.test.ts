@@ -360,6 +360,19 @@ describe('시간표', () => {
     expect(c.writes()).toBe(w + 2)
   })
 
+  it('판단하는 동안 농장을 바꾸면 판단이 끝난 뒤 곧 올리기를 걸어 둠 (이슈 #178)', async () => {
+    await started()
+    const on = c.tab.online as unknown as { started: boolean; soon: { active: boolean } }
+    on.started = false // 다시 판단 (LeaseLost·시즌 거절 뒤와 같음)
+    c.tab.online.beginSync(false)
+    c.tab.game.farm.coins += 10 // 사기 흉내
+    c.tab.online.farmChanged()
+    expect(on.soon.active).toBe(false)
+    await c.tab.online.idle()
+    expect(on.started).toBe(true)
+    expect(on.soon.active).toBe(true)
+  })
+
   it('같이 치는 기기는 10초마다 보내고 20초마다 서버 기록으로 맞춤', async () => {
     await asHelper()
     press(c.tab, 3)

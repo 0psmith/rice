@@ -280,11 +280,22 @@ class MailCase(ArcadeCase):
         self.arc.refresh()
         self.idle()
 
-    def claim(self, ids=None):
+    def claim(self, ids=None, upload=True):
+        """받기. upload: 받은 동작이 걸어 둔 곧 올리기(SOON_MS)가 지난 것처럼 올림 (보상이 있는 우편의 '받음'은 그 뒤에 감, 이슈 #178)"""
         started = self.arc.claim(ids)
         self.idle()
+        if upload:
+            self.upload_soon()
         self.idle()                                          # 받음 알린 뒤 우편함을 다시 받음
         return started
+
+    def upload_soon(self):
+        on = self.ctl.online
+        if on.soon.isActive():
+            on.soon.stop()
+            on._upload_soon()
+            self.idle()
+            self.idle()
 
 
 class MailTest(MailCase):
@@ -328,6 +339,42 @@ class MailTest(MailCase):
         self.assertEqual(self.arc.unclaimed(), [])
         self.assertFalse(self.claim())                                    # 받을 것이 없음
         self.assertEqual(self.ctl.game.gems, gems + 30)
+
+    def test_claim_waits_for_upload(self):
+        """보상이 있는 우편의 '받음'은 그 번호가 든 농장을 서버에 올린 뒤에 알림 (이슈 #178)"""
+        self.mail()
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.claim(upload=False)
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+        self.assertEqual(self.arc.unclaimed(), [])                        # 이 농장은 받았으니 받을 것으로 보이지 않음
+        self.assertEqual(self.arcade_calls("claim"), [])                  # 아직 올리지 않음: 서버에 알리지 않음
+        self.assertIsNone(self.cloud.arcade_mail[0]["claimed_at"])
+        self.upload_soon()                                                # 받은 동작이 걸어 둔 곧 올리기
+        self.idle()
+        self.assertEqual(self.cloud.users["u1"]["save"]["farm"]["gems"], gems + 50)
+        self.assertEqual(len(self.arcade_calls("claim")), 1)              # 올린 뒤에 받음을 알림
+        self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
+
+    def test_claim_not_sent_while_upload_fails(self):
+        """농장을 올리지 못하면 '받음'도 알리지 않음: 그 사이 다른 기기가 주 기기가 되어 이 농장이 버려져도
+        서버 우편은 받지 않은 채라 다시 받을 수 있음 (이슈 #178)"""
+        self.mail()
+        self.service("u1")
+        gems = self.ctl.game.gems
+        self.refresh()
+        self.cloud.srv.on("PATCH", "/rest/v1/saves", (500, {"message": "boom"}))
+        self.claim()
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+        self.assertEqual(self.arcade_calls("claim"), [])
+        self.assertIsNone(self.cloud.arcade_mail[0]["claimed_at"])
+        self.cloud.srv.on("PATCH", "/rest/v1/saves", self.cloud._patch_save)    # 다시 닿음: 다음 올리기 뒤에 알림
+        self.ctl.online.periodic()
+        self.idle()
+        self.idle()
+        self.assertEqual(len(self.arcade_calls("claim")), 1)
+        self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
 
     def test_claim_one(self):
         self.mail(rid=1)

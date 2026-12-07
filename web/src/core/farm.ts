@@ -60,6 +60,13 @@ export interface Life {
   gems: number
 }
 
+/** 진행 중인 부스트 (이슈 #179, 파이썬 core/farm.py 'boosts'). until 은 남은 시간이 아니라 끝나는 벽시계 시각(epoch 초, 정수)이라
+ * 저장할 때마다 값이 바뀌지 않습니다. 사기·늘리기·이어 켜기 때만 적고, 켜 둔 것이 끝나면 Game 이 뺍니다. 시즌 초기화에도 남습니다. */
+export interface Boosts {
+  crop?: { id: string; until: number }
+  level?: { mult: number; until: number }
+}
+
 /** 퀘스트 진행도 (이슈 #160·#161, 파이썬 core/farm.py 'quest'). day 날짜(한국 시간)에 센 수 n (gacha 뽑은 횟수, harvest 바구니에 담은 수,
  * sell 판매 동작 수), 그날 처음 본 counts.keys (keys0), 평생 표시 seen (auto, basket_full). 시즌 초기화에도 남음 */
 export interface Quest {
@@ -93,6 +100,7 @@ export interface Farm {
   arcade: Arcade
   basket: Basket
   life: Life
+  boosts: Boosts
   quest: Quest
   /** 레벨디자인 표 판 번호 (이슈 #153). 없으면 v1 표 기록이라 fitTable 이 한 번 옮김 */
   table?: number
@@ -118,6 +126,9 @@ const LEGACY_BY_NAME = new Map(LEGACY_CROPS.map((c) => [c.name, c]))
 const SEASON_KEEP = FARM.SEASON_KEEP
 const LIFE_MAPS = FARM.LIFE_MAPS as ['harvest', 'animals']
 const LIFE_SUMS = FARM.LIFE_SUMS as ['coins', 'gems']
+const BOOST_KINDS = FARM.BOOST_KINDS as ['crop', 'level']
+const BOOST_UNTIL_MAX = FARM.BOOST_UNTIL_MAX
+const BOOST_MULT_MAX = FARM.BOOST_MULT_MAX
 const UNKNOWN_LEVEL_TOP = 10 ** 9 // 표에 없는 작물은 위를 자르지 않음
 
 /** 파이썬 re.match 용 정규식: 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤 (콘텐츠 규칙도 씀) */
@@ -286,9 +297,26 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     arcade: newArcade(),
     basket: newBasket(),
     life: newLife(),
+    boosts: newBoosts(),
     quest: newQuest(),
     table: TABLE_VERSION,
   }
+}
+
+export function newBoosts(): Boosts {
+  return {}
+}
+
+/** 농장 'boosts' 가 없거나 객체가 아니면 빈 것으로 채웁니다 (파이썬 fit_boosts). farm 을 그 자리에서 고치고 boosts 를 돌려줍니다 */
+export function fitBoosts(farm: { boosts?: unknown }): Boosts {
+  if (!isDict(farm.boosts)) farm.boosts = newBoosts()
+  return farm.boosts as Boosts
+}
+
+/** 'boosts' 의 끝나는 시각: 0 이상 BOOST_UNTIL_MAX 이하의 유한한 수면 아래로 내린 정수 초, 아니면 null (파이썬 boost_until) */
+export function boostUntil(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > BOOST_UNTIL_MAX) return null
+  return Math.floor(v)
 }
 
 /** 농장에 'dev' 표시(kind: "debug" / "edited")를 남깁니다. 이미 같거나 더 강한 표시가 있으면 그대로 둡니다
@@ -724,6 +752,36 @@ function readBasket(d: Dict, problems: string[]): Basket {
   return out
 }
 
+/** 진행 중인 부스트 {"crop": {"id", "until"}, "level": {"mult", "until"}} (둘 다 선택). 없으면(예전 저장 파일) 빈 것.
+ * 객체가 아니면 빈 것으로 하고 problems 에 'boosts'. 칸마다 모양만 봅니다: crop 은 id 가 콘텐츠 id 모양, level 은 mult 가 0 보다 크고
+ * BOOST_MULT_MAX 이하의 수, until 은 boostUntil. 아니면 그 칸만 빼고 'boosts.<칸>' (null 은 없는 것과 같음). 이 앱이 모르는 부스트·
+ * 이미 끝난 부스트도 모양이 맞으면 남깁니다 (켤지는 Game 이 규칙 표와 시계로 봄). 모르는 칸은 조용히 뺍니다 (파이썬 _read_boosts 그대로) */
+function readBoosts(d: Dict, problems: string[]): Boosts {
+  const raw = dget(d, 'boosts')
+  const out = newBoosts()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('boosts')
+    return out
+  }
+  for (const kind of BOOST_KINDS) {
+    const e = dget(raw, kind)
+    if (e === undefined || e === null) continue
+    const until = isDict(e) ? boostUntil(dget(e, 'until')) : null
+    if (kind === 'crop') {
+      const id = isDict(e) ? dget(e, 'id') : null
+      if (until === null || typeof id !== 'string' || !ID_RE.test(id)) problems.push('boosts.crop')
+      else out.crop = { id, until }
+    } else {
+      const m = isDict(e) ? dget(e, 'mult') : null
+      const ok = typeof m === 'number' && Number.isFinite(m) && m > 0 && m <= BOOST_MULT_MAX
+      if (until === null || !ok) problems.push('boosts.level')
+      else out.level = { mult: m as number, until }
+    }
+  }
+  return out
+}
+
 /** 평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
  * harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
  * animals 면 아무 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
@@ -856,6 +914,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     arcade: newArcade(),
     basket: newBasket(),
     life: newLife(),
+    boosts: newBoosts(),
     quest: newQuest(),
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
@@ -863,6 +922,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
   farm.basket = readBasket(d, problems) // 바구니 (예전 저장 파일에는 없음: 빈 바구니)
   farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
+  farm.boosts = readBoosts(d, problems) // 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
   farm.quest = readQuest(d, problems) // 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fitQuest 가 채움)
   if (Object.hasOwn(d, 'table')) {
     // 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fitTable 이 옮김. 이상한 값은 없는 것으로

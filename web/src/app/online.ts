@@ -369,6 +369,8 @@ export class Online {
   /** 떠 있는 안내 상자 (새 시즌): 닫힌 뒤 다음 질문을 띄움 */
   private openAsk: Promise<unknown> | null = null
   private queue: Promise<void> = Promise.resolve()
+  /** 판단하는 동안 동작이 있었음 (synced 에서 곧 올리기, 이슈 #178) */
+  private actedWaiting = false
   private pendingWork = 0
   private asker: Asker | null = null
   private readonly listeners = new Set<() => void>()
@@ -702,6 +704,7 @@ export class Online {
     if (forget && engine !== null) this.serial(async () => engine.forget()).catch(() => {})
     this.profile = null
     this.needProfile = false
+    this.actedWaiting = false
     this.started = false
     this.dismissed = false
     this.syncStatus = 'off'
@@ -945,7 +948,12 @@ export class Online {
 
   /** 주 기기에서 농장을 바꿈 (산 것 등): 1분을 기다리지 않고 곧 올립니다 */
   farmChanged(): void {
-    if (this.stopped || this.stale || !this.leader || this.user === null || !this.started || this.helping) return
+    if (this.stopped || this.stale || !this.leader || this.user === null || this.helping) return
+    if (!this.started) {
+      // 켤 때 판단·다시 판단하는 중: 끝나면(synced) 곧 올리도록 기억 (이슈 #178, 파이썬과 같음)
+      this.actedWaiting = true
+      return
+    }
     this.soon.start(SOON_MS)
   }
 
@@ -960,8 +968,9 @@ export class Online {
       this.pushNow(() => this.mirror())
       return
     }
-    if (this.syncStatus === 'conflict' && this.conflict !== null) {
-      void this.askConflict()
+    if (this.syncStatus === 'conflict') {
+      // 서버 기록을 새로 읽고 다시 판단해 물음: 저장해 둔 충돌은 그 사이 다른 기기가 올렸으면 낡았을 수 있음 (이슈 #178)
+      this.beginSync(true)
     } else if (this.started && this.syncStatus !== 'outdated') {
       this.syncStatus = 'syncing'
       this.changed()
@@ -1388,6 +1397,7 @@ export class Online {
 
   // ----- 같이 치기 -----
   private async becameHelper(server: SyncRow | null, d: Decision, backup: string | null, inSession: boolean, quiet: boolean): Promise<void> {
+    this.actedWaiting = false // 이 기기 기록은 서버 기록으로 바뀜: 올릴 것이 없음
     this.wasMain = false
     this.helping = true
     this.started = true
@@ -1766,6 +1776,11 @@ export class Online {
 
   // ----- 상태 -----
   private synced(): void {
+    if (this.actedWaiting) {
+      // 판단하는 동안 한 동작(사기·팔기)이 있음: 1분을 기다리지 않고 곧 올림 (이슈 #178)
+      this.actedWaiting = false
+      this.soon.start(SOON_MS)
+    }
     this.seasonTries = 0
     this.wasMain = true
     this.started = true

@@ -55,7 +55,7 @@ export interface SessionDeps {
   /** 새로 읽은 뒤에도 남길 안내 (기본 sessionStorage) */
   notes?: StorageLike | null
   /** 게임 시계 (시험용) */
-  gameClock?: { clock?: () => number; mono?: () => number }
+  gameClock?: { clock?: () => number; mono?: () => number; wall?: () => number }
   deviceName?: string
   log?: (message: string) => void
   /** 실시간 초인종 통로 (net/live.ts supabaseLive, 없으면 주기 조회만) */
@@ -134,12 +134,15 @@ export class Session {
     this.recordText = this.rawRecord()
     const rec = this.store.loadRecord()
     const farm = rec !== null ? cleanFarm(rec.farm, false, this.tables.cropRows()) : newFarm(this.tables.cropRows())
+    // 부스트가 끝나는 시각(농장 boosts)은 서버 시각 추정값으로 적고 읽음: 기기 시계가 달라도 같은 때 끝나게 (이슈 #179).
+    // 받아 둔 서버 시각 차이는 위 applyCached 가 이미 넣음. 시험이 벽시계를 넣으면 그 시계 (파이썬 from_disk 와 같음)
+    const server = deps.clock ?? CLOCK
     this.game = new Game(farm, {
       total: rec?.total ?? 0,
       tables: this.tables,
       animals: this.policy.animals,
-      // 퀘스트 하루 경계는 서버 시각 추정값 (폰 시계가 틀려도 서버의 날짜와 같게). 시계를 넣은 시험은 그 시계
-      dayClock: deps.gameClock?.clock ?? (() => (deps.clock ?? CLOCK).now() / 1000),
+      // 부스트 끝 시각과 퀘스트 하루 경계(한국 시간 날짜)는 서버 시각 추정값. 시계를 넣은 시험은 그 시계
+      ...(deps.gameClock?.clock ? {} : { wall: () => server.now() / 1000, dayClock: () => server.now() / 1000 }),
       ...deps.gameClock,
     })
     this.game.setRates(this.policy.rates())

@@ -23149,6 +23149,22 @@
    "gems": 1
   }
  ],
+ "retired_boosts": [
+  {
+   "id": "b5",
+   "name": "3분 5배",
+   "mult": 5,
+   "secs": 180
+  }
+ ],
+ "retired_level_boosts": [
+  {
+   "name": "레벨 5배 (3분)",
+   "mult": 5,
+   "secs": 180
+  }
+ ],
+ "carry_level_max_secs": 86400,
  "gem_chance": 0.01,
  "click_cap": 10,
  "gacha": {
@@ -23901,6 +23917,7 @@
    "counts",
    "arcade",
    "life",
+   "boosts",
    "quest"
   ],
   "ID_RE": "^[a-z0-9_]{1,32}$",
@@ -23924,6 +23941,12 @@
    "coins",
    "gems"
   ],
+  "BOOST_KINDS": [
+   "crop",
+   "level"
+  ],
+  "BOOST_UNTIL_MAX": 100000000000,
+  "BOOST_MULT_MAX": 100,
   "COIN_MAX": 1000000000000000,
   "TABLE_VERSION": 2,
   "TABLE_MAX": 1000000,

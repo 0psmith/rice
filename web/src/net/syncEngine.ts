@@ -97,6 +97,7 @@ import {
   normalize,
   oldGemColumns,
   recordHash,
+  sameTime,
   seasonPlan,
   serverNewer,
 } from './syncRules'
@@ -794,6 +795,11 @@ export class SyncEngine {
     if (choice === LOCAL) {
       const meta = await this.fetchMeta() // 고르는 동안 시간이 지났을 수 있음: 올리기 전에 버전을 다시 봄
       this.refuseNewer(meta)
+      if (meta && !(server && sameTime(meta.updated_at, server.updated_at))) {
+        // 고르는 사이 서버 기록이 바뀜(다른 기기가 올림): 상자에 보인 것과 다른 기록을 덮지 않음.
+        // LeaseLostError 로 켤 때 판단을 다시 해 지금 서버 기록으로 다시 묻거나 같이 치기로 (이슈 #178, 파이썬과 같음)
+        throw new LeaseLostError()
+      }
       let name: string | null = null
       if (server) {
         const [st, sf] = this.normalize(server.total, server.farm)
