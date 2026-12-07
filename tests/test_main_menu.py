@@ -58,8 +58,8 @@ class MenuDataTest(unittest.TestCase):
 
     def test_online_off_blocks_mypage_and_ranking(self):
         e = {x["id"]: x for x in menu_entries(online=False)}
-        self.assertEqual({k for k, x in e.items() if x["why"] == OFFLINE}, {"account", "ranking"})
-        self.assertFalse(e["account"]["enabled"])
+        self.assertEqual({k for k, x in e.items() if x["why"] == OFFLINE}, {"ranking"})   # 마이페이지는 열림 (이슈 #156)
+        self.assertTrue(e["account"]["enabled"])
         self.assertTrue(e["shop"]["enabled"])
 
     def test_actions_limit(self):
@@ -225,7 +225,7 @@ class TopBarMenuTest(Case):
 
     def test_each_item_opens_window(self):
         win = self.window()
-        want = {"gacha": "gacha_win", "basket": "basket_win", "arcade": "arcade_win", "account": "account_win",
+        want = {"gacha": "gacha_win", "basket": "basket_win", "arcade": "arcade_win", "account": "mypage_win",
                 "ranking": "social_win", "notice": "notice_win"}
         for item_id, attr in want.items():
             win.toggle_menu()
@@ -260,12 +260,13 @@ class TopBarMenuTest(Case):
         win = self.window()
         win.online.enabled = False
         win.toggle_menu()
-        b = win.menu_panel.buttons["account"]
-        self.assertEqual(b.toolTip(), "마이페이지 (온라인 꺼짐)")
+        b = win.menu_panel.buttons["ranking"]
+        self.assertEqual(b.toolTip(), "순위 (온라인 꺼짐)")
         self.assertTrue(b.dimmed)
         b.click()
         APP.processEvents()
-        self.assertIsNone(win.account_win)
+        self.assertIsNone(win.social_win)
+        self.assertFalse(win.menu_panel.buttons["account"].dimmed)     # 마이페이지는 온라인 기능이 없어도 열림 (통계, 이슈 #156)
         win.run_menu("ranking")                                     # 막힌 항목은 바로 불러도 열리지 않음
         self.assertIsNone(win.social_win)
 

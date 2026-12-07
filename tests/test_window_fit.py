@@ -13,7 +13,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow
 WINDOWS = [("open_shop", "shop_win"), ("open_gacha", "gacha_win"), ("open_settings", "settings_win"),
            ("open_account", "account_win"), ("open_social", "social_win"), ("open_roles", "roles_win"),
            ("open_admin", "admin_win"), ("open_content_admin", "content_win"), ("open_arcade", "arcade_win"),
-           ("open_basket", "basket_win"), ("open_mailbox", "mailbox_win")]
+           ("open_basket", "basket_win"), ("open_mailbox", "mailbox_win"), ("open_mypage", "mypage_win")]
 
 
 def setUpModule():
