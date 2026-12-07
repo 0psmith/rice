@@ -249,6 +249,14 @@ export function summary(total: unknown, farm: unknown, when: unknown = null, cro
   return { level: levelOf(f.exp), coins: f.coins, gems: f.gems, animals: Object.keys(f.animals).length, basket, total: t, time: when }
 }
 
+/** 서버 시각 두 개가 같은 때인지 (글자가 같거나 읽어서 같은 시각, 파이썬 same_time). 하나라도 읽지 못하면 false */
+export function sameTime(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && a !== '' && a === b) return true
+  const ta = toMs(a)
+  const tb = toMs(b)
+  return ta !== null && tb !== null && ta === tb
+}
+
 // ---------- 판단 ----------
 /** 서버 기록을 다른 기기가 lease(ms) 안에 썼으면 true. nowMs: 서버 시각 추정 (CLOCK.now()) */
 export function otherDeviceActive(meta: unknown, deviceId: string, nowMs: number, leaseMs: number = LEASE_MS): boolean {

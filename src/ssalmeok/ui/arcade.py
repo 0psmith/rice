@@ -209,6 +209,9 @@ class ArcadeService(QObject):
     def _on_ctl_changed(self, kinds):
         if "online" in kinds and self.mail_user is not None and self._user() != self.mail_user:
             self._set_mail(None, [])                    # 로그아웃·다른 계정: 이전 사용자의 우편은 버림
+            return
+        if "online" in kinds or "all" in kinds:
+            self._send_lost(again=True)                 # 방금 올렸을 수 있음: 기다리던 '받음'을 알림
 
     def _set_mail(self, user, rows):
         if user != self.mail_user:
@@ -233,11 +236,7 @@ class ArcadeService(QObject):
     def _take_mail(self, user, rows):
         """받은 우편함을 둠. 이 농장은 받았는데 서버가 아직 모르는 번호는 '받음'만 다시 알리고, 새 우편이면 알림"""
         self._set_mail(user, rows)
-        if not self._helping():
-            farm_claimed = set(self.ctl.game.farm["arcade"]["claimed"])
-            lost = [m for m in rows if m.get("claimed_at") is None and m["key"] in farm_claimed and not self.expired(m)]
-            if lost:
-                self._send_claim(lost, again=False)
+        self._send_lost(again=False)
         new = [m for m in self.unclaimed() if m["key"] not in self._seen]
         if new:
             self._seen.update(m["key"] for m in new)
@@ -250,16 +249,43 @@ class ArcadeService(QObject):
             return mail_text(game["name"] if game else None, len(new))
         return post_text(new[0].get("title") if len(new) == 1 else None, len(new))
 
+    def _server_keys(self):
+        """서버 기록(saves.farm)에 이미 들어 있다고 확인한 받은 번호 (마지막으로 올리거나 받은 농장의 것)"""
+        on = self._online()
+        if on is None:
+            return set()
+        try:
+            return on.sync.server_claimed()
+        except Exception:                               # 동기화를 쓸 수 없음: 아무 번호도 확인하지 못함
+            return set()
+
+    def _send_lost(self, again):
+        """이 농장은 받았는데 서버가 아직 '받음'을 모르는 우편을 알립니다. 보상이 있는 우편은 그 번호가 든 농장을
+        서버에 올린 뒤에만 (_send_claim). 같이 치는 기기·다른 사용자의 우편함·보내는 중이면 하지 않음."""
+        if self._claiming or self._helping() or self.mail_user is None or self.mail_user != self._user():
+            return
+        farm_claimed = set(self.ctl.game.farm["arcade"]["claimed"])
+        lost = [m for m in self.mail if m.get("claimed_at") is None and m["key"] in farm_claimed and not self.expired(m)]
+        if lost:
+            self._send_claim(lost, again=again)
+
     def _send_claim(self, rows, again, save=True):
         """저장한 뒤 서버에 '받음'. 저장하지 못하면 보내지 않음 (claimed 에 남아 보상은 다시 더하지 않고, 다음에 다시).
-        save 가 거짓이면(글만 있는 우편뿐) 저장하지 않고 보냄"""
+        save 가 거짓이면(글만 있는 우편뿐) 저장하지 않고 보냄.
+        보상이 있는 우편은 그 번호가 든 농장이 서버 기록에 올라간 뒤에만 보냅니다(이슈 #178): 먼저 '받음'을 알렸는데 농장을
+        올리기 전에 다른 기기가 주 기기가 되면, 새 주 기기의 농장에는 보상이 없는데 서버는 받았다고 해 다시 받을 수 없음.
+        기다리는 줄은 받은 동작이 곧 올리기를 걸어 두었고(Controller.acted), 올린 뒤 온라인 바뀜(_on_ctl_changed)에서 보냄.
+        그 전에 이 농장이 버려지면(같이 치기로 바뀜) 서버는 받지 않은 채라 새 주 기기에서 다시 받을 수 있음."""
         if save and self.ctl.unsaved and not self.ctl.save_now():
             return False
         on = self._online()
         if on is None or not on.logged_in:
             return False
+        on_server = self._server_keys()
+        rows = [dict(r) for r in rows if not has_reward(r) or r["key"] in on_server]
+        if not rows:                                    # 모두 올리기를 기다림
+            return True
         box = self._mailbox()
-        rows = [dict(r) for r in rows]
 
         def done(_res, _err):                           # 실패해도 다음 refresh 때 다시 (보상은 그대로)
             self._claiming = False
