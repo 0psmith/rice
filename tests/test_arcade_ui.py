@@ -126,7 +126,7 @@ class MenuTest(ArcadeUICase):
         self.svc.enabled = False
         sub = {a.text(): a for a in win.build_menu().actions()[0].menu().actions()}     # 대메뉴
         self.assertTrue(sub["오락실"].isEnabled())
-        self.assertFalse(sub["계정 (온라인 꺼짐)"].isEnabled())         # 온라인 기능이 없으면 계정·순위는 막힘
+        self.assertFalse(sub["마이페이지 (온라인 꺼짐)"].isEnabled())         # 온라인 기능이 없으면 마이페이지·순위는 막힘
 
 
 class ListTest(ArcadeUICase):

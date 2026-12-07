@@ -18,8 +18,9 @@ from ssalmeok.view.menu import MENU_COLS, MENU_ITEMS, OFFLINE, SOON, menu_entrie
 from test_ui_fixes import Case
 from test_window import APP
 
-NAMES = ["상점", "뽑기", "바구니", "오락실", "도전과제", "계정", "순위", "도움말", "공지"]
+NAMES = ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제", "순위", "공지", "도움말"]
 NOT_READY = {"achievements", "help"}
+MENU_BY_ID = {i["id"]: i for i in MENU_ITEMS}
 
 
 def setUpModule():
@@ -39,10 +40,12 @@ def shot(widget_or_pixmap, name):
 # ---------- 목록 규칙 (Qt 없음) ----------
 class MenuDataTest(unittest.TestCase):
     def test_order_names_icons(self):
-        self.assertEqual([i["name"] for i in MENU_ITEMS], NAMES)          # 슬라이드 1·4 와 같은 순서
+        self.assertEqual([i["name"] for i in MENU_ITEMS], NAMES)          # 이슈 #155 의 3x3 순서
         icons = {i["id"]: i["icon"] for i in MENU_ITEMS}
         self.assertEqual((icons["achievements"], icons["account"], icons["ranking"]), ("trophy", "friends", "stats"))
         self.assertEqual(len({i["id"] for i in MENU_ITEMS}), len(MENU_ITEMS))
+        self.assertEqual([i["id"] for i in MENU_ITEMS], ["basket", "shop", "gacha", "account", "arcade", "achievements",
+                                                         "ranking", "notice", "help"])       # id 는 그대로 (계정 -> 마이페이지는 이름만)
 
     def test_not_ready_items(self):
         e = {x["id"]: x for x in menu_entries()}
@@ -53,7 +56,7 @@ class MenuDataTest(unittest.TestCase):
         self.assertTrue(e["basket"]["enabled"])                             # 바구니 창 (#31)
         self.assertEqual((e["shop"]["tip"], e["shop"]["label"]), ("상점", "상점"))
 
-    def test_online_off_blocks_account_and_ranking(self):
+    def test_online_off_blocks_mypage_and_ranking(self):
         e = {x["id"]: x for x in menu_entries(online=False)}
         self.assertEqual({k for k, x in e.items() if x["why"] == OFFLINE}, {"account", "ranking"})
         self.assertFalse(e["account"]["enabled"])
@@ -63,7 +66,7 @@ class MenuDataTest(unittest.TestCase):
         """이어진 동작이 없으면 준비 중 (바구니 창이 생기면 동작만 이으면 켜짐: 이슈 #31)"""
         e = {x["id"]: x for x in menu_entries(actions={"shop"})}
         self.assertEqual({k for k, x in e.items() if x["enabled"]}, {"shop"})
-        with mock.patch.dict(MENU_ITEMS[2], {"ready": True}):
+        with mock.patch.dict(MENU_BY_ID["basket"], {"ready": True}):
             self.assertTrue(next(x for x in menu_entries(actions={"basket"}) if x["id"] == "basket")["enabled"])
 
     def test_rows(self):
@@ -214,7 +217,7 @@ class TopBarMenuTest(Case):
         """ready 를 켜고 동작을 이으면 흐린 모양이 저절로 풀림 (바구니 #31 이 이렇게 켜짐)"""
         win = self.window()
         actions = {"shop": win.open_shop, "achievements": lambda: None}
-        with mock.patch.dict(MENU_ITEMS[4], {"ready": True}), mock.patch.object(win, "menu_actions", lambda: actions):
+        with mock.patch.dict(MENU_BY_ID["achievements"], {"ready": True}), mock.patch.object(win, "menu_actions", lambda: actions):
             win.toggle_menu()
             APP.processEvents()
             self.assertFalse(win.menu_panel.buttons["achievements"].dimmed)
@@ -258,7 +261,7 @@ class TopBarMenuTest(Case):
         win.online.enabled = False
         win.toggle_menu()
         b = win.menu_panel.buttons["account"]
-        self.assertEqual(b.toolTip(), "계정 (온라인 꺼짐)")
+        self.assertEqual(b.toolTip(), "마이페이지 (온라인 꺼짐)")
         self.assertTrue(b.dimmed)
         b.click()
         APP.processEvents()
@@ -290,8 +293,8 @@ class ContextMenuTest(Case):
         self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
         sub = menu.actions()[0].menu()
         self.assertIs(sub.parentWidget(), menu)
-        self.assertEqual(self.texts(sub), ["상점", "뽑기", "바구니", "오락실", "도전과제 (준비 중)", "계정", "순위",
-                                           "도움말 (준비 중)", "공지"])
+        self.assertEqual(self.texts(sub), ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제 (준비 중)", "순위",
+                                           "공지", "도움말 (준비 중)"])
         self.assertEqual([a.isEnabled() for a in sub.actions()], [x["enabled"] for x in menu_entries()])
         menu.popup(win.mapToGlobal(QPoint(100, 60)))
         APP.processEvents()
