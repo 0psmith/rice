@@ -62,8 +62,9 @@ from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
 FAST_MS = 5 * 1000                  # 같이 치기 일(보내기·받아 맞추기·우편함 읽기·켜 있음)을 볼 간격. 각 일의 간격은 net.sync
-SOON_MS = 3 * 1000                  # 주 기기: 사기·뽑기·꾸미기처럼 농장을 바꾸면 1분을 기다리지 않고 이만큼 뒤에 올림 (연달아 사면 모아서 한 번)
-SOON_KINDS = frozenset({"crops", "animals", "cosmetics"})   # 이 바뀜이 있으면 곧 올림 (키 입력의 money, 서버 기록 받기·초기화의 all 은 1분마다)
+SOON_MS = 3 * 1000                  # 주 기기: 사기·팔기·뽑기·우편 받기·꾸미기처럼 사용자가 농장을 바꾸면 1분을 기다리지 않고 이만큼 뒤에 올림
+#                                     (연달아 하면 모아서 한 번). Controller.acted 로 앎: 바뀐 종류로 고르면 코인만 바뀌는 동작(판매·우편 코인·
+#                                     부스트)이 빠져, 그 1분 사이 주 기기를 넘기면 사라짐 (이슈 #173). 키 입력으로 바뀌는 것은 1분마다
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
 EDITED_NOTICE = "저장 파일이 앱 밖에서 바뀌어서 서버에 있는 기록으로 맞췄어요."
@@ -172,7 +173,7 @@ class OnlineService(QObject):
         self.soon.setSingleShot(True)
         self.soon.setInterval(SOON_MS)
         self.soon.timeout.connect(self._upload_soon)
-        ctl.changed.connect(self._on_ctl_changed)
+        ctl.acted.connect(self._on_ctl_acted)
         ctl.guard = self.block_reason
         ctl.blocked.connect(self._on_blocked)
 
@@ -899,11 +900,9 @@ class OnlineService(QObject):
             return
         self.periodic()
 
-    def _on_ctl_changed(self, kinds):
-        """주 기기에서 농장을 바꿨으면(산 것 등) 곧 올리도록 예약합니다. 같이 치는 기기가 더 빨리 보고,
-        주 기기를 넘기는 순간 아직 안 올린 구매가 빠지는 일이 줄어듭니다."""
-        if not (SOON_KINDS & set(kinds)):
-            return
+    def _on_ctl_acted(self):
+        """주 기기에서 사용자가 농장을 바꿨으면(사기·팔기·우편 받기 등) 곧 올리도록 예약합니다. 같이 치는 기기가 더 빨리 보고,
+        주 기기를 넘기는 순간 아직 안 올린 것이 빠지는 일이 줄어듭니다. 창 설정만 바뀐 것이면 올릴 것이 없어 서버에 가지 않습니다(periodic 의 dirty)."""
         if not self.enabled or self.closed or not self.logged_in or not self.started or self.helping:
             return
         self.soon.start()
