@@ -96,6 +96,14 @@ export interface FarmConsts {
   TABLE_VERSION: number
   /** 'table' 로 받아 두는 가장 큰 번호 (파이썬 farm.TABLE_MAX) */
   TABLE_MAX: number
+  /** 농장 quest.n 의 칸·quest.seen 의 값 모양 (파이썬 farm.QUEST_NAME_RE, fullmatch) */
+  QUEST_NAME_RE: string
+  /** quest.seen 에 남기는 값 수 (파이썬 balance/quests.py SEEN_MAX) */
+  SEEN_MAX: number
+  /** 그날 센 수 quest.n 의 칸 (뽑은 횟수, 바구니에 담은 수, 판매 동작 수) */
+  QUEST_COUNTERS: string[]
+  /** 평생 표시 quest.seen 의 이름 (자동 수확을 가진 적 있음, 바구니를 꽉 채운 적 있음) */
+  SEEN_KEYS: string[]
 }
 
 /** 레벨디자인 v1 작물 한 줄 (파이썬 core/balance/legacy_v1.py 의 CROPS_V1). levels[i] = [i+1 레벨 수확 코인, i+1 레벨로 올리는 비용] */

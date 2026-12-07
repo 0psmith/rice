@@ -77,7 +77,7 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
-      'table',
+      'quest', 'table',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -101,6 +101,7 @@ describe('newFarm', () => {
       basket: { cap: 100, crops: {} },
       life: { harvest: {}, animals: {}, coins: 0, gems: 0 },
       boosts: {},
+      quest: { day: '', keys0: 0, n: {}, seen: [] },
       table: FARM.TABLE_VERSION,
     })
   })
@@ -562,15 +563,15 @@ describe('오락실 arcade (2.8.0)', () => {
     }
   })
 
-  it('claimed: 이상한 항목은 빼고(문제), 목록이 아니면 빈 목록, 뒤에서 CLAIMED_KEEP(20)개', () => {
+  it('claimed: 이상한 항목은 빼고(문제), 목록이 아니면 빈 목록, 뒤에서 CLAIMED_KEEP(50)개', () => {
     let r = cleanFarmReport({ arcade: { claimed: [1, -1, true, '2', null, 2.5, 7] } })
     expect(r.farm.arcade.claimed).toEqual([1, 7])
     expect(r.problems).toEqual(['arcade'])
     r = cleanFarmReport({ arcade: { claimed: 'x' } })
     expect(r.farm.arcade.claimed).toEqual([])
     expect(r.problems).toEqual(['arcade'])
-    r = cleanFarmReport({ arcade: { claimed: Array.from({ length: 30 }, (_, i) => i) } })
-    expect(r.farm.arcade.claimed).toEqual(Array.from({ length: 20 }, (_, i) => i + 10))
+    r = cleanFarmReport({ arcade: { claimed: Array.from({ length: 60 }, (_, i) => i) } })
+    expect(r.farm.arcade.claimed).toEqual(Array.from({ length: 50 }, (_, i) => i + 10))
     expect(r.problems).toEqual([])
   })
 
@@ -673,7 +674,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
   it('SEASON_KEEP 은 파이썬과 같은 목록이다', () => {
     expect(FARM.SEASON_KEEP).toEqual([
       'skins', 'skin', 'effects', 'fonts', 'font', 'gems',
-      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life', 'boosts',
+      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life', 'boosts', 'quest',
     ])
   })
 })

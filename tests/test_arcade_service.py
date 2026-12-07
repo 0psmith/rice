@@ -1,6 +1,7 @@
 """오락실 판 흐름(ui/arcade.py 의 ArcadeService)과 Controller.arcade_* 테스트: 판 시작·끝, 보석(서버 값과 앱 쪽 남은 수 중 작은 쪽),
 로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(앱 규칙, 다시 보내지 않음), 같이 치는 기기(0개), 주간 보상 우편함(직접 받기, 한 번만).
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 화면 없이(offscreen) 돕니다."""
+import contextlib
 import gc
 import copy
 import time
@@ -439,18 +440,24 @@ class MailTest(MailCase):
         self.assertIsNotNone(self.cloud.arcade_mail[0]["claimed_at"])
 
     def test_many_mail_at_most_claimed_keep_per_claim(self):
-        """CLAIMED_KEEP(20)보다 많으면 한 번에 20개만: 밀려난 번호를 두 번 주지 않음"""
-        for i in range(1, 26):
+        """CLAIMED_KEEP 보다 많으면 한 번에 그만큼만: 밀려난 번호를 두 번 주지 않음.
+        서버 우편함은 최근 30통만 보여 주므로 CLAIMED_KEEP(50)을 20 으로 낮춰 봄"""
+        keep = 20
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch("ssalmeok.ui.arcade.CLAIMED_KEEP", keep))
+        stack.enter_context(mock.patch("ssalmeok.core.game.CLAIMED_KEEP", keep))
+        for i in range(1, keep + 6):
             self.mail(rid=i)
         self.service("u1")
         gems = self.ctl.game.gems
         self.refresh()
         self.claim()
-        self.assertEqual(self.ctl.game.gems, gems + 20 * 50)
-        self.assertEqual(sum(m["claimed_at"] is not None for m in self.cloud.arcade_mail), 20)
+        self.assertEqual(self.ctl.game.gems, gems + keep * 50)
+        self.assertEqual(sum(m["claimed_at"] is not None for m in self.cloud.arcade_mail), keep)
         self.claim()
-        self.assertEqual(self.ctl.game.gems, gems + 25 * 50)
-        self.assertEqual(len(self.bonuses), 25)
+        self.assertEqual(self.ctl.game.gems, gems + (keep + 5) * 50)
+        self.assertEqual(len(self.bonuses), keep + 5)
         self.assertFalse(self.claim())
 
     def test_not_logged_in_no_inbox(self):

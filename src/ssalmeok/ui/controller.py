@@ -110,8 +110,9 @@ class Controller(QObject):
         content_sync.server_now()               # 받아 둔 서버 시각 차이를 먼저 씀 (부스트 끝나는 시각을 읽기 전에)
         total, settings, farm = load()
         # 부스트가 끝나는 시각(농장 'boosts')은 서버 시각 추정값으로 적고 읽음: 기기 시계가 달라도 같은 때 끝나게 (이슈 #179)
+        # 퀘스트 하루 경계도 서버 시각 추정값 (컴퓨터 시계가 틀려도 서버의 날짜와 같게. 시계를 넣은 테스트는 그 시계)
         game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total,
-                    wall=None if clock else net_policy.server_now)
+                    wall=None if clock else net_policy.server_now, day_clock=None if clock else net_policy.server_now)
         ctl = cls(game, settings, parent)
         ctl.remember_load(store.last_load_edited, store.last_load_used_edited)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
@@ -394,15 +395,16 @@ class Controller(QObject):
         names = list(self.game.farm["basket"]["crops"])
         if not names:
             return None
-        total = sum(self._sell_one(name) or 0 for name in names)
+        total = sum(self._sell_one(name, quest=i == 0) or 0 for i, name in enumerate(names))   # 일일 퀘스트 '판매'는 한 번
         self.emit({"money"}, save_now=True)
         return total
 
-    def _sell_one(self, name):
-        """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다."""
+    def _sell_one(self, name, quest=True):
+        """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다.
+        quest: 일일 퀘스트 '판매'를 셀지 (Game.sell)."""
         e = self.game.farm["basket"]["crops"].get(name)
         count, coins0 = sum(e["n"].values()) if e else 0, self.game.farm["coins"]
-        coins = self.game.sell(name)
+        coins = self.game.sell(name, quest=quest)
         if coins is None:
             return None
         self._log("sell", {"crop": name, "count": count, "coins": coins, "bal": [coins0, self.game.farm["coins"]]})

@@ -40,6 +40,7 @@ import {
   fitBoosts,
   fitLife,
   boostUntil,
+  fitQuest,
   fitTable,
   knownCrops,
   newCrop,
@@ -53,6 +54,7 @@ import { levelOf, nextLevelInfo } from './levels'
 import { MacroGuard } from './macro'
 import { type Rates, DEFAULT_RATES, cleanRates, sameRates } from './rates'
 import { type Rng, defaultRng } from './rng'
+import { kstDay } from './time'
 
 export type { Rng } from './rng'
 
@@ -118,6 +120,8 @@ export interface GameOptions {
   clock?: () => number
   /** 부스트가 끝나는 시각을 농장에 적는 벽시계(초). 없으면 clock (앱은 서버 시각 추정값) */
   wall?: () => number
+  /** 퀘스트 하루 경계(한국 시간 날짜)를 정하는 벽시계(초). 없으면 clock. 앱은 서버 시각 추정값을 넣음 */
+  dayClock?: () => number
   /** 지금 쓰는 콘텐츠 표 (작물·스킨·효과·글꼴) */
   tables: ContentTables
   /** 지금 쓰는 펫 목록 (내장 + 서버) */
@@ -159,6 +163,8 @@ export class Game {
   readonly clock: () => number
   readonly mono: () => number
   readonly wall: () => number
+  /** 퀘스트 하루 경계 (파이썬 Game.day_clock) */
+  readonly dayClock: () => number
   rng: Rng
   /** 진행 중인 작물 부스트 (until 은 mono 기준, at 은 wall 기준 끝나는 시각: 농장 boosts.crop 에 적는 값) */
   boost: { id: string; mult: number; until: number; at: number } | null = null
@@ -194,6 +200,7 @@ export class Game {
     this.clock = opts.clock ?? (() => Date.now() / 1000)
     this.mono = opts.mono ?? opts.clock ?? (() => performance.now() / 1000)
     this.wall = opts.wall ?? this.clock
+    this.dayClock = opts.dayClock ?? this.clock
     this.rng = opts.rng ?? defaultRng
     this.total = opts.total ?? 0
     this.lastPress = this.clock()
@@ -202,6 +209,7 @@ export class Game {
     fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
     fitBasket(this.farm) // 바구니: 없으면 빈 바구니
     fitLife(this.farm) // 평생 누적: 없으면 0, 동물은 가진 수 이상
+    fitQuest(this.farm) // 퀘스트 진행도: 없으면 기본값, 평생 표시는 지금 농장에서
     fitBoosts(this.farm) // 진행 중인 부스트: 없으면 빈 것
     this.loadBoosts() // 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
     this.tableMoved = fitTable(this.farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (이슈 #153)
@@ -396,17 +404,58 @@ export class Game {
     e.coins += value
     const life = this.farm.life.harvest
     setOwn(life, name, (hasOwn(life, name) ? life[name] : 0) + k) // 평생 수확 수 (담은 것만)
+    this.questAdd('harvest', k) // 일일 퀘스트 '수확' (손·자동·같이 치는 기기 모두)
+    if (this.basketUsed() >= this.basketCap()) this.questSeen('basket_full') // 도전과제 '바구니를 꽉 채워 봤음'
     return value
   }
 
+  // ----- 퀘스트 진행도 (농장 'quest', 파이썬 Game.quest_roll 등. 웹에는 퀘스트 화면이 없고 세기만 함) -----
+  /** 퀘스트 하루의 오늘 날짜 'YYYY-MM-DD' (한국 시간, dayClock 기준) */
+  questToday(): string {
+    return kstDay(this.dayClock())
+  }
+
+  /** 날짜가 지났으면 일일 카운터를 새로 셉니다 (day 를 오늘로, keys0 를 지금 평생 키 입력으로, n 을 비움). day 가 오늘보다 뒤면 그대로.
+   * keys0 가 지금 평생 키 입력보다 크면 내립니다. 바뀌었으면 true */
+  questRoll(): boolean {
+    const q = this.farm.quest
+    const keys = this.farm.counts.keys
+    const today = this.questToday()
+    if (q.day < today) {
+      q.day = today
+      q.keys0 = keys
+      q.n = {}
+      return true
+    }
+    if (q.keys0 > keys) {
+      q.keys0 = keys
+      return true
+    }
+    return false
+  }
+
+  /** 오늘 카운터 kind('gacha' / 'harvest' / 'sell')에 k 를 더함 (먼저 questRoll) */
+  private questAdd(kind: string, k = 1): void {
+    this.questRoll()
+    const n = this.farm.quest.n
+    setOwn(n, kind, (hasOwn(n, kind) ? n[kind] : 0) + k)
+  }
+
+  /** 평생 표시(seen)에 name 을 남김 */
+  private questSeen(name: string): void {
+    const seen = this.farm.quest.seen
+    if (!seen.includes(name)) seen.push(name)
+  }
+
   /** 바구니의 작물 name 을 한꺼번에 팝니다 (그 작물이 지금 표에 없어도 값이 적혀 있어 팔 수 있음).
-   * 받은 코인을 돌려주고, 담긴 것이 없으면 null. */
-  sell(name: string): number | null {
+   * 받은 코인을 돌려주고, 담긴 것이 없으면 null. quest: 일일 퀘스트 '판매'를 한 번 셀지 (일괄 판매는 첫 작물만 true) */
+  sell(name: string, quest = true): number | null {
     const crops = this.farm.basket.crops
     if (!hasOwn(crops, name)) return null
     const e = crops[name]
     delete crops[name]
     this.earnCoins(e.coins)
+    if (quest) this.questAdd('sell')
     return e.coins
   }
 
@@ -653,7 +702,10 @@ export class Game {
     this.farm.coins -= price
     if (act === 'crop') this.farm.crops.push(newCrop(id))
     else if (act === 'level') (this.cropState(id) as CropState).level += 1
-    else if (act === 'auto') this.farm.auto = true
+    else if (act === 'auto') {
+      this.farm.auto = true
+      this.questSeen('auto') // 도전과제 '자동 수확을 구매함' (시즌 초기화로 꺼져도 남음)
+    }
     else if (act === 'basket') this.farm.basket.cap += BASKET.BASKET_STEP
     else if (act === 'skin') this.farm.skins.push(id)
     else if (act === 'font') this.farm.fonts.push(id)
@@ -684,6 +736,7 @@ export class Game {
 
   /** 키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 평생 키 입력, 경험치, 작물 성장. 자동 수확한 개수 */
   countPresses(n: number): number {
+    this.questRoll() // 오늘 처음 친 키면 하루 시작 값(keys0)을 이 키 전으로 적음
     this.total += n
     this.farm.counts.keys += n
     this.addExp(n)
@@ -704,6 +757,7 @@ export class Game {
     const c = Math.max(0, Math.min(intOr0(clicks), REMOTE_MAX_CLICKS))
     const sent = Math.max(0, Math.min(intOr0(gems), REMOTE_MAX_GEMS))
     let harvested = 0
+    this.questRoll() // 타자 진행도의 하루 시작 값은 이 입력 전
     if (p) {
       this.total += p
       this.addExp(p)
@@ -836,6 +890,7 @@ export class Game {
     fitArcade(farm)
     fitBasket(farm)
     fitLife(farm)
+    fitQuest(farm)
     fitBoosts(farm)
     this.tableMoved = fitTable(farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기)
     this.best = 0
@@ -969,6 +1024,7 @@ export class Game {
     this.gems -= cost
     const out: PullResult[] = []
     for (let i = 0; i < k; i++) out.push(this.roll())
+    this.questAdd('gacha', k) // 일일 퀘스트 '뽑기': 뽑은 횟수 (10연속은 10)
     return out
   }
 

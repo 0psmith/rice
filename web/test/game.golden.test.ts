@@ -101,7 +101,9 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
     case 'pay_gems':
       return game.payGems(s.n)
     case 'sell':
-      return game.sell(s.name as string)
+      return game.sell(s.name as string, (s.quest as boolean | undefined) ?? true)
+    case 'quest_roll':
+      return game.questRoll()
     case 'basket':
       return { used: game.basketUsed(), cap: game.basketCap(), free: game.basketFree(), value: game.basketValue(), price: game.basketPrice() }
     case 'table_moved':

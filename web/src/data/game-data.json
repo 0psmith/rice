@@ -23917,7 +23917,8 @@
    "counts",
    "arcade",
    "life",
-   "boosts"
+   "boosts",
+   "quest"
   ],
   "ID_RE": "^[a-z0-9_]{1,32}$",
   "DEV_MARKS": [
@@ -23948,7 +23949,18 @@
   "BOOST_MULT_MAX": 100,
   "COIN_MAX": 1000000000000000,
   "TABLE_VERSION": 2,
-  "TABLE_MAX": 1000000
+  "TABLE_MAX": 1000000,
+  "QUEST_NAME_RE": "[a-z][a-z0-9_]{0,31}",
+  "SEEN_MAX": 64,
+  "QUEST_COUNTERS": [
+   "gacha",
+   "harvest",
+   "sell"
+  ],
+  "SEEN_KEYS": [
+   "auto",
+   "basket_full"
+  ]
  },
  "legacy_crops": [
   {
@@ -25058,7 +25070,7 @@
  ],
  "arcade": {
   "ARCADE_GEMS_MAX": 10000,
-  "CLAIMED_KEEP": 20
+  "CLAIMED_KEEP": 50
  },
  "basket": {
   "BASKET_START": 100,

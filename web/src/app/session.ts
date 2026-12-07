@@ -141,7 +141,8 @@ export class Session {
       total: rec?.total ?? 0,
       tables: this.tables,
       animals: this.policy.animals,
-      ...(deps.gameClock?.clock ? {} : { wall: () => server.now() / 1000 }),
+      // 부스트 끝 시각과 퀘스트 하루 경계(한국 시간 날짜)는 서버 시각 추정값. 시계를 넣은 시험은 그 시계
+      ...(deps.gameClock?.clock ? {} : { wall: () => server.now() / 1000, dayClock: () => server.now() / 1000 }),
       ...deps.gameClock,
     })
     this.game.setRates(this.policy.rates())
@@ -294,11 +295,11 @@ export class Session {
   }
 
   /** 작물 하나를 팔고 플레이 기록(sell)을 남김 (파이썬 Controller.sell: 판 수, 받은 코인, 앞뒤 코인) */
-  private sellOne(name: string): number | null {
+  private sellOne(name: string, quest = true): number | null {
     const e = Object.hasOwn(this.game.farm.basket.crops, name) ? this.game.farm.basket.crops[name] : null
     const count = e ? Object.values(e.n).reduce((a, b) => a + b, 0) : 0
     const coins0 = this.game.farm.coins
-    const coins = this.game.sell(name)
+    const coins = this.game.sell(name, quest)
     if (coins === null) return null
     this.playLog.record('sell', { crop: name, count, coins, bal: [coins0, this.game.farm.coins] })
     return coins
@@ -312,7 +313,7 @@ export class Session {
       const names = Object.keys(this.game.farm.basket.crops)
       if (!names.length) return false
       let total = 0
-      for (const name of names) total += this.sellOne(name) ?? 0 // 작물마다 한 줄씩 기록
+      names.forEach((name, i) => (total += this.sellOne(name, i === 0) ?? 0)) // 작물마다 한 줄씩 기록, 일일 퀘스트 '판매'는 한 번
       got = total
       return true
     })
