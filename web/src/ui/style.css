@@ -257,6 +257,16 @@ body {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* 누를 수 있는 보석 표시: 버튼 기본 모양을 지워 옆의 코인과 같게 보임 */
+.money-btn {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 .icon {
   width: 16px;
   height: 16px;

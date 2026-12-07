@@ -53,6 +53,19 @@ test('농장 (이 폰이 주 기기)', async ({ page }) => {
   expect(real).toEqual([])
 })
 
+test('농장: 보석을 누르면 3시간 한도 안내', async ({ page }) => {
+  const { real } = await open(page, 'main')
+  await expect(page.locator('.crop-card')).toHaveCount(5)
+  await page.locator('.money-btn').tap()
+  const toast = page.locator('.toast.on')
+  await expect(toast).toContainText('3시간마다 받을 수 있는 보석')
+  await expect(toast).toContainText(/터치 \d+ \/ 30 · 흔들기 \d+ \/ 10/)
+  await expect(toast).toContainText('뒤에 다시 차요')
+  await page.waitForTimeout(400) // 안내가 다 떠오를 때까지
+  await page.screenshot({ path: `${OUT}/farm-gem-limit.png` })
+  expect(real).toEqual([])
+})
+
 test('바구니 (열기 / 펼치기 / 판매 / 모두 팔기)', async ({ page }) => {
   const { real } = await open(page, 'main')
   const bar = page.locator('.basket-bar')

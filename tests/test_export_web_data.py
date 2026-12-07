@@ -76,11 +76,12 @@ class ExportWebDataTest(unittest.TestCase):
 
     def test_shake_numbers(self):
         s = self.data["shake"]
-        self.assertEqual(s["SHAKE_DAY_MAX"], 10)
+        self.assertEqual(s["SHAKE_PERIOD_MAX"], 10)
         self.assertEqual(s, {"SHAKE_FIRST_MIN": 60, "SHAKE_FIRST_MAX": 120, "SHAKE_GAP_MIN": 180, "SHAKE_GAP_MAX": 300,
                              "SHAKE_AWAY_RATE": 0.5, "SHAKE_WINDOW": 30, "SHAKE_NEED": 3, "SHAKE_GEMS_MIN": 1,
-                             "SHAKE_GEMS_MAX": 2, "SHAKE_DAY_MAX": 10, "SHAKE_TAP_NEED": 5, "TAP_GEM_MIN": 50,
-                             "TAP_GEM_MAX": 150, "TAP_GEM_DAY_MAX": 20})
+                             "SHAKE_GEMS_MAX": 2, "SHAKE_PERIOD_MAX": 10, "SHAKE_TAP_NEED": 5, "TAP_GEM_MIN": 50,
+                             "TAP_GEM_MAX": 150, "TAP_GEM_PERIOD_MAX": 30, "GEM_PERIOD_HOURS": 3})
+        self.assertEqual(24 % shake.GEM_PERIOD_HOURS, 0)      # 한국 시간 0시에 맞는 고정 구간
         self.assertEqual(shake.SHAKE_GAP_MIN, 180)
 
     def test_server_and_policy(self):

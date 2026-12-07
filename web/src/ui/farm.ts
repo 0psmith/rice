@@ -3,8 +3,10 @@
 // 파이썬 ui/main/topbar.py, cards.py, mini.py, animals.py 의 자리입니다. 글자는 ui/view.ts 에서.
 //  - 바구니가 꽉 차면 카드가 '꽉 참' 모양이 되고, 수확을 누르면 짧은 안내(FULL_NOTE)만 뜹니다 (파이썬 Controller.harvest 의 note).
 //  - 터치: pointerdown 하나 = 키 입력 1번 (여러 손가락이면 손가락 수만큼). 두 번 눌러 확대·길게 눌러 메뉴는 막음 (touch-action, contextmenu).
-//  - 보석은 늘 online.displayGems() (같이 치는 동안 보낸 흔들기 보석까지 보임).
+//  - 보석은 늘 online.displayGems() (같이 치는 동안 보낸 흔들기 보석까지 보임). 보석을 누르면 이번 3시간 구간에 터치·흔들기로
+//    받은 수 / 한도와 다시 차기까지 남은 시간을 잠깐 보여 줌 (gemLimitText, 이슈 #172).
 import type { CropState } from '../core/farm'
+import { gemPeriodLeftMs } from '../core/shake'
 import { fmt } from '../core/fmt'
 import type { Refresh } from '../app/session'
 import { FULL_NOTE } from '../view/basketText'
@@ -12,7 +14,7 @@ import { type App, type TabDef, h } from './app'
 import { BasketPanel } from './basket'
 import { grantGems } from './shakeBand'
 import { Backdrop } from './theme'
-import { CARD_TEXT, LOCK, boostText, commas, cropCard, fullText, levelProgress, ratesBadge, statusTip, syncDot } from './view'
+import { CARD_TEXT, LOCK, boostText, commas, cropCard, fullText, gemLimitText, levelProgress, ratesBadge, statusTip, syncDot } from './view'
 import { AnimalArt, Walkers } from './walkers'
 
 const COIN_IMG = 'res/images/coin_16px.png'
@@ -36,11 +38,14 @@ export class TopBar {
   private readonly rates = h('button', { class: 'rates', type: 'button' })
   private readonly boosts = h('span', { class: 'boosts' })
   private readonly dot = h('button', { class: 'sync-dot', type: 'button', 'aria-label': '동기화 상태' })
+  /** 보석 (누르면 이번 구간에 받은 보석·남은 시간 안내) */
+  private readonly gemBtn = h('button', { class: 'money money-btn', type: 'button', 'aria-label': '보석, 누르면 받은 보석 한도 보기' }, h('img', { src: GEM_IMG, alt: '', class: 'icon' }), this.gems)
   private rateTip = ''
 
   constructor(private readonly app: App) {
     this.rates.addEventListener('click', () => app.toast(this.rateTip))
     this.dot.addEventListener('click', () => app.toast(this.dotTip()))
+    this.gemBtn.addEventListener('click', () => app.toast(this.gemTip()))
     this.el = h(
       'header',
       { class: 'topbar' },
@@ -50,7 +55,7 @@ export class TopBar {
         this.lvl,
         h('div', { class: 'lvl-bar' }, this.bar),
         h('span', { class: 'money' }, h('img', { src: COIN_IMG, alt: '코인', class: 'icon' }), this.coins),
-        h('span', { class: 'money' }, h('img', { src: GEM_IMG, alt: '보석', class: 'icon' }), this.gems),
+        this.gemBtn,
         this.dot,
       ),
       h('div', { class: 'top-row small' }, this.sub, this.rates, this.boosts),
@@ -69,6 +74,15 @@ export class TopBar {
       helpers: o.helpers,
       serverVersion: o.serverVersion,
     }
+  }
+
+  /** 이번 구간에 터치·흔들기로 받은 보석과 한도가 다시 차기까지 남은 시간 (누른 순간의 값) */
+  private gemTip(): string {
+    return gemLimitText({
+      tap: this.app.tapGems.periodClaimed(),
+      shake: this.app.shake.ctl.schedule.periodClaimed(),
+      leftMs: gemPeriodLeftMs(Date.now()),
+    })
   }
 
   private dotTip(): string {
