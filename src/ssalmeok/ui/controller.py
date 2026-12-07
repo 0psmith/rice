@@ -65,6 +65,7 @@ class Controller(QObject):
     changed = Signal(object)                    # frozenset: 바뀐 종류 (위 docstring)
     blocked = Signal(str)                       # 같이 치기 중이라 농장을 바꾸는 동작을 막음 (막은 이유 글)
     suspect_changed = Signal(bool)              # 매크로 의심이 켜짐(True) / 풀림(False)
+    acted = Signal()                            # 사용자가 한 동작을 바로 저장함 (emit 의 save_now: 사기·팔기·우편·설정 등). 온라인 쪽이 곧 올림
     note = Signal(str)                          # 잠깐 보일 짧은 안내 (예: 바구니가 꽉 차 수확하지 못함. 상자는 띄우지 않음)
 
     def __init__(self, game, settings, parent=None):
@@ -176,6 +177,7 @@ class Controller(QObject):
             self.changed.emit(frozenset(kinds))
         if save_now:
             self.save_now()
+            self.acted.emit()
 
     @contextmanager
     def hold(self):

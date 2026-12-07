@@ -13,6 +13,7 @@ from net_fake import closed_url, free_ports
 from online_fake import KEY, FakeCloud, MemStore, browser_return, iso
 from test_window import APP, WindowCase
 
+from ssalmeok.core.balance.arcade import MAIL_KEY_BASE  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
@@ -1092,6 +1093,57 @@ class MultiDeviceTest(OnlineCase):
         self.settle(a, b)
         self.assertEqual(b.game.farm["crops"][0]["level"], a.game.farm["crops"][0]["level"])
         self.assertFalse(b.svc.soon.isActive())                 # 같이 치는 기기는 올리지 않음
+
+    def hand_over(self, a, b):
+        """같이 치는 b 가 [여기를 주 기기로], 주 기기였던 a 는 같이 치기로"""
+        b.asker.take_over_choice = True
+        b.ctl.buy("level", b.game.farm["crops"][0]["id"])       # 막힘 -> [여기를 주 기기로]
+        APP.processEvents()
+        self.settle(a, b)
+        self.assertFalse(b.svc.helping)
+        a.svc.touch()
+        self.settle(a, b)
+        self.assertTrue(a.svc.helping)
+
+    def soon_upload(self, a, b):
+        self.assertTrue(a.svc.soon.isActive())                  # 코인만 바뀐 동작도 곧 올림 (이슈 #173)
+        a.svc.soon.stop()
+        a.svc._upload_soon()                                    # SOON_MS 가 지난 것처럼
+        self.settle(a, b)
+
+    def test_sale_survives_hand_over(self):
+        a, b = self.pair(100)
+        crop = a.game.farm["crops"][0]["id"]
+        a.game.farm["basket"]["crops"][crop] = {"n": {"1": 10}, "coins": 2000}
+        a.svc.periodic()
+        self.settle(a, b)
+        coins = self.server()["farm"]["coins"]
+        self.assertEqual(a.ctl.sell_all(), 2000)
+        self.soon_upload(a, b)
+        self.assertEqual(self.server()["farm"]["coins"], coins + 2000)
+        self.hand_over(a, b)
+        self.assertEqual((a.game.farm["coins"], b.game.farm["coins"]), (coins + 2000, coins + 2000))
+        self.assertEqual(self.server()["farm"]["basket"]["crops"], {})
+
+    def test_mail_coins_survive_hand_over(self):
+        a, b = self.pair(100)
+        coins = self.server()["farm"]["coins"]
+        key = MAIL_KEY_BASE + 7
+        self.assertIsNotNone(a.ctl.mail_bonus(key, 0, 2000))    # 물건 없이 코인만 (서버에는 곧 '받음'으로 남음)
+        self.soon_upload(a, b)
+        self.hand_over(a, b)
+        self.assertEqual((a.game.farm["coins"], b.game.farm["coins"]), (coins + 2000, coins + 2000))
+        self.assertIn(key, self.server()["farm"]["arcade"]["claimed"])
+
+    def test_settings_do_not_upload(self):
+        a, b = self.pair(100)
+        posted = len(self.saves_posted())
+        a.ctl.set_switch("bg_anim", False)                      # 창 설정은 올리는 기록이 아님: 서버에 가지 않음
+        if a.svc.soon.isActive():
+            a.svc.soon.stop()
+            a.svc._upload_soon()
+            self.settle(a, b)
+        self.assertEqual(len(self.saves_posted()), posted)
 
     def test_take_over_swaps_roles_without_loss(self):
         a, b = self.pair(100)

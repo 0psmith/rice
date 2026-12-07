@@ -117,7 +117,7 @@ function setup(
   } = {},
 ) {
   const store = o.store ?? new MemStore()
-  store.setItem(SHAKE_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 0, wait: o.wait ?? 0 })) // 기본은 다음 tick 에 바로 열림
+  store.setItem(SHAKE_STORE_KEY, JSON.stringify({ period: '2026-12-05T12', claimed: 0, wait: o.wait ?? 0 })) // 기본은 다음 tick 에 바로 열림
   const motion = new FakeMotion(o.kind ?? 'ok')
   const env = {
     t: 0,
@@ -194,7 +194,7 @@ describe('ShakeController', () => {
     expect(x.ctl.view().progress).toBeCloseTo((S.SHAKE_TAP_NEED - 1) / S.SHAKE_TAP_NEED)
     expect(x.ctl.tap()).toBe(2)
     expect(x.sent).toEqual([2])
-    expect(x.ctl.schedule.todayLeft()).toBe(S.SHAKE_DAY_MAX - 2) // claim 과 보내기가 같은 흐름에서
+    expect(x.ctl.schedule.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 2) // claim 과 보내기가 같은 흐름에서
     expect(x.ctl.tap()).toBe(0) // 닫혀서 두 번 받지 않음
     expect(x.sent).toEqual([2])
   })

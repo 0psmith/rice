@@ -7,7 +7,7 @@ describe('game-data.json', () => {
   })
 
   it('흔들기 숫자가 파이썬 원본과 같다', () => {
-    expect(data.shake.SHAKE_DAY_MAX).toBe(10)
+    expect(data.shake.SHAKE_PERIOD_MAX).toBe(10)
     expect(data.shake.SHAKE_NEED).toBe(3)
     expect([data.shake.SHAKE_FIRST_MIN, data.shake.SHAKE_FIRST_MAX]).toEqual([60, 120])
     expect([data.shake.SHAKE_GAP_MIN, data.shake.SHAKE_GAP_MAX]).toEqual([180, 300])

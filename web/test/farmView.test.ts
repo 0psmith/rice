@@ -169,3 +169,22 @@ describe('글꼴 이름 넣기 (theme.ts)', () => {
     expect(fontLook(t, 'default').family.startsWith('"Evil\\"Font\\\\", ')).toBe(true)
   })
 })
+
+describe('보석 한도 안내 (웹에만 있음, 상단 바 보석을 누르면)', () => {
+  it('resetLeftText: 분은 올림, 0분은 없음', () => {
+    expect(V.resetLeftText(3 * 3_600_000)).toBe('3시간')
+    expect(V.resetLeftText(2 * 3_600_000 + 4 * 60_000 + 1)).toBe('2시간 5분')
+    expect(V.resetLeftText(60 * 60_000)).toBe('1시간')
+    expect(V.resetLeftText(45 * 60_000)).toBe('45분')
+    expect(V.resetLeftText(1)).toBe('1분')
+    expect(V.resetLeftText(0)).toBe('1분')
+    expect(V.resetLeftText(Number.NaN)).toBe('1분')
+  })
+
+  it('gemLimitText: 받은 수 / 한도와 남은 시간', () => {
+    expect(V.gemLimitText({ tap: 12, shake: 4, leftMs: 83 * 60_000 })).toBe(
+      '3시간마다 받을 수 있는 보석\n터치 12 / 30 · 흔들기 4 / 10\n1시간 23분 뒤에 다시 차요',
+    )
+    expect(V.gemLimitText({ tap: 30, shake: 10, leftMs: 30_000 })).toContain('터치 30 / 30 · 흔들기 10 / 10\n1분 뒤')
+  })
+})
