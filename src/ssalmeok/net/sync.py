@@ -208,6 +208,21 @@ def parse_time(text):
     return t.timestamp()
 
 
+def same_time(a, b):
+    """서버 시각 두 개가 같은 때인지 (글자가 같거나, 읽어서 같은 시각). 하나라도 읽지 못하면 다름"""
+    if isinstance(a, str) and a and a == b:
+        return True
+    ta, tb = parse_time(a), parse_time(b)
+    return ta is not None and tb is not None and abs(ta - tb) < 1e-6
+
+
+def claimed_keys(farm):
+    """농장에 적힌 받은 우편·주간 보상 번호 (farm 'arcade' 'claimed', 모양이 이상하면 빈 목록)"""
+    arcade = farm.get("arcade") if isinstance(farm, dict) else None
+    keys = arcade.get("claimed") if isinstance(arcade, dict) else None
+    return sorted({k for k in keys if isinstance(k, int) and not isinstance(k, bool)}) if isinstance(keys, list) else []
+
+
 def other_device_active(meta, device_id, now, lease=LEASE_SECS):
     """서버 기록을 다른 기기가 lease 초 안에 올렸으면 True"""
     if not isinstance(meta, dict) or not meta.get("device_id") or meta.get("device_id") == device_id:
@@ -743,7 +758,7 @@ class SyncEngine:
         d, server = season_plan(d, state, total, farm, server, season, uid)
         if d.action == NOTHING and server:
             with self._lock:
-                self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+                self._mark(uid, server.get("updated_at"), record_hash(total, farm), farm)
                 self._clear_outbox()        # 서버와 같음: 이 기기에서 친 것은 모두 서버 기록에 있음
                 self.state["role"] = MAIN
                 self._save()
@@ -818,7 +833,7 @@ class SyncEngine:
             raise
         back = rows[0] if isinstance(rows, list) and rows else {}
         with self._lock:
-            self._mark(uid, back.get("updated_at"), record_hash(total, farm))
+            self._mark(uid, back.get("updated_at"), record_hash(total, farm), farm)
             self._uncount(counted)
             self.state["role"] = MAIN
             self.state["multi_user"] = uid
@@ -849,7 +864,7 @@ class SyncEngine:
         self._refuse_newer(server)                  # 모르는 것을 지운 채 이 컴퓨터에 쓰지 않음
         total, farm = normalize(server.get("total"), server.get("farm"))
         with self._lock:
-            self._mark(uid, server.get("updated_at"), record_hash(total, farm))
+            self._mark(uid, server.get("updated_at"), record_hash(total, farm), farm)
             self.state["absorbed"] = clean_absorbed(server.get("absorbed"))
             self.state["absorbed_gems"] = clean_absorbed_gems(server.get("absorbed_gems"))
             self._clear_outbox()
@@ -867,6 +882,10 @@ class SyncEngine:
         if choice == LOCAL:
             meta = self.fetch_meta()                # 고르는 동안 시간이 지났을 수 있음: 올리기 전에 버전을 다시 봄
             self._refuse_newer(meta)
+            if meta and not (server and same_time(meta.get("updated_at"), server.get("updated_at"))):
+                # 고르는 사이 서버 기록이 바뀜(다른 기기가 올림): 상자에 보인 것과 다른 기록을 덮지 않음.
+                # LeaseLostError 로 켤 때 판단을 다시 해 지금 서버 기록으로 다시 묻거나 같이 치기로 (이슈 #178)
+                raise LeaseLostError()
             path = None
             if server:
                 s_total, s_farm = normalize(server.get("total"), server.get("farm"))
@@ -959,12 +978,24 @@ class SyncEngine:
         self.upload(total, farm, checked=server)
         return total, farm
 
-    def _mark(self, uid, server_updated_at, local_hash):
-        """동기화 기준점을 고칩니다 (self._lock 을 잡은 채로 부르고, 쓰기는 부른 쪽이 함)"""
+    def _mark(self, uid, server_updated_at, local_hash, farm=None):
+        """동기화 기준점을 고칩니다 (self._lock 을 잡은 채로 부르고, 쓰기는 부른 쪽이 함).
+        farm: 서버에 있다고 확인한 농장 (그 농장의 받은 우편 번호를 server_claimed 로 적음, 이슈 #178)"""
         with self._lock:
             self.state.update({"user_id": uid, "last_synced_server_updated_at": server_updated_at,
                                "last_synced_local_hash": local_hash})
+            if farm is not None:
+                self.state["server_claimed"] = claimed_keys(farm)
             self._save()
+
+    def server_claimed(self):
+        """서버 기록에 들어 있다고 확인한 받은 우편·주간 보상 번호 (마지막으로 올리거나 받은 농장의 것, 로그인한 사용자 것만).
+        보상이 있는 우편은 그 번호가 여기 들어간 뒤에 서버에 '받음'을 알립니다 (ui/arcade.py, 이슈 #178)."""
+        with self._lock:
+            if self.state.get("user_id") != self.auth.user_id:
+                return set()
+            keys = self.state.get("server_claimed")
+            return {k for k in keys if isinstance(k, int) and not isinstance(k, bool)} if isinstance(keys, list) else set()
 
     def forget(self):
         """로그아웃·계정 삭제 뒤: 사용자 기준점과 같이 치기 정보를 지웁니다 (device_id 는 그대로)"""

@@ -289,6 +289,18 @@ describe('엔진: 주 기기', () => {
     await expect(c.eng.resolve('both' as never, ...A, server)).rejects.toThrow('choice')
   })
 
+  it('충돌을 본 뒤 서버 기록이 바뀌었으면 이 기기 기록을 골라도 덮지 않음 (LeaseLostError, 이슈 #178)', async () => {
+    c.srv.users.get('u1')!.save = pcRow(B, 3_600_000, c)
+    const [, server] = await c.eng.checkStart(...A)
+    const row = c.srv.users.get('u1')!.save!
+    row.updated_at = new Date(Date.parse(String(row.updated_at)) + 1000).toISOString() // 그 사이 다른 기기가 올림
+    const w = c.writes()
+    await expect(c.eng.resolve(LOCAL, ...A, server)).rejects.toBeInstanceOf(LeaseLostError)
+    expect(c.writes()).toBe(w)
+    expect(c.save()!.total).toBe(200)
+    expect(c.store.backups()).toEqual([])
+  })
+
   it('이어 하기 (takeOver, claim)', async () => {
     c.srv.users.get('u1')!.save = pcRow(B, 10_000, c)
     expect((await c.eng.checkStart(...A))[0].action).toBe(OTHER_DEVICE)
