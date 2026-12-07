@@ -35,7 +35,7 @@ from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.tray import TrayKeeper
 from ssalmeok.ui.main.walkers import WalkerManager
-from ssalmeok.ui.theme.consts import BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, SCALE_HINT_MS
+from ssalmeok.ui.theme.consts import BASKET_FULL_RED, BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, QUEST_DOT_MS, SCALE_HINT_MS
 from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
@@ -95,6 +95,7 @@ class MainWindow(QWidget):
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
         self.mypage_win = None              # 마이페이지 창 (ui/windows/mypage.py, 이슈 #156)
+        self.quest_win = None               # 퀘스트 창: 일일 퀘스트·도전과제 (ui/windows/quests.py, 이슈 #160·#161)
         self.dock = Dock(self)              # 별도 창 독킹 (ui/main/dock.py, 이슈 #143)
         self.magnet = Magnet(self)          # 별도 창 자석 모드 (ui/main/magnet.py, 이슈 #171)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
@@ -151,6 +152,12 @@ class MainWindow(QWidget):
         self.ctl.arcade.mail_arrived.connect(self.arcade_mail)
         self.ctl.arcade.mail_changed.connect(self.sync_mail)    # 상단 우편함 버튼의 빨간 점 (받기·새 우편·로그아웃)
         self.ctl.start_game_log()                  # 플레이 기록: 로그인해서 한 중요한 일을 서버에 남김, 못 보낸 것은 1분 뒤와 5분마다 (ui/game_log.py)
+        self.quest_dot = QTimer(self)              # 도전과제 빨간 점: 농장이 자주 바뀌므로(키 입력) 모아서 1초에 한 번만 다시 셈
+        self.quest_dot.setSingleShot(True)
+        self.quest_dot.setInterval(QUEST_DOT_MS)
+        self.quest_dot.timeout.connect(self.sync_quests)
+        self.ctl.start_quest().changed.connect(self.sync_quests)     # 일일 퀘스트·도전과제 (ui/quest.py)
+        self.sync_quests()
 
     def every(self, ms, fn):
         t = QTimer(self)
@@ -247,6 +254,9 @@ class MainWindow(QWidget):
             self.sync_mini_crops()
         if full or "online" in kinds:
             self.sync_online()
+        if (full or kinds & {"money", "crops", "animals", "cosmetics", "online"}) and getattr(self, "quest_dot", None) is not None:
+            if not self.quest_dot.isActive():
+                self.quest_dot.start()              # 도전과제 빨간 점 (진행도가 바뀌었을 수 있음)
         if full or kinds & {"money", "crops"}:
             if self.rendering():
                 self.refresh_all()
@@ -376,6 +386,16 @@ class MainWindow(QWidget):
         self.topbar.set_mail(logged_in, n)
         if n == 0:
             self.mail_fx.dismiss()                  # 다 받았거나 로그아웃: 말풍선도 치움
+
+    def sync_quests(self):
+        """대메뉴 버튼과 펼침 판의 도전과제 칸에 빨간 점: 받을 일일 퀘스트·도전과제가 있음 (로그인하고 받은 기록을 받았을 때만)"""
+        quest = self.ctl.quest
+        dot = bool(quest is not None and quest.badge())
+        color = BASKET_FULL_RED if dot else None
+        btn = self.topbar.buttons.get("menu")
+        if btn is not None and hasattr(btn, "set_badge"):
+            btn.set_badge(color)
+        self.menu_panel.set_badges({"achievements": color} if dot else {})
 
     def start_pet_sync(self):
         """서버 펫 받기 (ui/pet_sync.py, 따로 만드는 모듈). 아직 없으면 건너뜁니다."""
@@ -529,7 +549,7 @@ class MainWindow(QWidget):
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
                             self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win,
-                            self.basket_win, self.mypage_win)
+                            self.basket_win, self.mypage_win, self.quest_win)
                 if w is not None]
 
     def show_popup(self, w, dx):
@@ -730,6 +750,14 @@ class MainWindow(QWidget):
         self.mailbox_win.reload()
         self.show_popup(self.mailbox_win, 60)
 
+    def open_quests(self):
+        """퀘스트 창: 일일 퀘스트·도전과제 (열 때마다 받은 기록을 다시 읽음)"""
+        if self.quest_win is None:
+            from ssalmeok.ui.windows.quests import QuestWindow
+            self.quest_win = QuestWindow(self)
+        self.quest_win.reload()
+        self.show_popup(self.quest_win, 60)
+
     def arcade_mail(self, text):
         """새 우편(오락실 주간 보상, 운영 우편) 안내 (이슈 #101). 우편함 창이 보이면 그 창이 바로 보여 주고, 오락실 창이 보이면 그 창이
         목록 맨 위에 보여 줍니다. 둘 다 아니면 기본 화면의 우편함 버튼이 통통 튀고 아래로 말풍선 (ui/main/mail_fx.py, 누르면 우편함).
@@ -784,9 +812,10 @@ class MainWindow(QWidget):
 
     # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >'가 같은 목록: view/menu.py) -----
     def menu_actions(self):
-        """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(도전과제·도움말)은 '준비 중'으로 보입니다."""
+        """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(도움말)은 '준비 중'으로 보입니다."""
         return {"shop": self.open_shop, "gacha": self.open_gacha, "basket": self.open_basket, "arcade": self.open_arcade,
-                "account": self.open_mypage, "ranking": self.open_social, "notice": self.open_notice}
+                "account": self.open_mypage, "ranking": self.open_social, "notice": self.open_notice,
+                "achievements": self.open_quests}
 
     def menu_entries(self):
         """지금 그릴 대메뉴 항목 (순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내.

@@ -609,14 +609,18 @@ class ViewTest(unittest.TestCase):
                 "arcade": {"id": 5, "gems": 100, "gems_bal": [0, 100]},
                 "sync": {"before": {"lv": 3, "gems": 5}, "after": {"lv": 1, "gems": 0}, "pets_lost": ["cat"], "pets_new": []},
                 "season": {"before": {}, "after": {}}, "import": {}, "reset": {}, "revert": {"why": "edited_reverted"},
-                "debug": {"act": "add", "coins": 5, "before": {"lv": 1}}}
+                "debug": {"act": "add", "coins": 5, "before": {"lv": 1}},
+                "quest": {"grant": 3, "gems": 16, "daily": ["login", "gacha"], "ach": {"animals": [0, 10]}, "gems_bal": [1, 17]}}
         self.assertEqual(set(data), set(G.KIND_NAMES))
+        self.assertEqual(set(data), set(N.ALL_KINDS))
         for kind, d in data.items():
             title, line, tail = G.row_lines(self.row(kind, d))
             self.assertTrue(title and tail, kind)
         self.assertIn("고양이 1개 중 0개 받음 (이미 가짐)", G.row_lines(self.row("mail", data["mail"]))[1])
         self.assertIn("줄거나 없어진 동물: 고양이", G.row_lines(self.row("sync", data["sync"]))[1])
         self.assertEqual(G.row_lines(self.row("sell", SELL))[0], "판매 · 쌀 3개 · 코인 +90")
+        self.assertEqual(G.row_lines(self.row("quest", data["quest"]))[0], "퀘스트 보상 #3 · 보석 +16")
+        self.assertIn("도전과제 animals 0→10", G.row_lines(self.row("quest", data["quest"]))[1])
         self.assertEqual(G.row_lines(self.row("hack", {}))[0], "hack")      # 모르는 종류도 깨지지 않음
         self.assertTrue(G.row_lines(self.row("buy", "이상한 값"))[0])
 

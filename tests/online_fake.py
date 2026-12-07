@@ -28,7 +28,10 @@ ops_box [{mail_id, user_id, claimed_at}]. mail_inbox 줄의 sender 는 system �
 mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
 시각은 server_time() (time_shift 로 앞으로 돌림), 하루·주(월요일 시작)는 한국 시각. 정산은 board / inbox 를 부를 때 한 번만.
 플레이 기록 (20261223000000_game_log.sql, 20261225000000_my_game_log.sql 흉내): log_events 와 my_game_log (자기 줄, 종류, id 내림차순,
-p_before, more). log_old / my_log_old = True 면 그 함수가 없는 예전 서버 (404), my_log_fail = (상태, 본문) 이면 my_game_log 를 그 답으로."""
+p_before, more). log_old / my_log_old = True 면 그 함수가 없는 예전 서버 (404), my_log_fail = (상태, 본문) 이면 my_game_log 를 그 답으로.
+일일 퀘스트·도전과제 (20261231000000_quests.sql 흉내): quest_config / quest_state / quest_claim / quest_ack. 상태: quests (정리한 설정),
+quest_daily {(사용자, 퀘스트 id, 한국 날짜): 받은 줄}, quest_ach {(사용자, 과제 id): upto}, quest_grants [grant 줄], quest_calls (받은 요청 차례),
+quest_fail {RPC 이름: (상태, 본문)}. drop_quests() 는 퀘스트 함수가 없는 예전 서버."""
 import datetime
 import hashlib
 import math
@@ -208,6 +211,16 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/mail_claim", self._mail_claim)
         s.on("POST", "/rest/v1/rpc/log_events", self._log_events)
         s.on("POST", "/rest/v1/rpc/my_game_log", self._my_game_log)
+        # 일일 퀘스트·도전과제 (supabase/migrations/20261231000000_quests.sql 흉내, 관리자 쓰기 admin_set_quests 는 admin_fake)
+        from ssalmeok.core.quest import clean_config as quest_clean
+        self.quests = quest_clean(None)     # app_config 'quests' (정리한 설정)
+        self.quest_daily = {}       # (uid, 퀘스트 id, 한국 날짜) -> {"gems", "grant_id", "claimed_at"}
+        self.quest_ach = {}         # (uid, 과제 id) -> 받은 데까지의 진행도 (upto)
+        self.quest_grants = []      # [{id, user_id, gems, detail, delivered_at}]
+        self.quest_calls = []       # 받은 요청 (RPC 이름, uid, 본문) 차례대로
+        self.quest_fail = {}        # RPC 이름 -> (상태, 본문): 그 답으로 (서버 오류·응답 잃음 흉내)
+        for name in ("config", "state", "claim", "ack"):
+            s.on("POST", f"/rest/v1/rpc/quest_{name}", getattr(self, f"_quest_{name}"))
         # 서버 콘텐츠 (표 content, 버킷 content)
         self.content = {}           # (kind, id) -> 행
         self.content_objects = {}   # 버킷 경로 -> bytes
@@ -1147,7 +1160,7 @@ class FakeCloud:
     def _my_game_log(self, req):
         """my_game_log: 로그인한 사람 자기 줄만, p_kind (null 이면 모두, 모르는 종류는 game_log_invalid), id 내림차순, p_limit 1~200
         (기본 50), p_before 보다 작은 id 만, more"""
-        from ssalmeok.net.game_log import KINDS
+        from ssalmeok.net.game_log import ALL_KINDS as KINDS
         b = req.json() or {}
         self.my_log_asks.append(b)
         if self.my_log_old:
@@ -1214,6 +1227,165 @@ class FakeCloud:
                 if (b["user_id"] == uid and b["mail_id"] in ids and b["claimed_at"] is None
                         and (m["expires_at"] is None or m["expires_at"] > now)):
                     b["claimed_at"] = now
+                    n += 1
+            return 200, n
+
+    # ----- 일일 퀘스트·도전과제 (20261231000000_quests.sql) -----
+    def drop_quests(self):
+        """퀘스트 함수가 없는 예전 서버 흉내 (404)"""
+        for name in ("quest_config", "quest_state", "quest_claim", "quest_ack", "admin_set_quests"):
+            self.srv.routes.pop(("POST", f"/rest/v1/rpc/{name}"), None)
+
+    def quest_today(self):
+        return self.kst_date(self.server_time())
+
+    def quest_farm(self, uid):
+        save = (self.users.get(uid) or {}).get("save")
+        return save.get("farm") if isinstance(save, dict) and isinstance(save.get("farm"), dict) else None
+
+    def quest_arcade_today(self, uid):
+        """private.quest_arcade_today: 오늘(한국 날짜) 끝낸 done 판 중 min_seconds 이상"""
+        today, need = self.quest_today(), self.arcade_cfg()["min_seconds"]
+        return sum(1 for r in self.arcade_runs.values() if r["user_id"] == uid and r["status"] == "done"
+                   and r["ended_at"] is not None and self.kst_date(r["ended_at"]) == today and (r["seconds"] or 0) >= need)
+
+    @staticmethod
+    def quest_daily_progress(kind, farm, arcade):
+        """private.quest_daily_progress (올라온 농장으로)"""
+        q = farm.get("quest") if isinstance(farm.get("quest"), dict) else {}
+        if kind == "login":
+            return 1
+        if kind == "arcade":
+            return arcade or 0
+        if kind == "keys":
+            keys = (farm.get("counts") or {}).get("keys", 0) if isinstance(farm.get("counts"), dict) else 0
+            return max(keys - (q.get("keys0") or 0), 0)
+        n = q.get("n") if isinstance(q.get("n"), dict) else {}
+        return max(n.get(kind, 0) or 0, 0)
+
+    @staticmethod
+    def quest_ach_progress(kind, farm, hint=None):
+        """private.ach_progress: 배경 모음은 least(앱 값, 기본 스킨을 뺀 가진 스킨 수)"""
+        from ssalmeok.core.quest import ach_progress
+        p = ach_progress(kind, farm)
+        if kind == "backgrounds" and hint is not None:
+            p = min(int(hint), p)
+        return p
+
+    def quest_seed(self, uid, farm):
+        for a in self.quests["achievements"]:
+            if a["type"] == "keys":
+                self.quest_ach.setdefault((uid, a["id"]), self.quest_ach_progress("keys", farm))
+
+    def _quest_guard(self, req, name):
+        self.quest_calls.append((name, self.uid_of(req), req.json()))
+        if name in self.quest_fail:
+            return None, self.quest_fail[name]
+        uid = self.uid_of(req)
+        if uid is None and name != "config":
+            return None, err("not_logged_in")
+        return uid, None
+
+    def _quest_config(self, req):
+        _uid, bad = self._quest_guard(req, "config")
+        return bad or (200, self.quests)
+
+    def _quest_state(self, req):
+        uid, bad = self._quest_guard(req, "state")
+        if bad:
+            return bad
+        with self.lock:
+            farm, today = self.quest_farm(uid), self.quest_today()
+            if farm is not None:
+                self.quest_seed(uid, farm)
+            return 200, {
+                "now": iso(self.server_time()), "day": today.isoformat(),
+                "daily": {q: iso(v["claimed_at"]) for (u, q, d), v in self.quest_daily.items() if u == uid and d == today},
+                "ach": {a: v for (u, a), v in self.quest_ach.items() if u == uid},
+                "arcade_today": self.quest_arcade_today(uid),
+                "pending": [{"id": g["id"], "gems": g["gems"]} for g in self.quest_grants
+                            if g["user_id"] == uid and g["delivered_at"] is None]}
+
+    def _quest_claim(self, req):
+        uid, bad = self._quest_guard(req, "claim")
+        if bad:
+            return bad
+        b = req.json() or {}
+        prog = b.get("p_progress")
+        if prog is not None and not isinstance(prog, dict):
+            return err("quest_invalid")
+        d_ids = list(dict.fromkeys(x for x in b.get("p_daily") or [] if x is not None))
+        a_ids = list(dict.fromkeys(x for x in b.get("p_ach") or [] if x is not None))
+        if len(d_ids) + len(a_ids) > 64:
+            return err("quest_invalid")
+        with self.lock:
+            farm, today = self.quest_farm(uid), self.quest_today()
+            if farm is None:
+                return err("quest_no_save")
+            if d_ids and (farm.get("quest") or {}).get("day") != today.isoformat():
+                return err("quest_day")
+            self.quest_seed(uid, farm)
+            total, done, refused, d_got, a_got = 0, [], [], [], {}
+            for qid in d_ids:
+                line = next((x for x in self.quests["daily"] if x["id"] == qid), None)
+                if line is None:
+                    refused.append({"id": qid, "why": "unknown"})
+                elif line.get("hidden"):
+                    refused.append({"id": qid, "why": "hidden"})
+                elif (uid, qid, today) in self.quest_daily:
+                    refused.append({"id": qid, "why": "claimed"})
+                elif self.quest_daily_progress(line["type"], farm, self.quest_arcade_today(uid)) < line["target"]:
+                    refused.append({"id": qid, "why": "not_done"})
+                else:
+                    self.quest_daily[(uid, qid, today)] = {"gems": line["gems"], "grant_id": None,
+                                                          "claimed_at": self.server_time()}
+                    total += line["gems"]
+                    d_got.append(qid)
+                    done.append(qid)
+            for qid in a_ids:
+                line = next((x for x in self.quests["achievements"] if x["id"] == qid), None)
+                if line is None:
+                    refused.append({"id": qid, "why": "unknown"})
+                    continue
+                if line.get("hidden"):
+                    refused.append({"id": qid, "why": "hidden"})
+                    continue
+                hint = prog.get(qid) if isinstance(prog, dict) and isinstance(prog.get(qid), (int, float)) else None
+                p = self.quest_ach_progress(line["type"], farm, hint)
+                cur = self.quest_ach.setdefault((uid, qid), 0)
+                step, mx = line["step"], line.get("max")
+                have, top = cur // step, p // step
+                if mx is not None:
+                    have, top = min(have, mx), min(top, mx)
+                ready = max(top - have, 0)
+                if ready == 0:
+                    refused.append({"id": qid, "why": "claimed" if mx is not None and have >= mx else "not_done"})
+                    continue
+                new = max(cur, top * step)
+                self.quest_ach[(uid, qid)] = new
+                total += ready * line["gems"]
+                a_got[qid] = [cur, new]
+                done.append(qid)
+            grant = None
+            if total > 0:
+                gid = len(self.quest_grants) + 1
+                self.quest_grants.append({"id": gid, "user_id": uid, "gems": total, "delivered_at": None,
+                                          "detail": {"day": today.isoformat(), "daily": d_got, "ach": a_got}})
+                for qid in d_got:
+                    self.quest_daily[(uid, qid, today)]["grant_id"] = gid
+                grant = {"id": gid, "gems": total}
+            return 200, {"grant": grant, "done": done, "refused": refused}
+
+    def _quest_ack(self, req):
+        uid, bad = self._quest_guard(req, "ack")
+        if bad:
+            return bad
+        ids = (req.json() or {}).get("p_ids") or []
+        with self.lock:
+            n = 0
+            for g in self.quest_grants:
+                if g["user_id"] == uid and g["id"] in ids and g["delivered_at"] is None:
+                    g["delivered_at"] = self.server_time()
                     n += 1
             return 200, n
 

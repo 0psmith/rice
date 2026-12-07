@@ -4,7 +4,8 @@
 기간 순위의 'season', 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
 admin_arcade_void, 사람별 최고 판 p_per_user 는 20261221000000_arcade_top_per_user.sql.
 사용자용 arcade_* 는 online_fake.FakeCloud), 운영 우편 관리(supabase/migrations/20261222000000_mail.sql 의
-admin_mail_recipients / admin_send_mail / admin_mail_list. 사용자용 mail_inbox / mail_claim 은 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
+admin_mail_recipients / admin_send_mail / admin_mail_list. 사용자용 mail_inbox / mail_claim 은 online_fake.FakeCloud),
+퀘스트 설정 바꾸기(20261231000000_quests.sql 의 admin_set_quests, 사용자용 quest_* 는 online_fake.FakeCloud). 진짜 네트워크와 진짜 저장 폴더는 쓰지 않습니다."""
 import datetime
 import json
 import re
@@ -46,6 +47,8 @@ class AdminCloud(FakeCloud):
         self.mail_sends = []            # admin_send_mail 로 받은 요청 본문
         s.on("POST", "/rest/v1/rpc/admin_game_log", self._game_log)
         self.log_asks = []              # admin_game_log 로 받은 요청 본문
+        s.on("POST", "/rest/v1/rpc/admin_set_quests", self._set_quests)
+        self.quest_sets = []            # admin_set_quests 로 받은 p_defs
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -78,6 +81,43 @@ class AdminCloud(FakeCloud):
             self.notice = {"text": text, "updated_at": iso(self.server_time())}
             self.bump()
         return 200, dict(self.notice)
+
+    def _set_quests(self, req):
+        """admin_set_quests (20261231000000_quests.sql): 보내지 않은 칸은 그대로, 이상한 줄·같은 id·같은 종류의 도전과제·12줄 넘음·
+        있던 id 지우기·종류 바꾸기는 거절(quest_config_invalid). 바뀌면 정책 번호를 올림"""
+        from ssalmeok.core.quest import clean_line
+        bad = self._guard(req)
+        if bad:
+            return bad
+        defs = (req.json() or {}).get("p_defs")
+        self.quest_sets.append(defs)
+        if not isinstance(defs, dict) or set(defs) - {"v", "daily", "weekly", "achievements"}:
+            return err("quest_config_invalid")
+        res = {"v": 1}
+        for sec in ("daily", "weekly", "achievements"):
+            if sec not in defs:
+                res[sec] = self.quests[sec]
+                continue
+            lines = defs[sec]
+            if not isinstance(lines, list) or (sec != "achievements" and len(lines) > 12):
+                return err("quest_config_invalid")
+            ids, kinds, out = set(), set(), []
+            for line in lines:
+                c = clean_line(sec, line)
+                if c is None or c["id"] in ids or (sec == "achievements" and c["type"] in kinds):
+                    return err("quest_config_invalid")
+                ids.add(c["id"])
+                kinds.add(c["type"])
+                out.append(c)
+            new = {(c["id"], c["type"]) for c in out}
+            if any((o["id"], o["type"]) not in new for o in self.quests[sec]):
+                return err("quest_config_invalid")
+            res[sec] = out
+        if len(json.dumps(res, ensure_ascii=False)) > 8192:
+            return err("quest_config_invalid")
+        self.quests = res
+        self.bump()
+        return 200, res
 
     def _set_rates(self, req):
         bad = self._guard(req)

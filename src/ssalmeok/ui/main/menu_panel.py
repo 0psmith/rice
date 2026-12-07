@@ -1,7 +1,8 @@
 """쌀먹 Qt - 대메뉴 펼침 판. 기본 화면 상단의 대메뉴 버튼을 누르면 버튼 아래에 뜨는 작은 판입니다 (3 x 3 그림 버튼, 오른쪽 위 ✕).
 목록·순서·막힘(준비 중, 온라인 꺼짐)은 view/menu.py 가 정하고, 여기서는 그리기와 자리만 맡습니다. 막힌 항목은 흐리게 그립니다.
 Qt 팝업 창이라 판 밖을 누르거나 Esc 를 누르면 닫힙니다. 대메뉴 버튼을 다시 눌러 닫을 때는 그 누름이 버튼으로 다시 가서
-판이 또 열리지 않게 합니다 (WA_NoMouseReplay). 항목을 누르면 판을 닫고 on_pick(id)를 부릅니다. 막힌 항목은 말풍선만 보입니다."""
+판이 또 열리지 않게 합니다 (WA_NoMouseReplay). 항목을 누르면 판을 닫고 on_pick(id)를 부릅니다. 막힌 항목은 말풍선만 보입니다.
+받을 것이 있는 항목(도전과제)은 오른쪽 위 빨간 점 (set_badges, PixelButton.set_badge)."""
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLayout, QVBoxLayout, QWidget
@@ -23,6 +24,7 @@ class MenuPanel(QFrame):
         self.bg, self.line = "#141a10", "#2f3d27"
         self.buttons = {}                   # id -> 버튼
         self.entries = []
+        self.badges = {}                    # id -> 빨간 점 색 (set_badges, 칸을 다시 만들어도 다시 붙임)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(MENU_PAD, 0, MENU_PAD, MENU_PAD)
         lay.setSpacing(0)
@@ -63,7 +65,21 @@ class MenuPanel(QFrame):
                     b.set_dimmed(not item["enabled"])          # 준비 중·온라인 꺼짐은 흐리게 (ready 를 켜면 저절로 보통 모양)
                 self.grid.addWidget(b, r, c)
                 self.buttons[item["id"]] = b
+        self._apply_badges()
         self.adjustSize()
+
+    def set_badges(self, badges):
+        """항목 오른쪽 위 빨간 점: {id: 색} (없는 id 는 점을 뗌). 예: 받을 도전과제가 있으면 'achievements'"""
+        badges = dict(badges)
+        if badges == self.badges:
+            return
+        self.badges = badges
+        self._apply_badges()
+
+    def _apply_badges(self):
+        for item_id, b in self.buttons.items():
+            if hasattr(b, "set_badge"):
+                b.set_badge(self.badges.get(item_id))
 
     def pick(self, item_id):
         self.close()

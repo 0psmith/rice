@@ -20,6 +20,9 @@
 - 기록: 닉네임을 쓰고 종류(모두/뽑기/구매/판매/우편 받기/기록이 바뀐 일 …)를 골라 [보기] -> 그 사람의 최근 플레이 기록(admin_game_log,
   이슈 #71): 일어난 때·기기·앱 버전과 종류별 값(뽑기 결과, 산 것과 값, 판 것, 우편 물건별로 실제로 받은 수와 못 받은 까닭, 서버 기록으로
   바뀌기 전후 요약 등). 서버에 닿은 때가 많이 늦으면(오프라인 뒤 보낸 줄) 알려 줌. 글자는 view/game_log.py.
+- 퀘스트: 일일 퀘스트·도전과제 설정(quest_config)의 이름·목표(도전과제는 단계 간격·최대 단계)·보석·숨김을 고치고 [적용]
+  (확인 뒤 admin_set_quests, 예약 없이 바로, 이슈 #160·#161 설계 8.9). 일일은 정해진 종류로 [줄 더하기] (12줄까지, 적용 전의 새 줄만
+  [빼기]), 있던 줄은 지울 수 없고 숨김만. 도전과제는 종류 고정. 주간은 '준비 중'. 문제가 있으면 문제 글과 함께 [적용]이 꺼짐.
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
@@ -45,7 +48,8 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view import admin as A, game_log as G, mail as M
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL, GLOG = 0, 1, 2, 3, 4, 5, 6, 7   # 탭 번호 (ADMIN_TABS 순서)
+RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL, GLOG, QUEST = 0, 1, 2, 3, 4, 5, 6, 7, 8   # 탭 번호 (ADMIN_TABS 순서)
+QUEST_NAME_W = 150                      # 퀘스트 이름 칸 너비
 NOTICE_EDIT_H = 180                     # 공지 입력 칸 높이
 NOTICE_PREVIEW_H = 150                  # 공지 미리보기 높이
 SPIN_W = 74                             # 배율 입력 칸 너비
@@ -219,6 +223,11 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.glog_query = ""            # 마지막으로 본 닉네임 (결과 glog 의 주인)
         self.glog_query_kind = ""       # 마지막으로 본 종류
         self.glog = None                # 플레이 기록 (net.game_log.clean_log 모양, 아직 안 봤거나 못 받았으면 None)
+        self.q_base = None              # 서버 퀘스트 설정의 초안 모양 (view.admin.quest_draft, 못 받았으면 None)
+        self.q_draft = None             # 고치는 중인 초안 (다시 그려도 이어 씀)
+        self.q_add_kind = "keys"        # [줄 더하기]에서 고른 일일 종류
+        self.q_problem = None           # 그려 둔 퀘스트 문제 글
+        self.q_apply = None             # 그려 둔 퀘스트 [적용] 버튼
         self.msg = ""                   # 마지막 결과·오류 안내
         self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply' / 'mail' / 'mail_check' / 'mail_send' / 'glog'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
@@ -266,6 +275,7 @@ class AdminWindow(RowsMixin, PopupWindow):
             self.notice, self.notice_draft = None, None
             self.mail_draft, self.mail_at_state, self.mail_sent = dict(MAIL_EMPTY), (False, None), None
             self.glog_nick, self.glog_kind, self.glog_query, self.glog_query_kind, self.glog = "", "", "", "", None
+            self.q_base, self.q_draft = None, None
             self.msg = ""
             self.loading.clear()
 
@@ -284,7 +294,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._check_user()
         if self.allowed():
             (self.load_rates, self.load_season, self.load_flagged, self.load_status, self.load_arcade,
-             self.load_notice, self.load_mail, self.load_glog)[self.tab]()
+             self.load_notice, self.load_mail, self.load_glog, self.load_quests)[self.tab]()
         self.refresh()
 
     def _run(self, key, work, done):
@@ -810,6 +820,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.spins = {}
         self.gacha_eg = None
         self.arc_spins, self.arc_problem, self.arc_apply = {}, None, None
+        self.q_problem, self.q_apply = None, None
         self.notice_widgets = None
         self.picker = None
         content = QWidget()
@@ -825,7 +836,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
             (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade,
-             self.fill_notice, self.fill_mail, self.fill_glog)[self.tab](lay)
+             self.fill_notice, self.fill_mail, self.fill_glog, self.fill_quests)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
 
@@ -1345,3 +1356,204 @@ class AdminWindow(RowsMixin, PopupWindow):
             w = label(tail, "rdesc")
             w.setWordWrap(True)
             ml.addWidget(w)
+
+    # ----- 퀘스트 -----
+    def load_quests(self):
+        """퀘스트 설정(누구나 읽는 quest_config)을 받음. 고치던 초안이 있으면 그대로 둠 (새로 고침으로 고치던 것을 잃지 않게)"""
+        admin = self.admin
+
+        def done(cfg, err):
+            if not err:
+                self.set_quests(cfg, keep=True)
+        self._run("quests", admin.quests, done)
+
+    def set_quests(self, cfg, keep=False):
+        """서버 설정을 받아 기준과 초안으로. keep 이면 고치던 초안(기준과 다른 것)은 그대로"""
+        old = self.q_base
+        self.q_base = A.quest_draft(cfg)
+        if not keep or self.q_draft is None or old is None or not A.quest_changed(self.q_draft, old):
+            self.q_draft = A.quest_draft(cfg)
+
+    def quest_problems(self):
+        return A.quest_problems(self.q_draft) if self.q_draft is not None else []
+
+    def update_quest_state(self):
+        """칸이 바뀔 때마다: 문제 글을 보이고, 문제가 있으면 [적용]을 끔 (다시 그리지 않아 입력 중인 칸이 그대로)"""
+        problems = self.quest_problems()
+        try:
+            if self.q_problem is not None:
+                self.q_problem.setText("\n".join(problems))
+                self.q_problem.setVisible(bool(problems))
+            if self.q_apply is not None:
+                self.q_apply.setEnabled(not problems and "quest_apply" not in self.loading)
+                set_tip(self.q_apply, "\n".join(problems))
+        except RuntimeError:                        # 이미 지운 위젯
+            pass
+
+    def set_quest_field(self, row, field, value):
+        row[field] = value
+        self.update_quest_state()
+
+    def set_quest_hidden(self, row, sw, on):
+        row["hidden"] = bool(on)
+        sw.on = bool(on)
+        sw.update()
+        self.update_quest_state()
+
+    def add_quest_line(self):
+        if self.q_draft is None or not A.quest_can_add(self.q_draft):
+            return
+        self.q_draft["daily"].append(A.quest_new_line(self.q_add_kind, self.q_draft))
+        self.refresh()
+
+    def remove_quest_line(self, row):
+        """적용하기 전에 더한 새 줄만 뺄 수 있음 (서버에 있던 줄은 숨김만)"""
+        if self.q_draft is None or self.quest_saved(row):
+            return
+        self.q_draft["daily"] = [r for r in self.q_draft["daily"] if r is not row]
+        self.refresh()
+
+    def quest_saved(self, row):
+        """서버에 이미 있는 줄인지 (id 로)"""
+        return any(r.get("id") == row.get("id") for r in (self.q_base or {}).get("daily") or [])
+
+    def revert_quests(self):
+        if self.q_base is not None:
+            self.q_draft = A.quest_draft(A.quest_payload(self.q_base))
+        self.refresh()
+
+    def apply_quests(self):
+        if self.q_draft is None or "quest_apply" in self.loading:
+            return
+        if not A.quest_changed(self.q_draft, self.q_base):
+            self.msg = A.QUEST_SAME
+            self.refresh()
+            return
+        if self.quest_problems():
+            self.refresh()
+            return
+        if not self.confirm(A.QUEST_CONFIRM_TITLE, A.QUEST_CONFIRM, A.APPLY_TEXT):
+            return
+        self.msg = ""
+        payload = A.quest_payload(self.q_draft)
+        admin = self.admin
+
+        def done(cfg, err):
+            if not err:
+                self.set_quests(cfg)
+                self.msg = A.QUEST_DONE
+                try:
+                    pet_sync.ensure(self.ctl).check_now()       # 이 컴퓨터의 퀘스트 창에도 바로
+                except Exception:
+                    pass
+        self._run("quest_apply", lambda: admin.set_quests(payload), done)
+        self.refresh()
+
+    def quest_spin(self, box_lay, text, row, field):
+        """오른쪽 숫자 칸 한 줄 ('목표 [ 10,000 ]')"""
+        line = clear(QWidget())
+        hl = QHBoxLayout(line)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        hl.addStretch(1)
+        hl.addWidget(label(text, "lsub"))
+        spin = ArcadeBox(field, row.get(field) or 0)
+        spin.setGroupSeparatorShown(True)
+        spin.valueChanged.connect(lambda v, r=row, f=field: self.set_quest_field(r, f, v))
+        hl.addWidget(spin)
+        box_lay.addWidget(line)
+        return spin
+
+    def quest_row(self, lay, sec, row):
+        """줄 카드 한 장: 왼쪽 이름 칸과 종류 설명, 오른쪽 숫자 칸·숨김 스위치(·새 줄이면 [빼기])"""
+        ml, rl = self.card(lay)
+        name = QLineEdit(str(row.get("name") or ""))
+        name.setPlaceholderText(A.QUEST_NAME_HINT)
+        name.setMaxLength(40)                       # 20자를 넘으면 문제 글로 알림
+        name.textChanged.connect(lambda t, r=row: self.set_quest_field(r, "name", t))
+        ml.addWidget(name)
+        d = label(A.quest_type_line(sec, row), "rdesc")
+        d.setWordWrap(True)
+        ml.addWidget(d)
+        box = clear(QWidget())
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(3)
+        ach = sec == "achievements"
+        self.quest_spin(bl, "단계" if ach else "목표", row, A.quest_field(sec))
+        self.quest_spin(bl, "보석", row, "gems")
+        if ach:
+            self.quest_spin(bl, "최대", row, "max")
+        tail = clear(QWidget())
+        tl = QHBoxLayout(tail)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(4)
+        tl.addStretch(1)
+        if not ach and not self.quest_saved(row):
+            tl.addWidget(button(A.QUEST_REMOVE, "ghost", lambda _=False, r=row: self.remove_quest_line(r)))
+        tl.addWidget(label(A.QUEST_HIDDEN, "lsub"))
+        sw = Switch(self.ctl, row.get("hidden"), None)
+        sw.cb = lambda on, r=row, s=sw: self.set_quest_hidden(r, s, on)
+        tl.addWidget(sw)
+        bl.addWidget(tail)
+        rl.addWidget(box, 0, Qt.AlignRight)
+
+    def fill_quests(self, lay):
+        head = clear(QWidget())
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(0, 0, 0, 0)
+        info = clear(QWidget())
+        il = QVBoxLayout(info)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(2)
+        il.addWidget(label(A.QUEST_HEAD, "hdr"))
+        d = label(A.QUEST_DESC, "lsub")
+        d.setWordWrap(True)
+        il.addWidget(d)
+        hl.addWidget(info, 1)
+        hl.addWidget(button("새로 고침", "ghost", lambda _=False: self.reload()), 0, Qt.AlignTop)
+        lay.addSpacing(6)
+        lay.addWidget(head)
+        if self.q_draft is None:
+            self.busy_note(lay, "quests", A.QUEST_FAILED)
+            return
+        self.section(lay, A.QUEST_DAILY_HEAD)
+        self.note(lay, A.QUEST_DAILY_DESC)
+        for row in self.q_draft["daily"]:
+            self.quest_row(lay, "daily", row)
+        add = clear(QWidget())
+        al = QHBoxLayout(add)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(6)
+        al.addStretch(1)
+        kinds = PickBox(8)
+        for code, name in A.QUEST_TYPE_NAMES.items():
+            kinds.addItem(name, code)
+        kinds.setCurrentIndex(max(0, kinds.findData(self.q_add_kind)))
+        kinds.currentIndexChanged.connect(lambda _i, box=kinds: setattr(self, "q_add_kind", box.currentData() or "keys"))
+        al.addWidget(kinds)
+        more = button(A.QUEST_ADD, "ghost", lambda _=False: self.add_quest_line())
+        more.setEnabled(A.quest_can_add(self.q_draft))
+        al.addWidget(more)
+        lay.addWidget(add)
+        self.section(lay, A.QUEST_WEEKLY_HEAD)
+        self.note(lay, A.QUEST_WEEKLY_SOON)
+        self.section(lay, A.QUEST_ACH_HEAD)
+        self.note(lay, A.QUEST_ACH_DESC)
+        for row in self.q_draft["achievements"]:
+            self.quest_row(lay, "achievements", row)
+        self.q_problem = label("", "gold9")
+        self.q_problem.setWordWrap(True)
+        lay.addWidget(self.q_problem)
+        bar = clear(QWidget())
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(0, 4, 0, 0)
+        bl.setSpacing(6)
+        if "quest_apply" in self.loading:
+            bl.addWidget(label("적용하는 중...", "lsub"))
+        bl.addStretch(1)
+        bl.addWidget(button(A.QUEST_REVERT, "ghost", lambda _=False: self.revert_quests()))
+        self.q_apply = button(A.APPLY_TEXT, "buy", lambda _=False: self.apply_quests())
+        bl.addWidget(self.q_apply)
+        lay.addWidget(bar)
+        self.update_quest_state()
