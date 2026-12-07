@@ -80,6 +80,10 @@ export interface FarmConsts {
   LEGACY_ARCADE_GAME: string
   /** 농장 basket.crops[].n 의 레벨 열쇠 모양 (파이썬 farm.BASKET_LEVEL_RE, fullmatch) */
   BASKET_LEVEL_RE: string
+  /** 농장 life 의 {이름: 정수} 칸 (파이썬 farm.LIFE_MAPS: 작물별 수확 수, 동물별 얻은 수) */
+  LIFE_MAPS: string[]
+  /** 농장 life 의 정수 칸 (파이썬 farm.LIFE_SUMS: 얻은 코인·보석 합) */
+  LIFE_SUMS: string[]
 }
 
 /** 바구니 숫자 (core/balance/basket.py). BASKET_PRICES[i]: (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 코인.

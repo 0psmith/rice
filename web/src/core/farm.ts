@@ -50,6 +50,15 @@ export interface Basket {
   crops: Record<string, BasketEntry>
 }
 
+/** 평생 누적 (이슈 #152, 파이썬 core/farm.py 'life'). 시즌 초기화에도 남고 기록 초기화에서만 0.
+ * harvest: 작물 이름 -> 바구니에 담은 수, animals: 동물 id -> 얻은 수 (늘 가진 수 이상), coins·gems: 얻은 코인·보석 합 (쓴 것은 빼지 않음) */
+export interface Life {
+  harvest: Record<string, number>
+  animals: Record<string, number>
+  coins: number
+  gems: number
+}
+
 export type DevMark = 'debug' | 'edited'
 
 /** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
@@ -73,6 +82,7 @@ export interface Farm {
   counts: Counts
   arcade: Arcade
   basket: Basket
+  life: Life
   dev?: DevMark
 }
 
@@ -81,6 +91,8 @@ const DEV_MARKS = FARM.DEV_MARKS as readonly string[]
 const COUNT_KEYS = FARM.COUNT_KEYS as ['keys', 'clicks']
 const COUNT_MAX = FARM.COUNT_MAX
 const SEASON_KEEP = FARM.SEASON_KEEP
+const LIFE_MAPS = FARM.LIFE_MAPS as ['harvest', 'animals']
+const LIFE_SUMS = FARM.LIFE_SUMS as ['coins', 'gems']
 const UNKNOWN_LEVEL_TOP = 10 ** 9 // 표에 없는 작물은 위를 자르지 않음
 
 /** 파이썬 re.match 용 정규식: 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤 (콘텐츠 규칙도 씀) */
@@ -217,6 +229,10 @@ export function newBasket(): Basket {
   return { cap: BASKET.BASKET_START, crops: {} }
 }
 
+export function newLife(): Life {
+  return { harvest: {}, animals: {}, coins: 0, gems: 0 }
+}
+
 export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
   return {
     coins: 0,
@@ -238,6 +254,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     counts: newCounts(),
     arcade: newArcade(),
     basket: newBasket(),
+    life: newLife(),
   }
 }
 
@@ -320,6 +337,32 @@ export function fitBasket(farm: { basket?: unknown }): Basket {
   return basket as unknown as Basket
 }
 
+/** 농장 'life' 를 맞춥니다: 없거나 모양이 이상하면 기본값으로 채우고, 동물은 늘 지금 가진 수 이상으로
+ * (이 항목이 생기기 전 기록은 지금 가진 수부터 셉니다). farm 을 그 자리에서 고치고 life 를 돌려줍니다.
+ * 안의 값은 cleanFarm 이 이미 정리했다고 보고 모양만 봅니다 (파이썬 fit_life). */
+export function fitLife(farm: { life?: unknown; animals?: unknown }): Life {
+  let l = farm.life
+  if (!isDict(l)) {
+    l = farm.life = newLife()
+  }
+  const life = l as Dict
+  for (const k of LIFE_MAPS) if (!isDict(dget(life, k))) life[k] = {}
+  for (const k of LIFE_SUMS) {
+    const v = dget(life, k)
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) life[k] = 0
+  }
+  const got = life.animals as Record<string, unknown>
+  const owned = farm.animals
+  if (isDict(owned)) {
+    for (const [aid, n] of Object.entries(owned)) {
+      if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) continue
+      const have = Object.hasOwn(got, aid) ? got[aid] : undefined
+      if (typeof have !== 'number' || !Number.isInteger(have) || have < n) setOwn(got, aid, n)
+    }
+  }
+  return life as unknown as Life
+}
+
 // ---------- 시즌 ----------
 
 /** 농장의 시즌 번호 (없거나 이상하면 1) */
@@ -330,7 +373,7 @@ export function seasonOf(farm: unknown): number {
 }
 
 /** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
- * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다.
+ * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)은 남깁니다.
  * 총 횟수는 부른 쪽이 0으로 합니다. */
 export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS): Farm {
   if (!Number.isFinite(season)) throw new RangeError(`시즌 번호가 숫자가 아니에요: ${season}`)
@@ -562,6 +605,40 @@ function readBasket(d: Dict, problems: string[]): Basket {
   return out
 }
 
+/** 평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
+ * harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
+ * animals 면 아무 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
+ * 0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 COUNT_MAX 이하의 정수만 (아니면 0, 'life.<칸>').
+ * 모르는 칸은 조용히 뺍니다. 동물이 지금 가진 수 이상인지는 fitLife 가 맞춥니다 (파이썬 _read_life 그대로). */
+function readLife(d: Dict, problems: string[]): Life {
+  const raw = dget(d, 'life')
+  const out = newLife()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('life')
+    return out
+  }
+  for (const k of LIFE_MAPS) {
+    const m = dget(raw, k, {})
+    if (!isDict(m)) {
+      problems.push(`life.${k}`)
+      continue
+    }
+    for (const [key, v] of Object.entries(m)) {
+      const n = whole(v, 0, COUNT_MAX)
+      const ok = k === 'animals' || (!isBlank(key) && [...key].length <= UNKNOWN_CROP_NAME)
+      if (!ok || n === null) problems.push(`life.${k}.${key}`)
+      else if (n) setOwn(out[k], key, n)
+    }
+  }
+  for (const k of LIFE_SUMS) {
+    const n = whole(dget(raw, k, 0), 0, COUNT_MAX)
+    if (n === null) problems.push(`life.${k}`)
+    else out[k] = n
+  }
+  return out
+}
+
 /** cleanFarm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
  * 항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다.
  * crops 는 지금 쓰는 작물 표 (서버 작물과 합친 것). 안 주면 앱에 들어 있는 기본 표. */
@@ -614,11 +691,13 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     counts: newCounts(),
     arcade: newArcade(),
     basket: newBasket(),
+    life: newLife(),
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
   farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
   farm.basket = readBasket(d, problems) // 바구니 (예전 저장 파일에는 없음: 빈 바구니)
+  farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
   const dev = dget(d, 'dev')
   if (typeof dev === 'string' && DEV_MARKS.includes(dev)) farm.dev = dev as DevMark // 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
   return { farm, problems }

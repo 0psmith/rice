@@ -1,10 +1,11 @@
 """쌀먹 Qt - 오락실 창 (ArcadeWindow). 한 창 안에서 화면 셋을 바꿔 보여 줍니다.
-- 목록: 맨 위 명예의 전당(게임마다 이번 주 1~3등 = 지금대로면 보상을 받을 사람, 지난 주 1~3등과 받은 보석, 정산까지 남은
-  시간, 등수별 보상), 게임 카드(그림, 이름, 설명, 내 이번 주 최고, 그 게임의 "오늘 보석 12 / 30", [시작]).
-  하루 상한은 게임마다 따로 셉니다.
-  남은 시간은 목록이 보이는 동안 1분마다 고치고, 0을 지나면 순위를 한 번 다시 받습니다 (그때 서버가 정산).
-  카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음). 로그인하지 않았으면 안내만.
-  주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 맨 위에 안내 카드와 [우편함 열기]를 보입니다
+- 목록: 위에 탭 둘(ARCADE_TABS). 게임 탭은 게임 카드(그림, 이름, 설명, 내 이번 주 최고, 그 게임의 "오늘 보석 12 / 30", [시작])이고
+  하루 상한은 게임마다 따로 셉니다. 카드를 누르면 카드 아래에 그 게임의 이번 주 순위를 펼칩니다 (다시 누르면 접음).
+  명예의 전당 탭은 게임마다 이번 주 1~3등 = 지금대로면 보상을 받을 사람, 지난 주 1~3등과 받은 보석, 정산까지 남은
+  시간, 등수별 보상입니다. 남은 시간은 1분마다 고치고, 0을 지나면 (어느 탭이든) 순위를 한 번 다시 받습니다 (그때 서버가 정산).
+  로그인하지 않았으면 순위 대신 안내만. 게임·결과 화면에서는 탭 줄을 숨기고, [목록으로]로 돌아오면 떠나기 전 탭 그대로입니다
+  (창을 닫았다 열면 게임 탭).
+  주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내 카드와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
 - 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
 - 결과: 점수, 받은 보석, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines) -> [다시] / [목록으로].
@@ -21,7 +22,7 @@ from ssalmeok.core.arcade.word_rain import load_words
 from ssalmeok.net.policy import server_now
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.online import message
-from ssalmeok.ui.theme.consts import ARCADE_W, MONEY_IMG
+from ssalmeok.ui.theme.consts import ARCADE_TABS, ARCADE_W, MONEY_IMG
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.theme.style import font_spec, qfont
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
@@ -32,6 +33,7 @@ from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
 from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, rules_text,
                                   result_lines, today_text)
 
+GAMES_TAB, HALL_TAB = (ARCADE_TABS.index(n) for n in ("게임", "명예의 전당"))   # 탭 번호는 이름으로 찾음
 LIST_H = FIELD_H + 90           # 목록 화면 높이 (게임 화면과 비슷하게: 화면을 바꿔도 창 크기가 그대로)
 ICON = 32                       # 게임 카드 그림 크기
 BOARD_ROWS = 10                 # 펼친 순위에 보이는 줄 수 (내가 그 밖이면 아래에 내 줄 한 줄)
@@ -61,6 +63,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade.finished.connect(self.on_finished)
         self.arcade.mail_arrived.connect(self.on_mail)
         self.state = "list"             # list / game / waiting(서버 답을 기다림) / result
+        self.tab = GAMES_TAB            # 목록 화면의 탭 (ARCADE_TABS 의 번호). 창을 닫으면 게임 탭으로
         self.gid = None                 # 지금(마지막) 게임 id
         self.views = {}                 # 게임 id -> 게임 화면 (한 번 만들어 다시 씀)
         self.view = None
@@ -89,9 +92,20 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.stack = QStackedWidget()
         self.stack.setObjectName("clear")
         self.stack.setFixedWidth(ARCADE_W)
+        self.tab_btns = self.make_tabs(ARCADE_TABS, self.select_tab)
+        self.tabs_bar = self.tab_btns[0].parentWidget()     # 탭 줄: 목록 화면(list_page)의 맨 위 (게임·결과 화면에는 없음)
+        self.outer.removeWidget(self.tabs_bar)
+        self.list_page = clear(QWidget())
+        list_lay = QVBoxLayout(self.list_page)
+        list_lay.setContentsMargins(0, 0, 0, 0)
+        list_lay.setSpacing(0)
+        list_lay.addWidget(self.tabs_bar)
         self.scroll = self.make_scroll(LIST_H)
-        self.scroll.setFixedSize(ARCADE_W, LIST_H)
-        self.stack.addWidget(self.scroll)
+        self.scroll.setMinimumSize(ARCADE_W, 0)            # 높이는 탭 줄을 뺀 나머지 (탭 줄 높이는 글꼴마다 달라서 레이아웃에 맡김)
+        self.scroll.setMaximumSize(ARCADE_W, 16777215)
+        list_lay.addWidget(self.scroll)
+        self.list_page.setFixedSize(ARCADE_W, LIST_H)      # 탭 줄까지 합쳐 LIST_H (화면을 바꿔도 창 크기 그대로)
+        self.stack.addWidget(self.list_page)
         self.game_page = clear(QWidget())
         self.game_lay = QVBoxLayout(self.game_page)
         self.game_lay.setContentsMargins(0, 0, 0, 0)
@@ -102,12 +116,27 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.result_box = None
         self.stack.addWidget(self.result_page)
         self.outer.addWidget(self.stack)
+        self.style_tabs()
         self.refresh_list()
 
+    # ----- 탭 -----
+    def style_tabs(self):
+        for i, b in enumerate(self.tab_btns):
+            b.setChecked(i == self.tab)
+
+    def select_tab(self, i):
+        if i != self.tab:
+            self.tab = i
+            self.scroll.verticalScrollBar().setValue(0)
+        self.style_tabs()
+        if self.page_name() == "list":
+            self.refresh_list(keep=0)
+
     # ----- 화면 바꾸기 -----
+    # 탭 줄은 목록 화면(list_page) 안에 있어서 게임·결과 화면으로 바뀌면 같이 가려집니다.
     def page_name(self):
         w = self.stack.currentWidget()
-        return "list" if w is self.scroll else "game" if w is self.game_page else "result"
+        return "list" if w is self.list_page else "game" if w is self.game_page else "result"
 
     def show_list(self):
         if self.view is not None and self.view.running:
@@ -115,7 +144,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self.arcade.cancel()
         self.state = "list"
         self.refresh_list()
-        self.stack.setCurrentWidget(self.scroll)
+        self.stack.setCurrentWidget(self.list_page)
 
     def view_for(self, game_id):
         """게임 화면 (게임마다 한 번 만들어 다시 씀)"""
@@ -288,7 +317,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade.board(game_id, done)
 
     # ----- 목록 -----
-    def refresh_list(self):
+    def refresh_list(self, keep=None):
         if modal_active():
             self.defer({"all"})
             return
@@ -305,24 +334,27 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self.text_block(ml, "우편", self.notice)
             rl.addWidget(button("우편함 열기", "buy", lambda _=False: self.open_mail()), 0, Qt.AlignRight)
             rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_notice()), 0, Qt.AlignRight)
-        self.fame_panel(lay)
         self.cards = []
         self.today_lbls = {}
-        for g in GAMES:
-            self.cards.append(self.game_card(lay, g))
-            if self.expanded == g["id"]:
-                self.board_panel(lay, g["id"])
-        note = label(PRIVACY_HINT, "tiny")
-        note.setWordWrap(True)
-        lay.addWidget(note)
+        self.fame_time = None
+        if self.tab == HALL_TAB:
+            self.fame_panel(lay)
+        else:
+            for g in GAMES:
+                self.cards.append(self.game_card(lay, g))
+                if self.expanded == g["id"]:
+                    self.board_panel(lay, g["id"])
+            note = label(PRIVACY_HINT, "tiny")
+            note.setWordWrap(True)
+            lay.addWidget(note)
         lay.addStretch(1)
-        self.swap(self.scroll, content)
+        self.swap(self.scroll, content, keep)
         self._shape = self.list_shape()
 
     def list_shape(self):
-        """목록 모양을 정하는 것들 (카드마다 오늘 보석 글자는 빼고). 같으면 다시 만들지 않고 글자만 고침"""
+        """목록 모양을 정하는 것들 (탭, 카드마다 오늘 보석 글자는 빼고). 같으면 다시 만들지 않고 글자만 고침"""
         on = getattr(self.ctl, "online", None)
-        return (self.notice, self.expanded, self.user, self.ctl.look_ids()[1],
+        return (self.tab, self.notice, self.expanded, self.user, self.ctl.look_ids()[1],
                 bool(on is not None and on.enabled), on.nickname if on is not None else "",
                 tuple(sorted(self.best.items())), tuple(sorted(self.loading)), tuple(sorted(self.board_err.items())),
                 tuple((k, id(v)) for k, v in sorted(self.boards.items())))
@@ -338,14 +370,13 @@ class ArcadeWindow(RowsMixin, PopupWindow):
 
     def tick_fame(self):
         """남은 시간 글자만 고침. 주가 끝났으면(0 이하) 순위를 한 번 다시 받음 (그때 서버가 지난 주를 정산)"""
-        if self.fame_time is None:
-            return
         ends = self.fame_ends()
         left = ends - self.now()
-        try:
-            self.fame_time.setText(countdown_text(left))
-        except RuntimeError:                        # 이미 지운 글자 (목록을 다시 만듦)
-            return
+        if self.fame_time is not None:              # 명예의 전당 탭이 보일 때만 글자가 있음
+            try:
+                self.fame_time.setText(countdown_text(left))
+            except RuntimeError:                    # 이미 지운 글자 (목록을 다시 만듦)
+                pass
         if left <= 0 and self._fame_reloaded != ends and self.isVisible() and self.page_name() == "list":
             self._fame_reloaded = ends
             self.reload()
@@ -545,7 +576,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         page = self.page_name()
         if page == "list":
             # 키 입력·클릭마다(money) 목록을 다시 만들면 누르던 [시작]·카드가 떼기 전에 지워져 클릭을 잃음: 모양이 같으면 글자만
-            if self._shape == self.list_shape() and self.today_lbls:
+            if self._shape == self.list_shape():
                 for gid, lb in self.today_lbls.items():
                     lb.setText(today_text(*self.arcade.today(gid)))
             else:
@@ -594,5 +625,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self.view.stop()
             self.arcade.cancel()
         self.state = "list"
-        self.stack.setCurrentWidget(self.scroll)
+        self.tab = GAMES_TAB                        # 다시 열면 게임 탭
+        self.style_tabs()
+        self.stack.setCurrentWidget(self.list_page)
         super().closeEvent(e)

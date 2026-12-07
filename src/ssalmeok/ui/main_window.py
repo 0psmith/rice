@@ -3,7 +3,7 @@
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·바구니·오락실·설정·공지·표) 열기,
 대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
-상단 바의 동기화 표시, 대메뉴의 계정·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
+상단 바의 동기화 표시, 대메뉴의 마이페이지(계정 창)·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py).
@@ -27,6 +27,7 @@ from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.dock import Dock
+from ssalmeok.ui.main.magnet import Magnet
 from ssalmeok.ui.main.macro import MacroBand
 from ssalmeok.ui.main.mail_fx import MailFx
 from ssalmeok.ui.main.menu_panel import MenuPanel
@@ -94,6 +95,7 @@ class MainWindow(QWidget):
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
         self.dock = Dock(self)              # 별도 창 독킹 (ui/main/dock.py, 이슈 #143)
+        self.magnet = Magnet(self)          # 별도 창 자석 모드 (ui/main/magnet.py, 이슈 #171)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -426,7 +428,8 @@ class MainWindow(QWidget):
         self.sync_walkers()                      # 작업표시줄 동물은 화면(기본/미니)마다 켜기 설정이 따로
         self.apply_style()                       # 화면마다 모양(테두리, 둥근 모서리)이 달라 스타일을 다시 입힘
         self.restore_pos()
-        self.dock.set_mini(mini)                 # 붙은 별도 창은 미니에서 숨기고 기본 화면에서 다시
+        self.dock.set_mini(mini)                 # 붙은 별도 창은 미니에서 풀고 기본 화면에서 다시
+        self.magnet.set_mini(mini)               # 자석으로 붙은 창도 기본 화면에서 다시 제자리로
         self.refresh_all()
         self.sync_render()                       # 동물 줄은 기본 화면에서만 움직임
 
@@ -441,6 +444,7 @@ class MainWindow(QWidget):
     def moveEvent(self, e):
         super().moveEvent(e)
         self.dock.place()
+        self.magnet.follow()                     # 자석으로 붙은 별도 창이 따라감
 
     def changeEvent(self, e):
         if e.type() == QEvent.WindowStateChange:
@@ -775,7 +779,7 @@ class MainWindow(QWidget):
                 "account": self.open_account, "ranking": self.open_social, "notice": self.open_notice}
 
     def menu_entries(self):
-        """지금 그릴 대메뉴 항목 (계정·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
+        """지금 그릴 대메뉴 항목 (마이페이지·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
         svc = self.online
         return menu_entries(online=bool(svc is not None and svc.enabled), actions=self.menu_actions())
 

@@ -310,7 +310,7 @@ class TopBarAndMenuTest(OnlineUICase):
         self.cloud.add_user("u1", "쌀먹왕", role="user")
         win = self.window()
         t = self.menu_texts(win)
-        self.assertIn("계정", t)
+        self.assertIn("마이페이지", t)
         self.assertIn("순위", t)
         self.assertNotIn("권한", t)
         self.assertNotIn("콘텐츠 관리", t)

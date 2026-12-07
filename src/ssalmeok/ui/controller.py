@@ -58,7 +58,7 @@ BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"
              "boost": {"money"}, "basket": {"money"}}
 # 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True, "dock_popups": False}
+            "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True, "dock_popups": False, "magnet_popups": False}
 
 
 class Controller(QObject):
@@ -832,8 +832,15 @@ class Controller(QObject):
         """코인·보석을 더하고, 키 입력 presses 번을 한 번에 넣습니다 (총 횟수·경험치·작물 성장. 초당 횟수에는 안 넣음)."""
         self._mark_debug("add", coins=int(coins), gems=int(gems), presses=int(presses))
         g = self.game
-        g.farm["coins"] = max(0, g.farm["coins"] + int(coins))
-        g.gems = max(0, g.gems + int(gems))
+        coins, gems = int(coins), int(gems)
+        if coins > 0:
+            g.earn_coins(coins)                 # 더하는 것은 평생 얻은 코인(life)에도 들어감
+        else:
+            g.farm["coins"] = max(0, g.farm["coins"] + coins)
+        if gems > 0:
+            g.earn_gems(gems)
+        else:
+            g.gems = max(0, g.gems + gems)
         kinds = {"money"}
         if presses > 0:
             g.count_presses(int(presses))       # 매크로 막기 없이 그대로 (레벨 부스터 중이면 경험치는 배로)
@@ -885,7 +892,7 @@ class Controller(QObject):
         given = 0
         for a in ANIMALS:
             if owned.get(a["id"], 0) <= 0:
-                owned[a["id"]] = 1
+                self.game.gain_animal(a["id"])  # 평생 얻은 수(life.animals)에도 +1
                 given += 1
         self.emit({"animals"}, save_now=True)
         return given

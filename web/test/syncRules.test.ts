@@ -120,6 +120,19 @@ describe('해시와 요약', () => {
     expect(normalize('x', null)[0]).toBe(0)
   })
 
+  it('평생 누적(life): 기본 상태(수확·코인·보석 0, 동물 = 가진 수)면 해시에서 빼고(예전 기록과 같게), 쌓이면 다름 (파이썬 record_hash)', async () => {
+    const old = farm({ animals: { cat: 2 } }) as unknown as Record<string, unknown>
+    delete old.life
+    const h = await recordHash(10, old)
+    const life = (over: Partial<Farm['life']>) => ({ harvest: {}, animals: {}, coins: 0, gems: 0, ...over })
+    expect(await recordHash(10, farm({ animals: { cat: 2 } }))).toBe(h) // 빈 life 도 fitLife 뒤에는 기본 상태
+    expect(await recordHash(10, farm({ animals: { cat: 2 }, life: life({ animals: { cat: 2 } }) }))).toBe(h)
+    expect(await recordHash(10, farm({ animals: { cat: 2 }, life: life({ animals: { cat: 3 } }) }))).not.toBe(h)
+    expect(await recordHash(10, farm({ animals: { cat: 2 }, life: life({ harvest: { 쌀: 1 } }) }))).not.toBe(h)
+    expect(await recordHash(10, farm({ animals: { cat: 2 }, life: life({ gems: 1 }) }))).not.toBe(h)
+    expect(normalize(10, old)[1].life.animals).toEqual({ cat: 2 })
+  })
+
   it('바구니: 빈 기본값이면 해시에서 빼고(바구니를 모르는 예전 기록과 같게), 담긴 것·칸이 다르면 다름 (파이썬 record_hash)', async () => {
     const f = farm()
     const h = await recordHash(10, f)

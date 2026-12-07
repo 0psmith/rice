@@ -34,6 +34,38 @@ describe('addGems (흔들기 보석)', () => {
     game.addGems(-4)
     game.addGems(Number.NaN)
     expect(game.gems).toBe(0)
+    expect(game.farm.life.gems).toBe(0)
+  })
+
+  it('흔들기·터치 보석도 평생 얻은 보석(life.gems)에 들어가고, 쓴 보석은 빼지 않는다', () => {
+    const { game } = makeGame()
+    game.addGems(4)
+    expect(game.farm.life.gems).toBe(4)
+    game.payGems(3)
+    expect([game.gems, game.farm.life.gems]).toEqual([1, 4])
+  })
+})
+
+describe('평생 누적 (life, 이슈 #152)', () => {
+  it('이 항목이 없던 기록은 동물만 지금 가진 수부터, 나머지는 0부터', () => {
+    const farm = newFarm() as unknown as Record<string, unknown>
+    delete farm.life
+    farm.animals = { cat: 3, ghost: 1 }
+    const { game } = makeGame(farm as never)
+    expect(game.farm.life).toEqual({ harvest: {}, animals: { cat: 3, ghost: 1 }, coins: 0, gems: 0 })
+  })
+
+  it('같이 치는 기기 보석, 담은 수확, 판매 코인', () => {
+    const farm = newFarm()
+    farm.crops[0].stage = 3
+    const { game } = makeGame(farm)
+    const name = farm.crops[0].id
+    const value = game.harvest(name) as number
+    expect(game.farm.life.harvest).toEqual({ [name]: 1 })
+    expect(game.sell(name)).toBe(value)
+    expect(game.farm.life.coins).toBe(value)
+    game.remoteInput(0, 0, 5)
+    expect(game.farm.life.gems).toBe(5)
   })
 })
 

@@ -17,7 +17,8 @@ _spec.loader.exec_module(wg)
 
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
-         "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket"]
+         "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
+         "farm_life"]
 
 
 def load(name):
@@ -334,6 +335,28 @@ class ScenarioTest(unittest.TestCase):
         names = {n for _, r in cleaned for n in r["farm"]["basket"]["crops"]}
         self.assertTrue({"망고", "__proto__", "constructor"} <= names)
         self.assertTrue(any(r["problems"] == ["basket"] and not r["farm"]["basket"]["crops"] for _, r in cleaned))
+
+    def test_farm_life(self):
+        """평생 누적(life): 정리 문제 이름, 예전 기록은 동물만 가진 수부터, 수확·판매·뽑기·교환·같이 치는 기기 보석이 쌓이고
+        꽉 차서 못 담은 수확은 세지 않으며, 쓴 것은 빼지 않고 시즌 초기화에도 남음"""
+        g = load("farm_life")
+        problems = {p for _, r in results(g, "clean") for p in r["problems"]}
+        self.assertTrue({"life", "life.harvest", "life.animals", "life.coins", "life.gems", "life.harvest.", "life.animals.x"} <= problems)
+        names = {n for _, r in results(g, "clean") for n in r["farm"]["life"]["harvest"]}
+        self.assertTrue({"망고", "__proto__"} <= names)
+        loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
+        self.assertEqual(g["after"][loads[0]]["farm"]["life"]["animals"], {"cat": 3, "ghost_cat": 2})
+        harvests = [(s["name"], r, g["after"][i]["farm"]["life"]["harvest"]) for i, (s, r) in
+                    enumerate((s, a["result"]) for s, a in zip(g["steps"], g["after"])) if s["op"] == "harvest"]
+        full = next(h for h in harvests if h[1] == "full")
+        self.assertNotIn(full[0], full[2])                              # 꽉 차서 못 담은 작물은 세지 않음
+        ops = {s["op"]: a["farm"]["life"] for s, a in zip(g["steps"], g["after"])}
+        self.assertGreater(ops["remote"]["gems"], 0)
+        self.assertGreater(ops["exchange"]["gems"], ops["pulls"]["gems"])
+        self.assertEqual(ops["level_boost"], ops["exchange"])              # 보석을 써도 줄지 않음
+        seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
+        self.assertEqual(g["after"][seasons[0]]["farm"]["life"], g["after"][seasons[0] - 1]["farm"]["life"])
+        self.assertEqual(g["after"][loads[1]]["farm"]["life"]["animals"], {"cat": 9, "dog": 2})
 
 
 if __name__ == "__main__":

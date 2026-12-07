@@ -53,6 +53,17 @@ const iso = (ms: number) => new Date(ms).toISOString()
 function farm(over: Partial<Farm> = {}): Farm {
   return { ...newFarm(), ...over }
 }
+/** 화면이 Game.addGems 로 보석 n개를 더한 것처럼: 보석과 평생 얻은 보석(life.gems)을 같이 (life 는 새 객체라 다른 기록과 나눠 쓰지 않음) */
+function addGems(f: Farm, n: number): void {
+  f.gems += n
+  f.life = { ...f.life, gems: f.life.gems + n }
+}
+/** f 에 보석 n개를 더한 새 기록 (addGems 와 같은 모양) */
+function withGems(f: Farm, n: number): Farm {
+  const out = farm({ ...f })
+  addGems(out, n)
+  return out
+}
 type Rec = [number, Farm]
 const A: Rec = [100, farm({ coins: 5, exp: 100 })]
 const B: Rec = [200, farm({ coins: 9, exp: 200, animals: { cat: 1 } })]
@@ -560,7 +571,7 @@ describe('엔진: 같이 치기', () => {
     const [dg, gpos] = inboxGemDelta(rows, c.eng.absorbedGems())
     expect([dp, dc, dg]).toEqual([10, 0, 1])
     const f = structuredClone(A[1])
-    f.gems += dg
+    addGems(f, dg)
     f.exp += dp
     c.eng.setPositions(pos, gpos)
     await c.eng.tick(A[0] + dp, f, { force: true })
@@ -716,7 +727,7 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음 (예
     expect((c.save()!.farm as Farm).gems).toBe(2)
     expect(eng.unsent()).toEqual({ presses: 0, clicks: 0, gems: 0 })
     expect(stateOf(c.storage).outbox).toEqual({ presses: 0, clicks: 0, gems: 0 })
-    f.gems += applied
+    addGems(f, applied)
     eng.ackAppliedGems(applied)
     // 그 뒤 켤 때 NOTHING 이어도 두 번 넣지 않음
     const [d2] = await eng.checkStart(total, f)
@@ -749,14 +760,14 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음 (예
     expect(eng.heldGems()).toBe(2)
     const [got, , applied] = await eng.takeOver(...B, { claim: true })
     expect([got![1].gems, applied, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([0, 2, 2, 0])
-    const live = farm({ ...got![1], gems: got![1].gems + applied })
+    const live = withGems(got![1], applied)
     eng.ackAppliedGems(applied)
     // resolve(LOCAL): 화면 기록은 그대로(null), 넣은 보석만 알려 줌
     eng.count(0, 3)
     c.srv.users.get('u1')!.save = pcRow(A, 3_600_000, c)
     const [rec, , n] = await eng.resolve(LOCAL, got![0], live, c.save())
     expect([rec, n, (c.save()!.farm as Farm).gems, eng.heldGems()]).toEqual([null, 3, 5, 0])
-    live.gems += n
+    addGems(live, n)
     eng.ackAppliedGems(n)
     const [none, , zero] = await eng.resolve(LOCAL, got![0], live, c.save())
     expect([none, zero, (c.save()!.farm as Farm).gems]).toEqual([null, 0, 5]) // 밀린 보석이 없으면 0
@@ -771,13 +782,13 @@ describe('고침 1: 밀린 보석은 주 기기가 될 때 기록에 넣음 (예
     expect(c.eng.heldGems()).toBe(2) // 올리기 전에는 그대로
     await c.eng.upload(...A)
     expect([(c.save()!.farm as Farm).gems, c.eng.heldGems(), c.eng.appliedGems()]).toEqual([2, 0, 2])
-    const live = farm({ ...A[1], gems: A[1].gems + c.eng.appliedGems() })
+    const live = withGems(A[1], c.eng.appliedGems())
     c.eng.ackAppliedGems(2)
     // tick: 기록이 같아도 밀린 보석을 넣어 올리고 넣은 수만 알려 줌
     c.eng.count(0, 1)
     const t = await c.eng.tick(A[0], live, { force: true })
     expect([t.action, t.heldGemsApplied, t.record, (c.save()!.farm as Farm).gems, c.eng.heldGems()]).toEqual([UPLOAD, 1, null, 3, 0])
-    live.gems += t.heldGemsApplied
+    addGems(live, t.heldGemsApplied)
     c.eng.ackAppliedGems(t.heldGemsApplied)
     expect((await c.eng.tick(A[0], live, { force: true })).action).toBe(NOTHING)
   })
@@ -828,7 +839,7 @@ describe('고침 2차: 밀린 보석은 화면 기록에 더하기만, 계정 �
     typing = true
     const t = await eng.tick(live.total, structuredClone(live.farm), { force: true })
     expect([t.action, t.heldGemsApplied, t.record, t.moved]).toEqual([UPLOAD, 2, null, false])
-    live.farm.gems += t.heldGemsApplied // 약속: 더하기만 (기록을 바꿔 끼우지 않음) -> 저장 -> ack
+    addGems(live.farm, t.heldGemsApplied) // 약속: 더하기만 (기록을 바꿔 끼우지 않음) -> 저장 -> ack
     eng.ackAppliedGems(t.heldGemsApplied)
     expect([live.total, live.farm.exp, live.farm.gems]).toEqual([107, 107, 2]) // 올리는 동안 친 7번이 남음
     expect([c.save()!.total, (c.save()!.farm as Farm).gems]).toEqual([100, 2]) // 서버에는 아직 7번 전 기록 + 보석
@@ -850,7 +861,7 @@ describe('고침 2차: 밀린 보석은 화면 기록에 더하기만, 계정 �
     expect((c.save()!.farm as Farm).gems).toBe(2)
     const t = await c.eng.tick(...A, { force: true })
     expect([t.heldGemsApplied, (c.save()!.farm as Farm).gems]).toEqual([2, 2]) // 아직 더할 것으로 알려 줌
-    const live = farm({ ...A[1], gems: 2 })
+    const live = withGems(A[1], 2)
     c.eng.ackAppliedGems(2)
     expect([(await c.eng.tick(A[0], live, { force: true })).action, c.eng.appliedGems()]).toEqual([NOTHING, 0])
     expect((c.save()!.farm as Farm).gems).toBe(2)
@@ -934,8 +945,8 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     const [d, server] = await eng.checkStart(...A)
     expect(d.action).toBe(DOWNLOAD)
     const got = (await eng.download(server))!
-    got[1].gems += eng.appliedGems()
-    got[1].gems += await absorbGems(eng) // 주 기기가 우편함을 반영
+    addGems(got[1], eng.appliedGems())
+    addGems(got[1], await absorbGems(eng)) // 주 기기가 우편함을 반영
     expect(got[1].gems).toBe(2)
     await eng.upload(...got)
     expect([await absorbGems(eng), (c.save()!.farm as Farm).gems]).toEqual([0, 2]) // 다시 읽어도 더하지 않음
@@ -996,7 +1007,7 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     again.gemsHeld = true
     const t = await again.tick(...A, { force: true })
     expect([t.action, t.heldGemsApplied, (c.save()!.farm as Farm).gems, again.heldGems(), again.droppedGems]).toEqual([UPLOAD, 2, 2, 0, 0])
-    const live = farm({ ...A[1], gems: 2 })
+    const live = withGems(A[1], 2)
     again.ackAppliedGems(2)
     expect((await again.tick(A[0], live, { force: true })).action).toBe(NOTHING)
     expect((c.save()!.farm as Farm).gems).toBe(2)
@@ -1097,7 +1108,7 @@ describe('고침 3차: 보석 넣기를 정확히 한 번만, 계정 확인 넓�
     const t2 = await eng.tick(A[0], A[1], { force: true })
     expect([t2.heldGemsApplied, (c.save()!.farm as Farm).gems]).toEqual([2, 2]) // 서버에서 빠지지 않음
     // 이번엔 약속대로: 더함 -> 저장 -> ack
-    const live = farm({ ...A[1], gems: 2 })
+    const live = withGems(A[1], 2)
     eng.ackAppliedGems(t2.heldGemsApplied)
     expect([eng.appliedGems(), stateOf(c.storage).gems_owed]).toEqual([0, undefined])
     expect((await eng.tick(A[0], live, { force: true })).action).toBe(NOTHING)

@@ -32,6 +32,7 @@ import {
   fitArcade,
   fitBasket,
   fitCounts,
+  fitLife,
   knownCrops,
   newCrop,
   newFarm,
@@ -179,6 +180,7 @@ export class Game {
     fitCounts(this.farm, this.total) // 평생 횟수: 없으면 0, keys 는 total 이상
     fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
     fitBasket(this.farm) // 바구니: 없으면 빈 바구니
+    fitLife(this.farm) // 평생 누적: 없으면 0, 동물은 가진 수 이상
   }
 
   // ----- 자주 쓰는 값 -----
@@ -205,6 +207,33 @@ export class Game {
   /** 평생 센 클릭 횟수 */
   get clicks(): number {
     return this.farm.counts.clicks
+  }
+
+  // ----- 평생 누적 (농장 life). 코인·보석·동물이 늘어나는 길은 모두 여기를 거칩니다 (파이썬 earn_coins / earn_gems / gain_animal) -----
+  /** 코인 n개를 얻음: 코인과 평생 얻은 코인(life.coins)에 같이 더합니다 (0 이하는 아무것도 안 함) */
+  earnCoins(n: number): void {
+    if (n > 0) {
+      this.farm.coins += n
+      this.farm.life.coins += n
+    }
+  }
+
+  /** 보석 n개를 얻음: 보석과 평생 얻은 보석(life.gems)에 같이 더합니다 (0 이하는 아무것도 안 함) */
+  earnGems(n: number): void {
+    if (n > 0) {
+      this.gems += n
+      this.farm.life.gems += n
+    }
+  }
+
+  /** 동물 aid 를 한 마리 얻음 (뽑기): 가진 수 +1, 평생 얻은 수(life.animals)도 +1 (늘 가진 수 이상). 새 가진 수 */
+  gainAnimal(aid: string): number {
+    const animals = this.farm.animals
+    const n = (hasOwn(animals, aid) ? animals[aid] : 0) + 1
+    setOwn(animals, aid, n)
+    const got = this.farm.life.animals
+    setOwn(got, aid, Math.max((hasOwn(got, aid) ? got[aid] : 0) + 1, n))
+    return n
   }
 
   popExpired(): Set<string> {
@@ -341,6 +370,8 @@ export class Game {
     setOwn(e.n, lv, (hasOwn(e.n, lv) ? e.n[lv] : 0) + k)
     const value = this.coinValue(name, k * this.baseCoins(st))
     e.coins += value
+    const life = this.farm.life.harvest
+    setOwn(life, name, (hasOwn(life, name) ? life[name] : 0) + k) // 평생 수확 수 (담은 것만)
     return value
   }
 
@@ -351,7 +382,7 @@ export class Game {
     if (!hasOwn(crops, name)) return null
     const e = crops[name]
     delete crops[name]
-    this.farm.coins += e.coins
+    this.earnCoins(e.coins)
     return e.coins
   }
 
@@ -614,7 +645,7 @@ export class Game {
     const chance = this.gemChance()
     for (let i = 0; i < c; i++) if (this.rng.random() < chance) got += 1
     got += sent
-    this.gems += got
+    this.earnGems(got)
     return { presses: p, clicks: c, gems: got, harvested }
   }
 
@@ -704,7 +735,7 @@ export class Game {
   addGems(n: number): number {
     const k = pyInt(n) ?? 0
     if (k <= 0) return 0
-    this.gems += k
+    this.earnGems(k)
     return k
   }
 
@@ -733,6 +764,7 @@ export class Game {
     fitCounts(farm, total)
     fitArcade(farm)
     fitBasket(farm)
+    fitLife(farm)
     this.best = 0
     this.curCps = 0
     this.recent = []
@@ -837,17 +869,15 @@ export class Game {
     const pool = gachaPool(this.animals) // 숨긴 펫은 뽑기에서 빠짐
     if (pool.length && r < this.animalChance()) {
       const aid = this.rng.choices(pool, pool.map((a) => a.weight ?? 1.0)).id
-      const animals = this.farm.animals
-      const n = (hasOwn(animals, aid) ? animals[aid] : 0) + 1
-      animals[aid] = n
+      const n = this.gainAnimal(aid)
       return { kind: 'animal', id: aid, count: n }
     }
     if (r >= 1.0 - this.gachaGemChance()) {
-      this.gems += GACHA_GEMS
+      this.earnGems(GACHA_GEMS)
       return { kind: 'gem', amount: GACHA_GEMS }
     }
     const amount = this.gachaCoins()
-    this.farm.coins += amount
+    this.earnCoins(amount)
     return { kind: 'coin', amount }
   }
 
@@ -874,8 +904,8 @@ export class Game {
     const dup = this.dupCount()
     if (!dup) return 0
     const reward = this.dupReward()
-    for (const k of Object.keys(this.farm.animals)) this.farm.animals[k] = 1
-    this.gems += reward
+    for (const k of Object.keys(this.farm.animals)) this.farm.animals[k] = 1 // 평생 얻은 수(life.animals)는 그대로
+    this.earnGems(reward)
     return dup
   }
 

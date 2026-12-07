@@ -84,6 +84,9 @@ class Dock:
         if bool(on) != self.on():
             self.win.ctl.set_switch(DOCK_KEY, bool(on))
         if on:
+            magnet = getattr(self.win, "magnet", None)
+            if magnet is not None:
+                magnet.off()                # 자석 모드와 같이 켤 수 없음 (ui/main/magnet.py)
             self.show(w)
             w.raise_()
         else:
