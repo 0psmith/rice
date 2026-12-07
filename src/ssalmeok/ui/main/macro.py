@@ -12,7 +12,7 @@ from PySide6.QtCore import QEasingCurve, QObject, QPoint, QRect, QRectF, Qt, QTi
 from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
-from ssalmeok.ui.theme.consts import MACRO_FX_MS, MACRO_ON_RED, MACRO_RED, MACRO_RED_HOT, MACRO_SWEAT, MINI_RADIUS
+from ssalmeok.ui.theme.consts import MACRO_FX_MS, MACRO_ON_RED, MACRO_RED, MACRO_RED_HOT, MACRO_SWEAT, window_radius
 from ssalmeok.ui.theme.style import font_spec, qfont
 from ssalmeok.view.macro import (BAND_TEXT, CARD_TEXT, GLOW, MINI_BAND_TEXT, SLIDE_OUT, SURPRISE, SWEAT_DROP, band_frame,
                                  band_in_secs, band_out_y, card_frame, card_still)
@@ -163,11 +163,11 @@ class MacroBand(QWidget):
         p = QPainter(self)
         try:
             p.setRenderHint(QPainter.Antialiasing)
-            if self.mini:                        # 미니는 둥근 모서리 창이라 창 모양 안쪽만
-                win = self.window()
-                path = QPainterPath()
-                path.addRoundedRect(QRectF(0, -self.y(), w, max(win.height(), h + self.y())), MINI_RADIUS, MINI_RADIUS)
-                p.setClipPath(path)
+            win = self.window()                  # 창이 둥근 모서리라 창 모양 안쪽만 (기본 화면도 살짝 둥긂, 이슈 #135)
+            r = window_radius(self.mini)
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(0, -self.y(), w, max(win.height(), h + self.y())), r, r)
+            p.setClipPath(path)
             flash = f["flash"]
             if flash > 0:                        # 번쩍일 때 띠 아래로 번지는 빛
                 glow = self.height() - h
