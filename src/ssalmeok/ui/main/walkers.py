@@ -151,7 +151,7 @@ class WalkerManager:
     """작업표시줄 동물을 현재 설정·선택에 맞춥니다 (켜져 있고 고른 동물이 있을 때만 창을 만듦)."""
 
     def __init__(self, game, assets, settings, is_mini):
-        """settings: 창 설정 딕셔너리(walk_normal / walk_mini / walk_monitor) / is_mini(): 지금 미니 화면인지.
+        """settings: 창 설정 딕셔너리(walk_taskbar / walk_normal / walk_mini / walk_monitor) / is_mini(): 지금 미니 화면인지.
         설정을 바꾸는 일은 ui/controller.py 가 하고, 여기서는 읽어서 맞추기만 합니다 (모니터를 바꾸면 sync 가 옮김)."""
         self.game = game
         self.assets = assets
@@ -175,6 +175,9 @@ class WalkerManager:
 
     # ----- 설정 -----
     def enabled(self):
+        """이 컴퓨터에서 켜 두었고(walk_taskbar, 설정 일반 탭) 지금 화면(기본/미니)에서도 켜 두었을 때만"""
+        if not self.settings.get("walk_taskbar", True):
+            return False
         return bool(self.settings.get("walk_mini" if self.is_mini() else "walk_normal", True))
 
     def monitors(self):

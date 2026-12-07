@@ -68,18 +68,23 @@ class SaveLoadTest(TempSave):
 class ExportImportTest(TempSave):
     def test_export_parse_round_trip(self):
         farm = rich_farm()
-        settings = {"qt_pos": [1, 2], "qt_mini_pos": [3, 4], "walk_monitor": "x", "topmost": True, "mini": True,
-                    "bg_anim": False, "show_strip": False}
+        settings = {"qt_pos": [1, 2], "qt_mini_pos": [3, 4], "walk_monitor": "x", "walk_taskbar": False,
+                    "topmost": True, "mini": True, "bg_anim": False, "show_strip": False}
         out = os.path.join(self._tmp.name, "백업.json")
         self.assertIsNone(store.write_export(out, 2_000_000, settings, farm))
         with open(out, encoding="utf-8") as f:
             exported = json.load(f)
         self.assertNotIn("qt_pos", exported["settings"])
+        self.assertNotIn("walk_taskbar", exported["settings"])              # 컴퓨터마다 (이슈 #133)
         self.assertIn("topmost", exported["settings"])
         total, st, f = store.read_import(out)
         self.assertEqual(total, 2_000_000)
         self.assertEqual(f, farm)
         self.assertEqual(st, {"bg_anim": False, "show_strip": False})     # 창 설정은 빠짐
+
+    def test_merge_keeps_walk_taskbar(self):
+        out = store.merge_settings({"walk_taskbar": False}, {"walk_taskbar": True, "bg_anim": False})
+        self.assertEqual(out, {"walk_taskbar": False, "bg_anim": False})
 
     def test_merge_keeps_window_settings(self):
         cur = {"qt_pos": [1, 2], "topmost": True, "mini": False, "bg_anim": True}

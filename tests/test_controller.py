@@ -146,6 +146,10 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.take(), [])
         self.ctl.set_switch("topmost", True)                        # 항상 위도 바로 저장
         self.check({"settings"})
+        self.assertTrue(self.ctl.switch("walk_taskbar"))           # 기본은 켬 (이슈 #133)
+        self.ctl.set_switch("walk_taskbar", False)
+        self.check({"settings"})
+        self.assertFalse(self.ctl.switch("walk_taskbar"))
         mons = [{"dev": "A", "primary": True}, {"dev": "B", "primary": False}]
         self.ctl.set_walk_monitor("B", mons)
         self.check({"settings"})

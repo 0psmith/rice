@@ -109,9 +109,18 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.fill_autostart(lay)
         self.fill_admin(lay)
         self.section(lay, "작업표시줄 동물이 걷는 모니터")
+        self.fill_walk_taskbar(lay)
         self.fill_monitors(lay)
         self.fill_update(lay)
         self.fill_online(lay)
+
+    def fill_walk_taskbar(self, lay):
+        """작업표시줄(Mac 은 Dock 위) 동물 창을 이 컴퓨터에서 켜고 끄기 (컴퓨터마다 따로, 이슈 #133).
+        끄면 기본·미니 화면 모두 동물 창을 띄우지 않음. 마우스 공유 앱(Deskflow 등)이 다른 컴퓨터로 못 넘어갈 때 쓰라고 안내."""
+        where = "Dock 위" if sys.platform == "darwin" else "작업표시줄 위"
+        self.switch(lay, "walk_taskbar", "이 컴퓨터에서 동물 걷기",
+                    f"끄면 이 컴퓨터에서는 {where}에 동물이 나오지 않아요 · "
+                    "Deskflow 같은 마우스 공유 앱으로 다른 컴퓨터에 안 넘어가면 꺼 보세요")
 
     def fill_close_to_tray(self, lay):
         """닫기(X)를 누르면 트레이(macOS 메뉴바)로 보내기 (view/tray.py, ui/main/tray.py). 아직 고르지 않았으면 꺼진 모양"""
@@ -288,6 +297,9 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.switch(lay, "walk_normal", "작업표시줄 동물 (기본 화면)",
                     f"기본 화면일 때 작업표시줄 위를 걸어요 · 켜 둔 동물 {len(farm['walk_on'])}/{farm['walk_slots']}마리")
         self.switch(lay, "walk_mini", "작업표시줄 동물 (미니 버전)", "미니 버전일 때 작업표시줄 위를 걸어요")
+        if not self.ctl.switch("walk_taskbar"):
+            self.text_block(self.card(lay)[0], "작업표시줄 동물은 꺼져 있어요",
+                            "일반 탭의 '이 컴퓨터에서 동물 걷기'를 켜야 위 두 스위치가 적용돼요")
         self.action(lay, "동물 고르기", "어떤 동물을 나오게 할지는 뽑기 창의 '내 동물' 탭에서 골라요", "뽑기 창 열기",
                     lambda _=False: self.win.open_gacha(GACHA_DEX_TAB))
 
