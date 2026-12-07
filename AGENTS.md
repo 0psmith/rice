@@ -134,7 +134,8 @@ resources/                       그림·글꼴·아이콘 (images, fonts, anima
 releases/                        공지.md, <버전>.md (패치노트)
 installer/                       ssalmeok.iss (Inno Setup 설치판), installed.txt (설치판 표시)
 scripts/                         bump_version.py (버전 올리기), check.py (CI 확인), write_seal_key.py (빌드 때 봉인 키 파일),
-                                 export_web_data.py·web_golden.py·web_view_golden.py (웹이 읽는 숫자·정답 파일 뽑기)
+                                 export_web_data.py·web_golden.py·web_view_golden.py (웹이 읽는 숫자·정답 파일 뽑기),
+                                 import_level_design.py (기획 엑셀 docs/design/level-design-v2.xlsx -> 레벨·작물·바구니 표와 서버 레벨 표)
 tests/                           단위 테스트 (unittest)
 docs/                            계획, ADR, 릴리스 절차, mac.md (Mac 사용자 안내), web.md (웹 버전 안내)
 .github/workflows/build.yml      빌드·릴리스 CI
@@ -219,14 +220,16 @@ ui/                      Qt 화면
 
 - `core/balance/`: 바꿀 수 있는 숫자와 표 전부입니다. 밸런스 조정은 여기서 합니다.
   작물(`crops.py`)과 스킨·효과·글꼴(`cosmetics.py`) 표는 **앱에 들어 있는 기본값**이고, 실제로 쓰는 표는 이것과 서버 콘텐츠를 합친 것입니다(`core/content.py`, 아래). 서버에서 관리자가 고친 값이 이깁니다.
-  - `levels.py`: 레벨표(`LEVELS`)와 `level_of`, `next_level_info`
-  - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`), `STAGE_NAMES`, `AUTO_PRICE`
+  - `level_design.py`: 레벨디자인 v2(이슈 #153) 숫자 원본. 레벨 1000, 작물 101종(각 50레벨), `AUTO_PRICE`, `BASKET_PRICES`. **손으로 고치지 않고** 기획 엑셀을 `uv run --no-project --with openpyxl python -I scripts/import_level_design.py`로 다시 만듭니다(서버 레벨 표 마이그레이션도 같이, `--check`로 같은지 확인, `--images <zip>`으로 새 작물 그림). 앱·테스트·`check.py`는 openpyxl 없이 돕니다. 설계 `docs/plans/2026-12-08-레벨디자인-v2.md`
+  - `legacy_v1.py`: 예전(v1) 작물 12종 표. 게임은 쓰지 않고 v1 기록을 옮길 때 환불(`refund_of`)에만 씁니다(아래 농장 `table`).
+  - `levels.py`: 레벨표(`LEVELS`, `level_design`에서)와 `level_of`, `next_level_info`
+  - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`, `level_design`에서), `STAGE_NAMES`, `AUTO_PRICE`
   - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 없앤 5배(`RETIRED_BOOSTS`·`RETIRED_LEVEL_BOOSTS`: 업데이트로 넘어온 것만 남은 시간까지 이어 켬), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**
   - `account.py`: 닉네임 바꾸기에 드는 보석(`NICK_GEMS` 10). 처음 정하는 닉네임은 무료입니다(아래 계정 창).
-  - `basket.py`: 바구니(이슈 #31) 처음 칸 `BASKET_START` 100, `BASKET_STEP` 100씩 `BASKET_MAX` 2000까지, 확장 가격 `BASKET_PRICES`(코인 19칸, 누적 4,456,800), 그림 단계 경계 `BASKET_STAGES`(30% 미만 empty / 30% third / 60% two_thirds / 꽉 참 full).
+  - `basket.py`: 바구니(이슈 #31) 처음 칸 `BASKET_START` 100, `BASKET_STEP` 100씩 `BASKET_MAX` 2000까지, 확장 가격 `BASKET_PRICES`(코인 19칸, 누적 206,369,300, `level_design`에서), 그림 단계 경계 `BASKET_STAGES`(30% 미만 empty / 30% third / 60% two_thirds / 꽉 참 full).
   - `rates.py`: 서버 배율(`RATE_KEYS` = 배수 `MULT_KEYS` exp·grow·coin·gem + 뽑기 `GACHA_KEYS` gacha_animal·gacha_coin·gacha_cost, `clean_rates`). 배수는 기본 1, 0.1~10. `gacha_animal`은 배수가 아니라 동물이 나올 확률 그대로(기본 `ANIMAL_CHANCE` 0.2, 0.01~1). 범위는 `RATE_RANGES`, 이상한 값은 기본값. 관리자가 서버에서 바꿉니다(예약 적용, 아래 `ui/pet_sync.py`).
 - `core/content.py`: 서버 콘텐츠(스킨·효과·글꼴·작물, `docs/plans/2026-12-04-서버-콘텐츠.md`) 규칙을 한 곳에 둡니다.
   - 처음 import 할 때 `core/balance` 표를 내장 목록(`bundled(kind)`)으로 복사해 두고, 서버 항목과 합친 결과로 그 표(`SKINS`/`SKIN_BY_ID`, `EFFECTS`/`EFFECT_BY_ID`, `FONTS`/`FONT_BY_ID`, `CROPS`/`CROP_BY_NAME`)를 **그 자리에서** 다시 채웁니다(`apply_server`, `reload`, `core/animals.py`와 같은 방식). 같은 kind·id면 서버가 이기고, 서버에만 있는 것은 내장 뒤에 `sort` 순서로 붙습니다.
@@ -239,6 +242,8 @@ ui/                      Qt 화면
   지금 표에 없는 작물·스킨·글꼴·효과(서버 콘텐츠를 아직 못 받음, 다른 버전)도 **기록에서 지우지 않습니다**(id 모양인 것만). 작물은 `known_crops`(= `Game.crops()`)로 표에 있는 것만 보이고 자라며, 표가 바뀌면 `fit_crops`가 레벨을 표 안으로 맞춥니다. 고른 스킨·글꼴이 표에 없으면 기록은 그대로이고 화면만 기본 모양입니다.
   항목 `arcade`(`{"day", "gems", "claimed", "by_game"}`)는 오락실 보석 셈입니다: `day`(한국 시간 날짜)에 번 보석 수(`gems`, 모든 게임을 합친 그날 합계이고 이 칸만 아는 예전 앱도 읽음)와 이미 받은 주간 보상 번호(최근 20개만). 하루 상한은 게임마다 따로 세므로 `by_game`(`{게임 id: 그날 그 게임으로 번 수}`)도 있습니다(2.9.0, 날짜가 오늘이 아니면 0으로 봄, 어느 칸이든 `gems`를 넘지 않게 정리). `by_game`이 없는 기록(2.9.0 전 저장 파일)은 그때 게임이 단어 소나기뿐이었으므로 `gems` 전부를 `word_rain`으로 번 것으로 읽습니다(`LEGACY_ARCADE_GAME`. 처음에는 모든 게임이 `gems`만큼 쓴 것으로 보수적으로 읽었으나, 업데이트한 날 두더지 보석이 덜 지급되는 문제가 있어 바꿈, 이슈 #68. 서버 `min_app_version` 2.9.0이라 이 칸을 모르는 예전 앱이 지우는 일은 없음). `record_hash`는 `by_game`을 빼고 계산합니다(게임이 늘 때마다 모양이 달라지므로). 시즌 초기화에도 남고(`SEASON_KEEP`), 예전 파일에는 없어 기본값으로 읽으며, 비어 있으면 `net/sync.py`의 `record_hash`에서 뺍니다. 규칙은 `core/arcade/`(`clean_config`, `kst_day`, `week_end`, `gems_for`, `bonus_for`)와 `Game.arcade_left(게임 id, cfg)`/`arcade_reward(n, 게임 id, cfg)`(하루 상한 `daily_cap`은 게임마다 따로)/`arcade_bonus`(저장·알림은 부른 쪽이 함), 숫자표는 `core/balance/arcade.py`입니다. `day`가 오늘이거나 미래면 번 수를 그대로 쓰므로(시계를 되돌려도 상한을 피하지 못함) 날짜가 지난 기록만 새로 셉니다. 이 항목을 모르는 예전 앱은 올릴 때 빼 버리지만(`counts`와 같은 알고 있는 빈틈), 진짜 하루 상한과 보너스는 서버가 지킵니다.
   항목 `basket`(`{"cap": 칸, "crops": {작물 이름: {"n": {"레벨": 개수}, "coins": 다 팔면 받는 코인}}}`)은 바구니입니다(이슈 #31, 설계 `docs/plans/2026-12-06-바구니.md`). 수확한 작물은 코인 대신 여기에 쌓이고, 값(`coins`)은 수확할 때의 작물 레벨 값×서버 코인 배율로 정해져 나중에 레벨을 올려도 바뀌지 않습니다. 작물 이름은 `crops[].id`와 같은 저장 키이고 표에 없는 작물도 지우지 않습니다(값이 있어 팔 수 있음). 정리(`_read_basket`): 없으면 빈 바구니(`new_basket`), `cap`은 100~2000의 100 배수만(아니면 아래로 맞춤, 문제 `basket.cap`), 이상한 레벨 칸·값은 그 칸/작물만 빼고 문제 `basket.<이름>`, 담긴 수가 `cap`보다 많아도 지우지 않음(수확만 막힘), 합이 `BASKET_SANE_MAX`를 넘으면 내용을 비움. `Game`·`replace`가 `fit_basket`으로 채웁니다. 시즌 초기화에서는 내용·칸 모두 처음으로 돌아갑니다(`SEASON_KEEP`에 없음). 빈 기본값이면 `record_hash`에서 빼고, 고르기 상자 요약(`summary`)에 담긴 수가 보입니다. 이 항목을 모르는 예전 앱은 버립니다(예전 exe로 되돌리면 팔지 않은 값이 사라지는 알고 있는 빈틈, 게시 뒤 `min_app_version`을 올리기로 함).
+  항목 `table`(정수)은 이 기록이 어느 레벨디자인 표에 맞춰져 있는지입니다(이슈 #153, `TABLE_VERSION` 2). 새 농장·시즌 초기화에는 있고, 없으면(예전 기록, 이 항목을 모르는 예전 앱이 다시 쓴 기록) v1 기록이라 `fit_table`이 한 번 옮깁니다: 새 표로 센 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 것만, 처음 작물 데이지는 빼고)을 회수하고 예전 구입가 + 예전 레벨업 비용을 코인으로 돌려줍니다(`life.coins`에는 넣지 않음, 바구니·칸·자동 수확은 그대로). `Game` 만들 때·`replace`·동기화 `normalize`에서 부르고(`Game.table_moved`, 켤 때·기록을 받을 때 `view/level_design.py`의 말풍선 한 번), `record_hash`에서는 뺍니다. 웹 `farm.ts`의 `fitTable`도 같은 규칙입니다.
+  코인 값(바구니 작물마다의 `coins`, `life.coins`)의 상한은 `COIN_MAX`(10^15)이고, 그 밖의 횟수는 `COUNT_MAX`(10^12)입니다(별 50레벨 수확 x 2,000칸 x 배율 10이 10^12를 넘음).
   `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`·`counts`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
   `counts` `{"keys": 정수, "clicks": 정수}`는 평생 센 키 입력·클릭입니다(통계·명예의 전당 준비, 주인 결정 2026-12-04). 시즌 초기화에도 남고 기록 초기화(`new_farm`)에서만 0이 됩니다. 정리 규칙: 없으면(예전 파일) 0, dict 가 아니면 0(`counts` 문제), 칸마다 0 이상 `COUNT_MAX`(10^12) 이하의 정수만(아니면 그 칸만 0, `counts.keys`/`counts.clicks` 문제), 모르는 칸은 조용히 뺌. 늘 `keys >= total`이도록 `fit_counts(farm, total)`가 맞춥니다(`Game` 만들 때·`replace`, 동기화 `normalize`). 그래서 이 항목이 생기기 전 기록은 지금 total부터, 클릭은 0부터 셉니다. 이 항목을 모르는 예전 앱은 읽을 때 빼 버립니다(알고 있는 빈틈). 동기화 해시(`net/sync.py`의 `record_hash`)는 counts가 `{keys: total, clicks: 0}`이면 빼고 계산해 예전 앱이 만든 해시와 같게 봅니다.
   `life` `{"harvest": {작물 이름: 정수}, "animals": {동물 id: 정수}, "coins": 정수, "gems": 정수}`는 평생 누적입니다(이슈 #152, 도감·마이페이지 준비, 화면·서버 `stats`는 아직 없음). `harvest`는 작물별로 바구니에 담은 수(손·자동·같이 치는 기기, `Game._store`에서 셈, 꽉 차서 못 담은 것은 빼고), `animals`는 동물별로 얻은 수(뽑기·우편 `grant`·디버그, 중복 포함, 교환해도 줄지 않음), `coins`·`gems`는 얻은 코인·보석 합(판매·뽑기·우편·교환·오락실·클릭·같이 치는 기기의 보석·디버그 더하기, 쓴 것은 빼지 않음)입니다. 코인·보석·동물이 늘어나는 길은 모두 `Game.earn_coins`·`earn_gems`·`gain_animal`을 거칩니다(새 길을 만들면 이것을 씀, 웹은 `earnCoins`·`earnGems`·`gainAnimal`, 흔들기·터치 보석은 `addGems`). 시즌 초기화에도 남고(`SEASON_KEEP`) 기록 초기화에서만 0. 정리 규칙은 counts와 같은 생각(없으면 0, dict가 아니면 `life` 문제, 값은 0~`COUNT_MAX` 정수만이고 이상한 칸만 빼고 `life.<칸>`·`life.<칸>.<열쇠>` 문제, 0은 조용히 뺌, 표에 없는 작물 이름·동물 id도 남김). 예전 기록은 0부터 세고 동물만 `fit_life`가 지금 가진 수부터 맞춥니다(늘 `life.animals[id] >= 가진 수`, `Game` 만들 때·`replace`, 동기화 `normalize`). `record_hash`는 life가 기본 상태(수확·코인·보석 0, 동물 = 가진 수)면 뺍니다. 이 항목을 모르는 예전 앱은 버립니다(알고 있는 빈틈, 게시 뒤 `min_app_version`을 올려 막음).
@@ -383,7 +388,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - 아래는 **내장** 스킨·효과·글꼴·작물 그림입니다. 서버 콘텐츠 그림은 `<저장 폴더>/content/<kind>/<id>/<파일>`에 받아 두고, 어느 쪽이든 `core/content.py`의 `file_of`/`crop_file`로 찾습니다(서버 그림 크기 규칙은 같음: 기본 화면 세로 400·가로 1008의 배수, 미니 216·216의 배수, 작물 PNG 정사각형 16~128px).
 - `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
 - `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
-- 내장 작물 그림은 `resources/images/<그림 이름>_{1_seed,3_growing,4_harvest}.png`(이름 표는 `core/content.py`의 `CROP_IMG`), 새싹은 모든 작물이 `sprout.png`를 같이 씁니다. 내장 글꼴은 `resources/fonts/<file>`.
+- 내장 작물 그림은 `resources/images/<그림 이름>_{1_seed,3_growing,4_harvest}.png`(이름 표는 `core/content.py`의 `CROP_IMG`, `level_design.py`의 작물 id에서 만듦. 레벨디자인 v2로 더한 89종은 16px), 새싹은 모든 작물이 `sprout.png`를 같이 씁니다. 내장 글꼴은 `resources/fonts/<file>`.
 - 농장 저장 데이터에 항목을 추가하면 `core/farm.py`의 `new_farm()`과 `clean_farm_report()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
 
 ## 공지와 패치노트 (`releases/`)
