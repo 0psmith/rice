@@ -42,6 +42,8 @@
   ui/content_sync 가 changed({"all"}) 를 보냅니다. 받은 배율·시즌·예약은 저장 폴더의 rates.json 에 둡니다 (net/game.py).
 - 공지(game_notice)는 저장 폴더의 notice.json 에 두고(net/notice.py), 글이 바뀌면 notice_changed 를 보냅니다 (공지 창이 다시 그림).
   공지 함수가 없는 예전 서버면 받아 둔 공지(없으면 앱에 들어 있는 공지)를 그대로 씁니다.
+- 퀘스트 설정(quest_config)도 같이 받아 quests.json 에 두고(net/quest.py), 바뀌면 ctl.quest.reload_config() (ui/quest.py).
+  퀘스트 함수가 없는 예전 서버면 받아 둔 설정(없으면 앱 기본값) 그대로입니다.
 실시간 초인종 (ADR 0006, ctl.online.live 의 ui/live.py LiveLink, 없으면 예전 그대로):
 - 'policy' 채널의 알림(정책 번호가 바뀜)을 받으면 0~POLICY_BELL_SPREAD_MS 뒤 정책 번호를 묻습니다(check(full=False), 그 뒤 흐름은 같음).
   알림의 번호가 이미 다 받은 번호와 같으면 묻지 않습니다. 채널에 (다시) 들어가면 끊긴 사이 놓친 것이 있을 수 있어 한 번 묻습니다.
@@ -60,6 +62,7 @@ from ssalmeok.core import animals as core_animals
 from ssalmeok.net import game as net_game
 from ssalmeok.net import notice as net_notice
 from ssalmeok.net import policy as net_policy
+from ssalmeok.net import quest as net_quest
 from ssalmeok.net.client import Client, NetError, OnlineError
 from ssalmeok.net.content import ContentCache
 from ssalmeok.net.pets import PetCache
@@ -347,7 +350,7 @@ class PetSync(QObject):
 
     def _work(self, full, repair=False, force_ok=True):
         out = {"error": None, "result": None, "server": None, "game": None, "content": None, "policy": None, "notice": None,
-               "legacy": None, "same": False, "full": full, "bad_pets": [], "bad_content": [], "repairing": False}
+               "quests": None, "legacy": None, "same": False, "full": full, "bad_pets": [], "bad_content": [], "repairing": False}
         client = getattr(self.cache, "client", None)
         try:
             if self._verify(out) or repair:         # 바꿔치기된 파일: 번호만 묻지 않고 전체를 받아 다시 받음
@@ -401,6 +404,22 @@ class PetSync(QObject):
             out["game"] = self._fetch_game(client, pol, out["legacy"])   # 서버에 닿을 때만
             out["content"] = self._fetch_content()
             out["notice"] = self._fetch_notice(client)
+            out["quests"] = self._fetch_quests(client)
+
+    def _fetch_quests(self, client):
+        """퀘스트 설정 받기 (스레드). 받은 설정은 quests.json 에 씁니다 (공지와 같은 방식).
+        "changed" / "same" / "missing"(퀘스트 함수가 없는 예전 서버: 앱 기본값) / None(못 받음, 다음 확인에서 다시)"""
+        if client is None:
+            return None
+        try:
+            got = net_quest.fetch_config(client)
+        except Exception as e:
+            return "missing" if net_policy.missing_function(e) else None
+        if net_quest.load_cache(self.game_dir) == got:
+            return "same"
+        if not net_quest.save_cache(self.game_dir, got):
+            return None
+        return "changed"
 
     def _fetch_notice(self, client):
         """서버 공지 받기 (스레드). 받은 공지는 notice.json 에 씁니다.
@@ -573,6 +592,13 @@ class PetSync(QObject):
             content_sync.refresh(self.ctl)
         if out.get("notice") == "changed":          # 공지 글이 바뀜 (notice.json 에 이미 적음)
             self.notice_changed.emit()
+        if out.get("quests") == "changed":          # 퀘스트 설정이 바뀜 (quests.json 에 이미 적음): 다음 [수령]부터
+            quest = getattr(self.ctl, "quest", None)
+            if quest is not None:
+                try:
+                    quest.reload_config()
+                except Exception as e:
+                    _log(f"퀘스트 설정을 반영하지 못했어요: {e!r}")
         if err is None:
             self.checked_at = time.time()
             self._logged = None
@@ -581,7 +607,8 @@ class PetSync(QObject):
                 _log("받지 못한 펫: " + ", ".join(f"{k} ({v})" for k, v in sorted(failed.items())))
             self._set_status(f"펫 {n}마리를 새로 받았어요" if n else UP_TO_DATE)
             pol = out.get("policy")
-            if pol is not None and content_ok and not failed and out.get("notice") is not None:
+            if (pol is not None and content_ok and not failed and out.get("notice") is not None
+                    and out.get("quests") is not None):
                 self.version = pol["version"]       # 다 받았음: 이 번호까지 적용
                 self.report_seen()
         elif err[0] == "offline":

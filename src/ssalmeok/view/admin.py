@@ -1,5 +1,5 @@
 """쌀먹 - 관리 창(ui/windows/admin.py)에 보일 글자와 줄 계산 (Qt 없음).
-탭: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실 / 공지 / 우편. 서버 일은 net/admin.py (오락실 net/arcade.py, 우편 net/mail.py), 설계는 docs/plans/2026-12-04-관리자-기능.md,
+탭: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실 / 공지 / 우편 / 기록 / 퀘스트. 서버 일은 net/admin.py (오락실 net/arcade.py, 우편 net/mail.py), 설계는 docs/plans/2026-12-04-관리자-기능.md,
 docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고, 남은 시간은 서버 시각 추정값(net/policy.py)으로 셉니다.
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
 import datetime
@@ -7,8 +7,11 @@ import math
 
 from ssalmeok.core.arcade import GAME_BY_ID
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, GAME_RANGES
+from ssalmeok.core.balance.quests import ACH_STEPS, DAILY_TARGETS, GEMS_RANGE as QUEST_GEMS, LINES_MAX
+from ssalmeok.core.balance.quests import MAX_RANGE as QUEST_MAX, NAME_MAX as QUEST_NAME_MAX
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
+from ssalmeok.core.quest import config_problems
 from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
                                 SEASON_NAME_MAX, SOON_SECONDS)
 from ssalmeok.net.mail import send_problems
@@ -637,3 +640,135 @@ def sent_row(r):
     if r.get("by"):
         tail.append(f"보낸 사람 {r['by']}")
     return break_long(r.get("title") or ""), line, " · ".join(tail)
+
+
+# ----- 퀘스트 (이슈 #160·#161, 설계 docs/plans/2026-12-08-일일-퀘스트와-도전과제.md 8.9) -----
+QUEST_HEAD = "퀘스트"
+QUEST_DESC = ("일일 퀘스트와 도전과제의 이름·목표·보석·숨김을 정해요. [적용]하면 예약 없이 바로 바뀌고, 켜 있는 앱은 1분 안에 받아요. "
+              "있던 줄은 지울 수 없고 숨길 수만 있어요.")
+QUEST_DAILY_HEAD = "일일 퀘스트"
+QUEST_DAILY_DESC = "매일 0시(한국 시간)에 새로 시작해요. 정해진 종류로 줄을 더할 수 있어요."
+QUEST_WEEKLY_HEAD = "주간 퀘스트"
+QUEST_WEEKLY_SOON = "주간 퀘스트는 준비 중이에요."
+QUEST_ACH_HEAD = "도전과제"
+QUEST_ACH_DESC = "종류는 정해져 있어요. 단계(간격)마다 보석을 한 번씩 줘요. 최대 0이면 끝없이 이어져요."
+QUEST_ADD = "줄 더하기"
+QUEST_REMOVE = "빼기"
+QUEST_REVERT = "되돌리기"
+QUEST_HIDDEN = "숨김"
+QUEST_SAME = "바뀐 값이 없어요."
+QUEST_DONE = "적용했어요. 켜 있는 앱은 1분 안에 새 퀘스트를 받아요."
+QUEST_FAILED = "퀘스트 설정을 불러오지 못했어요."
+QUEST_CONFIRM_TITLE = "퀘스트 적용"
+QUEST_CONFIRM = "모든 사람의 퀘스트가 바로 바뀌어요. 예약 없이 적용할까요?"
+QUEST_NAME_HINT = "이름"
+QUEST_TYPE_NAMES = {        # 일일 종류 (core/balance/quests.py 의 DAILY_TARGETS)
+    "login": "로그인", "gacha": "뽑기 횟수", "keys": "오늘 타자 수", "arcade": "오락실 판 수",
+    "harvest": "수확한 작물 수", "sell": "바구니 판매 횟수",
+}
+QUEST_ACH_NAMES = {         # 도전과제 종류 (ACH_STEPS)
+    "animals": "가진 동물 종류", "backgrounds": "가진 배경", "effects": "가진 효과", "crops": "가진 작물",
+    "keys": "기능을 켠 뒤 타자 수", "level": "레벨", "auto": "자동 수확 가진 작물", "basket": "바구니 확장 횟수",
+    "basket_full": "바구니를 꽉 채움", "crop_levels": "작물 레벨업 합",
+}
+QUEST_SECTION_NAMES = {"daily": "일일", "achievements": "도전과제"}
+
+
+def quest_type_name(section, kind):
+    names = QUEST_ACH_NAMES if section == "achievements" else QUEST_TYPE_NAMES
+    return names.get(kind, kind)
+
+
+def quest_field(section):
+    """줄의 숫자 칸: 일일은 목표(target), 도전과제는 단계 간격(step)"""
+    return "step" if section == "achievements" else "target"
+
+
+def quest_range(section, kind):
+    return (ACH_STEPS if section == "achievements" else DAILY_TARGETS).get(kind, (0, 0))
+
+
+def quest_type_line(section, line):
+    """줄 카드의 설명: '종류 오늘 타자 수 · id keys1 · 목표 1,000~1,000,000'"""
+    lo, hi = quest_range(section, line.get("type"))
+    what = "단계" if section == "achievements" else "목표"
+    return f"종류 {quest_type_name(section, line.get('type'))} · id {line.get('id')} · {what} {lo:,}~{hi:,}"
+
+
+def quest_draft(cfg):
+    """서버 설정 -> 관리 창이 고치는 초안 {"daily": [...], "achievements": [...]} (새 dict, 줄마다 hidden 은 늘 참/거짓,
+    도전과제 max 는 늘 정수이고 0 이 끝없음)"""
+    out = {}
+    for sec in ("daily", "achievements"):
+        rows = []
+        for line in (cfg or {}).get(sec) or []:
+            row = dict(line)
+            row["hidden"] = bool(row.get("hidden"))
+            if sec == "achievements":
+                row["max"] = int(row.get("max") or 0)
+            rows.append(row)
+        out[sec] = rows
+    return out
+
+
+def quest_payload(draft):
+    """초안 -> admin_set_quests 로 보낼 칸 (이름 앞뒤 공백 뺌, 숨김은 참일 때만, 도전과제 최대 0 은 뺌)"""
+    out = {}
+    for sec in ("daily", "achievements"):
+        rows = []
+        for row in draft.get(sec) or []:
+            line = {k: v for k, v in row.items() if k not in ("hidden", "max")}
+            line["name"] = str(row.get("name") or "").strip()
+            if sec == "achievements" and int(row.get("max") or 0) > 0:
+                line["max"] = int(row["max"])
+            if row.get("hidden"):
+                line["hidden"] = True
+            rows.append(line)
+        out[sec] = rows
+    return out
+
+
+def quest_changed(draft, base):
+    """초안이 서버 설정(의 초안)과 다른지"""
+    return quest_payload(draft) != quest_payload(base)
+
+
+def quest_new_line(kind, draft):
+    """[줄 더하기]: 그 종류의 새 일일 줄 (id 는 종류 이름, 겹치면 뒤에 2·3… 번호, 목표는 범위의 가장 작은 값, 보석 1)"""
+    used = {r.get("id") for r in draft.get("daily") or []}
+    lid, n = kind, 1
+    while lid in used:
+        n += 1
+        lid = f"{kind}{n}"
+    lo, _ = quest_range("daily", kind)
+    return {"id": lid, "type": kind, "name": quest_type_name("daily", kind), "target": lo, "gems": 1, "hidden": False}
+
+
+def quest_can_add(draft):
+    """일일 줄을 더 더할 수 있는지 (LINES_MAX 줄까지)"""
+    return len(draft.get("daily") or []) < LINES_MAX
+
+
+def quest_problems(draft):
+    """초안의 문제 글 (없으면 빈 목록): 줄마다 이름·숫자 범위, 그다음 서버가 거절하는 나머지(core.quest.config_problems)"""
+    out = []
+    if len(draft.get("daily") or []) > LINES_MAX:
+        out.append(f"일일 퀘스트는 {LINES_MAX}줄까지예요.")
+    for sec in ("daily", "achievements"):
+        for i, row in enumerate(draft.get(sec) or []):
+            name = str(row.get("name") or "").strip()
+            where = f"{QUEST_SECTION_NAMES[sec]} {i + 1}번째 줄" + (f"({name})" if name else "")
+            if not 1 <= len(name) <= QUEST_NAME_MAX:
+                out.append(f"{where}: 이름은 1~{QUEST_NAME_MAX}자예요.")
+            field = quest_field(sec)
+            lo, hi = quest_range(sec, row.get("type"))
+            if not lo <= int(row.get(field) or 0) <= hi:
+                out.append(f"{where}: {'단계' if field == 'step' else '목표'}는 {lo:,}~{hi:,}이에요.")
+            if not QUEST_GEMS[0] <= int(row.get("gems") or 0) <= QUEST_GEMS[1]:
+                out.append(f"{where}: 보석은 {QUEST_GEMS[0]:,}~{QUEST_GEMS[1]:,}이에요.")
+            top = int(row.get("max") or 0)
+            if sec == "achievements" and top and not QUEST_MAX[0] <= top <= QUEST_MAX[1]:
+                out.append(f"{where}: 최대 단계는 0(끝없음) 또는 {QUEST_MAX[0]:,}~{QUEST_MAX[1]:,}이에요.")
+    if not out:
+        out = config_problems(quest_payload(draft))
+    return out

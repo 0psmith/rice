@@ -15,12 +15,15 @@
   admin_clear_flag(target) 로 풉니다.
 - game_notice() -> {"text", "updated_at"} (누구나), admin_set_notice(p_text) -> 같은 모양 (관리자·주인만, 바로 바뀜).
   공지는 0 ~ 4000자 (net/notice.py 의 NOTICE_MAX), 넘으면 notice_invalid. 서버는 supabase/migrations/20261217000000_notice.sql.
+- quest_config() -> 퀘스트 설정 (누구나), admin_set_quests(p_defs) -> 정리한 설정 전체 (관리자·주인만, 바로 바뀜, 예약 없음).
+  보내지 않은 칸은 그대로, 이상한 줄·있던 id 지우기·종류 바꾸기는 거절(quest_config_invalid). 서버는 20261231000000_quests.sql.
 관리 동작은 모두 서버가 권한을 다시 확인합니다 (아니면 not_admin). 서버 오류 이름은 ADMIN_MESSAGES 의 한국어로 바꿔
 AdminApiError 로 올리고 (err.matches("not_admin") 로 고름), 앱에서 먼저 걸러낸 잘못된 값은 AdminError 입니다.
 로그인이 풀린 것(AuthError)은 그대로 올립니다 (OnlineService 가 로그아웃 처리)."""
 import math
 
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_KEYS, RATE_MAX, RATE_MIN, RATE_RANGES
+from ssalmeok.core.quest import clean_config, config_problems
 from ssalmeok.net import policy as P
 from ssalmeok.net.client import ApiError, AuthError, OnlineError
 from ssalmeok.net.notice import NOTICE_MAX, clean_notice
@@ -60,6 +63,9 @@ ADMIN_MESSAGES = {
     "game_log_unknown_nickname": "그 닉네임을 찾지 못했어요.",
     "game_log_invalid": "기록 값이 올바르지 않아요.",
     "game_log_limit": "플레이 기록을 하루에 보낼 수 있는 양을 넘었어요.",
+    # 퀘스트 설정 (net/quest.py, supabase/migrations/20261231000000_quests.sql)
+    "quest_config_invalid": "퀘스트 설정 값이 올바르지 않아요. 범위를 벗어났거나, 있던 줄을 지우거나 종류를 바꿨어요.",
+    "quest_missing": "서버에 아직 퀘스트 기능이 없어요. 서버를 먼저 새로 맞춰야 해요.",
 }
 
 
@@ -332,3 +338,29 @@ class Admin:
             if P.missing_function(e):
                 raise AdminError("notice_missing") from e
             raise
+
+    def quests(self):
+        """지금 퀘스트 설정 (core.quest.clean_config 모양, 누구나). 서버에 퀘스트 기능이 없으면 AdminError("quest_missing")"""
+        try:
+            raw = self._rpc("quest_config", login=False)
+        except ApiError as e:
+            if P.missing_function(e):
+                raise AdminError("quest_missing") from e
+            raise
+        raw = raw[0] if isinstance(raw, list) and len(raw) == 1 else raw
+        if not isinstance(raw, dict):
+            raise AdminError("quest_config_invalid")
+        return clean_config(raw)
+
+    def set_quests(self, defs):
+        """퀘스트 설정 바꾸기 (관리자·주인, 바로 바뀜). defs: 바꿀 칸({"daily", "weekly", "achievements"} 중)만.
+        앱에서 먼저 config_problems 로 거르고(서버 admin_set_quests 가 거절하는 것), 서버가 정리한 설정 전체를 돌려줌"""
+        if not isinstance(defs, dict) or not defs or set(defs) - {"daily", "weekly", "achievements"} or config_problems(defs):
+            raise AdminError("quest_config_invalid")
+        try:
+            got = self._rpc("admin_set_quests", {"p_defs": defs})
+        except ApiError as e:
+            if P.missing_function(e):
+                raise AdminError("quest_missing") from e
+            raise
+        return clean_config(got[0] if isinstance(got, list) and len(got) == 1 else got)

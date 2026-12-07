@@ -107,6 +107,10 @@ MESSAGES = {
     "session_not_found": "로그인이 풀렸어요. 다시 로그인해 주세요.",
     "showcase_invalid": "대표로 고른 것이 올바르지 않아요.",
     "showcase_not_owned": "서버 기록에 없는 작물·동물은 대표로 고를 수 없어요. 기록이 올라간 뒤 다시 해 주세요.",
+    # 퀘스트 받기 (net/quest.py, supabase/migrations/20261231000000_quests.sql)
+    "quest_no_save": "아직 서버에 올라간 기록이 없어요. 기록이 올라간 뒤 다시 받아 주세요.",
+    "quest_day": "날짜가 바뀌었어요. 오늘 퀘스트를 다시 확인해 주세요.",
+    "quest_invalid": "퀘스트 받기 값이 올바르지 않아요.",
 }
 
 

@@ -15,7 +15,8 @@ MENU_ITEMS = (
     # 마이페이지 창 (이슈 #156). 온라인 기능이 없어도 열려 내 통계를 보이므로 online 이 아님 (대표 고르기만 창 안에서 막힘)
     {"id": "account", "name": "마이페이지", "icon": "friends", "ready": True, "online": False},
     {"id": "arcade", "name": "오락실", "icon": "arcade", "ready": True, "online": False},
-    {"id": "achievements", "name": "도전과제", "icon": "trophy", "ready": False, "online": False},
+    # 일일 퀘스트·도전과제 창 (이슈 #160·#161). 진행도는 로그인 없이도 보이고 받기만 로그인 (창 안에서 안내)
+    {"id": "achievements", "name": "도전과제", "icon": "trophy", "ready": True, "online": False},
     {"id": "ranking", "name": "순위", "icon": "stats", "ready": True, "online": True},
     {"id": "notice", "name": "공지", "icon": "notice", "ready": True, "online": False},
     {"id": "help", "name": "도움말", "icon": "help", "ready": False, "online": False},

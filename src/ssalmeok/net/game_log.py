@@ -51,6 +51,10 @@ RESULT_KINDS = ("animal", "coin", "gem")        # gacha 결과 칸의 종류
 # 기록 종류: gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상),
 # sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작
 KINDS = ("gacha", "buy", "sell", "exchange", "mail", "arcade", "sync", "season", "import", "reset", "revert", "debug")
+# PC 앱만 남기는 종류 (웹이 읽는 KINDS·정답 파일은 그대로 두려고 따로 둠): quest 퀘스트 보상 받기
+# ({"grant", "gems", "daily": [...], "ach": {id: [이전 upto, 새 upto]}}, 서버 supabase/migrations/20261231000000_quests.sql)
+PC_KINDS = ("quest",)
+ALL_KINDS = KINDS + PC_KINDS    # 앱이 남기고 읽는 모든 종류
 DATA_MAX = 1500                 # data 를 JSON 으로 쓴 글자 수 (서버는 jsonb 글자로 2048자까지, 띄어쓰기가 더 들어가므로 여유를 둠)
 # 보내는 때 (ui/game_log.py 와 웹 web/src/app/gameLog.ts 가 같이 씀: 웹은 game-data.json 으로 읽음)
 FIRST_MS = 60 * 1000            # 켠 지 이만큼 뒤 한 번 (지난 실행에서 못 보낸 줄, 켤 때 일어난 일)
@@ -76,7 +80,7 @@ def fit_data(data):
 
 def make_event(kind, data, device_id, app_version, now, uid, new_cid=None):
     """기록 한 줄 (uid 는 이 줄을 올릴 사용자: 보낼 때 거르고 서버에는 보내지 않음). kind 가 KINDS 에 없으면 None"""
-    if kind not in KINDS:
+    if kind not in ALL_KINDS:
         return None
     return {"uid": uid, "cid": (new_cid or (lambda: str(uuid.uuid4())))(),
             "device_id": device_id if isinstance(device_id, str) and device_id else None,
@@ -156,7 +160,7 @@ def row_problem(row):
     if not isinstance(row.get("at"), str) or P.parse_time(row["at"]) is None:
         return "at"
     kind, data = row.get("kind"), row.get("data")
-    if kind not in KINDS:
+    if kind not in ALL_KINDS:
         return "kind"
     if not isinstance(data, dict):
         return "data"
@@ -329,7 +333,7 @@ def _clean_rows(rows):
     out = []
     for r in rows if isinstance(rows, list) else []:
         rid = _whole(r.get("id"), 0, 1) if isinstance(r, dict) else 0
-        if not rid or r.get("kind") not in KINDS:
+        if not rid or r.get("kind") not in ALL_KINDS:
             continue
 
         def text(k, limit, r=r):
@@ -465,7 +469,7 @@ class GameLog:
         if self.my_unsupported:
             return None
         self._need_login()
-        body = {"p_kind": kind if kind in KINDS else None, "p_limit": min(max(int(limit), 1), LIST_MAX)}
+        body = {"p_kind": kind if kind in ALL_KINDS else None, "p_limit": min(max(int(limit), 1), LIST_MAX)}
         if before is not None:
             body["p_before"] = int(before)
         try:
@@ -486,7 +490,7 @@ class GameLog:
             raise AdminError("game_log_unknown_nickname")
         self._need_login()
         limit = min(max(int(limit), 1), LIST_MAX)
-        kinds = [k for k in kinds or [] if k in KINDS]
+        kinds = [k for k in kinds or [] if k in ALL_KINDS]
         try:
             return clean_log(self.client.rpc("admin_game_log", {"p_nickname": name, "p_kinds": kinds or None, "p_limit": limit}))
         except AuthError:

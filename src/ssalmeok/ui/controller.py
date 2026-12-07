@@ -88,6 +88,7 @@ class Controller(QObject):
         self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
         self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
         self.game_log = None                    # 플레이 기록 (ui/game_log.py 의 GameLogService, start_game_log 가 만듦. 없으면 남기지 않음)
+        self.quest = None                       # 일일 퀘스트·도전과제 받기 (ui/quest.py 의 QuestService, start_quest 가 만듦)
         self.early_log = []                     # 켤 때 일어나 로그인 전에는 남길 수 없는 일 [(시각, kind, data)] (GameLogService 가 가져감)
         # 이번에 켤 때 앱 밖에서 바뀐 저장 파일을 만남 (storage/save.py 의 last_load_edited, remember_load 가 정함).
         # 로그인해 있으면 켤 때 동기화가 서버 기록을 묻지 않고 받습니다 (ui/online.py). 다만 그 뒤 기록이 바뀌었으면
@@ -775,6 +776,31 @@ class Controller(QObject):
             self.game_log = game_log.GameLogService(self, save_dir)
             self.game_log.start_checks()
         return self.game_log
+
+    def start_quest(self, save_dir=None):
+        """일일 퀘스트·도전과제(ctl.quest)를 만듭니다. 받아 둔 설정(quests.json, 없으면 앱 기본값)으로 시작하고, 로그인이 바뀌면
+        받은 기록을 서버에서 읽습니다. 두 번 불러도 하나. save_dir 을 주지 않으면 온라인과 같은 저장 폴더"""
+        if self.quest is None:
+            from ssalmeok.ui import quest
+            self.quest = quest.QuestService(self, save_dir)
+        return self.quest
+
+    def quest_bonus(self, grant_id, gems, detail=None):
+        """퀘스트 보상(grant: 서버가 정한 보석 수)을 한 번만 더함: 농장 arcade.claimed 에 QUEST_KEY_BASE + grant 번호를 적고
+        (Game.mail_bonus, 우편과 같은 칸) 알리고 바로 저장. (더했는지, 저장했는지). 이미 넣은 번호면 (False, 저장했는지 그대로)"""
+        from ssalmeok.net.quest import key_of
+        gems0 = self.game.gems
+        if self.game.mail_bonus(key_of(grant_id), gems) is None:
+            return False, not self.unsaved
+        self.emit({"money"}, save_now=True)
+        data = {"grant": grant_id, "gems": gems, "gems_bal": [gems0, self.game.gems]}
+        detail = detail if isinstance(detail, dict) else {}
+        if detail.get("daily"):
+            data["daily"] = list(detail["daily"])
+        if detail.get("ach"):
+            data["ach"] = dict(detail["ach"])
+        self._log("quest", data)
+        return True, not self.unsaved
 
     def _arcade_cfg(self):
         if self.arcade is not None:

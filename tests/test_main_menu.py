@@ -19,7 +19,7 @@ from test_ui_fixes import Case
 from test_window import APP
 
 NAMES = ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제", "순위", "공지", "도움말"]
-NOT_READY = {"achievements", "help"}
+NOT_READY = {"help"}                    # 도전과제는 퀘스트 창 (이슈 #160·#161)
 MENU_BY_ID = {i["id"]: i for i in MENU_ITEMS}
 
 
@@ -50,9 +50,10 @@ class MenuDataTest(unittest.TestCase):
     def test_not_ready_items(self):
         e = {x["id"]: x for x in menu_entries()}
         self.assertEqual({k for k, x in e.items() if not x["enabled"]}, NOT_READY)
-        self.assertEqual(e["achievements"]["why"], SOON)
-        self.assertEqual(e["achievements"]["tip"], "도전과제 (준비 중)")
-        self.assertEqual(e["achievements"]["label"], "도전과제 (준비 중)")
+        self.assertEqual(e["help"]["why"], SOON)
+        self.assertEqual(e["help"]["tip"], "도움말 (준비 중)")
+        self.assertEqual(e["help"]["label"], "도움말 (준비 중)")
+        self.assertEqual((e["achievements"]["tip"], e["achievements"]["label"]), ("도전과제", "도전과제"))
         self.assertTrue(e["basket"]["enabled"])                             # 바구니 창 (#31)
         self.assertEqual((e["shop"]["tip"], e["shop"]["label"]), ("상점", "상점"))
 
@@ -139,10 +140,10 @@ class TopBarMenuTest(Case):
         shot(panel, "menu_panel")
         # 준비 중 항목은 흐리게 (view/menu.py 의 ready 로 정함), 나머지는 보통 모양
         self.assertEqual({k for k, b in panel.buttons.items() if b.dimmed}, NOT_READY)
-        self.assertEqual(panel.buttons["achievements"].cursor().shape(), Qt.ArrowCursor)
+        self.assertEqual(panel.buttons["help"].cursor().shape(), Qt.ArrowCursor)
         # 준비 중 항목: 눌러도 아무 일 없음, 판은 그대로
         before = [w for w in win.popups() if w.isVisible()]
-        panel.buttons["achievements"].click()
+        panel.buttons["help"].click()
         APP.processEvents()
         self.assertTrue(panel.isVisible())
         self.assertEqual([w for w in win.popups() if w.isVisible()], before)
@@ -202,7 +203,7 @@ class TopBarMenuTest(Case):
         win = self.window()
         win.toggle_menu()
         APP.processEvents()
-        b = win.menu_panel.buttons["achievements"]
+        b = win.menu_panel.buttons["help"]
         dim = b.grab().toImage()
         b.set_dimmed(False)
         full = b.grab().toImage()
@@ -216,17 +217,17 @@ class TopBarMenuTest(Case):
     def test_ready_undims(self):
         """ready 를 켜고 동작을 이으면 흐린 모양이 저절로 풀림 (바구니 #31 이 이렇게 켜짐)"""
         win = self.window()
-        actions = {"shop": win.open_shop, "achievements": lambda: None}
-        with mock.patch.dict(MENU_BY_ID["achievements"], {"ready": True}), mock.patch.object(win, "menu_actions", lambda: actions):
+        actions = {"shop": win.open_shop, "help": lambda: None}
+        with mock.patch.dict(MENU_BY_ID["help"], {"ready": True}), mock.patch.object(win, "menu_actions", lambda: actions):
             win.toggle_menu()
             APP.processEvents()
-            self.assertFalse(win.menu_panel.buttons["achievements"].dimmed)
-            self.assertTrue(win.menu_panel.buttons["help"].dimmed)
+            self.assertFalse(win.menu_panel.buttons["help"].dimmed)
+            self.assertTrue(win.menu_panel.buttons["gacha"].dimmed)          # 동작이 이어지지 않은 항목은 흐림
 
     def test_each_item_opens_window(self):
         win = self.window()
         want = {"gacha": "gacha_win", "basket": "basket_win", "arcade": "arcade_win", "account": "mypage_win",
-                "ranking": "social_win", "notice": "notice_win"}
+                "achievements": "quest_win", "ranking": "social_win", "notice": "notice_win"}
         for item_id, attr in want.items():
             win.toggle_menu()
             win.menu_panel.buttons[item_id].click()
@@ -294,7 +295,7 @@ class ContextMenuTest(Case):
         self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
         sub = menu.actions()[0].menu()
         self.assertIs(sub.parentWidget(), menu)
-        self.assertEqual(self.texts(sub), ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제 (준비 중)", "순위",
+        self.assertEqual(self.texts(sub), ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제", "순위",
                                            "공지", "도움말 (준비 중)"])
         self.assertEqual([a.isEnabled() for a in sub.actions()], [x["enabled"] for x in menu_entries()])
         menu.popup(win.mapToGlobal(QPoint(100, 60)))
