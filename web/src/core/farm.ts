@@ -60,6 +60,15 @@ export interface Life {
   gems: number
 }
 
+/** 퀘스트 진행도 (이슈 #160·#161, 파이썬 core/farm.py 'quest'). day 날짜(한국 시간)에 센 수 n (gacha 뽑은 횟수, harvest 바구니에 담은 수,
+ * sell 판매 동작 수), 그날 처음 본 counts.keys (keys0), 평생 표시 seen (auto, basket_full). 시즌 초기화에도 남음 */
+export interface Quest {
+  day: string
+  keys0: number
+  n: Record<string, number>
+  seen: string[]
+}
+
 export type DevMark = 'debug' | 'edited'
 
 /** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
@@ -84,6 +93,7 @@ export interface Farm {
   arcade: Arcade
   basket: Basket
   life: Life
+  quest: Quest
   /** 레벨디자인 표 판 번호 (이슈 #153). 없으면 v1 표 기록이라 fitTable 이 한 번 옮김 */
   table?: number
   dev?: DevMark
@@ -123,6 +133,8 @@ const ARCADE_DAY_RE = new RegExp('^' + FARM.ARCADE_DAY_RE.replace(/\\d/g, '\\p{N
 const ARCADE_GAME_RE = new RegExp('^(?:' + FARM.ARCADE_GAME_RE + ')$')
 // 바구니 n 의 레벨 열쇠 모양 ("1" ~ "999"). 파이썬 \d 는 모든 나라 숫자(Nd)라서 같게 맞춤 (fullmatch)
 const BASKET_LEVEL_RE = new RegExp('^(?:' + FARM.BASKET_LEVEL_RE.replace(/\\d/g, '\\p{Nd}') + ')$', 'u')
+// quest.n 의 칸·quest.seen 의 값 모양 ([a-z][a-z0-9_]{0,31}: 아스키뿐이라 그대로). fullmatch
+const QUEST_NAME_RE = new RegExp('^(?:' + FARM.QUEST_NAME_RE + ')$')
 
 // 파이썬 str.strip() 이 떼는 빈칸들 (자바스크립트 trim 과 조금 다름)
 const PY_SPACE = '\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
@@ -248,6 +260,10 @@ export function newLife(): Life {
   return { harvest: {}, animals: {}, coins: 0, gems: 0 }
 }
 
+export function newQuest(): Quest {
+  return { day: '', keys0: 0, n: {}, seen: [] }
+}
+
 export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
   return {
     coins: 0,
@@ -270,6 +286,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     arcade: newArcade(),
     basket: newBasket(),
     life: newLife(),
+    quest: newQuest(),
     table: TABLE_VERSION,
   }
 }
@@ -435,6 +452,35 @@ export function fitLife(farm: { life?: unknown; animals?: unknown }): Life {
   return life as unknown as Life
 }
 
+/** 농장 'quest' 를 맞춥니다: 없거나 모양이 이상하면 기본값으로 채우고, 평생 표시(seen)를 지금 농장에서 채웁니다
+ * (자동 수확이 켜져 있으면 'auto', 바구니가 꽉 차 있으면 'basket_full'). keys0 가 counts.keys 보다 크면 counts.keys 로 내립니다.
+ * farm 을 그 자리에서 고치고 quest 를 돌려줍니다. 안의 값은 cleanFarm 이 이미 정리했다고 보고 모양만 봅니다 (파이썬 fit_quest). */
+export function fitQuest(farm: { quest?: unknown; auto?: unknown; basket?: unknown; counts?: unknown }): Quest {
+  let raw = farm.quest
+  if (!isDict(raw)) {
+    raw = farm.quest = newQuest()
+  }
+  const q = raw as Dict
+  if (typeof q.day !== 'string') q.day = ''
+  if (typeof q.keys0 !== 'number' || !Number.isInteger(q.keys0) || q.keys0 < 0) q.keys0 = 0
+  if (!isDict(q.n)) q.n = {}
+  if (!Array.isArray(q.seen)) q.seen = []
+  const seen = q.seen as string[]
+  if (farm.auto === true && !seen.includes('auto')) seen.push('auto')
+  const b = farm.basket
+  if (isDict(b) && isDict(b.crops) && typeof b.cap === 'number' && Number.isInteger(b.cap) && !seen.includes('basket_full')) {
+    let used = 0
+    for (const e of Object.values(b.crops)) {
+      if (isDict(e) && isDict(e.n)) for (const k of Object.values(e.n)) used += k as number
+    }
+    if (used >= b.cap) seen.push('basket_full')
+  }
+  const c = farm.counts
+  const keys = isDict(c) ? c.keys : undefined
+  if (typeof keys === 'number' && Number.isInteger(keys) && (q.keys0 as number) > keys) q.keys0 = keys
+  return q as unknown as Quest
+}
+
 // ---------- 시즌 ----------
 
 /** 농장의 시즌 번호 (없거나 이상하면 1) */
@@ -445,7 +491,8 @@ export function seasonOf(farm: unknown): number {
 }
 
 /** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
- * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)은 남깁니다.
+ * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)·
+ * 퀘스트 진행도(quest)는 남깁니다.
  * 총 횟수는 부른 쪽이 0으로 합니다. */
 export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS): Farm {
   if (!Number.isFinite(season)) throw new RangeError(`시즌 번호가 숫자가 아니에요: ${season}`)
@@ -711,6 +758,51 @@ function readLife(d: Dict, problems: string[]): Life {
   return out
 }
 
+/** 퀘스트 진행도 {"day", "keys0", "n", "seen"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'quest'.
+ * day: 'YYYY-MM-DD' 모양이거나 "" (아니면 "", 'quest.day'). keys0: 0 이상 COUNT_MAX 이하의 정수 (아니면 0, 'quest.keys0').
+ * n: dict 가 아니면 빈 것('quest.n'). 칸 이름은 이름 모양, 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 칸만 빼고 'quest.n', 0 은 조용히 뺌).
+ * seen: 목록이 아니면 빈 것('quest.seen'). 값은 이름 모양의 글자, 같은 값은 한 번만, SEEN_MAX 개까지 (아닌 값은 빼고 'quest.seen').
+ * 모르는 칸은 조용히 뺍니다 (파이썬 _read_quest 그대로). */
+function readQuest(d: Dict, problems: string[]): Quest {
+  const raw = dget(d, 'quest')
+  const out = newQuest()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('quest')
+    return out
+  }
+  const day = dget(raw, 'day', '')
+  if (typeof day === 'string' && (day === '' || ARCADE_DAY_RE.test(day))) out.day = day
+  else problems.push('quest.day')
+  const keys0 = whole(dget(raw, 'keys0', 0), 0, COUNT_MAX)
+  if (keys0 === null) problems.push('quest.keys0')
+  else out.keys0 = keys0
+  const n = dget(raw, 'n', {})
+  if (!isDict(n)) {
+    problems.push('quest.n')
+  } else {
+    let bad = false
+    for (const [k, v] of Object.entries(n)) {
+      const cnt = whole(v, 0, COUNT_MAX)
+      if (!QUEST_NAME_RE.test(k) || cnt === null) bad = true
+      else if (cnt) setOwn(out.n, k, cnt)
+    }
+    if (bad) problems.push('quest.n')
+  }
+  const seen = dget(raw, 'seen', [])
+  if (!Array.isArray(seen)) {
+    problems.push('quest.seen')
+  } else {
+    let bad = false
+    for (const v of seen as unknown[]) {
+      if (typeof v !== 'string' || !QUEST_NAME_RE.test(v) || out.seen.length >= FARM.SEEN_MAX) bad = true
+      else if (!out.seen.includes(v)) out.seen.push(v)
+    }
+    if (bad) problems.push('quest.seen')
+  }
+  return out
+}
+
 /** cleanFarm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
  * 항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다.
  * crops 는 지금 쓰는 작물 표 (서버 작물과 합친 것). 안 주면 앱에 들어 있는 기본 표. */
@@ -764,12 +856,14 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     arcade: newArcade(),
     basket: newBasket(),
     life: newLife(),
+    quest: newQuest(),
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
   farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
   farm.basket = readBasket(d, problems) // 바구니 (예전 저장 파일에는 없음: 빈 바구니)
   farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
+  farm.quest = readQuest(d, problems) // 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fitQuest 가 채움)
   if (Object.hasOwn(d, 'table')) {
     // 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fitTable 이 옮김. 이상한 값은 없는 것으로
     const t = whole(d.table, 1, FARM.TABLE_MAX)

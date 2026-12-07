@@ -162,6 +162,7 @@ describe('입력을 받는 때', () => {
     expect(c.storage.getItem('ssalmeok:record')).toBe(saved)
     const coins = g.farm.coins
     expect(t.s.sellAll()).toBe(4600)
+    expect(g.farm.quest.n.sell).toBe(1) // 일괄 판매는 퀘스트 판매 한 번
     expect(g.farm.coins).toBe(coins + 4600)
     expect(g.farm.basket.crops).toEqual({})
     expect((t.s.store.loadRecord()?.farm as Farm).coins).toBe(coins + 4600)

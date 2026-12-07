@@ -18,7 +18,7 @@ _spec.loader.exec_module(wg)
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_table"]
+         "farm_life", "farm_table", "farm_quest", "quest_counters"]
 
 
 def load(name):
@@ -382,6 +382,50 @@ class ScenarioTest(unittest.TestCase):
         seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
         self.assertEqual(g["after"][seasons[0]]["farm"]["table"], 2)
         self.assertTrue(all(a["farm"]["table"] == 2 for a in g["after"][loads[0]:]))
+
+    def test_farm_quest(self):
+        """퀘스트 진행도(quest) 정리: 문제 이름, 빈 기본값, 모르는 칸 이름은 모양이 맞으면 남김, seen 한도,
+        예전 기록을 읽으면 지금 농장에서 seen 을 채우고 keys0 를 평생 키 입력 아래로 맞춤"""
+        g = load("farm_quest")
+        cleaned = results(g, "clean")
+        problems = {p for _, r in cleaned for p in r["problems"]}
+        self.assertTrue({"quest", "quest.day", "quest.keys0", "quest.n", "quest.seen"} <= problems)
+        self.assertEqual(cleaned[0][1]["farm"]["quest"], {"day": "", "keys0": 0, "n": {}, "seen": []})
+        names = {n for _, r in cleaned for n in r["farm"]["quest"]["n"]}
+        self.assertIn("new_kind", names)
+        self.assertNotIn("Bad", names)
+        self.assertTrue(all(len(r["farm"]["quest"]["seen"]) <= 64 for _, r in cleaned))
+        loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
+        self.assertEqual(g["after"][loads[0]]["farm"]["quest"]["seen"], ["auto", "basket_full"])
+        self.assertEqual(g["after"][loads[1]]["farm"]["quest"]["seen"], [])
+        self.assertEqual(g["after"][loads[2]]["farm"]["quest"]["keys0"], 300)
+        seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
+        self.assertEqual(g["after"][seasons[0]]["farm"]["quest"], g["after"][seasons[0] - 1]["farm"]["quest"])
+
+    def test_quest_counters(self):
+        """퀘스트 카운터: 첫 roll 만 날짜를 넘김, 10연속 + 1회 = 11 (모자라면 안 셈), quest false 판매는 안 셈, 자동 수확을 사면 seen,
+        하루가 지나면 다음 입력에 새로 셈(keys0 = 그때 평생 키 입력), 미래 날짜는 그대로, 꽉 차면 seen, 시즌 초기화에 남음"""
+        g = load("quest_counters")
+        ops = [s["op"] for s in g["steps"]]
+        after = g["after"]
+        q = [a["farm"]["quest"] for a in after]
+        self.assertEqual((after[0]["result"], after[1]["result"]), (True, False))
+        self.assertEqual(q[0]["keys0"], g["start"]["farm"]["counts"]["keys"])
+        pulls = [i for i, o in enumerate(ops) if o in ("pulls", "pull")]
+        self.assertEqual(q[pulls[1]]["n"]["gacha"], 11)
+        self.assertEqual(q[pulls[2]], q[pulls[1]])
+        sells = [i for i, o in enumerate(ops) if o == "sell"]
+        self.assertEqual([q[i]["n"].get("sell", 0) for i in sells], [1, 1, 1])
+        self.assertIn("auto", q[ops.index("buy")]["seen"])
+        wait = ops.index("wait")
+        self.assertNotEqual(q[wait + 1]["day"], q[wait - 1]["day"])
+        self.assertEqual(q[wait + 1]["keys0"], after[wait]["farm"]["counts"]["keys"])
+        load_at = ops.index("load")
+        self.assertEqual(q[load_at + 1]["day"], "2099-01-01")
+        self.assertIn("basket_full", q[load_at + 2]["seen"])
+        self.assertEqual(q[load_at + 2]["n"]["harvest"], 1)
+        season = ops.index("season")
+        self.assertEqual(q[season], q[season - 1])
 
 
 if __name__ == "__main__":

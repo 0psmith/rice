@@ -133,6 +133,18 @@ describe('해시와 요약', () => {
     expect(normalize(10, old)[1].life.animals).toEqual({ cat: 2 })
   })
 
+  it('퀘스트(quest): fitQuest 가 새로 만들 값이면 해시에서 빼고(예전 기록과 같게), 날짜·카운터·seen 이 바뀌면 다름 (파이썬 record_hash)', async () => {
+    const old = farm({ auto: true }) as unknown as Record<string, unknown>
+    delete old.quest
+    const h = await recordHash(10, old)
+    const quest = (over: Partial<Farm['quest']>) => ({ day: '', keys0: 0, n: {}, seen: ['auto'], ...over })
+    expect(await recordHash(10, farm({ auto: true, quest: quest({}) }))).toBe(h) // 읽고 fitQuest 한 값
+    expect(await recordHash(10, farm({ auto: true, quest: quest({ day: '2026-12-08' }) }))).not.toBe(h)
+    expect(await recordHash(10, farm({ auto: true, quest: quest({ n: { gacha: 1 } }) }))).not.toBe(h)
+    expect(await recordHash(10, farm({ auto: true, quest: quest({ seen: ['auto', 'basket_full'] }) }))).not.toBe(h)
+    expect(normalize(10, old)[1].quest.seen).toEqual(['auto'])
+  })
+
   it('바구니: 빈 기본값이면 해시에서 빼고(바구니를 모르는 예전 기록과 같게), 담긴 것·칸이 다르면 다름 (파이썬 record_hash)', async () => {
     const f = farm()
     const h = await recordHash(10, f)

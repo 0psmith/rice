@@ -37,13 +37,16 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   clean{data}            -> farm.clean_farm_report(data)            결과: {"farm": 정리한 농장, "problems": [문제 이름]} (Game 은 그대로)
   load{total, data}      -> Game.replace(total, farm.clean_farm(data))    결과: null (저장 파일·서버 기록을 읽어 들이는 것과 같음)
   pay_gems{n}            -> Game.pay_gems(n)                        결과: 실제로 뺀 보석 수 (n 은 정수·글자·참거짓만, 5.0 같은 소수는 넣지 않음)
-  sell{name}             -> Game.sell(name)                         결과: 받은 코인 / null (바구니에 그 작물이 없음)
+  sell{name, quest?}     -> Game.sell(name, quest)                  결과: 받은 코인 / null (바구니에 그 작물이 없음).
+                            quest 가 없으면 true (일일 퀘스트 '판매'를 셈), false 면 세지 않음 (일괄 판매의 둘째 작물부터)
+  quest_roll             -> Game.quest_roll()                       결과: 일일 카운터를 새로 셌으면(날짜가 지남, keys0 내림) true
   basket                 -> 바구니 숫자                              결과: {"used", "cap", "free", "value", "price"}
                             (Game.basket_used / basket_cap / basket_free / basket_value / basket_price, 최대면 price null)
   table_moved            -> Game.table_moved                        결과: 바로 앞 load·season 이 레벨디자인 v1 기록을 v2 로 옮긴 결과
                             {"crops": [회수한 작물], "coins": 환불} / null (이미 옮긴 기록). 웹은 game.tableMoved
 
-[시계] 가짜 시계 하나가 Game 의 wall 시계와 단조 시계(mono)를 겸합니다. 0.0 에서 시작하고 wait 가 앞으로만 옮깁니다.
+[시계] 가짜 시계 하나가 Game 의 wall 시계와 단조 시계(mono), 퀘스트 하루 경계(day_clock)를 겸합니다. 0.0 에서 시작하고 wait 가 앞으로만 옮깁니다.
+  퀘스트 날짜는 이 시계의 한국 시간 날짜입니다 (0.0 은 1970-01-01, 86400 초를 기다리면 다음 날).
   부스트가 끝나는 때는 이 시계로 잽니다 (buy boost / level_boost 때 시계 + secs 까지). press 의 at 은 이 시계와 별개의
   눈금(매크로 막기가 보는 초 칸)이라 서로 영향이 없습니다.
 
@@ -191,8 +194,14 @@ SLOT = {"op": "slot"}
 WALK_SLOT = {"op": "walk_slot"}
 
 
-def SELL(name):
-    return {"op": "sell", "name": name}
+def SELL(name, quest=None):
+    s = {"op": "sell", "name": name}
+    if quest is not None:
+        s["quest"] = quest
+    return s
+
+
+ROLL = {"op": "quest_roll"}
 
 
 BASKET = {"op": "basket"}
@@ -644,6 +653,60 @@ def farm_table():
     return scene(new_farm(), steps)
 
 
+def farm_quest():
+    """퀘스트 진행도(quest, 이슈 #160·#161) 정리 규칙: 없음·망가짐·칸마다 이상한 값·모르는 칸 이름도 모양이 맞으면 남김·0 은 뺌·
+    seen 은 같은 값 한 번·SEEN_MAX 까지, 예전 기록(항목 없음)을 읽으면 지금 농장에서 seen 을 채움(fit_quest: 자동 수확, 꽉 찬 바구니),
+    keys0 가 평생 키 입력보다 크면 내림, 시즌 초기화에 남음"""
+    day = "2026-12-08"
+    many = [f"s{i}" for i in range(70)]
+    cases = [{}, {"quest": None}, {"quest": "x"}, {"quest": [1]}, {"quest": {}},
+             {"quest": {"day": day, "keys0": 5, "n": {"gacha": 3, "harvest": 41, "sell": 1}, "seen": ["auto", "basket_full"]}},
+             {"quest": {"day": "12/08", "keys0": -1, "n": "x", "seen": "auto"}},
+             {"quest": {"day": 5, "keys0": 1.5, "n": None, "seen": None}},
+             {"quest": {"day": day, "keys0": 10 ** 12, "n": {}, "seen": []}},
+             {"quest": {"day": day, "keys0": 10 ** 12 + 1, "junk": 1}},
+             {"quest": {"day": day, "keys0": "3", "n": {"gacha": "2", "harvest": True, "sell": 0, "Bad": 1, "9a": 2,
+                                                       "new_kind": 7, "a" * 33: 1, "__proto__": 3, "constructor": 4,
+                                                       "x": 10 ** 12 + 1, "y": -1, "z": 2.0}}},
+             {"quest": {"seen": ["auto", "auto", 3, "Bad", "future_mark", "", None, "toString"]}},
+             {"quest": {"seen": many}},
+             {"quest": {"day": "2026-13-45", "keys0": 0}}]
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        {"op": "load", "total": 100, "data": v2({"auto": True, "basket": {"cap": 100, "crops": _basket_of(100)}})},
+        {"op": "load", "total": 100, "data": v2({"auto": False, "basket": {"cap": 200, "crops": _basket_of(100)}})},
+        {"op": "load", "total": 100, "data": v2({"counts": {"keys": 300, "clicks": 0},
+                                                 "quest": {"day": day, "keys0": 900, "n": {"gacha": 2}, "seen": ["x"]}})},
+        {"op": "season", "n": 2},
+    ]
+    return scene(new_farm(), steps)
+
+
+def quest_counters():
+    """퀘스트 일일 카운터 (Game.quest_roll 과 세는 곳): 첫 입력에 날짜·keys0 를 적고, 손·자동·같이 치는 기기 수확(바구니에 담은 수),
+    뽑은 횟수(10연속은 10, 보석이 모자라면 세지 않음), 판매 동작(quest false 는 세지 않음), 자동 수확을 사면 seen 'auto',
+    바구니가 꽉 차면 seen 'basket_full'(꽉 차서 못 담은 수확은 세지 않음). 하루가 지나면(86400 초) 새로 셈, 같은 날 두 번 roll 은 그대로,
+    날짜가 미래인 기록은 그대로 두고 거기에 셈, 시즌 초기화에도 남음"""
+    farm = v2(farm_with(coins=10 ** 7, gems=60, crops=[crop("데이지", 2), crop("쌀")]))
+    plan = [
+        (ROLL, []), (ROLL, []),
+        (C(5000), []), (H("데이지"), []), (H("쌀"), []),
+        (PULLS(10), [0.5] * 10), (PULL, [0.5]), (PULLS(10), []),          # 보석이 모자람: 세지 않음
+        (SELL("데이지"), []), (SELL("쌀", False), []), (SELL("없는작물"), []),
+        (B("auto"), []), (C(3000), []),
+        (WAIT(86400), []), (C(1), []), (REMOTE(presses=4000, clicks=3), [0.9] * 3),
+        (WAIT(86400), []), (ROLL, []), (ROLL, []),
+        ({"op": "load", "total": 0, "data": v2({"coins": 50, "auto": True, "counts": {"keys": 10, "clicks": 0},
+                                                 "crops": [crop("데이지", 1, 3)],
+                                                 "basket": {"cap": 100, "crops": _basket_of(99)},
+                                                 "quest": {"day": "2099-01-01", "keys0": 4, "n": {"sell": 2}}})}, []),
+        (ROLL, []), (H("데이지"), []), (C(5000), []),
+        ({"op": "season", "n": 2}, []), (C(10), []),
+    ]
+    steps = [st for st, _ in plan]
+    rng = [x for _, xs in plan for x in xs]
+    return scene(farm, steps, rng=rng)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -662,6 +725,8 @@ SCENARIOS = {
     "farm_basket": farm_basket,
     "farm_life": farm_life,
     "farm_table": farm_table,
+    "farm_quest": farm_quest,
+    "quest_counters": quest_counters,
 }
 
 
@@ -720,7 +785,9 @@ def apply(game, clock, step):
     if op == "pay_gems":
         return game.pay_gems(step["n"])
     if op == "sell":
-        return game.sell(step["name"])
+        return game.sell(step["name"], step.get("quest", True))
+    if op == "quest_roll":
+        return game.quest_roll()
     if op == "basket":
         return {"used": game.basket_used(), "cap": game.basket_cap(), "free": game.basket_free(),
                 "value": game.basket_value(), "price": game.basket_price()}

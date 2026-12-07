@@ -33,3 +33,14 @@ export function parseTime(v: unknown): Date | null {
   return new Date(d.getTime() - offset * 60_000)
 }
 const TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i
+
+const KST_OFFSET_MS = 9 * 3_600_000
+
+/** 벽시계 초(epoch) -> 한국 시간 날짜 'YYYY-MM-DD' (파이썬 core/arcade 의 kst_day. 하루는 한국 시간 자정에 바뀜) */
+export function kstDay(epochSec: number): string {
+  const d = new Date(Math.floor(epochSec * 1000) + KST_OFFSET_MS)
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${String(y).padStart(4, '0')}-${m}-${day}`
+}

@@ -19,8 +19,8 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, sellable
-from ssalmeok.core.farm import (fit_arcade, fit_basket, fit_counts, fit_life, fit_table, known_crops, new_crop,
-                               new_farm)
+from ssalmeok.core.farm import (fit_arcade, fit_basket, fit_counts, fit_life, fit_quest, fit_table, known_crops,
+                               new_crop, new_farm)
 from ssalmeok.core.fmt import round_price
 
 
@@ -97,11 +97,15 @@ class Game:
       배율이 모두 1이면 계산은 배율이 없던 때와 똑같습니다 (정수 그대로).
     - 바구니 (농장 'basket', 숫자는 core/balance/basket.py, 이슈 #31): 수확(손·자동·같이 치는 기기)은 코인 대신 바구니에 담깁니다(_store).
       담기는 값은 수확할 때의 작물 레벨 값 x 수확 코인 배율로 정해져 저장되고(주인 결정 D3), sell 로 그 작물을 한꺼번에 팔 때 코인이 됩니다.
-      칸(basket_cap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다(D1·D2). 칸은 price_for/buy('basket') 로 코인을 내고 늘립니다."""
+      칸(basket_cap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다(D1·D2). 칸은 price_for/buy('basket') 로 코인을 내고 늘립니다.
+    - 퀘스트 진행도 (농장 'quest', core/quest.py, 이슈 #160·#161): 하루(한국 시간) 카운터(뽑은 횟수·바구니에 담은 수·판매 동작 수,
+      하루 시작 때의 평생 키 입력)와 평생 표시(seen). 날짜는 day_clock()(벽시계 초, 기본은 clock. 앱은 서버 시각 추정값을 넣음)으로 정하고,
+      카운터를 늘리기 전마다 quest_roll() 이 날짜가 지났으면 새로 셉니다."""
 
-    def __init__(self, farm, clock=None, rng=random, mono=None, total=0):
+    def __init__(self, farm, clock=None, rng=random, mono=None, total=0, day_clock=None):
         self.farm = farm
         self.clock = clock or time.time
+        self.day_clock = day_clock or self.clock    # 퀘스트 하루 경계 (한국 시간 날짜를 정하는 벽시계)
         self.mono = mono or clock or time.monotonic
         self.rng = rng                  # 난수 (테스트 때 고정된 값을 넣을 수 있음)
         self.boost = None               # 진행 중인 부스트 {"id","mult","until"} (until 은 mono() 기준)
@@ -131,6 +135,7 @@ class Game:
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
         fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
         fit_life(self.farm)                 # 평생 누적: 없으면 0, 동물은 가진 수 이상 (core/farm.py)
+        fit_quest(self.farm)                # 퀘스트 진행도: 없으면 기본값, 평생 표시는 지금 농장에서 (core/farm.py)
         # 레벨디자인 v1 기록이면 v2 표로 한 번 옮김 (이슈 #153, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
         self.table_moved = fit_table(self.farm)
 
@@ -186,6 +191,38 @@ class Game:
         got = self.farm["life"]["animals"]
         got[aid] = max(got.get(aid, 0) + 1, n)
         return n
+
+    # ----- 퀘스트 진행도 (농장 'quest', core/farm.py·core/quest.py) -----
+    def quest_today(self):
+        """퀘스트 하루의 오늘 날짜 'YYYY-MM-DD' (한국 시간, day_clock 기준)"""
+        return kst_day(self.day_clock())
+
+    def quest_roll(self):
+        """날짜가 지났으면 일일 카운터를 새로 셉니다: day 를 오늘로, keys0 를 지금 평생 키 입력으로, n 을 비움.
+        day 가 오늘보다 뒤면(시계를 뒤로 돌림) 그대로 둡니다(오락실 arcade.day 와 같은 규칙). keys0 가 지금 평생 키 입력보다 크면
+        (초기화·예전 기록 불러오기) 내립니다. 카운터를 늘리기 전마다 부르고, 서버에 받기를 묻기 전에도 부릅니다. 바뀌었으면 True."""
+        q = self.farm["quest"]
+        keys = self.farm["counts"]["keys"]
+        today = self.quest_today()
+        if q["day"] < today:
+            q["day"], q["keys0"], q["n"] = today, keys, {}
+            return True
+        if q["keys0"] > keys:
+            q["keys0"] = keys
+            return True
+        return False
+
+    def _quest_add(self, kind, k=1):
+        """오늘 카운터 kind('gacha' / 'harvest' / 'sell')에 k 를 더함 (먼저 quest_roll)"""
+        self.quest_roll()
+        n = self.farm["quest"]["n"]
+        n[kind] = n.get(kind, 0) + k
+
+    def _quest_seen(self, name):
+        """평생 표시(seen)에 name 을 남김 ('auto' 자동 수확을 가진 적 있음, 'basket_full' 바구니를 꽉 채운 적 있음)"""
+        seen = self.farm["quest"]["seen"]
+        if name not in seen:
+            seen.append(name)
 
     def pop_expired(self):
         out, self.expired = self.expired, set()
@@ -296,15 +333,21 @@ class Game:
         self.basket_count[name] = self.basket_count.get(name, 0) + k
         life = self.farm["life"]["harvest"]
         life[name] = life.get(name, 0) + k             # 평생 수확 수 (담은 것만: 꽉 차서 못 담은 것은 여기까지 오지 않음)
+        self._quest_add("harvest", k)                  # 일일 퀘스트 '수확' (손·자동·같이 치는 기기 모두)
+        if self.basket_used() >= self.basket_cap():
+            self._quest_seen("basket_full")            # 도전과제 '바구니를 꽉 채워 봤음'
         return value
 
-    def sell(self, name):
+    def sell(self, name, quest=True):
         """바구니의 작물 name 을 한꺼번에 팝니다 (그 작물이 지금 표에 없어도 값이 적혀 있어 팔 수 있음).
-        받은 코인을 돌려주고, 담긴 것이 없으면 None."""
+        받은 코인을 돌려주고, 담긴 것이 없으면 None. quest: 일일 퀘스트 '판매'를 한 번 셀지 (판매 동작마다 한 번:
+        일괄 판매가 작물마다 부를 때는 첫 작물만 True)."""
         e = self.farm["basket"]["crops"].pop(name, None)
         if e is None:
             return None
         self.earn_coins(e["coins"])
+        if quest:
+            self._quest_add("sell")
         return e["coins"]
 
     def basket_price(self):
@@ -536,6 +579,7 @@ class Game:
             self.crop_state(arg)["level"] += 1
         elif act == "auto":
             self.farm["auto"] = True
+            self._quest_seen("auto")            # 도전과제 '자동 수확을 구매함' (시즌 초기화로 꺼져도 남음)
         elif act == "basket":
             self.farm["basket"]["cap"] += BASKET_STEP
         elif act == "skin":
@@ -674,6 +718,7 @@ class Game:
     def count_presses(self, n):
         """키 입력 n번을 그대로 셉니다 (매크로 막기 없음): 총 횟수, 평생 키 입력, 경험치(레벨 부스터 중이면 배로), 작물 성장.
         자동 수확한 개수를 돌려줍니다. 이 컴퓨터의 키 입력은 press() 를 거쳐 옵니다."""
+        self.quest_roll()                       # 오늘 처음 친 키면 하루 시작 값(keys0)을 이 키 전으로 적음
         self.total += n
         self._add_counts(keys=n)
         self._add_exp(n)
@@ -759,6 +804,7 @@ class Game:
         clicks = max(0, min(int(clicks or 0), REMOTE_MAX_CLICKS))
         sent_gems = max(0, min(int(gems or 0), REMOTE_MAX_GEMS))
         harvested = 0
+        self.quest_roll()                       # 타자 진행도의 하루 시작 값은 이 입력 전 (count_presses 와 같음)
         if presses:
             self.total += presses
             self._add_exp(presses)
@@ -875,6 +921,7 @@ class Game:
         fit_arcade(farm)
         fit_basket(farm)
         fit_life(farm)
+        fit_quest(farm)
         self.table_moved = fit_table(farm)      # 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
         self.best = 0
         self.cur_cps = 0
@@ -1028,7 +1075,9 @@ class Game:
         if n < 1 or self.gems < cost:
             return None
         self.gems -= cost
-        return [self._roll() for _ in range(n)]
+        out = [self._roll() for _ in range(n)]
+        self._quest_add("gacha", n)             # 일일 퀘스트 '뽑기': 뽑은 횟수 (10연속은 10)
+        return out
 
     def exchange_dups(self):
         """중복 동물을 한 마리씩만 남기고 보석으로 바꿉니다(보상은 dup_reward). 교환한 중복 수를 돌려줍니다."""

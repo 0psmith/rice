@@ -37,7 +37,8 @@ GAME_RANGES = {
     "max_cps": (1, 30),
 }
 
-CLAIMED_KEEP = 20           # 농장 arcade.claimed 에 남기는 받은 보너스 번호 수 (최근 것만)
+CLAIMED_KEEP = 50           # 농장 arcade.claimed 에 남기는 받은 보상 번호 수 (최근 것만). 오락실 우편·운영 우편·퀘스트(QUEST_KEY_BASE)가 같이 씀
+#                             (20 에서 50 으로 올림, 이슈 #160. 이 수를 모르는 예전 앱은 읽을 때 20 으로 자르지만 이미 서버에 알린 번호라 문제 없음)
 MAIL_KEY_BASE = 10 ** 12    # 운영 우편(이슈 #69)을 arcade.claimed 에 적을 때 우편 번호에 더하는 수 (오락실 주간 보상 번호와 겹치지 않게).
 #                             새 칸을 만들지 않고 이 목록을 같이 써서 예전 앱·웹도 그대로 남김 (0 이상 정수만 보므로). docs/plans/2026-12-06-운영-우편.md
 # 운영 우편 물건(items: [{"kind", "id", "n"}]) 종류. 서버 private.mail_items_ok 와 같은 목록 (Game.grant 가 더함).

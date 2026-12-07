@@ -104,10 +104,12 @@ class Controller(QObject):
         clock 은 벽시계(생략하면 time.time). 부스트와 초당 입력·클릭 제한은 단조 시계(mono, 기본 time.monotonic)로 잽니다.
         농장을 읽기 전에 받아 둔 서버 콘텐츠(저장 폴더의 content/)를 먼저 표에 반영합니다 (ui/content_sync.py).
         서버 작물·스킨이 표에 있어야 산 것이 바로 보이기 때문입니다 (표에 없어도 기록에서 지우지는 않음, core/farm.py)."""
+        from ssalmeok.net.policy import server_now
         from ssalmeok.ui import content_sync
         content_sync.apply_cached()             # 실패해도 내장 콘텐츠로 계속 (조용히)
         total, settings, farm = load()
-        game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total)
+        # 퀘스트 하루 경계는 서버 시각 추정값 (컴퓨터 시계가 틀려도 서버의 날짜와 같게. 시계를 넣은 테스트는 그 시계)
+        game = Game(farm, clock=clock, mono=mono or time.monotonic, total=total, day_clock=None if clock else server_now)
         ctl = cls(game, settings, parent)
         ctl.remember_load(store.last_load_edited, store.last_load_used_edited)
         if store.last_load_mark:                # 봉인이 맞지 않아 'dev' 표시를 남김: 다음 자동 저장에서 봉인과 함께 남김 (알림 없음)
@@ -388,15 +390,16 @@ class Controller(QObject):
         names = list(self.game.farm["basket"]["crops"])
         if not names:
             return None
-        total = sum(self._sell_one(name) or 0 for name in names)
+        total = sum(self._sell_one(name, quest=i == 0) or 0 for i, name in enumerate(names))   # 일일 퀘스트 '판매'는 한 번
         self.emit({"money"}, save_now=True)
         return total
 
-    def _sell_one(self, name):
-        """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다."""
+    def _sell_one(self, name, quest=True):
+        """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다.
+        quest: 일일 퀘스트 '판매'를 셀지 (Game.sell)."""
         e = self.game.farm["basket"]["crops"].get(name)
         count, coins0 = sum(e["n"].values()) if e else 0, self.game.farm["coins"]
-        coins = self.game.sell(name)
+        coins = self.game.sell(name, quest=quest)
         if coins is None:
             return None
         self._log("sell", {"crop": name, "count": count, "coins": coins, "bal": [coins0, self.game.farm["coins"]]})

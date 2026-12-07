@@ -46,7 +46,15 @@ cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/bask
 새 표로 계산한 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 작물만, 처음부터 주는 작물은 빼고)을 회수하고,
 예전 표의 구입가 + 그 작물 레벨까지 올리는 데 쓴 비용을 코인으로 돌려줍니다. 그 밖의 작물·바구니·칸·자동 수확은 그대로.
 시즌 초기화(new_farm 의 값)에도 TABLE_VERSION 입니다. 이 항목을 모르는 예전 앱은 읽을 때 버리므로, 그 앱이 다시 올린 기록은
-다음에 한 번 더 옮겨집니다 (예전 앱이 예전 값으로 산 작물만 다시 회수·환불되므로 같은 코인이 두 번 들어오지 않음)."""
+다음에 한 번 더 옮겨집니다 (예전 앱이 예전 값으로 산 작물만 다시 회수·환불되므로 같은 코인이 두 번 들어오지 않음).
+
+'quest' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "keys0": 정수, "n": {종류: 정수}, "seen": [이름, ...]}: 일일 퀘스트·도전과제 진행도
+(이슈 #160·#161, docs/plans/2026-12-08-일일-퀘스트와-도전과제.md 2.4절). day 날짜에 센 수 n(gacha 뽑은 횟수, harvest 바구니에 담은 수,
+sell 판매 동작 수)과 그날 처음 본 counts.keys(keys0, 타자 진행도 = counts.keys - keys0), 평생 표시 seen(auto 자동 수확을 가진 적 있음,
+basket_full 바구니를 꽉 채운 적 있음). 날짜가 바뀌면 Game.quest_roll 이 새로 셉니다. 받은 기록은 서버에 있으므로 이 칸이 되돌아가도
+다시 받지 못합니다. n 의 칸·seen 의 값은 모르는 것도 이름 모양([a-z][a-z0-9_]{0,31})이면 남깁니다(종류가 늘어도 지우지 않게).
+시즌 초기화에도 남고(SEASON_KEEP), 예전 저장 파일(항목 없음)은 빈 기본값(fit_quest 가 지금 농장에서 seen 을 채움).
+이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈: 잃는 것은 오늘 진행도뿐)."""
 import copy
 import math
 import re
@@ -59,6 +67,7 @@ from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
 from ssalmeok.core.balance.legacy_v1 import LEGACY_BY_NAME, refund_of
 from ssalmeok.core.balance.levels import level_of
+from ssalmeok.core.balance.quests import ID_PATTERN as QUEST_ID_PATTERN, SEEN_MAX
 from ssalmeok.core.content import ID_RE
 
 
@@ -69,6 +78,7 @@ ARCADE_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")   # 농장 'arcade' 의 day 모
 LEGACY_ARCADE_GAME = "word_rain"  # 2.9.0 전 유일한 게임: by_game 이 없는 예전 기록의 보석은 모두 이 게임으로 번 것
 ARCADE_GAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # 농장 'arcade' by_game 의 게임 id 모양
 BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 레벨 열쇠 모양 ("1" ~ "999")
+QUEST_NAME_RE = re.compile(QUEST_ID_PATTERN)          # 농장 'quest' n 의 칸·seen 의 값 모양
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
 # 코인 값의 상한 (바구니 작물마다의 coins, 평생 얻은 코인 life.coins). 레벨디자인 v2 에서는 별 50레벨 수확 3.39억 x 바구니 2,000칸이
 # 6.8천억이고 서버 코인 배율(최대 10배)까지 곱하면 COUNT_MAX 를 넘으므로 따로 크게 둡니다 (웹의 정수 한계 2^53 ≈ 9천조 안쪽).
@@ -124,7 +134,8 @@ def new_farm():
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
-            "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "table": TABLE_VERSION}
+            "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "quest": new_quest(),
+            "table": TABLE_VERSION}
 
 
 def table_of(farm):
@@ -227,6 +238,41 @@ def fit_arcade(farm):
     return a
 
 
+def new_quest():
+    return {"day": "", "keys0": 0, "n": {}, "seen": []}
+
+
+def fit_quest(farm):
+    """농장 'quest' 를 맞춥니다: 없거나 모양이 이상하면 기본값으로 채우고, 평생 표시(seen)를 지금 농장에서 채웁니다
+    (자동 수확이 켜져 있으면 'auto', 바구니가 꽉 차 있으면 'basket_full': 기능이 생기기 전 기록도 바로 받을 수 있게).
+    keys0 가 counts.keys 보다 크면(초기화·예전 기록 불러오기) counts.keys 로 내립니다(타자 진행도가 음수가 되지 않게).
+    farm 을 그 자리에서 고치고 quest dict 를 돌려줍니다. 안의 값은 clean_farm 이 이미 정리했다고 보고 모양만 봅니다."""
+    q = farm.get("quest")
+    if not isinstance(q, dict):
+        q = farm["quest"] = new_quest()
+    if not isinstance(q.get("day"), str):
+        q["day"] = ""
+    if isinstance(q.get("keys0"), bool) or not isinstance(q.get("keys0"), int) or q["keys0"] < 0:
+        q["keys0"] = 0
+    if not isinstance(q.get("n"), dict):
+        q["n"] = {}
+    if not isinstance(q.get("seen"), list):
+        q["seen"] = []
+    seen = q["seen"]
+    if farm.get("auto") is True and "auto" not in seen:
+        seen.append("auto")
+    b = farm.get("basket")
+    if isinstance(b, dict) and isinstance(b.get("crops"), dict) and isinstance(b.get("cap"), int) and "basket_full" not in seen:
+        used = sum(sum(e["n"].values()) for e in b["crops"].values() if isinstance(e, dict) and isinstance(e.get("n"), dict))
+        if used >= b["cap"]:
+            seen.append("basket_full")
+    c = farm.get("counts")
+    keys = c.get("keys") if isinstance(c, dict) else None
+    if isinstance(keys, int) and not isinstance(keys, bool) and q["keys0"] > keys:
+        q["keys0"] = keys
+    return q
+
+
 def new_counts():
     return dict.fromkeys(COUNT_KEYS, 0)
 
@@ -251,8 +297,9 @@ def fit_counts(farm, total):
 
 # 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
 # 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)·평생 누적(life)은 남깁니다.
+# 퀘스트 진행도(quest)도 남깁니다 (seen 은 평생 표시, 일일 카운터는 날짜로만 바뀜).
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
-               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life")
+               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life", "quest")
 
 
 def season_of(farm):
@@ -265,8 +312,8 @@ def season_of(farm):
 
 def season_reset(farm, season):
     """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
-    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)은 남깁니다.
-    총 횟수는 부른 쪽이 0으로 합니다."""
+    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)·
+    퀘스트 진행도(quest)는 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
     out = new_farm()
     for k in SEASON_KEEP:
         if k in farm:
@@ -541,6 +588,58 @@ def _read_life(d, problems):
     return out
 
 
+def _read_quest(d, problems):
+    """퀘스트 진행도 {"day", "keys0", "n", "seen"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'quest'.
+    day: 'YYYY-MM-DD' 모양이거나 "" (아니면 "", 'quest.day'). keys0: 0 이상 COUNT_MAX 이하의 정수 (아니면 0, 'quest.keys0').
+    n: dict 가 아니면 빈 것('quest.n'). 칸 이름은 이름 모양([a-z][a-z0-9_]{0,31}), 값은 0 이상 COUNT_MAX 이하의 정수
+    (이상한 칸만 빼고 'quest.n', 0 은 조용히 뺌). 모르는 칸 이름도 모양이 맞으면 남깁니다.
+    seen: 목록이 아니면 빈 것('quest.seen'). 값은 이름 모양의 글자, 같은 값은 한 번만, SEEN_MAX 개까지 (아닌 값은 빼고 'quest.seen').
+    모르는 칸은 조용히 뺍니다. 지금 농장에서 나오는 seen(자동 수확·꽉 찬 바구니)은 fit_quest 가 채웁니다."""
+    raw = d.get("quest")
+    out = new_quest()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("quest")
+        return out
+    day = raw.get("day", "")
+    if isinstance(day, str) and (day == "" or ARCADE_DAY_RE.fullmatch(day)):
+        out["day"] = day
+    else:
+        problems.append("quest.day")
+    keys0 = _whole(raw.get("keys0", 0), 0, COUNT_MAX)
+    if keys0 is None:
+        problems.append("quest.keys0")
+    else:
+        out["keys0"] = keys0
+    n = raw.get("n", {})
+    if not isinstance(n, dict):
+        problems.append("quest.n")
+    else:
+        bad = False
+        for k, v in n.items():
+            cnt = _whole(v, 0, COUNT_MAX)
+            if not isinstance(k, str) or not QUEST_NAME_RE.fullmatch(k) or cnt is None:
+                bad = True
+            elif cnt:
+                out["n"][k] = cnt
+        if bad:
+            problems.append("quest.n")
+    seen = raw.get("seen", [])
+    if not isinstance(seen, list):
+        problems.append("quest.seen")
+    else:
+        bad = False
+        for v in seen:
+            if not isinstance(v, str) or not QUEST_NAME_RE.fullmatch(v) or len(out["seen"]) >= SEEN_MAX:
+                bad = True
+            elif v not in out["seen"]:
+                out["seen"].append(v)
+        if bad:
+            problems.append("quest.seen")
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -576,6 +675,7 @@ def clean_farm_report(d):
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
     farm["basket"] = _read_basket(d, problems)      # 바구니 (예전 저장 파일에는 없음: 빈 바구니)
     farm["life"] = _read_life(d, problems)          # 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fit_life 가 가진 수부터)
+    farm["quest"] = _read_quest(d, problems)        # 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fit_quest 가 채움)
     if "table" in d:                                # 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fit_table 이 옮김
         t = _whole(d["table"], 1, TABLE_MAX)
         if t is None:

@@ -8,7 +8,7 @@ import pathlib
 
 from ssalmeok.core import animals, content, farm
 from ssalmeok.core.balance import arcade as arcade_balance
-from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, legacy_v1, levels, macro, rates, shake
+from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, legacy_v1, levels, macro, quests, rates, shake
 from ssalmeok.core.game import BATCH_SPREAD_MAX, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net import config
 from ssalmeok.net import game_log as net_game_log
@@ -107,7 +107,10 @@ def build():
                  "LEGACY_ARCADE_GAME": farm.LEGACY_ARCADE_GAME,
                  "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern,
                  "LIFE_MAPS": list(farm.LIFE_MAPS), "LIFE_SUMS": list(farm.LIFE_SUMS),
-                 "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX},
+                 "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX,
+                 # 퀘스트 진행도 'quest' (이슈 #160·#161): n 의 칸·seen 의 값 모양, seen 수 한도, 앱이 세는 카운터·평생 표시 이름
+                 "QUEST_NAME_RE": farm.QUEST_NAME_RE.pattern, "SEEN_MAX": quests.SEEN_MAX,
+                 "QUEST_COUNTERS": list(quests.QUEST_COUNTERS), "SEEN_KEYS": list(quests.SEEN_KEYS)},
         # 레벨디자인 v1 작물 표 (core/balance/legacy_v1.py, 이슈 #153): v1 기록을 v2 로 옮길 때 환불 코인 셈에만 씀
         "legacy_crops": plain(legacy_v1.CROPS_V1),
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).

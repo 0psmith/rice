@@ -76,7 +76,7 @@ class ConfigTest(unittest.TestCase):
                                           "weekly_bonus_3": 15, "min_seconds": 10})
         self.assertEqual(BONUS_KEYS, ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3"))
         self.assertEqual([CONFIG_RANGES[k] for k in BONUS_KEYS], [(0, 1000)] * 3)
-        self.assertEqual(CLAIMED_KEEP, 20)
+        self.assertEqual(CLAIMED_KEEP, 50)          # 오락실·운영 우편·퀘스트가 같이 씀 (이슈 #160)
         cfg = clean_config({})
         for k, v in DEFAULT_CONFIG.items():
             self.assertEqual(cfg[k], v)
@@ -375,14 +375,14 @@ class BonusTest(unittest.TestCase):
         self.assertEqual(g.gems, 50)
         self.assertEqual(g.farm["arcade"]["claimed"], [11])
 
-    def test_claimed_keeps_last_20(self):
+    def test_claimed_keeps_last_claimed_keep(self):
         g = make()
-        for i in range(25):
+        for i in range(CLAIMED_KEEP + 5):
             self.assertTrue(g.arcade_bonus(i, 1))
         self.assertEqual(len(g.farm["arcade"]["claimed"]), CLAIMED_KEEP)
-        self.assertEqual(g.farm["arcade"]["claimed"], list(range(5, 25)))
-        self.assertEqual(g.gems, 25)
-        self.assertFalse(g.arcade_bonus(24, 1))       # 최근 것은 여전히 막힘
+        self.assertEqual(g.farm["arcade"]["claimed"], list(range(5, CLAIMED_KEEP + 5)))
+        self.assertEqual(g.gems, CLAIMED_KEEP + 5)
+        self.assertFalse(g.arcade_bonus(CLAIMED_KEEP + 4, 1))       # 최근 것은 여전히 막힘
 
     def test_bonus_ignores_daily_cap(self):
         g = make()
@@ -451,9 +451,9 @@ class FarmArcadeTest(unittest.TestCase):
 
     def test_claimed_trimmed_and_unique(self):
         f = new_farm()
-        f["arcade"] = {"day": "", "gems": 0, "claimed": list(range(30)) + [29]}
+        f["arcade"] = {"day": "", "gems": 0, "claimed": list(range(CLAIMED_KEEP + 10)) + [CLAIMED_KEEP + 9]}
         farm, problems = clean_farm_report(f)
-        self.assertEqual(farm["arcade"]["claimed"], list(range(10, 30)))
+        self.assertEqual(farm["arcade"]["claimed"], list(range(10, CLAIMED_KEEP + 10)))
         self.assertEqual(problems, [])
 
     def test_unknown_key_dropped_quietly(self):

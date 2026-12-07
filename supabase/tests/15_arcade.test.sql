@@ -1,4 +1,5 @@
 -- 오락실: 설정, 판 시작·끝 확인, 하루 상한, 주간 순위, 지난 주 1~3등 우편함(정산), 관리 RPC, 권한.
+-- 판 보석은 20261231000001_arcade_no_gems.sql 부터 늘 0 (daily_cap 0, arcade_daily 를 쓰지 않음, 이슈 #162): 그 뒤 모양으로 확인합니다.
 -- 1~3등 보상·podium·우편함(arcade_mailbox)은 17_arcade_podium 에서 자세히 봅니다 (20261218000000_arcade_podium.sql). 실행: npx supabase test db
 -- 테스트 안에서 now() 는 늘 같으므로, "시간이 흐름"은 서버 안의 일(postgres)로 started_at·ended_at 을 지난 때로 바꿔 흉내 냅니다.
 -- 판 번호는 사용자 권한에서 받은 값을 set_config('arc.*') 에 두고 current_setting 으로 다시 씁니다.
@@ -40,12 +41,12 @@ update public.profiles set public_rank = false where user_id = 'e1500000-0000-00
 
 -- ---------- 설정과 권한 ----------
 select is((select value::jsonb from public.app_config where key = 'arcade'),
-          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
-          '마이그레이션이 기본 설정을 넣음');
+          '마이그레이션이 기본 설정을 넣음 (판 보석을 없애며 daily_cap 0)');
 set local role anon;
 select is(public.arcade_config(),
-          '{"gem_score": 500, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
           '로그인 안 해도 설정을 읽음');
 select throws_ok($$ select public.arcade_start('word_rain') $$, '42501', null, '로그인 안 하면 판을 시작하지 못함');
@@ -109,11 +110,11 @@ select ok(set_config('arc.f1', public.arcade_finish(current_setting('arc.r1')::b
                                                     '{"words": 20, "letters": 100, "stage": 2}')::text, true) is not null,
           '판 r1 끝냄');
 select is(current_setting('arc.f1')::jsonb ->> 'status', 'done', '정상 판은 done');
-select is(current_setting('arc.f1')::jsonb ->> 'gems', '3', '보석 = floor(1700 / 500)');
+select is(current_setting('arc.f1')::jsonb ->> 'gems', '0', '판 보석은 늘 0 (예전: floor(1700 / 500))');
 select is(current_setting('arc.f1')::jsonb ->> 'score', '1700', '점수');
 select is(current_setting('arc.f1')::jsonb ->> 'best', '1700', '이번 주 내 최고');
 select is(current_setting('arc.f1')::jsonb ->> 'rank', '1', '이번 주 내 등수');
-select is(current_setting('arc.f1')::jsonb ->> 'cap_left', '27', '오늘 남은 상한');
+select is(current_setting('arc.f1')::jsonb ->> 'cap_left', '0', '남은 상한도 늘 0');
 select throws_ok($$ select public.arcade_finish(current_setting('arc.r1')::bigint, 1700, '{"words": 20, "letters": 100, "stage": 2}') $$,
                  'P0001', 'arcade_run_invalid', '같은 판을 두 번 끝내지 못함');
 select ok(set_config('arc.f2', public.arcade_finish(current_setting('arc.r2')::bigint, 600,
@@ -121,7 +122,7 @@ select ok(set_config('arc.f2', public.arcade_finish(current_setting('arc.r2')::b
           '9초 판 끝냄');
 select is(current_setting('arc.f2')::jsonb ->> 'gems', '0', '10초보다 짧은 판은 보석 0');
 select is(current_setting('arc.f2')::jsonb ->> 'status', 'done', '짧은 판도 done (순위에는 들어감)');
-select is(current_setting('arc.f2')::jsonb ->> 'cap_left', '27', '짧은 판은 상한을 쓰지 않음');
+select is(current_setting('arc.f2')::jsonb ->> 'cap_left', '0', '짧은 판도 남은 상한 0');
 select ok(set_config('arc.f3', public.arcade_finish(current_setting('arc.r3')::bigint, 100000,
                                                     '{"words": 10, "letters": 100, "stage": 1}')::text, true) is not null,
           '부풀린 판 끝냄');
@@ -144,7 +145,7 @@ select is((select status from public.arcade_runs where id = current_setting('arc
 select is((select reason from public.arcade_runs where id = current_setting('arc.r3')::bigint), 'score', 'rejected 이유를 남김');
 select is((select status from public.arcade_runs where id = current_setting('arc.r4')::bigint), 'void', '2시간 지난 판은 void');
 select is((select gems from public.arcade_daily where user_id = 'a1500000-0000-0000-0000-00000000000a' and day = private.kst_today()),
-          3, '오늘 준 보석 합');
+          null::int, '하루 표에 줄을 만들지 않음 (판 보석 없음)');
 
 -- ---------- 하루 상한 (Arc2: 오늘 이미 28개) ----------
 insert into public.arcade_daily (user_id, day, game, gems) values ('b1500000-0000-0000-0000-00000000000b', private.kst_today(), 'word_rain', 28);
@@ -157,11 +158,11 @@ set local role authenticated;
 select ok(set_config('arc.f5', public.arcade_finish(current_setting('arc.r5')::bigint, 1500,
                                                     '{"words": 20, "letters": 100, "stage": 2}')::text, true) is not null,
           '판 r5 끝냄');
-select is(current_setting('arc.f5')::jsonb ->> 'gems', '2', '28개 받은 날 1500점 → 2개');
-select is(current_setting('arc.f5')::jsonb ->> 'cap_left', '0', '상한을 다 씀');
+select is(current_setting('arc.f5')::jsonb ->> 'gems', '0', '28개 받은 날 1500점도 0개 (판 보석 없음)');
+select is(current_setting('arc.f5')::jsonb ->> 'cap_left', '0', '남은 상한 0');
 reset role;
 select is((select gems from public.arcade_daily where user_id = 'b1500000-0000-0000-0000-00000000000b' and day = private.kst_today()),
-          30, '하루 합은 상한까지');
+          28, '하루 표는 그대로 (더하지 않음)');
 
 -- ---------- 자정 넘김 (Arc6: 어제 28개, 시작은 어제 23:59 KST 쪽) ----------
 -- 끝난 날(오늘)의 상한에 들어가야 함. 2시간 지나면 void 이므로 시작 시각은 (어제 23:59 KST)와 (지금 - 1시간 59분) 중 늦은 것:
@@ -179,10 +180,10 @@ update public.arcade_runs
  where id = current_setting('arc.r6')::bigint;
 set local role authenticated;
 select is(public.arcade_finish(current_setting('arc.r6')::bigint, 1500, '{"words": 20, "letters": 100, "stage": 2}') ->> 'gems',
-          '3', '어제 상한이 차 있어도 끝난 날 기준으로 3개');
+          '0', '자정을 넘긴 판도 보석 0');
 reset role;
 select is((select gems from public.arcade_daily where user_id = 'f1500000-0000-0000-0000-00000000000f' and day = private.kst_today()),
-          3, '끝난 날(오늘)의 상한에 들어감');
+          null::int, '오늘 칸을 만들지 않음');
 select is((select gems from public.arcade_daily where user_id = 'f1500000-0000-0000-0000-00000000000f' and day = private.kst_today() - 1),
           28, '어제 칸은 그대로');
 
@@ -320,11 +321,11 @@ update mark set v = pg_temp.head();
 select set_config('request.jwt.claims', '{"sub":"a1500000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
 set local role authenticated;
 select is(public.admin_arcade_config('{"gem_score": 400, "games": {"word_rain": {"max_lps": 12.5}}}'),
-          '{"gem_score": 400, "daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
+          '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
             "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
-          '준 칸만 바꾸고 바뀐 설정 전체를 돌려줌');
-select throws_ok($$ select public.admin_arcade_config('{"gem_score": 0}') $$, 'P0001', 'arcade_config_invalid', '범위 밖 거절');
-select throws_ok($$ select public.admin_arcade_config('{"daily_cap": 2.5}') $$, 'P0001', 'arcade_config_invalid', '정수 칸에 소수 거절');
+          '준 칸만 바꾸고 바뀐 설정 전체를 돌려줌 (gem_score 는 무시)');
+select is(public.admin_arcade_config('{"gem_score": 0}') ->> 'gem_score', '500', '판 보석 칸 gem_score 는 범위 밖이어도 무시');
+select is(public.admin_arcade_config('{"daily_cap": 25}') ->> 'daily_cap', '0', 'daily_cap 은 늘 0 (예전 관리 창이 되살리지 못함)');
 select throws_ok($$ select public.admin_arcade_config('{"speed": 1}') $$, 'P0001', 'arcade_config_invalid', '모르는 칸 거절');
 select throws_ok($$ select public.admin_arcade_config('{"games": {"nope": {"max_lps": 3}}}') $$, 'P0001', 'arcade_config_invalid',
                  '모르는 게임 거절');
@@ -334,7 +335,7 @@ select throws_ok($$ select public.admin_arcade_config('[1]') $$, 'P0001', 'arcad
 reset role;
 select ok(pg_temp.head() > (select v from mark), '오락실 설정을 바꾸면 정책 번호가 오름');
 set local role anon;
-select is(public.arcade_config() ->> 'gem_score', '400', '바뀐 설정을 누구나 읽음');
+select is(public.arcade_config() #>> '{games,word_rain,max_lps}', '12.5', '바뀐 설정을 누구나 읽음');
 reset role;
 update public.app_config set value = 'not json' where key = 'arcade';
 set local role anon;

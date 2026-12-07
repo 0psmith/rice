@@ -1,4 +1,5 @@
 -- 오락실 두더지 잡기: 판 확인(private.arcade_check_whack), 설정, 하루 상한과 시작 제한이 게임마다, 예전 앱이 부르는 모양. 실행: npx supabase test db
+-- 판 보석은 20261231000001_arcade_no_gems.sql 부터 늘 0 (이슈 #162): 보석·상한 확인은 그 뒤 모양으로 합니다.
 -- 설계: docs/plans/2026-12-05-두더지-잡기.md ("1부 서버", "서버 확인"). 15번(오락실)과 같은 방식으로,
 -- 시간이 흐름은 서버 안의 일(postgres)로 started_at 을 지난 때로 바꿔 흉내 내고, 판 번호는 set_config('arc.*') 에 둡니다.
 begin;
@@ -90,13 +91,13 @@ set local role authenticated;
 select ok(set_config('arc.f1', public.arcade_finish(current_setting('arc.w1')::bigint, 1500,
                                                    '{"hits": 20, "taps": 25, "stage": 3}')::text, true) is not null, '두더지 판 끝냄');
 select is(current_setting('arc.f1')::jsonb ->> 'status', 'done', '정상 두더지 판은 done');
-select is(current_setting('arc.f1')::jsonb ->> 'gems', '3', 'word_rain 상한이 차도 두더지는 floor(1500 / 500) = 3개');
-select is(current_setting('arc.f1')::jsonb ->> 'cap_left', '27', 'cap_left 는 두더지 기준 (30 - 3)');
+select is(current_setting('arc.f1')::jsonb ->> 'gems', '0', '두더지 판도 보석 0 (판 보석 없음)');
+select is(current_setting('arc.f1')::jsonb ->> 'cap_left', '0', 'cap_left 는 늘 0');
 select is(public.arcade_finish(current_setting('arc.w2')::bigint, 1700, '{"words": 20, "letters": 100, "stage": 2}') ->> 'gems',
-          '0', 'word_rain 은 자기 상한이 차서 0개');
+          '0', 'word_rain 도 0개');
 reset role;
 select is((select gems from public.arcade_daily where user_id = 'a1700000-0000-0000-0000-00000000000a' and game = 'whack'
-              and day = private.kst_today()), 3, '두더지 줄에 3개');
+              and day = private.kst_today()), null::int, '두더지 줄을 만들지 않음');
 select is((select gems from public.arcade_daily where user_id = 'a1700000-0000-0000-0000-00000000000a' and game = 'word_rain'
               and day = private.kst_today()), 30, 'word_rain 줄은 그대로');
 
@@ -110,15 +111,16 @@ update public.arcade_runs set started_at = now() - interval '60 seconds' where i
 set local role authenticated;
 select ok(set_config('arc.f3', public.arcade_finish(current_setting('arc.w3')::bigint, 1500,
                                                    '{"hits": 20, "taps": 25, "stage": 3}')::text, true) is not null, '판 w3 끝냄');
-select is(current_setting('arc.f3')::jsonb ->> 'gems', '2', '두더지로 28개 받은 날 1500점 → 2개');
-select is(current_setting('arc.f3')::jsonb ->> 'cap_left', '0', '두더지 상한을 다 씀');
+select is(current_setting('arc.f3')::jsonb ->> 'gems', '0', '두더지로 28개 받은 날 1500점도 0개');
+select is(current_setting('arc.f3')::jsonb ->> 'cap_left', '0', '남은 상한 0');
 reset role;
 
 -- ---------- 예전 앱이 부르는 모양과 거절 ----------
 select set_config('request.jwt.claims', '{"sub":"a1700000-0000-0000-0000-00000000000a","role":"authenticated"}', true);
 set local role authenticated;
 select is((select array_agg(k order by k) from jsonb_object_keys(current_setting('arc.f1')::jsonb) k),
-          array['best', 'cap_left', 'gems', 'rank', 'score', 'status'], 'arcade_finish 가 돌려주는 칸은 예전과 같음');
+          array['best', 'cap_left', 'gems', 'rank', 'runs_today', 'score', 'status'],
+          'arcade_finish 가 돌려주는 칸은 예전 칸 + runs_today (예전 앱은 모르는 칸을 버림)');
 select ok(set_config('arc.w4', public.arcade_start('whack') ->> 'run_id', true) is not null, '판 w4');
 reset role;
 update public.arcade_runs set started_at = now() - interval '60 seconds' where id = current_setting('arc.w4')::bigint;
