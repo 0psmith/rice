@@ -76,6 +76,14 @@ export interface Quest {
   seen: string[]
 }
 
+/** 기간제로 가진 스킨·효과 (이슈 #159, 파이썬 core/farm.py 'rent'): 종류 -> {id: 끝나는 시각(epoch 초, 정수)}. 영구 목록(skins / effects)에는
+ * 넣지 않습니다. 기간 중인지는 지금 시각(서버 시각 추정값)으로 보고, 끝난 칸도 지우지 않습니다 (끝나는 순간을 본 Game 만 뺌). 시즌 초기화에도 남음 */
+export interface Rent {
+  skin: Record<string, number>
+  effect: Record<string, number>
+}
+export type RentKind = keyof Rent
+
 export type DevMark = 'debug' | 'edited'
 
 /** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
@@ -104,6 +112,8 @@ export interface Farm {
   quest: Quest
   /** 레벨디자인 표 판 번호 (이슈 #153). 없으면 v1 표 기록이라 fitTable 이 한 번 옮김 */
   table?: number
+  /** 기간제 스킨·효과 (이슈 #159) */
+  rent: Rent
   dev?: DevMark
 }
 
@@ -129,6 +139,9 @@ const LIFE_SUMS = FARM.LIFE_SUMS as ['coins', 'gems']
 const BOOST_KINDS = FARM.BOOST_KINDS as ['crop', 'level']
 const BOOST_UNTIL_MAX = FARM.BOOST_UNTIL_MAX
 const BOOST_MULT_MAX = FARM.BOOST_MULT_MAX
+export const RENT_KINDS = FARM.RENT_KINDS as RentKind[]
+/** 'rent' 의 종류 -> 영구로 가진 목록 칸 (파이썬 RENT_LIST) */
+export const RENT_LIST: Record<RentKind, 'skins' | 'effects'> = { skin: 'skins', effect: 'effects' }
 const UNKNOWN_LEVEL_TOP = 10 ** 9 // 표에 없는 작물은 위를 자르지 않음
 
 /** 파이썬 re.match 용 정규식: 끝의 '$' 는 마지막 줄바꿈 앞에서도 맞으므로 같게 맞춤 (콘텐츠 규칙도 씀) */
@@ -300,11 +313,53 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     boosts: newBoosts(),
     quest: newQuest(),
     table: TABLE_VERSION,
+    rent: newRent(),
   }
 }
 
 export function newBoosts(): Boosts {
   return {}
+}
+
+export function newRent(): Rent {
+  return { skin: {}, effect: {} }
+}
+
+/** 농장 'rent' 가 없거나 모양이 이상하면 빈 것으로 채웁니다 (파이썬 fit_rent). farm 을 그 자리에서 고치고 rent 를 돌려줍니다 */
+export function fitRent(farm: { rent?: unknown }): Rent {
+  if (!isDict(farm.rent)) farm.rent = newRent()
+  const r = farm.rent as Dict
+  for (const k of RENT_KINDS) if (!isDict(dget(r, k))) r[k] = {}
+  return r as unknown as Rent
+}
+
+/** 기간제 id 의 끝나는 시각 (정수 초) 또는 null (파이썬 rent_until) */
+export function rentUntil(farm: unknown, kind: RentKind, id: unknown): number | null {
+  const r = isDict(farm) ? dget(farm, 'rent') : undefined
+  const m = isDict(r) ? dget(r, kind) : undefined
+  const v = isDict(m) && typeof id === 'string' ? dget(m, id) : undefined
+  return typeof v === 'number' && Number.isInteger(v) ? v : null
+}
+
+/** 기간제 id 가 지금(now, 서버 시각 추정값 epoch 초) 기간 중인지. now 가 null 이면 false (파이썬 rent_active) */
+export function rentActive(farm: unknown, kind: RentKind, id: unknown, now: number | null): boolean {
+  const until = rentUntil(farm, kind, id)
+  return until !== null && now !== null && until > now
+}
+
+/** 가진 스킨·효과 id 목록: 영구(목록 순서) 뒤에 지금 기간 중인 기간제(칸 순서). now 가 null 이면 영구만 (파이썬 owned_looks) */
+export function ownedLooks(farm: Farm, kind: RentKind, now: number | null = null): string[] {
+  const out = [...((farm[RENT_LIST[kind]] as string[] | undefined) ?? [])]
+  const r = now !== null && isDict(farm.rent) ? dget(farm.rent as unknown as Dict, kind) : undefined
+  if (isDict(r)) for (const i of Object.keys(r)) if (!out.includes(i) && rentActive(farm, kind, i, now)) out.push(i)
+  return out
+}
+
+/** 화면에 입힐 스킨 id: 고른 스킨을 영구로 가졌거나 지금 기간 중이면 그것, 아니면 기본 스킨 (파이썬 look_skin) */
+export function lookSkin(farm: Farm, now: number | null = null): string {
+  const s = farm.skin
+  if ((farm.skins ?? []).includes(s) || rentActive(farm, 'skin', s, now)) return s
+  return DEFAULTS.DEFAULT_SKIN
 }
 
 /** 농장 'boosts' 가 없거나 객체가 아니면 빈 것으로 채웁니다 (파이썬 fit_boosts). farm 을 그 자리에서 고치고 boosts 를 돌려줍니다 */
@@ -782,6 +837,33 @@ function readBoosts(d: Dict, problems: string[]): Boosts {
   return out
 }
 
+/** 기간제 스킨·효과 {"skin": {id: until}, "effect": {id: until}}. 없으면(예전 저장 파일) 빈 것. 객체가 아니면 빈 것으로 하고 'rent'.
+ * 종류가 객체가 아니면 그 종류만 빈 것('rent.<종류>', null 은 없는 것과 같음). id 는 콘텐츠 id 모양, until 은 boostUntil 이어야 하고
+ * 아니면 그 칸만 빼고 'rent.<종류>.<id>'. 끝난 칸·모르는 id 도 남깁니다. 모르는 칸은 조용히 뺍니다 (파이썬 _read_rent 그대로) */
+function readRent(d: Dict, problems: string[]): Rent {
+  const raw = dget(d, 'rent')
+  const out = newRent()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('rent')
+    return out
+  }
+  for (const kind of RENT_KINDS) {
+    const m = dget(raw, kind)
+    if (m === undefined || m === null) continue
+    if (!isDict(m)) {
+      problems.push(`rent.${kind}`)
+      continue
+    }
+    for (const [id, v] of Object.entries(m)) {
+      const until = boostUntil(v)
+      if (!ID_RE.test(id) || until === null) problems.push(`rent.${kind}.${id}`)
+      else setOwn(out[kind], id, until)
+    }
+  }
+  return out
+}
+
 /** 평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
  * harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
  * animals 면 아무 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
@@ -870,12 +952,21 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   // 항목을 읽는 차례는 파이썬 clean_farm_report 와 같아야 문제 이름 목록도 같음
   const cropList = readCrops(d, problems, crops)
   const skins = readIds(d, 'skins', [DEFAULTS.DEFAULT_SKIN], problems)
-  const wantSkin = dget(d, 'skin')
-  const skin = typeof wantSkin === 'string' && skins.includes(wantSkin) ? wantSkin : DEFAULTS.DEFAULT_SKIN
   const fonts = readIds(d, 'fonts', [DEFAULTS.DEFAULT_FONT], problems) // 예전 저장 파일에는 글꼴 항목이 없어도 됨
   const wantFont = dget(d, 'font')
   const font = typeof wantFont === 'string' && fonts.includes(wantFont) ? wantFont : DEFAULTS.DEFAULT_FONT
   const effects = readIds(d, 'effects', [], problems) // 산 효과 (예전 저장 파일에는 없어도 됨)
+  const rent = readRent(d, problems) // 기간제 스킨·효과 (예전 저장 파일에는 없음: 빈 것)
+  for (const k of RENT_KINDS) {
+    const perm = k === 'skin' ? skins : effects
+    for (const i of Object.keys(rent[k])) if (perm.includes(i)) delete rent[k][i] // 영구로 가진 것은 기간제 칸이 필요 없음
+  }
+  const wantSkin = dget(d, 'skin')
+  // 고른 스킨은 영구로 가졌거나 기간제 칸에 있으면 남김 (기간이 끝났어도: 화면은 lookSkin 이 기본 스킨으로)
+  const skin =
+    typeof wantSkin === 'string' && (skins.includes(wantSkin) || Object.hasOwn(rent.skin, wantSkin))
+      ? wantSkin
+      : DEFAULTS.DEFAULT_SKIN
   const animals = readAnimals(d, problems)
   const slots = Math.max(
     GACHA.SLOT_START,
@@ -916,6 +1007,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     life: newLife(),
     boosts: newBoosts(),
     quest: newQuest(),
+    rent,
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)

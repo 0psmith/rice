@@ -35,14 +35,14 @@ from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
+from ssalmeok.core.balance.cosmetics import EFFECTS, EFFECT_BY_ID, FONTS, FONT_BY_ID, RENT_DAYS, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
 from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
 from ssalmeok.view.basket import FULL_NOTE
-from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
+from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview, rent_end_note
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
 from ssalmeok.view.level_design import moved_note
@@ -161,7 +161,8 @@ class Controller(QObject):
         """고른 스킨·글꼴이 가진 것도 아니고 표에도 없으면 기본으로. 가진 것이면 표에 없어도(서버 콘텐츠를 아직 못 받음) 그대로 두고
         화면만 기본 모양으로 보입니다 (ui/theme/style.py 가 모르는 스킨·글꼴은 기본으로 그림)."""
         farm = self.game.farm
-        if farm["skin"] not in SKIN_BY_ID and farm["skin"] not in farm.get("skins", []):
+        if farm["skin"] not in SKIN_BY_ID and farm["skin"] not in farm.get("skins", []) \
+                and farm["skin"] not in farm.get("rent", {}).get("skin", {}):     # 기간제 스킨도 기록에 있으면 그대로 (이슈 #159)
             farm["skin"] = SKINS[0]["id"]
         if farm["font"] not in FONT_BY_ID and farm["font"] not in farm.get("fonts", []):
             farm["font"] = FONTS[0]["id"]
@@ -174,7 +175,7 @@ class Controller(QObject):
         if fit_crops(farm):
             self.unsaved = True
         for k in PREVIEW_KINDS:
-            if self.pv[k] is not None and not can_preview(farm, k, self.pv[k]):
+            if self.pv[k] is not None and not can_preview(farm, k, self.pv[k], self.game.wall()):
                 self.pv[k] = None
         self.fix_looks()
         self.changed.emit(ALL)
@@ -212,12 +213,13 @@ class Controller(QObject):
 
     # ----- 읽기 (화면이 씀) -----
     def look_ids(self):
-        """지금 화면에 입힐 (스킨, 글꼴): 미리보기 중이면 그것, 아니면 고른 것"""
+        """지금 화면에 입힐 (스킨, 글꼴): 미리보기 중이면 그것, 아니면 고른 것 (고른 기간제 스킨이 끝났으면 기본 스킨)"""
         farm = self.game.farm
-        return self.pv["skin"] or farm["skin"], self.pv["font"] or farm["font"]
+        return self.pv["skin"] or self.game.skin_id(), self.pv["font"] or farm["font"]
 
     def _effects_args(self):
-        return EFFECTS, self.game.farm.get("effects", []), self.settings.get("effect_pick"), self.settings.get("effect_on")
+        """효과 고르기 규칙(view/effects.py)에 넘길 값: 가진 효과는 영구 + 기간 중인 기간제 (이슈 #159)"""
+        return EFFECTS, self.game.owned_ids("effect"), self.settings.get("effect_pick"), self.settings.get("effect_on")
 
     def effect_on(self, eid):
         return effect_is_on(*self._effects_args(), eid)
@@ -336,13 +338,32 @@ class Controller(QObject):
 
     def check_expired(self):
         """시간이 다 돼 끝난 부스트가 있으면 알립니다 (상점·뽑기 창의 '사용 중' 표시).
-        끝난 부스트는 농장 'boosts' 칸에서도 빠지므로 저장할 것으로 표시합니다."""
+        끝난 부스트는 농장 'boosts' 칸에서도 빠지므로 저장할 것으로 표시합니다. 기간제 스킨·효과도 같이 봅니다 (check_rent)."""
         self.game.boost_active()                # 시간이 다 됐으면 여기서 끝나고 expired 에 적힘
         self.game.lboost_active()
         if self.game.pop_expired():
             self.unsaved = True
             self._pending.add("money")
             self.flush()
+        self.check_rent()
+
+    def check_rent(self):
+        """이 앱이 켜 있는 동안 끝난 기간제 스킨·효과 (이슈 #159, Game.pop_ended_rent): 칸에서 빠지고 고른 스킨은 기본으로 돌아갔으니
+        켜 둔 효과면 끄고, 말풍선(note) 한 번과 cosmetics 바뀜을 알리고 저장합니다. 끝난 것이 있었으면 True."""
+        ended = self.game.pop_ended_rent()
+        if not ended:
+            return False
+        names = []
+        for kind, iid in ended:
+            if kind == "effect":
+                self._store_effect(iid, False)
+                if self.pv["effect"] == iid:
+                    self.pv["effect"] = None
+            table = SKIN_BY_ID if kind == "skin" else EFFECT_BY_ID
+            names.append(table[iid]["name"] if iid in table else iid)
+        self.emit({"cosmetics", "settings"}, save_now=True)
+        self.note.emit(rent_end_note(names))
+        return True
 
     # ----- 플레이 기록 (ui/game_log.py: 로그인했을 때만 서버에 남김, 게임은 막지 않음) -----
     def _log(self, kind, data):
@@ -357,12 +378,13 @@ class Controller(QObject):
         return {"lv": level_of(g.exp), "total": g.total, "gems": g.gems, "coins": g.farm["coins"], "animals": len(pets),
                 "pets": sum(pets), "basket": g.basket_used(), "season": season_of(g.farm)}
 
-    def _log_spend(self, item, id, coins0, gems0):
-        """산 것(구매·부스트·동물 칸·닉네임 바꾸기)을 남김: 값은 줄어든 재화, 앞뒤 코인·보석도"""
+    def _log_spend(self, item, id, coins0, gems0, **extra):
+        """산 것(구매·부스트·동물 칸·닉네임 바꾸기)을 남김: 값은 줄어든 재화, 앞뒤 코인·보석도.
+        extra: 더 적을 칸 (스킨·효과는 term 'rent'(기간제, days·until 같이) / 'perm'(영구), 이슈 #159)"""
         g = self.game
         dg, dc = gems0 - g.gems, coins0 - g.farm["coins"]
         self._log("buy", {"item": item, "id": id, "price": dg or dc, "cur": "gem" if dg else "coin",
-                          "gems": [gems0, g.gems], "coins": [coins0, g.farm["coins"]]})
+                          "gems": [gems0, g.gems], "coins": [coins0, g.farm["coins"]], **extra})
 
     def harvest(self, name):
         """다 자란 작물을 바구니에 담습니다. 담았으면 True, 바구니가 꽉 찼으면 'full'(짧은 안내 note 를 보냄, 상자 없음),
@@ -433,12 +455,33 @@ class Controller(QObject):
             if self.pv["effect"] == arg:
                 self.pv["effect"] = None
         self.emit(BUY_KINDS.get(act, {"money"}), save_now=True)
-        self._log_spend(act, arg, coins0, gems0)
+        self._log_spend(act, arg, coins0, gems0, **({"term": "perm"} if act in ("skin", "effect") else {}))
+        return True
+
+    def rent(self, kind, iid):
+        """스킨·효과를 기간제로 사기 (이슈 #159, Game.rent): 기간 중이면 남은 기간에 더함. 스킨은 바로 입히고 효과는 바로 켬
+        (미리보기도 끝). 같이 치는 기기는 buy 와 같이 막힘. 샀으면 True."""
+        if kind not in ("skin", "effect") or self._blocked():
+            return False
+        coins0, gems0 = self.game.farm["coins"], self.game.gems
+        ok = self.game.rent(kind, iid)
+        self.check_expired()
+        if not ok:
+            return False
+        if kind == "skin":
+            self.game.select_skin(iid)
+        else:
+            self._store_effect(iid, True)
+        if self.pv[kind] == iid or kind == "skin":
+            self.pv[kind] = None
+        self.emit(BUY_KINDS[kind], save_now=True)
+        self._log_spend(kind, iid, coins0, gems0, term="rent", days=RENT_DAYS,
+                        until=self.game.farm["rent"][kind].get(iid))
         return True
 
     def preview(self, act, arg):
         """안 산 스킨·글꼴·효과를 잠깐 입혀 봅니다. 저장하지 않고, 상점을 닫으면 원래대로 돌아옵니다."""
-        if not can_preview(self.game.farm, act, arg) or self.pv[act] == arg:
+        if not can_preview(self.game.farm, act, arg, self.game.wall()) or self.pv[act] == arg:
             return
         self.pv[act] = arg
         self.changed.emit(frozenset({"cosmetics"}))
@@ -982,6 +1025,6 @@ def _mirror_kinds(old, new):
         kinds.add("crops")
     if any(old.get(k) != new.get(k) for k in ("animals", "animal_on", "walk_on", "animal_slots", "walk_slots")):
         kinds.add("animals")
-    if any(old.get(k) != new.get(k) for k in ("skin", "font", "skins", "fonts", "effects")):
+    if any(old.get(k) != new.get(k) for k in ("skin", "font", "skins", "fonts", "effects", "rent")):
         kinds.add("cosmetics")
     return kinds

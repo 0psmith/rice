@@ -11,16 +11,17 @@ from ssalmeok.core.balance.arcade import CLAIMED_KEEP, MAIL_ITEM_KINDS, MAIL_ITE
 from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_PRICES, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.boosts import (BOOST_BY_ID, CLICK_CAP, GEM_CHANCE, LEVEL_BOOSTS, RETIRED_BOOSTS,
                                           RETIRED_LEVEL_BOOSTS)
-from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, RENT_KINDS, RENT_SECS, SKIN_BY_ID
 from ssalmeok.core.balance.crops import AUTO_PRICE, CROP_BY_NAME, CROPS
 from ssalmeok.core.balance.gacha import (COIN_GEM_SPLIT, DUP_GEMS, GACHA_COIN_RATIO, GACHA_COST, GACHA_GEMS, SLOT_MAX,
                                          SLOT_PRICES, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_PRICES, WALK_SLOT_START)
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
-from ssalmeok.core.content import ID_RE as _ID_RE, sellable
-from ssalmeok.core.farm import (boost_until, fit_arcade, fit_basket, fit_boosts, fit_counts, fit_life, fit_quest, fit_table,
-                                known_crops, new_crop, new_farm)
+from ssalmeok.core.content import ID_RE as _ID_RE, rent_price_of, sellable
+from ssalmeok.core.farm import (RENT_LIST, RENT_UNTIL_MAX, boost_until, fit_arcade, fit_basket, fit_boosts, fit_counts,
+                                fit_life, fit_quest, fit_rent, fit_table, known_crops, look_skin, new_crop, new_farm,
+                                owned_looks, rent_active, rent_until)
 from ssalmeok.core.fmt import round_price
 
 
@@ -105,7 +106,9 @@ class Game:
       칸(basket_cap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다(D1·D2). 칸은 price_for/buy('basket') 로 코인을 내고 늘립니다.
     - 퀘스트 진행도 (농장 'quest', core/quest.py, 이슈 #160·#161): 하루(한국 시간) 카운터(뽑은 횟수·바구니에 담은 수·판매 동작 수,
       하루 시작 때의 평생 키 입력)와 평생 표시(seen). 날짜는 day_clock()(벽시계 초, 기본은 clock. 앱은 서버 시각 추정값을 넣음)으로 정하고,
-      카운터를 늘리기 전마다 quest_roll() 이 날짜가 지났으면 새로 셉니다."""
+      카운터를 늘리기 전마다 quest_roll() 이 날짜가 지났으면 새로 셉니다.
+    - 기간제 스킨·효과 (농장 'rent', 이슈 #159): rent() 로 RENT_DAYS 일 동안 가지고(기간 중이면 연장), 기간 중인지는 wall() 로 봅니다
+      (owns, owned_ids, skin_id). 이 앱이 켜 있는 동안 끝나면 pop_ended_rent() 가 칸에서 빼고, 부르는 쪽이 안내합니다."""
 
     def __init__(self, farm, clock=None, rng=random, mono=None, total=0, wall=None, day_clock=None):
         self.farm = farm
@@ -145,6 +148,9 @@ class Game:
         fit_life(self.farm)                 # 평생 누적: 없으면 0, 동물은 가진 수 이상 (core/farm.py)
         fit_quest(self.farm)                # 퀘스트 진행도: 없으면 기본값, 평생 표시는 지금 농장에서 (core/farm.py)
         fit_boosts(self.farm)               # 진행 중인 부스트: 없으면 빈 것
+        fit_rent(self.farm)                 # 기간제 스킨·효과: 없으면 빈 것 (이슈 #159)
+        self._rent_live = set()             # 기간 중으로 본 기간제 {(종류, id)}: 이 앱이 켜 있는 동안 끝나는 순간을 알아채려고 (저장 안 함)
+        self._watch_rent()
         self._load_boosts()                 # 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
         # 레벨디자인 v1 기록이면 v2 표로 한 번 옮김 (이슈 #153, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
         self.table_moved = fit_table(self.farm)
@@ -650,16 +656,96 @@ class Game:
             self.farm["basket"]["cap"] += BASKET_STEP
         elif act == "skin":
             self.farm["skins"].append(arg)
+            self._drop_rent("skin", arg)        # 기간 중에 영구로 사면 기간제 표시는 지움 (값은 영구 값 그대로)
         elif act == "font":
             self.farm["fonts"].append(arg)
         elif act == "effect":
             self.farm.setdefault("effects", []).append(arg)
+            self._drop_rent("effect", arg)
         elif act == "boost":
             self.start_boost(arg)
         elif act == "slot":
             self.farm["animal_slots"] += 1
         elif act == "walk_slot":
             self.farm["walk_slots"] += 1
+
+    # ----- 기간제 스킨·효과 (농장 'rent', 이슈 #159) -----
+    # 끝나는 시각은 wall()(PC 는 서버 시각 추정값) 기준 정수 초. 기간 중인지는 늘 지금 시각으로 보므로, 끝난 칸이 남아 있어도
+    # 가진 것으로 보지 않습니다. 이 앱이 켜 있는 동안 끝나는 순간을 본 것만 pop_ended_rent 가 칸에서 빼고 고른 스킨을 기본으로 돌립니다.
+    def rent_left(self, kind, id):
+        """기간제 id 의 남은 초 (기간 중이 아니면 0)"""
+        until = rent_until(self.farm, kind, id)
+        return max(0.0, until - self.wall()) if until is not None else 0.0
+
+    def rented(self, kind, id):
+        """기간제로 지금 기간 중인지 (영구로 가졌으면 False)"""
+        return id not in self.farm.get(RENT_LIST.get(kind, ""), ()) and rent_active(self.farm, kind, id, self.wall())
+
+    def owns(self, kind, id):
+        """그 스킨·효과를 지금 쓸 수 있는지: 영구로 가졌거나 기간 중 (기본 스킨은 늘)"""
+        if kind == "skin" and id == DEFAULT_SKIN:
+            return True
+        return id in self.farm.get(RENT_LIST[kind], ()) or rent_active(self.farm, kind, id, self.wall())
+
+    def owned_ids(self, kind):
+        """지금 쓸 수 있는 스킨·효과 id 목록 (영구 + 기간 중인 기간제, core/farm.py 의 owned_looks)"""
+        return owned_looks(self.farm, kind, self.wall())
+
+    def skin_id(self):
+        """화면에 입힐 스킨: 고른 스킨이 기간제로 끝났으면 기본 스킨 (core/farm.py 의 look_skin)"""
+        return look_skin(self.farm, self.wall())
+
+    def rent_price(self, kind, id):
+        """기간제 값 (살 수 없으면 None): 영구로 가진 것, 기간제로 팔지 않는 것(core/content.py 의 rent_price_of)은 None.
+        기간 중이어도 값이 있습니다 (또 사면 남은 기간에 RENT_SECS 를 더함)."""
+        if kind not in RENT_KINDS or id in self.farm.get(RENT_LIST[kind], ()):
+            return None
+        return rent_price_of(kind, id)
+
+    def rent(self, kind, id):
+        """기간제로 사기 (코인). 기간 중이면 남은 기간에 RENT_SECS 를 더하고, 아니면 지금부터 RENT_SECS. 샀으면 True.
+        고르기·저장·알림은 부르는 쪽(Controller)이 합니다."""
+        price = self.rent_price(kind, id)
+        if price is None or self.farm["coins"] < price:
+            return False
+        self.farm["coins"] -= price
+        now = int(math.floor(self.wall()))
+        until = rent_until(self.farm, kind, id)
+        start = until if until is not None and until > now else now
+        fit_rent(self.farm)[kind][id] = min(start + RENT_SECS, RENT_UNTIL_MAX)
+        self._rent_live.add((kind, id))
+        return True
+
+    def _drop_rent(self, kind, id):
+        fit_rent(self.farm)[kind].pop(id, None)
+        self._rent_live.discard((kind, id))
+
+    def _watch_rent(self):
+        """지금 농장에서 기간 중인 기간제를 지켜볼 목록에 넣습니다 (만들 때·replace). 이미 끝난 칸은 고치지 않습니다:
+        켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생기므로(boosts 와 같은 까닭) 화면만 기본 모양으로 봅니다."""
+        now = self.wall()
+        rent = fit_rent(self.farm)
+        self._rent_live = {(k, i) for k in RENT_KINDS for i in rent[k] if rent_active(self.farm, k, i, now)}
+
+    def pop_ended_rent(self):
+        """지켜보던 기간제 중 지금 끝난 것을 칸에서 빼고 [(종류, id)] 로 돌려줍니다 (끝난 차례대로가 아니라 종류·id 순).
+        그 스킨을 고른 채였으면 고른 스킨을 기본 스킨으로 돌립니다 (효과 켜짐은 창 설정이라 부르는 쪽이 끔). 저장·알림은 부르는 쪽."""
+        if not self._rent_live:
+            return []
+        now = self.wall()
+        out = []
+        for kind, i in sorted(self._rent_live):
+            until = rent_until(self.farm, kind, i)
+            if until is not None and until > now:
+                continue
+            self._rent_live.discard((kind, i))
+            if until is None or i in self.farm.get(RENT_LIST[kind], ()):
+                continue                                    # 그 사이 영구로 샀거나 칸이 바뀜: 끝난 것이 아님
+            del self.farm["rent"][kind][i]
+            if kind == "skin" and self.farm.get("skin") == i:
+                self.farm["skin"] = DEFAULT_SKIN
+            out.append((kind, i))
+        return out
 
     # ----- 우편으로 받는 물건 (운영 우편, 이슈 #69) -----
     def grant_block(self, kind, id=""):
@@ -990,6 +1076,8 @@ class Game:
         fit_life(farm)
         fit_quest(farm)
         fit_boosts(farm)
+        fit_rent(farm)
+        self._watch_rent()                      # 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
         self.table_moved = fit_table(farm)      # 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
         self.best = 0
         self.cur_cps = 0
@@ -1051,8 +1139,8 @@ class Game:
         return self.grant(items)
 
     def select_skin(self, skin_id):
-        """산 스킨을 고릅니다. 못 쓰는 스킨이면 None, 바뀌었으면 True, 이미 그 스킨이면 False."""
-        if skin_id not in self.farm["skins"] or skin_id not in SKIN_BY_ID:
+        """산 스킨(기간 중인 기간제 포함)을 고릅니다. 못 쓰는 스킨이면 None, 바뀌었으면 True, 이미 그 스킨이면 False."""
+        if not self.owns("skin", skin_id) or skin_id not in SKIN_BY_ID:
             return None
         changed = self.farm["skin"] != skin_id
         self.farm["skin"] = skin_id

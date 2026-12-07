@@ -347,6 +347,7 @@ export class Session {
         cur: dg ? 'gem' : 'coin',
         gems: [gems0, g.gems],
         coins: [coins0, g.farm.coins],
+        ...(act === 'skin' || act === 'effect' ? { term: 'perm' } : {}), // 영구 구매 (기간제는 PC 앱에서만, 이슈 #159)
       })
     }
     return ok
