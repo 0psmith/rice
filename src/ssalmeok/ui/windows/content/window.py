@@ -11,7 +11,7 @@
 - 저장·숨기기를 하면 서버 확인(ui/pet_sync.PetSync.check_now)을 바로 돌려 이 컴퓨터에도 바로 반영합니다 (펫 탭도 같음).
 글자와 규칙은 view/content_admin.py, 서버 일은 net/content.py, 콘텐츠 규칙은 core/content.py."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.core import content as C
 from ssalmeok.net.content import ServerContentStore
@@ -20,8 +20,9 @@ from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import CONTENT_LIST_H, CONTENT_W
 from ssalmeok.ui.theme.style import FAMILY, font_css, register_font_file, skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label, swatch_row
-from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
+from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.windows.content.editor import ContentEditor
 from ssalmeok.ui.windows.content.previews import image_fit, sheet_thumb, skin_thumb
 from ssalmeok.ui.windows.pets.editor import PetTab
@@ -276,18 +277,9 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         self.load()
         self.render_list()
 
-    def confirm(self, title, text, yes):
-        """확인 상자: [yes] 를 누르면 True"""
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setIcon(QMessageBox.Question)
-        yb = box.addButton(yes, QMessageBox.YesRole)
-        nb = box.addButton("취소", QMessageBox.NoRole)
-        box.setDefaultButton(nb)
-        with modal():
-            box.exec()
-        return box.clickedButton() is yb
+    def confirm(self, title, text, yes, danger=False):
+        """확인 상자: [yes] 를 누르면 True (테스트는 이것을 바꿔 끼움)"""
+        return confirm(self, title, text, yes, danger=danger)
 
     # ----- 화면 바꾸기 -----
     def select_tab(self, i):

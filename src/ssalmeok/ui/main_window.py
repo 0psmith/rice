@@ -15,7 +15,7 @@ import traceback
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QMovie, QShortcut
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 
 from ssalmeok.core import content
 from ssalmeok.core.balance.cosmetics import FONTS
@@ -33,10 +33,11 @@ from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.tray import TrayKeeper
 from ssalmeok.ui.main.walkers import WalkerManager
-from ssalmeok.ui.theme.consts import BOOST_ROWS, MINI_W, NORMAL_W, SCALE_HINT_MS
+from ssalmeok.ui.theme.consts import BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, SCALE_HINT_MS
 from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import HBar, WindowDrag
+from ssalmeok.ui.widgets.dialog import notice
 from ssalmeok.ui.widgets.popup import PopupWindow, set_topmost
 from ssalmeok.view.pet_preview import strip_ids
 from ssalmeok.ui.widgets.tips import apply_look, hide_all, hide_if_within, show_note
@@ -72,7 +73,6 @@ class MainWindow(QWidget):
         self.game = self.ctl.game       # 읽기용 (상태를 바꾸는 일은 controller 를 통해서만)
         self.settings = self.ctl.settings
         self.ctl.pos_source = self.pos_entry
-        self.load_box = None            # 저장 파일을 되살렸거나 새로 시작했으면 켠 뒤 한 번 알려 줌
         self.scale_box = None           # 큰 모니터 화면 크기 안내 (컴퓨터마다 한 번)
         self.normal_h = 0               # 기본 / 미니 화면 고정 높이 (모든 글꼴로 재서 가장 큰 값, 시작할 때 한 번 정함)
         self.mini_h = 0
@@ -579,13 +579,9 @@ class MainWindow(QWidget):
         if not scale.should_hint(self.ctl.settings, width, dpr, os.environ):
             return
         self.ctl.mark_scale_hint()
-        box = QMessageBox(QMessageBox.Information, scale.HINT_TITLE, scale.HINT_TEXT, QMessageBox.NoButton, self)
-        box.setAttribute(Qt.WA_DeleteOnClose, True)
-        go = box.addButton("설정 열기", QMessageBox.AcceptRole)
-        box.addButton("닫기", QMessageBox.RejectRole)
-        go.clicked.connect(lambda: self.open_settings(0))
-        self.scale_box = box
-        box.open()
+        self.scale_box = notice(self, scale.HINT_TITLE, scale.HINT_TEXT,
+                                [("닫기", False, "ghost"), ("설정 열기", True, "buy")],
+                                lambda go: go and self.open_settings(0))
 
     def restart_app(self, admin=False):
         """설정의 [지금 다시 켜기] (화면 크기): 부스트 남은 시간을 넘기고 저장한 뒤, 같은 프로그램을 새로 띄우고 이 프로그램은 끝냄.
@@ -870,14 +866,12 @@ class MainWindow(QWidget):
             pass
 
     def show_load_note(self):
-        """저장 파일을 백업에서 되살렸거나 깨진 파일을 남겨 두고 새로 시작했을 때, 켠 뒤 한 번 알려 줍니다 (기다리지 않는 안내 상자)."""
+        """저장 파일을 백업에서 되살렸거나 깨진 파일을 남겨 두고 새로 시작했을 때, 켠 뒤 한 번 알려 줍니다
+        (상자 없이 작물 칸 위 말풍선, 평소 안내보다 길게)."""
         if not self.load_note:
             return
-        box = QMessageBox(QMessageBox.Information, "저장 파일 안내", self.load_note, QMessageBox.Ok, self)
-        box.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.load_box = box
-        self.load_note = ""
-        box.open()
+        note, self.load_note = self.load_note, ""
+        show_note(self.mini_page if self.mini else self.strip, note, LOAD_NOTE_MS)
 
     def restart_for_update(self, exe):
         """업데이트로 exe를 바꾼 뒤: 저장하고, 새 exe를 띄우고, 이 프로그램은 끝냄 (새 exe는 이 프로세스가 끝나기를 기다렸다가 켜짐)"""

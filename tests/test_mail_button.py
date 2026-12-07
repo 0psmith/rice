@@ -15,7 +15,8 @@ from test_window import APP
 from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 
 from ssalmeok.core.balance.cosmetics import FONTS  # noqa: E402
 from ssalmeok.paths import resource_path  # noqa: E402
@@ -124,7 +125,7 @@ class MailButtonTest(ArcadeUICase):
         bub = fx.bubble
         self.assertTrue(bub.isVisible())
         self.assertEqual((bub.title.text(), bub.sub.text()), ("주간 보상 우편이 2개 왔어요", "눌러서 우편함 열기"))
-        self.assertEqual([w for w in APP.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()], [])
+        self.assertEqual([w for w in APP.topLevelWidgets() if isinstance(w, AppDialog) and w.isVisible()], [])
         bc = btn.mapTo(win, QPoint(btn.width() // 2, btn.height()))
         top_left = bub.mapTo(win, QPoint(0, 0))
         self.assertGreaterEqual(top_left.y(), bc.y())                     # 버튼 아래

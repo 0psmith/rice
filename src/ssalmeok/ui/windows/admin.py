@@ -23,8 +23,7 @@
 글자와 줄 계산은 view/admin.py, 통신은 net/admin.py (Admin). 통신은 ctl.online(OnlineService).call 로 스레드에서 하고,
 결과가 오면 다시 그립니다. 오류는 상자 없이 창 안의 안내 카드로 보여 줍니다. 모든 관리 동작은 서버가 권한을 다시 확인합니다."""
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget)
 
 from ssalmeok.core.arcade import GAMES
 from ssalmeok.net import policy as net_policy
@@ -38,10 +37,10 @@ from ssalmeok.ui import pet_sync
 from ssalmeok.ui.theme.consts import ADMIN_LIST_H, ADMIN_TABS
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
 from ssalmeok.ui.widgets.nickname import NicknameEdit, attach_names
-from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
+from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch
 from ssalmeok.ui.widgets.when import WhenPicker
-from ssalmeok.ui.windows.sync_choice import ChoiceDialog
+from ssalmeok.ui.widgets.dialog import AppDialog, confirm
 from ssalmeok.update.version import VERSION
 from ssalmeok.view import admin as A, game_log as G, mail as M
 from ssalmeok.view.online import can_admin
@@ -139,7 +138,7 @@ class RewardBox(QSpinBox):
         e.ignore()
 
 
-class SeasonDialog(ChoiceDialog):
+class SeasonDialog(AppDialog):
     """새 시즌 이름을 두 번 입력받는 상자. 두 칸이 같고 비어 있지 않을 때만 [새 시즌 시작]이 켜짐.
     ask() 는 (이름, 확인 글) 또는 None(취소)"""
 
@@ -156,7 +155,7 @@ class SeasonDialog(ChoiceDialog):
         self.confirm_edit = QLineEdit()
         self.body_lay.addWidget(self.confirm_edit)
         self.add_button("취소", None)
-        self.start_btn = self.add_button(A.SEASON_START, "start", "buy")
+        self.start_btn = self.add_button(A.SEASON_START, "start", "danger")      # 모든 사람의 성장이 처음으로
         for ed in (self.name_edit, self.confirm_edit):
             ed.textChanged.connect(self.check)
         self.check()
@@ -392,18 +391,9 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._run("notice", admin.notice, done)
 
     # ----- 동작 -----
-    def confirm(self, title, text, yes):
-        """확인 상자: [yes] 를 누르면 True"""
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setIcon(QMessageBox.Question)
-        yb = box.addButton(yes, QMessageBox.YesRole)
-        nb = box.addButton("취소", QMessageBox.NoRole)
-        box.setDefaultButton(nb)
-        with modal():
-            box.exec()
-        return box.clickedButton() is yb
+    def confirm(self, title, text, yes, danger=False):
+        """확인 상자: [yes] 를 누르면 True (테스트는 이것을 바꿔 끼움)"""
+        return confirm(self, title, text, yes, danger=danger)
 
     def set_value(self, key, value):
         self.values[key] = A.clamp_rate(value, key)
@@ -587,7 +577,7 @@ class AdminWindow(RowsMixin, PopupWindow):
     def void_run(self, row):
         if "void" in self.loading:
             return
-        if not self.confirm("판 무효", A.arcade_void_confirm(row), A.VOID_TEXT):
+        if not self.confirm("판 무효", A.arcade_void_confirm(row), A.VOID_TEXT, danger=True):
             return
         self.msg = ""
         api = self.arc_api

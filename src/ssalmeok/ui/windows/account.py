@@ -6,7 +6,7 @@
 입력 칸 옆 글자 수와 칸 아래 안내는 칠 때마다 고치고(창 전체를 다시 그리지 않음), 보석이 바뀌면(money) 버튼만 다시 켜고 끕니다."""
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.net import config
@@ -15,8 +15,9 @@ from ssalmeok.ui.online import LINK, LOGIN, MERGE
 from ssalmeok.ui.theme.consts import ACCOUNT_LIST_H
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
-from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
+from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.windows.sync_choice import summary_card
 from ssalmeok.view.online import (CONFLICT, NICK_FREE_NOTE, NICK_PLACEHOLDER, NICK_SAME, OFFLINE, OTHER_DEVICE, OUTDATED,
                                   PRIVACY_NOTE, SYNCED, SYNCING, flag_texts, names_text, nick_confirm_text, nick_cost_text,
@@ -332,7 +333,7 @@ class AccountWindow(RowsMixin, PopupWindow):
         if self.nick_busy or self.nick_state() != "":
             self.update_nick()
             return
-        if not self.confirm("닉네임 바꾸기", nick_confirm_text(self.nick_text), "바꾸기", icon=QMessageBox.Question):
+        if not self.confirm("닉네임 바꾸기", nick_confirm_text(self.nick_text), "바꾸기", danger=False):
             return
         self.nick_err = ""
         res = self.ctl.change_nickname(self.nick_text, self._nick_result)
@@ -498,17 +499,9 @@ class AccountWindow(RowsMixin, PopupWindow):
         self.svc.start_merge(provider)
 
     # ----- 확인 상자 -----
-    def confirm(self, title, text, yes, no="취소", icon=QMessageBox.Warning):
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setIcon(icon)
-        yb = box.addButton(yes, QMessageBox.YesRole)
-        nb = box.addButton(no, QMessageBox.NoRole)
-        box.setDefaultButton(nb)
-        with modal():
-            box.exec()
-        return box.clickedButton() is yb
+    def confirm(self, title, text, yes, no="취소", danger=True):
+        """확인 상자 (테스트는 이것을 바꿔 끼움). 계정 일은 대부분 되돌릴 수 없어 기본이 danger"""
+        return confirm(self, title, text, yes, no, danger)
 
     def request_unlink(self, identity_id, name):
         if self.confirm("연결 끊기", f"{name} 로그인 연결을 끊을까요?\n끊으면 {name}(으)로는 이 계정에 로그인할 수 없어요.",

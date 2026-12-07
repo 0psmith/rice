@@ -13,7 +13,8 @@ from online_fake import FakeCloud, browser_return
 from test_online_service import FakeAsker, farm_with, server_row
 from test_window import APP, WindowCase
 
-from PySide6.QtWidgets import QFrame, QLabel, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton  # noqa: E402
+from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 
 from ssalmeok.net import config  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
@@ -361,7 +362,7 @@ class DialogTest(OnlineUICase):
         self.assertIn("900회", t)
         self.assertTrue(any("백업 파일" in x for x in t))
         self.shot(dlg, "dialog_conflict")
-        dlg.buttons[S.SERVER].click()
+        dlg.by_value[S.SERVER].click()
         self.assertEqual(dlg.choice, S.SERVER)
 
     def test_helper_blocked_dialog(self):
@@ -370,7 +371,7 @@ class DialogTest(OnlineUICase):
         dlg.show()
         self.assertTrue(any("주 기기(회사PC)의 농장에 같이 치는 중" in x for x in texts(dlg)))
         self.shot(dlg, "dialog_helper_blocked")
-        dlg.buttons[True].click()
+        dlg.by_value[True].click()
         self.assertIs(dlg.choice, True)
 
 
@@ -767,7 +768,7 @@ class PeriodRanksTest(OnlineUICase):
         self.cloud.mine_fail = True
         win, sw = self.setup_periods()
         # 서버 답이 없으면 날짜는 이 컴퓨터의 오늘(kst_today): 가짜 서버와 같은 2026-12-04 로 고정 (실행한 날에 따라 바뀌지 않게)
-        with mock.patch.object(QMessageBox, "exec", side_effect=AssertionError("상자를 띄우면 안 됨")),                 mock.patch("ssalmeok.ui.windows.social.kst_today", return_value=datetime.date(2026, 12, 4)):
+        with mock.patch.object(AppDialog, "exec", side_effect=AssertionError("상자를 띄우면 안 됨")),                 mock.patch("ssalmeok.ui.windows.social.kst_today", return_value=datetime.date(2026, 12, 4)):
             self.pick(sw, "오늘")
             t = texts(sw)
             self.assertIn("순위를 불러오지 못했어요.", t)        # 누적 순위와 같은 조용한 안내

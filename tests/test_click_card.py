@@ -5,12 +5,11 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication
 
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN
-from ssalmeok.ui.theme.style import build_stylesheet, skin_colors
+from ssalmeok.ui.theme.style import build_stylesheet
 from ssalmeok.ui.widgets.common import ClickCard
 
 APP = QApplication.instance() or QApplication([])
@@ -59,29 +58,9 @@ class ClickCardTest(unittest.TestCase):
 class ButtonStyleTest(unittest.TestCase):
     def test_no_square_buttons(self):
         css = build_stylesheet(DEFAULT_SKIN, DEFAULT_FONT)
-        for name in ("hot", "plain", "harvest", "buy", "ghost", "tab", "xbtn"):
+        for name in ("hot", "plain", "harvest", "buy", "ghost", "tab", "xbtn", "danger"):
             rule = css.split(f"QPushButton#{name} {{", 1)[1].split("}", 1)[0]
             self.assertIn("border-radius: 6px", rule, name)
-
-    def test_message_box_default_button_is_buy(self):
-        """확인 상자: 기본 버튼은 buy(HOT 바탕), 나머지는 ghost(LINE 바탕) 모양"""
-        c = skin_colors(DEFAULT_SKIN)
-        host = QWidget()
-        host.setStyleSheet(build_stylesheet(DEFAULT_SKIN, DEFAULT_FONT))
-        self.addCleanup(host.deleteLater)
-        box = QMessageBox(host)
-        box.setText("확인할까요?")
-        yes = box.addButton("예", QMessageBox.YesRole)
-        no = box.addButton("아니요", QMessageBox.NoRole)
-        box.setDefaultButton(yes)
-        box.show()
-        APP.processEvents()
-        self.addCleanup(box.close)
-
-        def middle(b):
-            return b.grab().toImage().pixelColor(b.width() // 2, 3).name()
-        self.assertEqual(middle(yes), QColor(c["HOT"]).name())
-        self.assertEqual(middle(no), QColor(c["LINE"]).name())
 
 
 if __name__ == "__main__":

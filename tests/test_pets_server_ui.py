@@ -187,7 +187,7 @@ class PetSyncTest(PetServerCase):
         ctl = FakeCtl()
         sync = pet_sync.PetSync(ctl, cache=P.PetCache(self.save_dir, self.client()))
         self.fake.fail[("GET", "/rest/v1/pets")] = (503, {"message": "paused"})
-        with mock.patch("PySide6.QtWidgets.QMessageBox.warning", side_effect=AssertionError("창을 띄우면 안 됨")):
+        with mock.patch("ssalmeok.ui.widgets.dialog.AppDialog.exec", side_effect=AssertionError("창을 띄우면 안 됨")):
             sync.check_now()
             self.assertTrue(wait_until(lambda: not sync.busy))
         self.assertEqual(sync.last, pet_sync.FAILED)

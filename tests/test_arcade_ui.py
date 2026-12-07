@@ -17,7 +17,8 @@ from test_window import APP, WindowCase
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QPixmap  # noqa: E402
-from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
+from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 
 from ssalmeok.core.arcade import GAMES, kst_day  # noqa: E402
 from ssalmeok.core.arcade.whack import GAME_SECONDS, MISS_PENALTY, Target  # noqa: E402
@@ -723,7 +724,7 @@ class MailNoticeTest(ArcadeUICase):
         win = self.window()
         self.login_as("u1")
         aw = self.open(win)
-        with mock.patch.object(QMessageBox, "exec") as box_exec, mock.patch.object(QMessageBox, "open") as box_open:
+        with mock.patch.object(AppDialog, "exec") as box_exec, mock.patch.object(AppDialog, "show") as box_open:
             win.ctl.arcade.mail_arrived.emit(self.TEXT)
             APP.processEvents()
             box_exec.assert_not_called()
@@ -740,7 +741,7 @@ class MailNoticeTest(ArcadeUICase):
         win.ctl.start_arcade().mail_arrived.emit(self.TEXT)
         APP.processEvents()
         self.assertFalse(hasattr(win, "arcade_box"))
-        self.assertEqual([w for w in APP.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()], [])
+        self.assertEqual([w for w in APP.topLevelWidgets() if isinstance(w, AppDialog) and w.isVisible()], [])
         self.assertFalse(win.mail_fx.bubble.isVisible())
 
     def test_mailbox_open_no_bubble(self):

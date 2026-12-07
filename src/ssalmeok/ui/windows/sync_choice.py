@@ -3,93 +3,15 @@
 - 같이 치는 중에 사기·뽑기 등을 누름: 막은 이유와 [여기를 주 기기로] / [닫기]
 - 새 시즌 안내: 묻지 않는 알림 상자 (모달이 아니라 게임은 그대로 진행, [확인]으로 닫음)
   (2.5부터 다른 기기가 켜 있으면 묻지 않고 같이 치기로 켜므로 "여기서 이어 할까요?" 상자는 없어졌습니다)
-OnlineService(ui/online.py)가 DialogAsker 를 통해 부릅니다. 상자는 modal() 로 감싸 떠 있는 동안 다른 창 다시 그리기를 미룹니다."""
+OnlineService(ui/online.py)가 DialogAsker 를 통해 부릅니다. 상자 틀은 공통 AppDialog(ui/widgets/dialog.py)입니다."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QWidget
 
 from ssalmeok.net.sync import LOCAL, SERVER
-from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
-from ssalmeok.ui.widgets.popup import modal, topmost_of
+from ssalmeok.ui.widgets.common import clear, label
+from ssalmeok.ui.widgets.dialog import AppDialog
 from ssalmeok.view.online import summary_rows
 from ssalmeok.view.wrap import soft_wrap
-
-DIALOG_W = 460
-
-
-class ChoiceDialog(QDialog):
-    """제목, 설명, 안쪽 내용, 아래 버튼 줄로 된 상자. 누른 버튼의 값이 choice 에 남습니다 (닫으면 None)."""
-
-    def __init__(self, win, title, text):
-        flags = Qt.Dialog | Qt.FramelessWindowHint
-        if topmost_of(win):                     # '항상 위에 표시'를 켰을 때만 다른 프로그램 위에
-            flags |= Qt.WindowStaysOnTopHint
-        super().__init__(win, flags)
-        self.win = win
-        self.choice = None
-        self.drag = WindowDrag(self)
-        self.setObjectName("syncdialog")
-        self.setWindowTitle(title)
-        self.setModal(True)
-        self.setFixedWidth(DIALOG_W)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 16)
-        lay.setSpacing(10)
-        lay.addWidget(label(title, "stitle"))
-        body = label(text, "rdesc")
-        body.setWordWrap(True)
-        body.setMinimumHeight(body.heightForWidth(DIALOG_W - 36))   # 여러 줄이어도 잘리지 않게 (고정 너비 상자)
-        lay.addWidget(body)
-        self.body = clear(QWidget())
-        self.body_lay = QVBoxLayout(self.body)
-        self.body_lay.setContentsMargins(0, 0, 0, 0)
-        self.body_lay.setSpacing(8)
-        lay.addWidget(self.body)
-        btns = clear(QWidget())
-        self.btn_lay = QHBoxLayout(btns)
-        self.btn_lay.setContentsMargins(0, 4, 0, 0)
-        self.btn_lay.setSpacing(8)
-        self.btn_lay.addStretch(1)
-        lay.addWidget(btns)
-        self.buttons = {}
-
-    def add_button(self, text, value, obj="ghost"):
-        b = button(text, obj, lambda _=False: self.pick(value))
-        self.btn_lay.addWidget(b)
-        self.buttons[value] = b
-        return b
-
-    def pick(self, value):
-        self.choice = value
-        self.accept()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        try:
-            p.fillRect(0, 0, self.width(), self.height(), QColor(self.win.line))
-            p.fillRect(1, 1, self.width() - 2, self.height() - 2, QColor(self.win.bg))
-        finally:
-            p.end()
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.drag.press(e)
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e):
-        self.drag.move(e)
-        super().mouseMoveEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        self.drag.release()
-        super().mouseReleaseEvent(e)
-
-    def ask(self):
-        """상자를 띄우고 고를 때까지 기다립니다. 고른 값 (닫으면 None)"""
-        with modal():
-            self.exec()
-        return self.choice
-
 
 def summary_card(title, s):
     """기록 요약 카드 (제목 + 레벨·코인·보석·동물·총 입력·저장 시각)"""
@@ -111,7 +33,7 @@ def summary_card(title, s):
     return fr
 
 
-class ConflictDialog(ChoiceDialog):
+class ConflictDialog(AppDialog):
     def __init__(self, win, local, server, save_dir):
         super().__init__(win, "어느 기록을 쓸까요?",
                          "이 컴퓨터와 서버에 서로 다른 기록이 있어요. 계속할 기록을 골라 주세요.")
@@ -131,7 +53,7 @@ class ConflictDialog(ChoiceDialog):
         self.add_button("서버 기록", SERVER, "buy")
 
 
-class HelperBlockedDialog(ChoiceDialog):
+class HelperBlockedDialog(AppDialog):
     def __init__(self, win, text):
         super().__init__(win, "같이 치는 중이에요",
                          f"{text}\n이 컴퓨터를 주 기기로 바꾸면 지금 주 기기는 같이 치는 기기가 되고, "
@@ -140,7 +62,7 @@ class HelperBlockedDialog(ChoiceDialog):
         self.add_button("여기를 주 기기로", True, "buy")
 
 
-class SeasonNoticeDialog(ChoiceDialog):
+class SeasonNoticeDialog(AppDialog):
     """새 시즌 안내 (모달 아님: 떠 있어도 키 입력·다른 창은 그대로)"""
 
     def __init__(self, win, text):
