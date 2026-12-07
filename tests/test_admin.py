@@ -25,7 +25,7 @@ from ssalmeok.net.client import ApiError, AuthError, Client  # noqa: E402
 from ssalmeok.net.social import Social, clean_season, kst_day  # noqa: E402
 from ssalmeok.ui.windows import admin as W  # noqa: E402
 from ssalmeok.ui.windows.roles import ADMIN_NOTE  # noqa: E402
-from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
+from ssalmeok.ui.widgets.common import ClickCard  # noqa: E402
 from ssalmeok.update.version import VERSION  # noqa: E402
 from ssalmeok.view import admin as A  # noqa: E402
 from ssalmeok.view import online as V  # noqa: E402
@@ -804,7 +804,7 @@ class SeasonRanksTest(AdminUICase):
         self.assertFalse([x for x in t if x.startswith("내 기록")])
         self.assertEqual(self.calls("period_leaderboard")[-1], {"scope": "global", "period": "season", "back": 0, "lim": 50})
         self.assertEqual(len(self.calls("current_season")), n + 1)
-        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
         self.assertEqual([r.property("me") for r in rows], [None, "true"])
         self.shot(sw, "ranks_season")
         # 줄이 창 너비 안에 다 들어감 (버튼이 잘리지 않음)

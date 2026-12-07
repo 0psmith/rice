@@ -9,11 +9,11 @@
 농장 요약은 레벨·총 입력·스킨과 가진 동물 그림(그림이 없으면 이름)입니다. 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
 서버가 '의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다 (까닭 svc.flag_reason 에 맞는 글, view.online.flag_texts).
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import FARM_ANIMAL, SOCIAL_LIST_H, SOCIAL_TABS
-from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.nickname import NicknameEdit
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
@@ -24,24 +24,6 @@ from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, SEASON, TOTAL, anim
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
 FARM_ANIMALS_MAX = 40           # 농장 요약에 보여 줄 동물 수
-
-
-class ClickRow(QFrame):
-    """누를 수 있는 카드 줄 (거의 안 움직이고 떼면 clicked)"""
-    clicked = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("shoprow")
-        self.setCursor(Qt.PointingHandCursor)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            e.accept()
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
 
 
 class SocialWindow(RowsMixin, PopupWindow):
@@ -444,7 +426,7 @@ class SocialWindow(RowsMixin, PopupWindow):
 
     def row_frame(self, r, mine, friend):
         """순위 한 줄의 틀 (내 줄 강조, 나·친구면 눌러서 농장 보기)"""
-        row = ClickRow()
+        row = ClickCard(clickable=mine or friend)
         if mine:
             row.setProperty("me", "true")
         gl = QGridLayout(row)

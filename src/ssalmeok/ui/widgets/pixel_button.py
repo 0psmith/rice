@@ -4,11 +4,11 @@
 그림 파일이 없으면 make_pixel_button 이 글자 버튼을 대신 만듭니다."""
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractButton, QPushButton
+from PySide6.QtWidgets import QAbstractButton
 
 from ssalmeok.ui.theme.consts import DIM_OPACITY, PIXEL_SRC
 from ssalmeok.ui.theme.images import get_pixmap
-from ssalmeok.ui.widgets.common import set_tip
+from ssalmeok.ui.widgets.common import button, set_tip
 
 BADGE_EDGE = "#3c2622"          # 도트 점 테두리 (버튼 그림 테두리와 같은 짙은 갈색)
 BADGE_DOTS = (".ooo.",          # 오른쪽 위 도트 점 모양 (원본 한 칸 = 화면 2px): o 테두리, x 안
@@ -115,15 +115,14 @@ class PixelButton(QAbstractButton):
 
 def make_pixel_button(icon, size, text, command, tip=None, obj="plain"):
     """그림 버튼(btn_<icon>.png, size 픽셀)을 만듭니다. 그림이 없으면 글자 버튼(obj 모양). 말풍선은 set_tip (앱 말풍선)."""
+    def run(_=False):
+        if command is not None:
+            command()
     pm = get_pixmap(f"btn_{icon}", PIXEL_SRC)
     if pm is not None:
         btn = PixelButton(pm, get_pixmap(f"btn_{icon}_pressed", PIXEL_SRC), size)
+        btn.clicked.connect(run)
     else:
-        btn = QPushButton(text)
-        btn.setObjectName(obj)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFocusPolicy(Qt.NoFocus)
-    if command is not None:
-        btn.clicked.connect(lambda _=False: command())
+        btn = button(text, obj, run)
     set_tip(btn, tip or text)
     return btn

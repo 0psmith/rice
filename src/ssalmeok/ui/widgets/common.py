@@ -1,7 +1,7 @@
-"""쌀먹 Qt - 작은 공용 부품: 글자·버튼 만들기, 색 견본, 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
+"""쌀먹 Qt - 작은 공용 부품: 글자·버튼 만들기, 누르는 카드(ClickCard), 색 견본, 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
 import math
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QWidget
 
@@ -56,6 +56,62 @@ def button(text, obj, callback):
     b.setFocusPolicy(Qt.NoFocus)
     b.clicked.connect(callback)
     return b
+
+
+class ClickCard(QFrame):
+    """누를 수 있는 카드(줄·칸) 공통 틀 (이슈 #137). 왼쪽 버튼으로 누르고 그 안에서 떼면 clicked 를 보내고 callback() 도 부릅니다.
+    누르는 동안(안에 있을 때만)은 속성 pressed="true" 라 스타일시트가 눌린 모양을 그립니다(style.py 의 #shoprow·#dexbox).
+    안의 버튼은 따로 눌립니다(버튼이 누름을 가져감). clickable 이 거짓이면 손가락 커서도, 클릭도 없는 그냥 카드입니다.
+    obj: 모양(objectName). 기본은 상점 줄과 같은 shoprow"""
+    clicked = Signal()
+
+    def __init__(self, obj="shoprow", callback=None, clickable=True):
+        super().__init__()
+        self.setObjectName(obj)
+        self.cb = callback
+        self.clickable = bool(clickable)
+        self._down = False
+        self.setProperty("pressed", "false")
+        if self.clickable:
+            self.setCursor(Qt.PointingHandCursor)
+
+    def _show_pressed(self, on):
+        v = "true" if on else "false"
+        if self.property("pressed") != v:
+            self.setProperty("pressed", v)
+            self.style().unpolish(self)                 # 속성 선택자([pressed="true"])를 다시 읽게
+            self.style().polish(self)
+            self.update()
+
+    def _inside(self, e):
+        return self.rect().contains(e.position().toPoint())
+
+    def mousePressEvent(self, e):
+        if self.clickable and e.button() == Qt.LeftButton:
+            self._down = True
+            self._show_pressed(True)
+            e.accept()
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._down:
+            self._show_pressed(self._inside(e))         # 누른 채 밖으로 나가면 눌린 모양을 풂 (거기서 떼면 클릭 아님)
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._down and e.button() == Qt.LeftButton:
+            self._down = False
+            self._show_pressed(False)
+            e.accept()
+            if self._inside(e):
+                self.clicked.emit()
+                if self.cb is not None:
+                    self.cb()
+            return
+        super().mouseReleaseEvent(e)
 
 
 def swatch_row(colors, line):
