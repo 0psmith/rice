@@ -94,6 +94,7 @@ class MainWindow(QWidget):
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
+        self.mypage_win = None              # 마이페이지 창 (ui/windows/mypage.py, 이슈 #156)
         self.dock = Dock(self)              # 별도 창 독킹 (ui/main/dock.py, 이슈 #143)
         self.magnet = Magnet(self)          # 별도 창 자석 모드 (ui/main/magnet.py, 이슈 #171)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
@@ -528,7 +529,7 @@ class MainWindow(QWidget):
         return [w for w in (self.shop_win, self.gacha_win, self.levels_win, self.crop_win, self.notice_win,
                             self.settings_win, self.update_win, self.debug_win, self.account_win, self.social_win,
                             self.roles_win, self.admin_win, self.content_win, self.arcade_win, self.mailbox_win,
-                            self.basket_win)
+                            self.basket_win, self.mypage_win)
                 if w is not None]
 
     def show_popup(self, w, dx):
@@ -665,6 +666,14 @@ class MainWindow(QWidget):
         self.account_win.refresh()
         self.show_popup(self.account_win, 60)
 
+    def open_mypage(self):
+        """마이페이지 창 (대메뉴 > 마이페이지): 내 농장 통계·대표 작물/동물. 온라인 기능이 없거나 로그인 전이어도 열리고 통계는 보임"""
+        if self.mypage_win is None:
+            from ssalmeok.ui.windows.mypage import MyPageWindow
+            self.mypage_win = MyPageWindow(self)
+        self.mypage_win.reload()
+        self.show_popup(self.mypage_win, 60)
+
     def open_social(self):
         """친구·순위 창"""
         if self.social_win is None:
@@ -776,10 +785,11 @@ class MainWindow(QWidget):
     def menu_actions(self):
         """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(도전과제·도움말)은 '준비 중'으로 보입니다."""
         return {"shop": self.open_shop, "gacha": self.open_gacha, "basket": self.open_basket, "arcade": self.open_arcade,
-                "account": self.open_account, "ranking": self.open_social, "notice": self.open_notice}
+                "account": self.open_mypage, "ranking": self.open_social, "notice": self.open_notice}
 
     def menu_entries(self):
-        """지금 그릴 대메뉴 항목 (마이페이지·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
+        """지금 그릴 대메뉴 항목 (순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내.
+        마이페이지는 온라인 기능이 없어도 열려 내 통계를 보임)"""
         svc = self.online
         return menu_entries(online=bool(svc is not None and svc.enabled), actions=self.menu_actions())
 
