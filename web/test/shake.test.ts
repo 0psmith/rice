@@ -1,7 +1,7 @@
 // "흔들어!" 시간표·구간(3시간) 한도 시험 (순수 규칙). 가짜 시계·가짜 난수·가짜 저장소만 씁니다.
 import { describe, expect, it } from 'vitest'
 import { DATA } from '../src/core/data'
-import { ShakeSchedule, type ShakeStore, TICK_MAX_MS, gemPeriod } from '../src/core/shake'
+import { ShakeSchedule, type ShakeStore, TICK_MAX_MS, gemPeriod, gemPeriodLeftMs } from '../src/core/shake'
 
 const S = DATA.shake
 const FIRST_MIN_MS = S.SHAKE_FIRST_MIN * 1000
@@ -281,6 +281,26 @@ describe('ShakeSchedule 받기와 보석', () => {
     expect(gemPeriod(Date.UTC(2026, 11, 5, 6, 0, 0))).toBe('2026-12-05T15') // 15:00
     expect(gemPeriod(Date.UTC(2026, 11, 5, 14, 59, 59))).toBe('2026-12-05T21') // 23:59:59
     expect(gemPeriod(Date.UTC(2026, 11, 5, 15, 0, 0))).toBe('2026-12-06T00') // 다음 날 00:00
+  })
+
+  it('gemPeriodLeftMs: 구간이 끝나기까지 남은 시간', () => {
+    const H = 3_600_000
+    expect(gemPeriodLeftMs(Date.UTC(2026, 11, 5, 3, 0, 0))).toBe(3 * H) // 12:00 정각: 3시간
+    expect(gemPeriodLeftMs(Date.UTC(2026, 11, 5, 4, 30, 0))).toBe(1.5 * H) // 13:30
+    expect(gemPeriodLeftMs(Date.UTC(2026, 11, 5, 5, 59, 59, 999))).toBe(1) // 14:59:59.999
+    expect(gemPeriodLeftMs(Date.UTC(2026, 11, 5, 14, 0, 0))).toBe(H) // 23:00: 자정까지 1시간
+  })
+
+  it('periodClaimed: 이번 구간에 받은 수, 구간이 바뀌면 0', () => {
+    const clock = new Clock()
+    const { sch } = make(() => 0.999999, { clock }) // 늘 2개
+    expect(sch.periodClaimed()).toBe(0)
+    earn(sch, 1)
+    earn(sch, 1)
+    expect(sch.periodClaimed()).toBe(4)
+    expect(sch.periodClaimed() + sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
+    clock.t = Date.UTC(2026, 11, 5, 6, 0, 0) // 다음 구간
+    expect(sch.periodClaimed()).toBe(0)
   })
 
   it('3시간 구간이 바뀌면 같은 날에도 다시 10개로 열림 (바뀌기 전엔 그대로)', () => {

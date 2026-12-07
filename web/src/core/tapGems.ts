@@ -72,6 +72,12 @@ export class TapGems {
     return Math.max(0, S.TAP_GEM_PERIOD_MAX - this.claimed)
   }
 
+  /** 이번 구간에 이미 받은 보석 수 (0..TAP_GEM_PERIOD_MAX). 구간이 바뀌었으면 0 */
+  periodClaimed(): number {
+    this.rollPeriod()
+    return this.claimed
+  }
+
   /** 지금까지 쌓은 터치 수 (시험용) */
   progress(): number {
     return this.taps

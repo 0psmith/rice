@@ -44,6 +44,12 @@ export function gemPeriod(epochMs: number): string {
   return new Date(start).toISOString().slice(0, 13)
 }
 
+/** 지금 구간이 끝나 한도가 다시 차기까지 남은 시간 (ms, 0 초과 구간 길이 이하). 구간이 막 시작했으면 구간 길이 그대로 */
+export function gemPeriodLeftMs(epochMs: number): number {
+  const t = epochMs + KST_OFFSET_MS
+  return PERIOD_MS - (t - Math.floor(t / PERIOD_MS) * PERIOD_MS)
+}
+
 export class ShakeSchedule {
   private readonly rng: () => number
   private readonly store: ShakeStore
@@ -164,6 +170,12 @@ export class ShakeSchedule {
   periodLeft(): number {
     this.rollPeriod()
     return Math.max(0, S.SHAKE_PERIOD_MAX - this.claimed)
+  }
+
+  /** 이번 구간에 이미 받은 보석 수 (0..SHAKE_PERIOD_MAX). 구간이 바뀌었으면 0 */
+  periodClaimed(): number {
+    this.rollPeriod()
+    return this.claimed
   }
 
   // ---- 안쪽 ----

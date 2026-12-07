@@ -121,6 +121,17 @@ describe('TapGems 구간(3시간) 한도', () => {
     expect(tg.periodLeft()).toBe(0)
   })
 
+  it('periodClaimed: 이번 구간에 받은 수, 구간이 바뀌면 0', () => {
+    const clock = new Clock()
+    const { tg } = make(() => 0, { clock })
+    expect(tg.periodClaimed()).toBe(0)
+    tapN(tg, S.TAP_GEM_MIN * 3)
+    expect(tg.periodClaimed()).toBe(3)
+    expect(tg.periodClaimed() + tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX)
+    clock.t = Date.UTC(2026, 11, 5, 6, 0, 0) // 다음 구간
+    expect(tg.periodClaimed()).toBe(0)
+  })
+
   it('3시간 구간이 바뀌면 같은 날에도 다시 30개 (바뀌기 전엔 그대로)', () => {
     const clock = new Clock() // 한국 시간 12:00
     const { tg } = make(() => 0, { clock })
