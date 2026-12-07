@@ -462,6 +462,70 @@ class SyncDecisionTest(OnlineCase):
         self.assertEqual(svc.status, SYNCED)
         self.assertEqual(self.ctl.game.total, 900)
 
+    def test_sync_now_rereads_stale_conflict(self):
+        """[나중에] 뒤 다른 기기가 서버 기록을 더 씀: [지금 동기화]는 저장해 둔 낡은 충돌 대신 서버를 다시 읽어 물음.
+        이 컴퓨터 기록을 고르면 덮어쓰는 것은 상자에 보인 그 서버 기록이고, 그 기록이 백업으로 남음 (이슈 #178)"""
+        asker = FakeAsker(conflict=None)
+        svc = self.start_with_server((500, farm_with(30, 500)), server_row("u1", 900, farm_with(80, 900)), asker)
+        self.assertEqual(svc.status, CONFLICT)
+        with self.cloud.lock:                                   # 다른 기기가 코인 +2000 을 올림 (2분 넘게 지난 것처럼)
+            row = self.cloud.users["u1"]["save"]
+            row["farm"]["coins"] = 2080
+            row["updated_at"] = iso(time.time() - 200)
+        asker.conflict_choice = S.LOCAL
+        svc.sync_now()
+        self.idle()
+        self.assertEqual(asker.conflicts[-1][1]["coins"], 2080)  # 상자에 지금 서버 기록이 보임
+        [bak] = self.backups("server")
+        with open(bak, encoding="utf-8") as f:
+            _, _, farm = parse_import(f.read())
+        self.assertEqual(farm["coins"], 2080)                   # 덮어쓴 서버 기록이 백업에 있음
+        self.assertEqual(svc.status, SYNCED)
+
+    def test_pick_local_after_server_changed_asks_again(self):
+        """상자가 떠 있는 사이 다른 기기가 서버 기록을 씀: 이 컴퓨터 기록을 골라도 덮어쓰지 않고 다시 판단해 다시 물음 (이슈 #178)"""
+        cloud = self.cloud
+
+        class ChangingAsker(FakeAsker):
+            def conflict(self, local, server, save_dir):
+                choice = super().conflict(local, server, save_dir)
+                if len(self.conflicts) == 1:                    # 처음 묻는 동안 다른 기기가 올림
+                    with cloud.lock:
+                        row = cloud.users["u1"]["save"]
+                        row["farm"]["coins"] = 2080
+                        row["updated_at"] = iso(time.time() - 200)
+                return choice
+
+        asker = ChangingAsker(conflict=S.LOCAL)
+        svc = self.start_with_server((500, farm_with(30, 500)), server_row("u1", 900, farm_with(80, 900)), asker)
+        self.idle()
+        self.assertEqual(len(asker.conflicts), 2)               # 낡은 고르기로 덮지 않고 지금 서버 기록으로 다시 물음
+        self.assertEqual(asker.conflicts[1][1]["coins"], 2080)
+        [bak] = self.backups("server")                          # 두 번째 고르기에서 덮은 기록(2080)이 백업
+        with open(bak, encoding="utf-8") as f:
+            _, _, farm = parse_import(f.read())
+        self.assertEqual(farm["coins"], 2080)
+        self.assertEqual(svc.status, SYNCED)
+        self.assertEqual(self.saves_posted()[-1]["total"], 500)
+
+    def test_action_during_start_uploads_soon_after(self):
+        """켤 때 판단을 하는 동안 한 동작(사기·팔기 등): 판단이 끝나면 1분을 기다리지 않고 곧 올림 (이슈 #178)"""
+        self.cloud.add_user("u1", "쌀먹왕", save=server_row("u1", 500, farm_with(30, 500)))
+        svc = self.make(total=500, farm=farm_with(30, 500), token="ref-u1", asker=FakeAsker())
+        svc.start()
+        self.idle()
+        self.assertTrue(svc.started)
+        svc.started = False                                     # 다시 판단 (LeaseLost·시즌 거절 뒤와 같음)
+        svc.begin_sync(ask=True)
+        self.ctl.acted.emit()                                   # 판단이 끝나기 전에 사용자가 무엇을 삼
+        self.assertFalse(svc.soon.isActive())
+        self.idle()
+        self.assertTrue(svc.started)
+        self.assertTrue(svc.soon.isActive())                    # 판단을 마치고 곧 올리기를 걸어 둠
+        svc.soon.stop()
+        self.ctl.acted.emit()                                   # 평소에는 그대로 곧 올리기
+        self.assertTrue(svc.soon.isActive())
+
     def test_fresh_computer_downloads_without_asking(self):
         asker = FakeAsker()
         svc = self.start_with_server((0, new_farm()), server_row("u1", 900, farm_with(80, 900)), asker)

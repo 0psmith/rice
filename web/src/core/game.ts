@@ -2,10 +2,14 @@
 // (파이썬 scripts/web_golden.py 가 만든 정답 파일 test/golden/*.json 으로 점검: test/game.golden.test.ts).
 // 화면(DOM)을 전혀 모르므로 화면 없이 테스트할 수 있습니다. 숫자는 파이썬에서 뽑은 game-data.json 에서만 읽습니다 (data.ts).
 //
-// - 시계는 둘입니다 (테스트 때 가짜 시계를 넣을 수 있음).
+// - 시계는 셋입니다 (테스트 때 가짜 시계를 넣을 수 있음).
 //   mono(): 단조 시계(초). 부스트가 끝나는 때처럼 "얼마나 지났나"를 재는 데만 씁니다.
 //   clock(): 벽시계(초). 화면에 보이는 시각 비교(마지막 키 입력 시각 lastPress, boostInfo 의 끝나는 시각)에만 씁니다.
-//   시계를 하나만 넣으면 둘 다 그 시계를 씁니다.
+//   wall(): 부스트가 끝나는 시각을 농장에 적는 벽시계 (생략하면 clock). 앱은 서버 시각 추정값(net/clock.ts)을 넣습니다.
+//   시계를 하나만 넣으면 모두 그 시계를 씁니다.
+// - 부스트 (농장 boosts, 이슈 #179): 진행 중에는 mono 기준(until)으로 재고, 끝나는 벽시계 시각(at, 정수 초)도 같이 들고 있다가
+//   농장 칸에 적습니다. 끝나는 시각은 사기·늘리기·이어 켜기 때만 정합니다. 만들 때와 replace(mirror) 때 농장 칸에서 남은 시간만큼
+//   다시 켜고(loadBoosts, 배수·시간은 규칙 표로 확인), 시간이 다 돼 끝나면 칸에서 뺍니다. 그래서 새로 고침·서버 기록 받기에도 이어집니다.
 // - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다. 화면 쪽이 popExpired() 로 꺼내 봅니다.
 // - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 부르는 쪽이 합니다.
 // - 매크로 막기는 macro.ts 의 MacroGuard 가 맡습니다 (센 횟수만 기록에 들어감). 초당 횟수·최고 기록(recent, best)은
@@ -21,7 +25,7 @@
 //  - 웹에는 마우스 클릭(click)이 없고, 업데이트로 다시 켤 때 부스트 넘기기(carry_state / restore_carry),
 //    디버그(pin_suspect), 오락실(arcade_*)도 없습니다. 농장의 arcade 기록은 건드리지 않고 그대로 남깁니다.
 //  - addGems(n): 폰 흔들기로 얻은 보석을 확률 없이 그대로 더합니다 (웹에만 있음, 평생 클릭에는 넣지 않음).
-//  - 없앤 부스트(RETIRED_BOOSTS, 3분 5배 등)는 업데이트로 넘겨받을 때만 쓰는 것이라 웹에는 없습니다 (넘겨받기가 없음).
+//  - 없앤 부스트(RETIRED_BOOSTS, 3분 5배 등)는 팔지 않고, 농장 boosts 칸에 남은 것을 이어 켤 때만 씁니다 (파이썬과 같음).
 //  - 숫자가 아닌 인자는 파이썬처럼 오류를 내지 않고 0(또는 null)으로 봅니다.
 import { type Animal, gachaPool } from './animals'
 import type { ContentTables, CropData } from './content'
@@ -33,7 +37,9 @@ import {
   fitArcade,
   fitBasket,
   fitCounts,
+  fitBoosts,
   fitLife,
+  boostUntil,
   fitTable,
   knownCrops,
   newCrop,
@@ -71,6 +77,13 @@ export const BOOSTS: readonly BoostRow[] = DATA.boosts
 /** 레벨 부스터 (보석으로 삼, 경험치만 배로) */
 export const LEVEL_BOOSTS: readonly LevelBoostRow[] = DATA.level_boosts
 const BOOST_BY_ID = new Map(BOOSTS.map((b) => [b.id, b]))
+/** 농장 boosts 칸에서 이어 켤 때 확인하는 표: 지금 파는 것 + 없앤 것 (파이썬 _CARRY_BOOST_BY_ID / _CARRY_LEVEL_BOOSTS) */
+const CARRY_BOOST_BY_ID = new Map<string, { id: string; mult: number; secs: number }>([
+  ...DATA.retired_boosts.map((b): [string, { id: string; mult: number; secs: number }] => [b.id, b]),
+  ...BOOSTS.map((b): [string, { id: string; mult: number; secs: number }] => [b.id, b]),
+])
+const CARRY_LEVEL_BOOSTS: readonly { mult: number; secs: number }[] = [...LEVEL_BOOSTS, ...DATA.retired_level_boosts]
+const CARRY_LEVEL_MAX_SECS: number = DATA.carry_level_max_secs
 const GEM_CHANCE = DATA.gem_chance
 const AUTO_PRICE = DATA.auto_price
 const GACHA_COST = GACHA.GACHA_COST as number
@@ -103,6 +116,8 @@ export interface GameOptions {
   mono?: () => number
   /** 벽시계(초). 없으면 Date.now() */
   clock?: () => number
+  /** 부스트가 끝나는 시각을 농장에 적는 벽시계(초). 없으면 clock (앱은 서버 시각 추정값) */
+  wall?: () => number
   /** 지금 쓰는 콘텐츠 표 (작물·스킨·효과·글꼴) */
   tables: ContentTables
   /** 지금 쓰는 펫 목록 (내장 + 서버) */
@@ -143,11 +158,12 @@ export class Game {
   animals: Animal[]
   readonly clock: () => number
   readonly mono: () => number
+  readonly wall: () => number
   rng: Rng
-  /** 진행 중인 작물 부스트 (until 은 mono 기준, 저장 안 함) */
-  boost: { id: string; mult: number; until: number } | null = null
-  /** 레벨 부스터 (until 은 mono 기준, 저장 안 함) */
-  lboost: { mult: number; until: number } | null = null
+  /** 진행 중인 작물 부스트 (until 은 mono 기준, at 은 wall 기준 끝나는 시각: 농장 boosts.crop 에 적는 값) */
+  boost: { id: string; mult: number; until: number; at: number } | null = null
+  /** 레벨 부스터 (until 은 mono 기준, at 은 wall 기준 끝나는 시각: 농장 boosts.level 에 적는 값) */
+  lboost: { mult: number; until: number; at: number } | null = null
   expired = new Set<string>()
   total: number
   /** 초당 최고 입력 횟수 (저장 안 함) */
@@ -177,6 +193,7 @@ export class Game {
     this.animals = opts.animals
     this.clock = opts.clock ?? (() => Date.now() / 1000)
     this.mono = opts.mono ?? opts.clock ?? (() => performance.now() / 1000)
+    this.wall = opts.wall ?? this.clock
     this.rng = opts.rng ?? defaultRng
     this.total = opts.total ?? 0
     this.lastPress = this.clock()
@@ -185,6 +202,8 @@ export class Game {
     fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
     fitBasket(this.farm) // 바구니: 없으면 빈 바구니
     fitLife(this.farm) // 평생 누적: 없으면 0, 동물은 가진 수 이상
+    fitBoosts(this.farm) // 진행 중인 부스트: 없으면 빈 것
+    this.loadBoosts() // 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
     this.tableMoved = fitTable(this.farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (이슈 #153)
   }
 
@@ -435,6 +454,7 @@ export class Game {
     if (this.mono() >= this.boost.until) {
       this.boost = null
       this.expired.add('boost')
+      this.boostField('crop', null) // 끝난 부스트는 농장 칸에서도 뺌
       return false
     }
     return true
@@ -450,6 +470,7 @@ export class Game {
     if (this.mono() >= this.lboost.until) {
       this.lboost = null
       this.expired.add('lboost')
+      this.boostField('level', null)
       return false
     }
     return true
@@ -474,13 +495,57 @@ export class Game {
   }
 
   private startBoost(b: BoostRow): void {
-    this.boost = { id: b.id, mult: b.mult, until: this.mono() + b.secs }
+    this.boost = { id: b.id, mult: b.mult, until: this.mono() + b.secs, at: this.ends(b.secs) }
+    this.boostField('crop', this.boost)
   }
 
   /** 레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 시간을 더합니다 */
   private startLevelBoost(lb: LevelBoostRow): void {
-    if (this.lboostActive()) (this.lboost as { until: number }).until += lb.secs
-    else this.lboost = { mult: lb.mult, until: this.mono() + lb.secs }
+    if (this.lboostActive()) {
+      const b = this.lboost as { until: number; at: number }
+      b.until += lb.secs
+      b.at += lb.secs
+    } else this.lboost = { mult: lb.mult, until: this.mono() + lb.secs, at: this.ends(lb.secs) }
+    this.boostField('level', this.lboost)
+  }
+
+  // ----- 부스트를 농장 boosts 칸에 적기·읽기 (이슈 #179, 파이썬 _ends / _boost_field / _load_boosts) -----
+  /** 지금부터 secs 초 뒤의 끝나는 시각 (wall 기준, 아래로 내린 정수 초) */
+  private ends(secs: number): number {
+    return Math.floor(this.wall() + secs)
+  }
+
+  /** 농장 boosts 의 kind 칸을 진행 중인 부스트 b 로 적습니다 (null 이면 뺌) */
+  private boostField(kind: 'crop' | 'level', b: { id?: string; mult: number; at: number } | null): void {
+    const field = fitBoosts(this.farm)
+    if (b === null) delete field[kind]
+    else if (kind === 'crop') field.crop = { id: b.id as string, until: b.at }
+    else field.level = { mult: b.mult, until: b.at }
+  }
+
+  /** 농장 boosts 칸에서 부스트를 켭니다 (만들 때·replace). 남은 시간 = 끝나는 시각 - wall() 이고, 0 이하면 켜지 않습니다.
+   * id·배수는 규칙 표(없앤 부스트 포함)로 확인하고, 남은 시간은 작물 부스트는 그 부스트 시간, 레벨 부스터는 CARRY_LEVEL_MAX_SECS 까지.
+   * 농장 칸은 고치지 않습니다 (끝났거나 모르는 칸을 여기서 지우면 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김, 파이썬과 같음) */
+  private loadBoosts(): void {
+    this.boost = null
+    this.lboost = null
+    const field = fitBoosts(this.farm) as Record<string, unknown>
+    const now = this.wall()
+    const mono = this.mono()
+    const crop = field.crop
+    const cid = crop !== null && typeof crop === 'object' ? (crop as Record<string, unknown>).id : undefined
+    const b = typeof cid === 'string' ? CARRY_BOOST_BY_ID.get(cid) : undefined
+    let at = b ? boostUntil((crop as Record<string, unknown>).until) : null
+    if (b && at !== null && at - now > 0) {
+      this.boost = { id: b.id, mult: b.mult, until: mono + Math.min(at - now, b.secs), at }
+    }
+    const level = field.level
+    const lmult = level !== null && typeof level === 'object' ? (level as Record<string, unknown>).mult : undefined
+    const lb = typeof lmult === 'number' ? CARRY_LEVEL_BOOSTS.find((x) => x.mult === lmult) : undefined
+    at = lb ? boostUntil((level as Record<string, unknown>).until) : null
+    if (lb && at !== null && at - now > 0) {
+      this.lboost = { mult: lb.mult, until: mono + Math.min(at - now, CARRY_LEVEL_MAX_SECS), at }
+    }
   }
 
   /** 보석 n개를 씁니다 (닉네임 바꾸기처럼 다른 곳에서 이미 끝난 일의 값). 가진 것보다 많으면 가진 만큼만 빼고
@@ -761,8 +826,9 @@ export class Game {
     return cps
   }
 
-  /** 기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기). 저장하지 않는 진행 상태(최고 기록, 최근 입력, 부스터,
-   * 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로. 배율과 매크로 막기 상태는 그대로 둡니다. */
+  /** 기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기). 저장하지 않는 진행 상태(최고 기록, 최근 입력,
+   * 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로. 부스트는 새 농장의 boosts 칸에서 다시 켭니다.
+   * 배율과 매크로 막기 상태는 그대로 둡니다. */
   replace(total: number, farm: Farm): void {
     this.total = total
     this.farm = farm
@@ -770,12 +836,12 @@ export class Game {
     fitArcade(farm)
     fitBasket(farm)
     fitLife(farm)
+    fitBoosts(farm)
     this.tableMoved = fitTable(farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기)
     this.best = 0
     this.curCps = 0
     this.recent = []
-    this.boost = null
-    this.lboost = null
+    this.loadBoosts() // 새 농장의 boosts 칸에서 남은 시간만큼 다시 켬 (칸에 없으면 꺼짐, 이슈 #179)
     this.expired = new Set()
     this.expFrac = 0.0
     this.coinFrac = new Map()

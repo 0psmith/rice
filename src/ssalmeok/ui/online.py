@@ -173,6 +173,7 @@ class OnlineService(QObject):
         self.soon.setSingleShot(True)
         self.soon.setInterval(SOON_MS)
         self.soon.timeout.connect(self._upload_soon)
+        self._acted_waiting = False             # 판단하는 동안 동작이 있었음 (_synced 에서 곧 올리기)
         ctl.acted.connect(self._on_ctl_acted)
         ctl.guard = self.block_reason
         ctl.blocked.connect(self._on_blocked)
@@ -640,6 +641,7 @@ class OnlineService(QObject):
     def _became_helper(self, server, d, path, in_session=False, quiet=False):
         """같이 치는 기기가 됨: 서버 기록으로 화면을 맞추고(더 새 버전이면 그대로) 상태와 안내를 바꿉니다."""
         self.ctl.drop_prefer_server()
+        self._acted_waiting = False             # 이 컴퓨터 기록은 서버 기록으로 바뀜: 올릴 것이 없음
         self._was_main = False
         self.helping = True
         self.started = True
@@ -849,6 +851,9 @@ class OnlineService(QObject):
 
     def _synced(self):
         self.ctl.drop_prefer_server()           # 켤 때 판단을 마침: 바뀐 저장 파일 때문에 서버 기록을 먼저 받는 일은 끝
+        if self._acted_waiting:                 # 판단하는 동안 한 동작(사기·팔기·우편 받기)이 있음: 1분을 기다리지 않고 곧 올림 (이슈 #178)
+            self._acted_waiting = False
+            self.soon.start()
         self._season_tries = 0
         self._was_main = True
         self.started = True
@@ -903,7 +908,10 @@ class OnlineService(QObject):
     def _on_ctl_acted(self):
         """주 기기에서 사용자가 농장을 바꿨으면(사기·팔기·우편 받기 등) 곧 올리도록 예약합니다. 같이 치는 기기가 더 빨리 보고,
         주 기기를 넘기는 순간 아직 안 올린 것이 빠지는 일이 줄어듭니다. 창 설정만 바뀐 것이면 올릴 것이 없어 서버에 가지 않습니다(periodic 의 dirty)."""
-        if not self.enabled or self.closed or not self.logged_in or not self.started or self.helping:
+        if not self.enabled or self.closed or not self.logged_in or self.helping:
+            return
+        if not self.started:                    # 켤 때 판단·다시 판단하는 중: 끝나면(_synced) 곧 올리도록 기억 (이슈 #178)
+            self._acted_waiting = True
             return
         self.soon.start()
 
@@ -955,8 +963,9 @@ class OnlineService(QObject):
         if self.helping and self.status != OUTDATED:
             self.push_now(after=self.mirror)
             return
-        if self.status == CONFLICT and self.conflict is not None:
-            self.ask_conflict()
+        if self.status == CONFLICT:
+            # 서버 기록을 새로 읽고 다시 판단해 물음: 저장해 둔 충돌은 그 사이 다른 기기가 올렸으면 낡았을 수 있음 (이슈 #178)
+            self.begin_sync(ask=True)
         elif self.started and self.status not in (OTHER_DEVICE, OUTDATED):
             total, farm = self._snapshot()
             counted = self.sync.unsent()
@@ -1435,6 +1444,7 @@ class OnlineService(QObject):
         if forget and self._sync is not None:
             self._sync.forget()
         self.ctl.drop_prefer_server()           # 계정이 바뀜: 다음 로그인은 평소대로 판단
+        self._acted_waiting = False
         self.profile = None
         self.need_profile = False
         self.started = False
