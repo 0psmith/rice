@@ -364,12 +364,31 @@ class Controller(QObject):
         """바구니의 작물 name 을 한꺼번에 팝니다 (같이 치는 기기는 막힘). 받은 코인, 팔 게 없거나 막혔으면 None."""
         if self._blocked():
             return None
+        coins = self._sell_one(name)
+        if coins is None:
+            return None
+        self.emit({"money"}, save_now=True)
+        return coins
+
+    def sell_all(self):
+        """바구니에 담긴 작물을 모두 팝니다 (바구니 창의 [판매], 이슈 #166. 같이 치는 기기는 막힘).
+        작물마다 Game.sell 을 차례로 부르고 플레이 기록도 작물마다 한 줄, 저장·알림은 한 번. 받은 코인 합, 팔 게 없거나 막혔으면 None."""
+        if self._blocked():
+            return None
+        names = list(self.game.farm["basket"]["crops"])
+        if not names:
+            return None
+        total = sum(self._sell_one(name) or 0 for name in names)
+        self.emit({"money"}, save_now=True)
+        return total
+
+    def _sell_one(self, name):
+        """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다."""
         e = self.game.farm["basket"]["crops"].get(name)
         count, coins0 = sum(e["n"].values()) if e else 0, self.game.farm["coins"]
         coins = self.game.sell(name)
         if coins is None:
             return None
-        self.emit({"money"}, save_now=True)
         self._log("sell", {"crop": name, "count": count, "coins": coins, "bal": [coins0, self.game.farm["coins"]]})
         return coins
 

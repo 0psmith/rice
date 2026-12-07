@@ -206,6 +206,13 @@ class PopupWindow(QWidget):
         self.outer.setContentsMargins(1, 1, 1, 1)         # 둘레 테두리 1px (paintEvent가 칠함)
         self.outer.setSpacing(0)
         self.outer.setSizeConstraint(QLayout.SetFixedSize)
+        self.tab_row = clear(QWidget())                     # 독킹 탭 줄 (탭이 둘 이상일 때만 보임, ui/main/dock.py)
+        self.tab_lay = QVBoxLayout(self.tab_row)
+        self.tab_lay.setContentsMargins(10, 8, 10, 0)
+        self.tab_lay.setSpacing(2)
+        self.tab_row.hide()
+        self._tab_btns, self._tab_sig = [], ()
+        self.outer.addWidget(self.tab_row)
         head = clear(QWidget())
         self.head_lay = QHBoxLayout(head)
         self.head_lay.setContentsMargins(14, 12, 10, 4)
@@ -238,10 +245,53 @@ class PopupWindow(QWidget):
         on = dock is not None and dock.marked(self)     # 미니에서는 풀려 있어도 '돌아가면 붙음'으로 켜진 모양
         self.dock_btn.setChecked(on)
         set_tip(self.dock_btn, DOCK_ON_TIP if on else DOCK_OFF_TIP)
+        self.sync_dock_tabs()
+
+    def sync_dock_tabs(self):
+        """독킹 탭 줄을 탭 목록에 맞춥니다: 이 창이 붙어 보이고 탭이 둘 이상일 때만, 이 창의 탭이 고른 모양."""
+        tabs = self.win.dock.shown_tabs(self)
+        sig = tuple((id(t), t.windowTitle()) for t in tabs)
+        if sig != self._tab_sig:
+            self._tab_sig = sig
+            for _, b in self._tab_btns:                 # 누른 버튼이 이 안에 있을 수 있어 나중에 지움
+                b.hide()
+                b.deleteLater()
+            while self.tab_lay.count():
+                self.tab_lay.takeAt(0).layout().deleteLater()
+            self._tab_btns = []
+            for t in tabs:
+                b = button(t.windowTitle(), "docktab", lambda _=False, t=t: self.pick_dock_tab(t))
+                b.setCheckable(True)
+                b.setParent(self.tab_row)               # 스타일시트를 물려받아 크기를 재려고
+                b.ensurePolished()
+                self._tab_btns.append((t, b))
+            m = self.tab_lay.contentsMargins()
+            room = POPUP_W - m.left() - m.right()
+            for line in tab_rows([b.sizeHint().width() for _, b in self._tab_btns], room, self.tab_lay.spacing()):
+                tl = QHBoxLayout()
+                tl.setContentsMargins(0, 0, 0, 0)
+                tl.setSpacing(self.tab_lay.spacing())
+                for i in line:
+                    tl.addWidget(self._tab_btns[i][1])
+                tl.addStretch(1)
+                self.tab_lay.addLayout(tl)
+        for t, b in self._tab_btns:
+            b.setChecked(t is self)
+        self.tab_row.setVisible(bool(tabs))
+        self.place_corners()
+
+    def pick_dock_tab(self, t):
+        for w, b in self._tab_btns:                     # 누르면 버튼이 스스로 뒤집히므로 되돌림
+            b.setChecked(w is self)
+        if t is not self:
+            self.win.dock.pick(t)
 
     def set_title(self, text):
         self.setWindowTitle(text)
         self.title_lbl.setText(text)
+        dock = getattr(self.win, "dock", None)
+        if dock is not None and dock.marked(self):
+            dock.sync_buttons()                         # 탭 글자도 같이
 
     def add_head_widget(self, widget):
         """제목줄 오른쪽(독킹 토글·✕ 앞)에 위젯을 넣습니다 (상점 코인, 뽑기 보석)."""
@@ -395,7 +445,7 @@ class PopupWindow(QWidget):
         return self.frame_shape()[0]
 
     def place_corners(self):
-        for c in self.corners:
+        for c in getattr(self, "corners", ()):      # 만드는 중에는 아직 없음
             c.place(NORMAL_RADIUS)
             c.update()
 

@@ -124,16 +124,23 @@ class DockWindowTest(WindowCase):
         APP.processEvents()
         self.assertEqual((shop.x(), shop.y()), self.spot(win, shop))
 
-        win.open_gacha()                                        # 다른 메뉴는 붙은 창을 대체
+        win.open_gacha()                                        # 다른 메뉴는 같은 자리의 탭으로 (먼저 붙은 창은 숨은 탭)
         APP.processEvents()
         self.assertFalse(shop.isVisible())
         self.assertIs(win.dock.current, win.gacha_win)
+        self.assertEqual(win.dock.tabs, [shop, win.gacha_win])
         self.assertTrue(win.gacha_win.dock_btn.isChecked())
-        self.assertFalse(shop.dock_btn.isChecked())
         self.assertEqual((win.gacha_win.x(), win.gacha_win.y()), self.spot(win, win.gacha_win))
 
-        win.gacha_win.close()                                   # 닫아도 모드는 그대로: 다음 창이 붙음
+        win.gacha_win.close()                                   # 닫으면 그 탭만 닫히고 이웃 탭이 보임
+        APP.processEvents()
+        self.assertIs(win.dock.current, shop)
+        self.assertTrue(shop.isVisible())
+        self.assertEqual((shop.x(), shop.y()), self.spot(win, shop))
+        shop.close()                                            # 마지막 탭을 닫아도 모드는 그대로: 다음 창이 붙음
         self.assertIsNone(win.dock.current)
+        self.assertEqual(win.dock.tabs, [])
+        self.assertTrue(win.ctl.switch("dock_popups"))
         win.open_shop()
         APP.processEvents()
         self.assertIs(win.dock.current, shop)
@@ -191,41 +198,149 @@ class DockWindowTest(WindowCase):
         self.assertTrue(shop.docked())
         self.assertEqual((shop.x(), shop.y()), self.spot(win, shop))
 
+    def tab_titles(self, w):
+        return [b.text() for _, b in w._tab_btns] if w.tab_row.isVisible() else []
+
+    def test_tabs(self):
+        """독킹 모드에서 여는 창은 탭으로 쌓이고, 탭을 눌러 바꿈 (이슈 #165)"""
+        win = self.make_window()
+        win.show()
+        win.ctl.set_switch("dock_popups", True)
+        win.open_shop()
+        APP.processEvents()
+        shop = win.shop_win
+        self.assertEqual(self.tab_titles(shop), [])             # 탭이 하나면 탭 줄 없음
+        win.open_gacha()
+        win.open_basket()
+        APP.processEvents()
+        gacha, basket = win.gacha_win, win.basket_win
+        self.assertEqual(win.dock.tabs, [shop, gacha, basket])
+        self.assertEqual([w.isVisible() for w in win.dock.tabs], [False, False, True])
+        titles = [w.windowTitle() for w in win.dock.tabs]
+        self.assertEqual(self.tab_titles(basket), titles)
+        self.assertEqual([b.isChecked() for _, b in basket._tab_btns], [False, False, True])
+
+        basket._tab_btns[0][1].click()                          # 탭을 누르면 그 창으로
+        APP.processEvents()
+        self.assertEqual([w.isVisible() for w in win.dock.tabs], [True, False, False])
+        self.assertIs(win.dock.current, shop)
+        self.assertEqual(self.tab_titles(shop), titles)
+        self.assertEqual([b.isChecked() for _, b in shop._tab_btns], [True, False, False])
+        self.assertEqual((shop.x(), shop.y()), self.spot(win, shop))
+        self.assertEqual(self.drag_title(shop), 50)
+        shop._tab_btns[0][1].click()                            # 보고 있는 탭을 눌러도 그대로
+        self.assertEqual([b.isChecked() for _, b in shop._tab_btns], [True, False, False])
+
+        win.open_gacha()                                        # 이미 탭인 창을 메뉴로 열면 그 탭으로 (탭이 늘지 않음)
+        APP.processEvents()
+        self.assertEqual(win.dock.tabs, [shop, gacha, basket])
+        self.assertIs(win.dock.current, gacha)
+        gacha.close()                                           # 가운데 탭을 닫으면 오른쪽 이웃
+        APP.processEvents()
+        self.assertEqual(win.dock.tabs, [shop, basket])
+        self.assertTrue(basket.isVisible())
+
+        basket.dock_btn.click()                                 # 떼면 보이는 창만 남고 숨은 탭은 닫힘
+        APP.processEvents()
+        self.assertFalse(win.ctl.switch("dock_popups"))
+        self.assertEqual(win.dock.tabs, [])
+        self.assertTrue(basket.isVisible())
+        self.assertFalse(basket.docked())
+        self.assertEqual(self.tab_titles(basket), [])
+        self.assertFalse(shop.isVisible())
+
+    def test_tabs_through_mini(self):
+        """미니에서도 탭 창 (붙지 않고 떠 있음): 탭을 바꾸고 열고 닫아도 한 창만 보이고, 돌아오면 다시 붙음"""
+        win = self.make_window()
+        win.show()
+        win.ctl.set_switch("dock_popups", True)
+        win.open_shop()
+        win.open_gacha()
+        APP.processEvents()
+        shop, gacha = win.shop_win, win.gacha_win
+        win.set_mode(True)
+        APP.processEvents()
+        self.assertEqual((shop.isVisible(), gacha.isVisible()), (False, True))
+        self.assertEqual(len(self.tab_titles(gacha)), 2)        # 미니에서도 탭 줄
+        self.assertFalse(gacha.docked())
+        self.assertEqual(gacha.frame_shape(), ((R,) * 4, None))
+        self.assertEqual(self.drag_title(gacha), 0)             # 미니 창은 끌려가지 않음
+        gacha.move(gacha.x() + 40, gacha.y() + 30)              # 떠 있는 탭 창을 옮겨 둠
+        pos = (gacha.x(), gacha.y())
+        win.open_basket()                                       # 미니에서 열어도 같은 자리의 탭으로
+        APP.processEvents()
+        basket = win.basket_win
+        self.assertEqual([w.isVisible() for w in win.dock.tabs], [False, False, True])
+        self.assertEqual((basket.x(), basket.y()), pos)
+        self.assertEqual(self.drag_title(basket), 0)
+        basket._tab_btns[0][1].click()                          # 탭 누르기
+        APP.processEvents()
+        self.assertEqual([w.isVisible() for w in win.dock.tabs], [True, False, False])
+        self.assertEqual((shop.x(), shop.y()), pos)
+        self.assertEqual(self.drag_title(shop), 0)
+        shop.close()                                            # 닫으면 이웃 탭이 그 자리에
+        APP.processEvents()
+        self.assertEqual(win.dock.tabs, [gacha, basket])
+        self.assertTrue(gacha.isVisible())
+        self.assertEqual((gacha.x(), gacha.y()), pos)
+        win.set_mode(False)
+        APP.processEvents()
+        self.assertIs(win.dock.current, gacha)
+        self.assertEqual([w.isVisible() for w in win.dock.tabs], [True, False])
+        self.assertTrue(gacha.docked())
+        self.assertEqual((gacha.x(), gacha.y()), self.spot(win, gacha))
+        self.assertEqual(len(self.tab_titles(gacha)), 2)
+
+    def test_tray_closes_all_tabs(self):
+        win = self.make_window()
+        win.show()
+        win.ctl.set_switch("dock_popups", True)
+        win.open_shop()
+        win.open_gacha()
+        APP.processEvents()
+        win.tray.hide_window()
+        APP.processEvents()
+        self.assertEqual(win.dock.tabs, [])
+        self.assertFalse(win.shop_win.isVisible() or win.gacha_win.isVisible())
+
     def test_open_and_toggle_in_mini(self):
-        """미니에서 연 창·토글한 창은 떠 있고, 기본 화면으로 돌아오면 마지막 것이 붙음"""
+        """미니에서 열면 미니 창 옆에 떠 있는 탭 창으로, 토글로 떼고 붙이기"""
         win = self.make_window()
         win.show()
         win.ctl.set_switch("dock_popups", True)
         win.set_mode(True)
         APP.processEvents()
-        win.open_shop()                                         # 모드가 켜져 있어도 미니에서는 일반 창처럼 뜸
+        win.open_shop()                                         # 미니에서는 붙지 않고 뜸
         APP.processEvents()
         shop = win.shop_win
         self.assertTrue(shop.isVisible())
         self.assertFalse(shop.docked())
         self.assertEqual(self.drag_title(shop), 0)
-        win.open_gacha()                                        # 미니에서는 먼저 연 창을 닫지 않음
+        win.open_shop()                                         # 떠 있는 탭을 다시 열어도 끌리지 않음
+        APP.processEvents()
+        self.assertEqual(self.drag_title(shop), 0)
+        shop.dock_btn.click()                                   # 미니에서 떼기: 모드 꺼짐, 창은 그대로
+        APP.processEvents()
+        self.assertFalse(win.ctl.switch("dock_popups"))
+        self.assertEqual(win.dock.tabs, [])
+        win.open_gacha()                                        # 모드가 꺼졌으니 따로 뜸
         APP.processEvents()
         gacha = win.gacha_win
         self.assertTrue(shop.isVisible() and gacha.isVisible())
-        win.open_shop()                                         # 떠 있는 창을 다시 열어도 끌리지 않음
-        APP.processEvents()
-        self.assertEqual(self.drag_title(shop), 0)
-        shop.dock_btn.click()                                   # 미니에서 떼기: 모드 꺼짐
-        APP.processEvents()
-        self.assertFalse(win.ctl.switch("dock_popups"))
-        self.assertIsNone(win.dock.current)
-        gacha.dock_btn.click()                                  # 미니에서 붙이기: 모드만 켜지고 그대로 떠 있음
+        pos = (gacha.x(), gacha.y())
+        gacha.dock_btn.click()                                  # 미니에서 붙이기: 모드만 켜지고 그 자리에 떠 있음
         APP.processEvents()
         self.assertTrue(win.ctl.switch("dock_popups"))
+        self.assertEqual(win.dock.tabs, [gacha])
         self.assertFalse(gacha.docked())
+        self.assertEqual((gacha.x(), gacha.y()), pos)
         self.assertEqual(self.drag_title(gacha), 0)
         pos = (shop.x(), shop.y())
         win.set_mode(False)
         APP.processEvents()
         self.assertTrue(gacha.docked())
         self.assertEqual((gacha.x(), gacha.y()), self.spot(win, gacha))
-        self.assertTrue(shop.isVisible())                       # 다른 창은 떠 있는 채
+        self.assertTrue(shop.isVisible())                       # 탭이 아닌 창은 떠 있는 채
         self.assertEqual((shop.x(), shop.y()), pos)
 
     def test_closed_in_mini_is_not_restored(self):

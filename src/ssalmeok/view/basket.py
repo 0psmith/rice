@@ -1,7 +1,8 @@
 """쌀먹 - 바구니 창 글자 계산 (화면 없이 계산만, 이슈 #31, docs/plans/2026-12-06-바구니.md).
 game 은 core.game.Game 이고 읽기만 합니다. 창(ui/windows/basket.py)과 작물 카드·미니 화면 말풍선이 같이 씁니다.
 목록 규칙 (주인 결정 D6·D7):
-- 지금 작물 표(내장 + 서버 콘텐츠) 순서로 모두 보입니다. 아직 사지 않은 작물은 흐리게 '잠김'이고 [판매]가 꺼집니다.
+- 지금 작물 표(내장 + 서버 콘텐츠) 순서로 모두 보입니다. 아직 사지 않은 작물은 흐리게 '잠김'입니다.
+- 판매는 창 머리의 [판매] 하나로 담긴 작물을 모두 팝니다 (작물별 판매 없음, 이슈 #166). 담긴 것이 없으면 눌리지 않습니다.
 - 숨긴 작물은 가지고 있거나 바구니에 남아 있을 때만 보입니다.
 - 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)은 바구니에 남아 있을 때만 맨 아래에 이름만 보이고, 값이 적혀 있어 팔 수 있습니다.
 - 줄 위의 'Lv5  915코인' 은 지금 작물 레벨과 지금 수확하면 담기는 값(카드와 같음), '판매 시' 는 담긴 값의 합입니다."""
@@ -10,6 +11,9 @@ from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 
 FULL_NOTE = "바구니가 꽉 찼어요. 바구니에서 팔아 주세요"       # 꽉 찼을 때 수확하면 잠깐 보이는 안내·카드 말풍선
 EMPTY_DETAIL = "담긴 작물이 없어요"
+FULL_HEAD = "바구니가 꽉 찼어요. 팔아야 다시 수확할 수 있어요"     # 바구니 창 머리 안내 (꽉 참)
+SELL_HINT = "[판매]를 누르면 담긴 작물을 모두 팔아요"              # 담긴 것이 있을 때
+EMPTY_HEAD = "바구니가 비어 있어요. 작물을 수확하면 여기에 담겨요"  # 비었을 때
 
 
 def basket_header(game):
@@ -88,6 +92,25 @@ def _object_particle(name):
 def sold_text(name, coins):
     """판 뒤 머리에 보일 글: '딸기를 팔아 5,989코인을 받았어요'"""
     return f"{name}{_object_particle(name)} 팔아 {coins:,}코인을 받았어요"
+
+
+def sold_all_text(coins):
+    """[판매](모두 팔기) 뒤 머리에 보일 글: '모두 팔아 6,289코인을 받았어요' (웹 [모두 팔기]와 같은 글)"""
+    return f"모두 팔아 {coins:,}코인을 받았어요"
+
+
+def head_note(used, cap, sold=""):
+    """바구니 창 머리 안내 한 줄: 꽉 참 > 마지막으로 판 글 > 팔기 안내 / 비어 있음"""
+    if is_full(used, cap):
+        return FULL_HEAD
+    return sold or (SELL_HINT if used > 0 else EMPTY_HEAD)
+
+
+def sell_all_tip(used, value):
+    """머리 [판매] 버튼 말풍선: 담긴 수와 다 팔면 받는 코인. 비었으면 안내"""
+    if used <= 0:
+        return "바구니에 담긴 것이 없어요"
+    return f"담긴 작물 {used:,}개를 모두 팔아요 ({value:,}코인)"
 
 
 def harvest_tip(coins, full):

@@ -219,6 +219,14 @@ class CloseTest(WindowCase):
             win.restart_for_update("x.exe")
         self.assertTrue(win._quitting)
 
+    def test_admin_restart_quits(self):
+        """관리자 권한으로 다시 켜기: 트레이로 숨지 않고 끔 (숨으면 새 프로그램이 이 프로세스를 기다리다 못 켜짐)"""
+        win = self.window({"close_to_tray": True})
+        with mock.patch("ssalmeok.platform.elevation.relaunch_as_admin", return_value="ok"):
+            win.restart_app(admin=True)
+        self.quit.assert_called_once()
+        self.assertTrue(win._quitting)
+
     def test_settings_switch(self):
         win = self.window()
         win.open_settings(0)
