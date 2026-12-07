@@ -8,7 +8,7 @@ import type { App, TabDef } from './app'
 import { h } from './app'
 import { fontLook, loadFont } from './theme'
 import { setText } from './widgets'
-import { OWNED_EMPTY, fontState, ownedFonts, ownedSkins, skinState, skinSwatch } from '../view/shopRows'
+import { OWNED_EMPTY, fontState, ownedFonts, ownedSkins, rentDesc, skinState, skinSwatch } from '../view/shopRows'
 
 /** 설정 화면의 한 줄 안내 */
 export const SHARED_NOTE = 'PC와 같이 쓰면 스킨·동물도 같이 바뀌어요'
@@ -104,22 +104,31 @@ export class SettingsTab implements TabDef {
     const t = this.app.tables
     const o = this.app.online
     setText(this.account, o.user ? `로그인한 닉네임: ${String(o.profile?.nickname ?? '')}` : '로그인하지 않았어요')
-    const skins = ownedSkins(g.farm, t)
+    const now = g.wall() // 기간제 스킨(이슈 #159)은 기간 중에만 가진 것
+    const skins = ownedSkins(g.farm, t, null, null, now)
     const fonts = ownedFonts(g.farm, t)
-    const sig = JSON.stringify([g.farm.skin, g.farm.font, skins.map((s) => s.id), fonts.map((f) => [f.id, t.fontOk(f.id)]), t.generation])
+    /** 기간제로 쓰는 스킨이면 '기간제 · 3일 남음', 아니면 '' */
+    const rentText = (sid: string): string => (g.rented('skin', sid) ? rentDesc(g.rentLeft('skin', sid)) : '')
+    const sig = JSON.stringify([
+      g.skinId(),
+      g.farm.font,
+      skins.map((s) => [s.id, rentText(s.id)]),
+      fonts.map((f) => [f.id, t.fontOk(f.id)]),
+      t.generation,
+    ])
     if (sig === this.sig) return
     this.sig = sig
     this.skins.textContent = ''
     if (!skins.length) this.skins.append(h('p', { class: 'muted small', text: OWNED_EMPTY }))
     for (const s of skins) {
-      const using = skinState(g.farm, s.id) === 'using'
+      const using = skinState(g.farm, s.id, now) === 'using'
       this.skins.append(
         h(
           'button',
           { class: `pick${using ? ' on' : ''}`, type: 'button', 'aria-pressed': String(using), onclick: () => this.pick('skin', s.id) },
           h('span', { class: 'swatch' }, ...skinSwatch(s).map((c) => h('i', { style: `background:${c}` }))),
           h('span', { class: 'pick-name', text: s.data.name }),
-          h('span', { class: 'pick-state', text: using ? '사용 중' : '' }),
+          h('span', { class: 'pick-state', text: [using ? '사용 중' : '', rentText(s.id)].filter((x) => x).join(' · ') }),
         ),
       )
     }

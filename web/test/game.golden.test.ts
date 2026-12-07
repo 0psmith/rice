@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
-import { type Farm, cleanFarm, cleanFarmReport, seasonReset } from '../src/core/farm'
+import { type Farm, type RentKind, cleanFarm, cleanFarmReport, seasonReset } from '../src/core/farm'
 import { Game } from '../src/core/game'
 import { type Rng, pickWeighted } from '../src/core/rng'
 
@@ -108,6 +108,22 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return { used: game.basketUsed(), cap: game.basketCap(), free: game.basketFree(), value: game.basketValue(), price: game.basketPrice() }
     case 'table_moved':
       return game.tableMoved
+    case 'rent':
+      return game.rent(s.kind as RentKind, s.id as string)
+    case 'rent_end':
+      return game.popEndedRent()
+    case 'look': {
+      const k = s.kind as RentKind
+      const i = s.id as string
+      return {
+        owns: game.owns(k, i),
+        rented: game.rented(k, i),
+        left: game.rentLeft(k, i),
+        price: game.rentPrice(k, i),
+        ids: game.ownedIds(k),
+        skin: game.skinId(),
+      }
+    }
     default:
       throw new Error(`모르는 단계: ${s.op}`)
   }

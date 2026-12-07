@@ -9,7 +9,7 @@
 import re
 
 from ssalmeok.core import content as C
-from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN, RENT_DAYS, RENT_KINDS, RENT_PRICE
 from ssalmeok.net import policy
 from ssalmeok.net.client import OnlineError
 from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
@@ -106,6 +106,19 @@ def price_text(price):
     return "무료" if price == 0 else f"{price:,}코인"
 
 
+RENT_HINT = f"코인 · {RENT_DAYS}일 동안 쓰는 값 (0 이면 기간제로 팔지 않아요)"   # 편집기 '기간제 가격' 칸 옆 글
+
+
+def rent_price_text(data):
+    """목록 줄의 기간제 값 (이슈 #159): '기간제 7일 10,000코인' / 영구 값이 0 이거나 기간제 값이 0 이면 '기간제 없음'"""
+    rp, price = data.get("rent_price", RENT_PRICE), data.get("price", 0)
+    if isinstance(rp, bool) or not isinstance(rp, int):
+        return f"기간제 {rp}"
+    if not rp or not price:
+        return "기간제 없음"
+    return f"기간제 {RENT_DAYS}일 {rp:,}코인"
+
+
 def size_text(n):
     n = int(n or 0)
     if n >= 1024 * 1024:
@@ -131,6 +144,8 @@ def entry_data(kind, e):
         return {"name": e.get("name", ""), "unlock": e.get("unlock", 1), "price": e.get("price", 0),
                 "steps": list(e.get("steps") or []), "levels": [list(x) for x in e.get("levels") or []]}
     out = {"name": e.get("name", ""), "price": e.get("price", 0)}
+    if kind in RENT_KINDS:                          # 기간제 값 (이슈 #159)
+        out["rent_price"] = e.get("rent_price", RENT_PRICE)
     if kind == "skin":
         out["colors"] = dict(e.get("colors") or {})
     elif kind == "effect":
@@ -214,6 +229,8 @@ def row_desc(row):
     """줄 설명: 'neon · 500코인 · 배경 그림' / 'blueberry · 100코인 · Lv.1 해금 · 레벨 2단계'"""
     kind, d = row["kind"], row["data"]
     parts = [row["id"], price_text(d.get("price", 0))]
+    if kind in RENT_KINDS:
+        parts.append(rent_price_text(d))
     if kind == "skin":
         if any(row["files"].values()):
             parts.append("배경 그림")
@@ -247,6 +264,8 @@ def count_text(kind, rows):
 def new_data(kind):
     """새 항목의 처음 값. 스킨 색은 기본 스킨 색"""
     d = {"name": "", "price": 0}
+    if kind in RENT_KINDS:
+        d["rent_price"] = RENT_PRICE
     if kind == "skin":
         base = C.bundled_item("skin", DEFAULT_SKIN) or {"data": {"colors": {}}}
         d["colors"] = dict(base["data"].get("colors") or {})
@@ -269,6 +288,8 @@ def form_from_data(kind, data):
     """정보 -> 편집기 칸 값 (글자 칸은 str, fps·해금 레벨은 int, 배율은 float, 굵게는 bool)"""
     data = data or {}
     f = {"name": _s(data.get("name")), "price": _s(data.get("price", 0))}
+    if kind in RENT_KINDS:
+        f["rent_price"] = _s(data.get("rent_price", RENT_PRICE))
     if kind == "skin":
         colors = data.get("colors") or {}
         f["colors"] = {k: _s(colors.get(k) or "#000000").lower() for k in C.COLOR_KEYS}
@@ -305,6 +326,8 @@ def parse_int(s):
 def data_from_form(kind, f):
     """편집기 칸 값 -> 정보 (검사 전, core.content.validate 에 넘김)"""
     d = {"name": (f.get("name") or "").strip(), "price": parse_int(f.get("price"))}
+    if kind in RENT_KINDS:
+        d["rent_price"] = parse_int(f.get("rent_price"))
     if kind == "skin":
         d["colors"] = {k: (f.get("colors") or {}).get(k, "").strip() for k in C.COLOR_KEYS}
     elif kind == "effect":

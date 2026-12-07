@@ -19,6 +19,8 @@
 // - 바구니 (농장 basket, 숫자는 BASKET, 이슈 #31): 수확(손·자동·같이 치는 기기)은 코인 대신 바구니에 담깁니다(store).
 //   담기는 값은 수확할 때의 작물 레벨 값 x 수확 코인 배율로 정해져 저장되고, sell 로 그 작물을 한꺼번에 팔 때 코인이 됩니다.
 //   칸(basketCap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다. 칸은 priceFor/buy('basket') 로 코인을 내고 늘립니다.
+// - 기간제 스킨·효과 (농장 rent, 이슈 #159): rent() 로 RENT_DAYS 일 동안 가지고(기간 중이면 연장), 기간 중인지는 wall() 로 봅니다
+//   (owns, ownedIds, skinId). 켜 있는 동안 끝나면 popEndedRent() 가 칸에서 빼고 고른 스킨을 기본으로 돌립니다 (안내는 부르는 쪽).
 //
 // 파이썬과 다른 점:
 //  - 작물·스킨·글꼴·효과 표는 전역 표 대신 생성자로 받은 ContentTables, 펫 목록은 animals 를 씁니다 (서버 콘텐츠를 받으면 바꿔 끼움).
@@ -29,10 +31,13 @@
 //  - 숫자가 아닌 인자는 파이썬처럼 오류를 내지 않고 0(또는 null)으로 봅니다.
 import { type Animal, gachaPool } from './animals'
 import type { ContentTables, CropData } from './content'
-import { BASKET, DATA, GACHA } from './data'
+import { BASKET, DATA, DEFAULTS, FARM, GACHA } from './data'
 import {
   type CropState,
   type Farm,
+  type RentKind,
+  RENT_KINDS,
+  RENT_LIST,
   type TableMoved,
   fitArcade,
   fitBasket,
@@ -41,11 +46,16 @@ import {
   fitLife,
   boostUntil,
   fitQuest,
+  fitRent,
   fitTable,
   knownCrops,
+  lookSkin,
   newCrop,
   newFarm,
+  ownedLooks,
   pyInt,
+  rentActive,
+  rentUntil,
   pyTruthy,
   setOwn,
 } from './farm'
@@ -211,6 +221,8 @@ export class Game {
     fitLife(this.farm) // 평생 누적: 없으면 0, 동물은 가진 수 이상
     fitQuest(this.farm) // 퀘스트 진행도: 없으면 기본값, 평생 표시는 지금 농장에서
     fitBoosts(this.farm) // 진행 중인 부스트: 없으면 빈 것
+    fitRent(this.farm) // 기간제 스킨·효과: 없으면 빈 것 (이슈 #159)
+    this.watchRent()
     this.loadBoosts() // 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
     this.tableMoved = fitTable(this.farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (이슈 #153)
   }
@@ -707,11 +719,106 @@ export class Game {
       this.questSeen('auto') // 도전과제 '자동 수확을 구매함' (시즌 초기화로 꺼져도 남음)
     }
     else if (act === 'basket') this.farm.basket.cap += BASKET.BASKET_STEP
-    else if (act === 'skin') this.farm.skins.push(id)
+    else if (act === 'skin') {
+      this.farm.skins.push(id)
+      this.dropRent('skin', id) // 기간 중에 영구로 사면 기간제 표시는 지움 (값은 영구 값 그대로)
+    }
     else if (act === 'font') this.farm.fonts.push(id)
-    else if (act === 'effect') (this.farm.effects ??= []).push(id)
+    else if (act === 'effect') {
+      ;(this.farm.effects ??= []).push(id)
+      this.dropRent('effect', id)
+    }
     else if (act === 'boost') this.startBoost(BOOST_BY_ID.get(id) as BoostRow)
     return true
+  }
+
+  // ----- 기간제 스킨·효과 (농장 rent, 이슈 #159) -----
+  // 끝나는 시각은 wall()(서버 시각 추정값) 기준 정수 초. 기간 중인지는 늘 지금 시각으로 보므로, 끝난 칸이 남아 있어도 가진 것으로
+  // 보지 않습니다. 켜 있는 동안 끝나는 순간을 본 것만 popEndedRent 가 칸에서 빼고 고른 스킨을 기본으로 돌립니다 (파이썬과 같음).
+  /** 기간 중으로 본 기간제 'kind/id' (저장 안 함) */
+  private rentLive = new Set<string>()
+
+  /** 기간제 id 의 남은 초 (기간 중이 아니면 0) */
+  rentLeft(kind: RentKind, id: string): number {
+    const until = rentUntil(this.farm, kind, id)
+    return until !== null ? Math.max(0, until - this.wall()) : 0
+  }
+
+  /** 기간제로 지금 기간 중인지 (영구로 가졌으면 false) */
+  rented(kind: RentKind, id: string): boolean {
+    return !(this.farm[RENT_LIST[kind]] ?? []).includes(id) && rentActive(this.farm, kind, id, this.wall())
+  }
+
+  /** 그 스킨·효과를 지금 쓸 수 있는지: 영구로 가졌거나 기간 중 (기본 스킨은 늘) */
+  owns(kind: RentKind, id: string): boolean {
+    if (kind === 'skin' && id === DEFAULTS.DEFAULT_SKIN) return true
+    return (this.farm[RENT_LIST[kind]] ?? []).includes(id) || rentActive(this.farm, kind, id, this.wall())
+  }
+
+  /** 지금 쓸 수 있는 스킨·효과 id 목록 (영구 + 기간 중인 기간제, farm.ts 의 ownedLooks) */
+  ownedIds(kind: RentKind): string[] {
+    return ownedLooks(this.farm, kind, this.wall())
+  }
+
+  /** 화면에 입힐 스킨: 고른 스킨이 기간제로 끝났으면 기본 스킨 (farm.ts 의 lookSkin) */
+  skinId(): string {
+    return lookSkin(this.farm, this.wall())
+  }
+
+  /** 기간제 값 (살 수 없으면 null): 영구로 가진 것, 기간제로 팔지 않는 것은 null. 기간 중이어도 값이 있습니다 (또 사면 연장) */
+  rentPrice(kind: string, id: string): number | null {
+    if (!(RENT_KINDS as string[]).includes(kind)) return null
+    if ((this.farm[RENT_LIST[kind as RentKind]] ?? []).includes(id)) return null
+    return this.tables.rentPriceOf(kind as RentKind, id)
+  }
+
+  /** 기간제로 사기 (코인). 기간 중이면 남은 기간에 RENT_SECS 를 더하고, 아니면 지금부터 RENT_SECS. 샀으면 true */
+  rent(kind: RentKind, id: string): boolean {
+    const price = this.rentPrice(kind, id)
+    if (price === null || this.farm.coins < price) return false
+    this.farm.coins -= price
+    const now = Math.floor(this.wall())
+    const until = rentUntil(this.farm, kind, id)
+    const start = until !== null && until > now ? until : now
+    setOwn(fitRent(this.farm)[kind], id, Math.min(start + DEFAULTS.RENT_SECS, FARM.RENT_UNTIL_MAX))
+    this.rentLive.add(`${kind}/${id}`)
+    return true
+  }
+
+  private dropRent(kind: RentKind, id: string): void {
+    delete fitRent(this.farm)[kind][id]
+    this.rentLive.delete(`${kind}/${id}`)
+  }
+
+  /** 지금 농장에서 기간 중인 기간제를 지켜볼 목록에 넣습니다 (만들 때·replace). 이미 끝난 칸은 고치지 않습니다 */
+  private watchRent(): void {
+    const now = this.wall()
+    const rent = fitRent(this.farm)
+    this.rentLive = new Set()
+    for (const k of RENT_KINDS) for (const i of Object.keys(rent[k])) if (rentActive(this.farm, k, i, now)) this.rentLive.add(`${k}/${i}`)
+  }
+
+  /** 지켜보던 기간제 중 지금 끝난 것을 칸에서 빼고 [종류, id] 목록으로 돌려줍니다 (종류·id 순). 그 스킨을 고른 채였으면 기본 스킨으로 */
+  popEndedRent(): [RentKind, string][] {
+    if (this.rentLive.size === 0) return []
+    const now = this.wall()
+    const out: [RentKind, string][] = []
+    const keys = [...this.rentLive]
+      .map((s) => {
+        const at = s.indexOf('/')
+        return [s.slice(0, at) as RentKind, s.slice(at + 1)] as [RentKind, string]
+      })
+      .sort((a, b) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    for (const [kind, i] of keys) {
+      const until = rentUntil(this.farm, kind, i)
+      if (until !== null && until > now) continue
+      this.rentLive.delete(`${kind}/${i}`)
+      if (until === null || (this.farm[RENT_LIST[kind]] ?? []).includes(i)) continue // 그 사이 영구로 샀거나 칸이 바뀜
+      delete this.farm.rent[kind][i]
+      if (kind === 'skin' && this.farm.skin === i) this.farm.skin = DEFAULTS.DEFAULT_SKIN
+      out.push([kind, i])
+    }
+    return out
   }
 
   // ----- 키 입력 -----
@@ -892,6 +999,8 @@ export class Game {
     fitLife(farm)
     fitQuest(farm)
     fitBoosts(farm)
+    fitRent(farm)
+    this.watchRent() // 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
     this.tableMoved = fitTable(farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기)
     this.best = 0
     this.curCps = 0
@@ -924,9 +1033,9 @@ export class Game {
   }
 
   // ----- 스킨·글꼴 고르기 -----
-  /** 산 스킨을 고릅니다. 못 쓰는 스킨이면 null, 바뀌었으면 true, 이미 그 스킨이면 false */
+  /** 산 스킨(기간 중인 기간제 포함)을 고릅니다. 못 쓰는 스킨이면 null, 바뀌었으면 true, 이미 그 스킨이면 false */
   selectSkin(id: string): boolean | null {
-    if (!this.farm.skins.includes(id) || this.tables.get('skin', id) === undefined) return null
+    if (!this.owns('skin', id) || this.tables.get('skin', id) === undefined) return null
     const changed = this.farm.skin !== id
     this.farm.skin = id
     return changed

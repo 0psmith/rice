@@ -435,6 +435,10 @@ class ContentEditor(QWidget):
         price = self.line("price", self.form["price"], "0 이면 무료", NUM_W)
         price.setAlignment(Qt.AlignRight)
         self.add_field("가격", price, "코인", inline=True)
+        if "rent_price" in self.form:                       # 스킨·효과: 기간제 값 (이슈 #159)
+            rent = self.line("rent_price", self.form["rent_price"], "0 이면 기간제 없음", NUM_W)
+            rent.setAlignment(Qt.AlignRight)
+            self.add_field("기간제 가격", rent, A.RENT_HINT, inline=True)
         if kind == "effect":
             fps = NumBox(*C.FPS_RANGE, self.form["fps"])
             fps.valueChanged.connect(lambda v: self.set_form("fps", v))

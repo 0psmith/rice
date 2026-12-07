@@ -102,7 +102,8 @@ def build():
         "skins": bundled("skin"),
         "effects": bundled("effect"),
         "fonts": bundled("font"),
-        "defaults": _consts(cosmetics, ("DEFAULT_SKIN", "DEFAULT_FONT")),
+        "defaults": {**_consts(cosmetics, ("DEFAULT_SKIN", "DEFAULT_FONT", "RENT_PRICE", "RENT_DAYS", "RENT_SECS")),
+                     "RENT_KINDS": list(cosmetics.RENT_KINDS)},     # 기간제 스킨·효과 (이슈 #159)
         "content": content_consts(),
         "pets": pets_consts(),
         "farm": {"COUNT_MAX": farm.COUNT_MAX, "UNKNOWN_CROP_NAME": farm.UNKNOWN_CROP_NAME,
@@ -114,6 +115,7 @@ def build():
                  "LIFE_MAPS": list(farm.LIFE_MAPS), "LIFE_SUMS": list(farm.LIFE_SUMS),
                  "BOOST_KINDS": list(farm.BOOST_KINDS), "BOOST_UNTIL_MAX": farm.BOOST_UNTIL_MAX,
                  "BOOST_MULT_MAX": farm.BOOST_MULT_MAX,
+                 "RENT_KINDS": list(farm.RENT_KINDS), "RENT_UNTIL_MAX": farm.RENT_UNTIL_MAX,
                  "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX,
                  # 퀘스트 진행도 'quest' (이슈 #160·#161): n 의 칸·seen 의 값 모양, seen 수 한도, 앱이 세는 카운터·평생 표시 이름
                  "QUEST_NAME_RE": farm.QUEST_NAME_RE.pattern, "SEEN_MAX": quests.SEEN_MAX,

@@ -100,12 +100,14 @@ export class ShopTab implements TabDef {
     } else if (r.btn) {
       box.append(h('button', { class: 'btn small', type: 'button', text: r.btn, onclick: () => this.equip(r) }))
     } else if (r.price !== null) {
-      if (r.tag) box.append(h('span', { class: 'shop-note', text: r.tag }))
+      // 기간제(이슈 #159)는 PC 앱에서만 삼: 웹은 영구 값으로만 팔고 기간제 값 글(tag)은 보이지 않음
+      const have = r.cur === 'coin' ? this.app.game.farm.coins : this.app.game.gems
+      const canBuy = r.rent === null ? r.can_buy : have >= r.price
+      if (r.tag && r.rent === null) box.append(h('span', { class: 'shop-note', text: r.tag }))
       box.append(money(r.cur, commas(r.price), 'price'))
-      if (r.can_buy) {
+      if (canBuy) {
         box.append(h('button', { class: 'btn primary small', type: 'button', text: '구매', onclick: () => this.buy(r) }))
       } else {
-        const have = r.cur === 'coin' ? this.app.game.farm.coins : this.app.game.gems
         box.append(money(r.cur, `${commas(Math.max(0, r.price - have))} 부족`, 'lack'))
       }
     }

@@ -7,7 +7,7 @@ from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.content import listed
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.view.cosmetics import effect_owned, font_state, skin_state, skin_swatch
+from ssalmeok.view.cosmetics import effect_owned, font_state, rent_desc, rent_tag, skin_state, skin_swatch
 
 # 탭마다 보여 줄 구역 id (ui.theme.consts.SHOP_TABS 와 같은 순서: 배경 탭은 스킨만, 효과는 따로 효과 탭). 구역 제목 글자를 고쳐도 탭 연결은 그대로
 SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "effect", "font"]
@@ -27,16 +27,17 @@ def item_key(act, arg):
 def shop_entries(game, has_art):
     """상점에 보여 줄 줄 목록. ('header', 구역 id, 제목) / ('sub', 제목) / ('row', {...}).
     row 안: name, desc, act, arg, note(있으면 버튼 대신 표시), btn(가격 없이 누르는 버튼 이름), swatch(색 견본), crop, sample(글꼴 견본),
-    cur(값을 치르는 재화 'coin' / 'gem'), tag(살 수 있을 때 가격 위에 붙는 작은 글자, 예: 사용 중 (사면 5분 추가))
+    cur(값을 치르는 재화 'coin' / 'gem'), tag(살 수 있을 때 가격 위에 붙는 작은 글자, 예: 사용 중 (사면 5분 추가)),
+    rent(기간제 값 또는 None: 스킨·효과 줄만. 있으면 [구매]가 기간제/영구 고르기 상자를 띄우고 price 는 영구 값, 이슈 #159)
     has_art(스킨 id): 그 스킨에 배경 그림이 있는지 (있으면 배경 구역, 없으면 색상 구역)"""
     farm = game.farm
     lv = level_of(game.exp)
     out = []
 
-    def row(name, desc, act, arg=None, note="", btn="", swatch=None, crop=None, sample=None, cur="coin", tag=""):
+    def row(name, desc, act, arg=None, note="", btn="", swatch=None, crop=None, sample=None, cur="coin", tag="", rent=None):
         out.append(("row", {"name": name, "desc": desc, "act": act, "arg": arg,
                             "note": note, "btn": btn, "swatch": swatch, "crop": crop,
-                            "sample": sample, "cur": cur, "tag": tag}))
+                            "sample": sample, "cur": cur, "tag": tag, "rent": rent}))
 
     new_crops = [c for c in CROPS if not c.get("hidden") and game.crop_state(c["name"]) is None]
     if new_crops:
@@ -98,15 +99,28 @@ def shop_entries(game, has_art):
          if price is not None else f"최대({WALK_SLOT_MAX}칸)까지 늘렸어요"),
         "walk_slot", None, "" if price is not None else "최대", cur="gem")
 
+    now = game.wall()                               # 기간제(이슈 #159)는 서버 시각 추정값으로 기간 중인지 봄
+
+    def rent_of(kind, iid):
+        """(기간제 값 또는 None, 기간제로 남은 초: 영구로 가졌거나 기간 중이 아니면 0)"""
+        rp = game.rent_price(kind, iid)
+        return rp, game.rent_left(kind, iid) if game.rented(kind, iid) else 0
+
     def skin_rows(with_art):
-        for s in listed("skin", farm["skins"]):
+        for s in listed("skin", game.owned_ids("skin")):
             if bool(has_art(s["id"])) != with_art:
                 continue
             swatch = skin_swatch(s)
-            state = skin_state(farm, s["id"])
-            if state == "locked":
+            state = skin_state(farm, s["id"], now)
+            rp, left = rent_of("skin", s["id"])
+            tag = rent_tag(rp) if rp else ""
+            if left > 0:                            # 기간제로 기간 중: 또 사면 연장, 영구로 살 수도 있음
+                using = state == "using"
+                row(s["name"], rent_desc(left, "지금 쓰고 있어요" if using else ""), "skin", s["id"],
+                    "사용 중" if using and game.price_for("skin", s["id"]) is None else "", swatch=swatch, tag=tag, rent=rp)
+            elif state == "locked":
                 desc = "화면 전체 색과 배경 그림이 바뀌어요" if with_art else "화면 전체 색이 바뀌어요"
-                row(s["name"], desc, "skin", s["id"], swatch=swatch)
+                row(s["name"], desc, "skin", s["id"], swatch=swatch, tag=tag, rent=rp)
             elif state == "using":
                 row(s["name"], "지금 쓰고 있어요", "equip", s["id"], "사용 중", swatch=swatch)
             else:
@@ -117,11 +131,15 @@ def shop_entries(game, has_art):
     out.append(("header", "background", "배경"))     # 배경 스킨만 (효과는 아래 '효과' 탭)
     skin_rows(True)
     out.append(("header", "effect", "효과"))         # Qt 버전 전용
-    for e in listed("effect", farm.get("effects", [])):
-        if not effect_owned(farm, e["id"]):
-            row(e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)", "effect", e["id"])
-        else:
+    for e in listed("effect", game.owned_ids("effect")):
+        rp, left = rent_of("effect", e["id"])
+        tag = rent_tag(rp) if rp else ""
+        if effect_owned(farm, e["id"]):             # 영구로 가짐
             row(e["name"], "설정의 효과 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
+        elif left > 0:
+            row(e["name"], rent_desc(left, "설정의 효과 탭에서 켜고 끌 수 있어요"), "effect", e["id"], tag=tag, rent=rp)
+        else:
+            row(e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)", "effect", e["id"], tag=tag, rent=rp)
     out.append(("header", "font", "글꼴"))
     for f in listed("font", farm["fonts"]):
         state = font_state(farm, f)
@@ -165,7 +183,8 @@ def tab_items(game, tab, has_art, preview=None):
         if entry[0] == "row":
             r = dict(entry[1])
             r["price"] = row_price(game, r["act"], r["arg"])
-            r["can_buy"] = None if r["price"] is None else have[r["cur"]] >= r["price"]
+            need = r["price"] if r["rent"] is None or r["price"] is None else min(r["price"], r["rent"])   # 기간제가 더 싸면 그것만 돼도 누름
+            r["can_buy"] = None if r["price"] is None else have[r["cur"]] >= need
             r["key"] = item_key(r["act"], r["arg"])
             r["previewing"] = r["act"] in preview and preview[r["act"]] == r["arg"]
             items.append(("row", r))
@@ -184,5 +203,5 @@ def tab_sig(game, tab, has_art, preview=None):
             rows.append(r)
             continue
         rows.append((r["name"], r["desc"], r["note"], r["tag"], r["btn"], r["act"], r["arg"], r["cur"], r["price"],
-                     r["can_buy"], r["previewing"]))
+                     r["rent"], r["can_buy"], r["previewing"]))
     return (tab, tuple(sorted(preview.items())), tuple(rows))

@@ -2,7 +2,8 @@
 탭(새 작물 / 레벨업 / 기능 / 색상 / 배경 / 효과 / 글꼴) 아래에 줄이 카드 모양으로 늘어서고 마우스 휠로 스크롤합니다.
 무엇을 보여 줄지는 view.shop(계산만), 사고 파는 일은 controller(buy / preview / set_skin / set_font,
 기능 탭의 보석 줄은 buy_level_boost / buy_slot)가 맡고,
-이 창은 controller.changed 를 받아 다시 그립니다."""
+이 창은 controller.changed 를 받아 다시 그립니다.
+스킨·효과 줄의 [구매]는 기간제로도 살 수 있으면(줄의 rent) 기간제(7일)/영구 고르기 상자(ask_term)를 먼저 띄웁니다 (이슈 #159)."""
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -10,9 +11,11 @@ from ssalmeok.ui.theme.consts import SHOP_FLASH_MS, SHOP_IMG, SHOP_LIST_H, SHOP_
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import font_css, font_spec, skin_colors
+from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, SKIN_BY_ID
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, swatch_row
+from ssalmeok.ui.widgets.dialog import choose
 from ssalmeok.ui.widgets.popup import PopupWindow
-from ssalmeok.view.cosmetics import preview_names
+from ssalmeok.view.cosmetics import can_preview, preview_names, rent_choice
 from ssalmeok.view.shop import item_key, tab_items, tab_sig
 
 
@@ -190,14 +193,15 @@ class ShopWindow(PopupWindow):
             if act in ("skin", "font", "effect"):    # 미리보기 (스킨·글꼴·효과)
                 if r["previewing"]:
                     bl.addWidget(label("미리보기 중", "hot9"))
-                else:
+                elif can_preview(self.game.farm, act, arg, self.game.wall()):   # 기간제로 쓰는 중이면 미리보기 없음
                     bl.addWidget(button("미리보기", "ghost", lambda _=False, a=act, g=arg: self.ctl.preview(a, g)))
             if r["can_buy"]:
                 bl.addWidget(button("구매", "buy", lambda _=False, a=act, g=arg: self.press_buy(a, g)))
             else:
+                need = price if r["rent"] is None else min(price, r["rent"])     # 기간제가 더 싸면 그만큼만 모자람
                 lack = MoneyBox(money, "lack")
-                lack.set_amount(max(0, price - have[money]), " 부족")
-                self._lacks.append((lack, price))
+                lack.set_amount(max(0, need - have[money]), " 부족")
+                self._lacks.append((lack, need))
                 bl.addWidget(lack)
             rl.addWidget(brow, 0, Qt.AlignRight)
         hl.addWidget(right, 0, Qt.AlignVCenter)
@@ -210,11 +214,26 @@ class ShopWindow(PopupWindow):
             ok = self.ctl.buy_level_boost(arg) == "ok"    # 'blocked' 다른 배수가 켜져 있음
         elif act in ("slot", "walk_slot"):
             ok = self.ctl.buy_slot(act == "walk_slot")
+        elif act in ("skin", "effect") and self.game.rent_price(act, arg) is not None:
+            term = self.ask_term(act, arg)           # 기간제(7일) / 영구 고르기 (이슈 #159)
+            if term is None:
+                self._flash = None
+                return
+            ok = self.ctl.rent(act, arg) if term == "rent" else self.ctl.buy(act, arg)
         else:
             ok = self.ctl.buy(act, arg)
         if not ok:
             self._flash = None
             self.refresh()                           # 못 샀으면(그 사이 가격이 바뀜 등) 지금 상태로
+
+    def ask_term(self, act, arg):
+        """기간제/영구 고르기 상자 (view/cosmetics.py 의 rent_choice 글자, 코인이 모자란 쪽 버튼은 막음). 'rent' / 'perm' / None(취소)"""
+        g = self.game
+        table = SKIN_BY_ID if act == "skin" else EFFECT_BY_ID
+        name = table[arg]["name"] if arg in table else arg
+        left = g.rent_left(act, arg) if g.rented(act, arg) else 0
+        title, text, buttons = rent_choice(name, g.price_for(act, arg) or 0, g.rent_price(act, arg), left, g.farm["coins"])
+        return choose(self, title, text, buttons)
 
     # ----- 산 줄 반짝임 -----
     def start_flash(self):

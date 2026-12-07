@@ -77,7 +77,7 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
-      'quest', 'table',
+      'quest', 'table', 'rent',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -103,6 +103,7 @@ describe('newFarm', () => {
       boosts: {},
       quest: { day: '', keys0: 0, n: {}, seen: [] },
       table: FARM.TABLE_VERSION,
+      rent: { skin: {}, effect: {} },
     })
   })
 
@@ -675,6 +676,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     expect(FARM.SEASON_KEEP).toEqual([
       'skins', 'skin', 'effects', 'fonts', 'font', 'gems',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life', 'boosts', 'quest',
+      'rent',
     ])
   })
 })

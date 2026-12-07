@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
+import type { RentKind } from '../src/core/farm'
 import { Game } from '../src/core/game'
 import { SHOP_TAB_SECTIONS, SHOP_TABS, ownedEffects, ownedFonts, ownedSkins, shopRows, skinHasArt, tabItems } from '../src/view/shopRows'
 
@@ -13,7 +14,7 @@ interface Case {
   name: string
   farm: Record<string, unknown>
   total: number
-  pre: { op: string; act?: string; arg?: string; mult?: number }[]
+  pre: { op: string; act?: string; arg?: string; mult?: number; secs?: number; kind?: string; id?: string }[]
   font_bad: string[]
   preview: Record<string, string> | null
   has_art: string[]
@@ -30,6 +31,9 @@ function setup(cs: Case): { game: Game; tables: ContentTables } {
   for (const s of cs.pre) {
     if (s.op === 'buy') expect(game.buy(s.act as string, s.arg ?? null)).toBe(true)
     else if (s.op === 'level_boost') expect(game.buyLevelBoost(s.mult as number)).toBe('ok')
+    else if (s.op === 'wait') clock.t += s.secs as number
+    else if (s.op === 'rent') expect(game.rent(s.kind as RentKind, s.id as string)).toBe(true)
+    else if (s.op === 'skin') expect(game.selectSkin(s.id as string)).toBe(true)
     else throw new Error(`모르는 단계 ${s.op}`)
   }
   return { game, tables }
@@ -53,10 +57,11 @@ describe('상점 줄 (shop.json)', () => {
       cs.items.forEach((want, tab) => expect(shopRows(game, tables, tab, cs.preview)).toEqual(want))
       // 설정 화면 목록: 가진 것만 (파이썬 owned_skins / owned_effects / owned_fonts)
       const ids = (xs: { id: string }[]) => xs.map((x) => x.id)
-      expect(ids(ownedSkins(game.farm, tables))).toEqual(cs.owned.skins)
-      expect(ids(ownedSkins(game.farm, tables, hasArt, true))).toEqual(cs.owned.skins_art)
-      expect(ids(ownedSkins(game.farm, tables, hasArt, false))).toEqual(cs.owned.skins_plain)
-      expect(ids(ownedEffects(game.farm, tables))).toEqual(cs.owned.effects)
+      const now = game.wall() // 기간 중인 기간제도 가진 것 (설정 화면과 같음)
+      expect(ids(ownedSkins(game.farm, tables, null, null, now))).toEqual(cs.owned.skins)
+      expect(ids(ownedSkins(game.farm, tables, hasArt, true, now))).toEqual(cs.owned.skins_art)
+      expect(ids(ownedSkins(game.farm, tables, hasArt, false, now))).toEqual(cs.owned.skins_plain)
+      expect(ids(ownedEffects(game.farm, tables, now))).toEqual(cs.owned.effects)
       expect(ids(ownedFonts(game.farm, tables))).toEqual(cs.owned.fonts)
     })
   }

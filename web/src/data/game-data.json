@@ -23277,6 +23277,7 @@
    "data": {
     "name": "기본 녹색",
     "price": 0,
+    "rent_price": 10000,
     "colors": {
      "BG": "#141a10",
      "PANEL": "#1d2618",
@@ -23299,6 +23300,7 @@
    "data": {
     "name": "바다 파랑",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#0f1722",
      "PANEL": "#172236",
@@ -23321,6 +23323,7 @@
    "data": {
     "name": "벚꽃 분홍",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#22141b",
      "PANEL": "#321d28",
@@ -23343,6 +23346,7 @@
    "data": {
     "name": "밝은 바다 파랑",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#eef4fb",
      "PANEL": "#ffffff",
@@ -23365,6 +23369,7 @@
    "data": {
     "name": "밝은 종이",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#f4f1e8",
      "PANEL": "#ffffff",
@@ -23387,6 +23392,7 @@
    "data": {
     "name": "밝은 벚꽃 분홍",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#fbeef2",
      "PANEL": "#ffffff",
@@ -23409,6 +23415,7 @@
    "data": {
     "name": "병아리 노랑",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#1c1708",
      "PANEL": "#2a2310",
@@ -23431,6 +23438,7 @@
    "data": {
     "name": "레몬",
     "price": 1000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#fff9d6",
      "PANEL": "#fffdf0",
@@ -23453,6 +23461,7 @@
    "data": {
     "name": "봄 들판",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#e9f6e2",
      "PANEL": "#ffffff",
@@ -23475,6 +23484,7 @@
    "data": {
     "name": "여름 들판",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#e3f3fb",
      "PANEL": "#ffffff",
@@ -23497,6 +23507,7 @@
    "data": {
     "name": "가을 들판",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#f8ecd4",
      "PANEL": "#fffaf0",
@@ -23519,6 +23530,7 @@
    "data": {
     "name": "겨울 들판",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#eaf1f8",
      "PANEL": "#ffffff",
@@ -23541,6 +23553,7 @@
    "data": {
     "name": "봄 들판 (밤)",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#1b2142",
      "PANEL": "#262f58",
@@ -23563,6 +23576,7 @@
    "data": {
     "name": "여름 들판 (밤)",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#181f3d",
      "PANEL": "#232d56",
@@ -23585,6 +23599,7 @@
    "data": {
     "name": "가을 들판 (밤)",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#1d2140",
      "PANEL": "#292e55",
@@ -23607,6 +23622,7 @@
    "data": {
     "name": "겨울 들판 (밤)",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#1f2845",
      "PANEL": "#2b3760",
@@ -23629,6 +23645,7 @@
    "data": {
     "name": "크리스마스 실외",
     "price": 3000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#141a3a",
      "PANEL": "#1f2a52",
@@ -23651,6 +23668,7 @@
    "data": {
     "name": "크리스마스 실내",
     "price": 3000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#3a1218",
      "PANEL": "#52202a",
@@ -23673,6 +23691,7 @@
    "data": {
     "name": "서재",
     "price": 2000,
+    "rent_price": 10000,
     "colors": {
      "BG": "#f3e6cc",
      "PANEL": "#fffaf0",
@@ -23697,6 +23716,7 @@
    "data": {
     "name": "비 효과",
     "price": 5000,
+    "rent_price": 10000,
     "fps": 8,
     "group": "weather"
    },
@@ -23710,6 +23730,7 @@
    "data": {
     "name": "눈 효과",
     "price": 5000,
+    "rent_price": 10000,
     "fps": 4,
     "group": "weather"
    },
@@ -23723,6 +23744,7 @@
    "data": {
     "name": "큰 광원 효과",
     "price": 5000,
+    "rent_price": 10000,
     "fps": 4,
     "group": "weather"
    },
@@ -23736,6 +23758,7 @@
    "data": {
     "name": "작은 광원 효과",
     "price": 5000,
+    "rent_price": 10000,
     "fps": 4,
     "group": "weather"
    },
@@ -23805,7 +23828,14 @@
  ],
  "defaults": {
   "DEFAULT_SKIN": "green",
-  "DEFAULT_FONT": "default"
+  "DEFAULT_FONT": "default",
+  "RENT_PRICE": 10000,
+  "RENT_DAYS": 7,
+  "RENT_SECS": 604800,
+  "RENT_KINDS": [
+   "skin",
+   "effect"
+  ]
  },
  "content": {
   "ACTIVE": "active",
@@ -23918,7 +23948,8 @@
    "arcade",
    "life",
    "boosts",
-   "quest"
+   "quest",
+   "rent"
   ],
   "ID_RE": "^[a-z0-9_]{1,32}$",
   "DEV_MARKS": [
@@ -23947,6 +23978,11 @@
   ],
   "BOOST_UNTIL_MAX": 100000000000,
   "BOOST_MULT_MAX": 100,
+  "RENT_KINDS": [
+   "skin",
+   "effect"
+  ],
+  "RENT_UNTIL_MAX": 100000000000,
   "COIN_MAX": 1000000000000000,
   "TABLE_VERSION": 2,
   "TABLE_MAX": 1000000,

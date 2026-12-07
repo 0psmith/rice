@@ -20,7 +20,8 @@ from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: �
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
-from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
+from ssalmeok.view.cosmetics import (OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, rent_desc, skin_state,
+                                     skin_swatch)
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view import elevation as elevation_text
@@ -239,15 +240,17 @@ class SettingsWindow(RowsMixin, PopupWindow):
         """스킨 목록: 가진 것만 (with_art: 배경 그림이 있는 스킨만 / 없는 스킨만). 그림이 있는지는 skins 폴더의 파일로 정함.
         가진 것이 없으면 안내 한 줄."""
         ctl = self.ctl
-        farm = self.game.farm
-        skins = owned_skins(farm, ART.has_art, with_art)
+        g = self.game
+        farm, now = g.farm, g.wall()
+        skins = owned_skins(farm, ART.has_art, with_art, now)          # 기간 중인 기간제도 (이슈 #159)
         for s in skins:
             sid = s["id"]
             swatch = skin_swatch(s)
-            if skin_state(farm, sid) == "using":
-                self.pick_row(lay, s["name"], None, swatch, "사용 중", None, None)
+            desc = rent_desc(g.rent_left("skin", sid)) if g.rented("skin", sid) else ""
+            if skin_state(farm, sid, now) == "using":
+                self.pick_row(lay, s["name"], None, swatch, "사용 중", None, None, desc)
             else:
-                self.pick_row(lay, s["name"], None, swatch, "", "적용", lambda _=False, i=sid: ctl.set_skin(i))
+                self.pick_row(lay, s["name"], None, swatch, "", "적용", lambda _=False, i=sid: ctl.set_skin(i), desc)
         if not skins:
             self.empty_note(lay)
 
@@ -266,11 +269,14 @@ class SettingsWindow(RowsMixin, PopupWindow):
         """효과: 가진 효과만 켜고 끔 (없으면 안내 한 줄)"""
         ctl = self.ctl
         self.section(lay, "효과")
-        effects = owned_effects(self.game.farm)
+        g = self.game
+        effects = owned_effects(g.farm, g.wall())                       # 기간 중인 기간제도 (이슈 #159)
         for e in effects:
             eid = e["id"]
-            self.toggle(lay, e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요",
-                        ctl.effect_on(eid), lambda on, i=eid: ctl.set_effect_on(i, on))
+            desc = "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요"
+            if g.rented("effect", eid):
+                desc = rent_desc(g.rent_left("effect", eid), desc)
+            self.toggle(lay, e["name"], desc, ctl.effect_on(eid), lambda on, i=eid: ctl.set_effect_on(i, on))
         if not effects:
             self.empty_note(lay)
 
@@ -342,12 +348,13 @@ class SettingsWindow(RowsMixin, PopupWindow):
         """창 설정 하나(controller.SWITCHES)를 켜고 끄는 줄"""
         self.toggle(lay, name, desc, self.ctl.switch(key), lambda on, k=key: self.ctl.set_switch(k, on))
 
-    def pick_row(self, lay, name, font_id, swatch, note, btn_text, callback):
-        """스킨 / 글꼴 한 줄: 이름(글꼴이면 그 글꼴로), 스킨이면 색 견본, 오른쪽에 '사용 중' 같은 안내 또는 '적용' 버튼"""
+    def pick_row(self, lay, name, font_id, swatch, note, btn_text, callback, desc=""):
+        """스킨 / 글꼴 한 줄: 이름(글꼴이면 그 글꼴로), 스킨이면 색 견본, 오른쪽에 '사용 중' 같은 안내 또는 '적용' 버튼.
+        desc: 이름 아래 작은 글 (기간제 스킨의 '기간제 · 3일 남음')"""
         ml, rl = self.card(lay)
         if swatch:
             ml.addWidget(swatch_row(swatch, skin_colors(self.ctl.look_ids()[0])["LINE"]))
-        self.text_block(ml, name, "", font_id)
+        self.text_block(ml, name, desc, font_id)
         if btn_text:
             rl.addWidget(button(btn_text, "buy", callback), 0, Qt.AlignRight)
         else:

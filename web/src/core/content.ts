@@ -24,11 +24,15 @@ export type Kind = 'skin' | 'effect' | 'font' | 'crop'
 export interface SkinData {
   name: string
   price: number
+  /** 기간제(RENT_DAYS 일) 값 (이슈 #159). 0 이면 기간제로 팔지 않음, 없으면 RENT_PRICE (validate 를 거친 값에는 늘 있음) */
+  rent_price?: number
   colors: Record<string, string>
 }
 export interface EffectData {
   name: string
   price: number
+  /** 기간제(RENT_DAYS 일) 값 (이슈 #159). 0 이면 기간제로 팔지 않음, 없으면 RENT_PRICE (validate 를 거친 값에는 늘 있음) */
+  rent_price?: number
   fps: number
   group: string
 }
@@ -175,6 +179,16 @@ function checkPrice(v: unknown, errors: string[]): number {
   return n
 }
 
+function checkRentPrice(v: unknown, errors: string[]): number {
+  const n = intOf(v)
+  if (n === null || n < 0) {
+    errors.push('기간제 가격은 0 이상의 정수로 적어 주세요 (0 이면 기간제로 팔지 않아요)')
+    return 0
+  }
+  if (n > CONTENT.MAX_PRICE) errors.push('기간제 가격이 너무 커요')
+  return n
+}
+
 function checkColors(v: unknown, errors: string[]): Record<string, string> {
   const out: Record<string, string> = {}
   const d: Dict = isDict(v) ? v : {}
@@ -273,6 +287,10 @@ export function validate<K extends Kind>(kind: K, data: unknown): { clean: DataO
   if (kind === 'crop') clean = checkCrop(data, errors) as unknown as Dict
   else {
     clean = { name: checkName(dget(data, 'name'), CONTENT.MAX_NAME, errors), price: checkPrice(dget(data, 'price'), errors) }
+    if (kind === 'skin' || kind === 'effect') {
+      // 기간제 값 (이슈 #159): 없으면 기본값, 0 이면 기간제로 팔지 않음
+      clean.rent_price = checkRentPrice(dget(data, 'rent_price', DEFAULTS.RENT_PRICE), errors)
+    }
     if (kind === 'skin') clean.colors = checkColors(dget(data, 'colors'), errors)
     else if (kind === 'effect') {
       const fps = intOf(dget(data, 'fps'))
@@ -699,6 +717,17 @@ export class ContentTables {
   sellable(kind: Kind, id: string): boolean {
     const e = kind === 'crop' ? this.cropByNameMap.get(id) : this.byId[kind]?.get(id)
     return e !== undefined && !e.hidden
+  }
+
+  /** 기간제(RENT_DAYS 일) 값 (이슈 #159). 기간제로 팔지 않으면 null: 스킨·효과가 아님, 팔 수 없음(표에 없음·숨김),
+   * 값(price)이 0(기본 스킨 등), rent_price 가 0. rent_price 가 없는 항목은 RENT_PRICE (파이썬 rent_price_of) */
+  rentPriceOf(kind: Kind, id: string): number | null {
+    if ((kind !== 'skin' && kind !== 'effect') || !this.sellable(kind, id)) return null
+    const d = this.byId[kind]?.get(id)?.data as Partial<SkinData> | undefined
+    const price = intOf(d?.price)
+    const rent = intOf(d?.rent_price ?? DEFAULTS.RENT_PRICE)
+    if (!price || price < 0 || !rent || rent < 0) return null
+    return rent
   }
 
   /** 목록에 보일 항목 (지금 표 순서): 숨기지 않은 것 + 숨겼어도 이미 가진 것.
