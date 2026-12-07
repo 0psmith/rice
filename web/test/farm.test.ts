@@ -77,13 +77,11 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
+      'table',
     ])
     expect(f).toEqual({
       coins: 0,
-      crops: [
-        { id: DAISY, level: 1, stage: 0, progress: 0.0 },
-        { id: RICE, level: 1, stage: 0, progress: 0.0 },
-      ],
+      crops: [{ id: DAISY, level: 1, stage: 0, progress: 0.0 }], // 레벨디자인 v2: 처음 작물은 데이지 하나
       auto: false,
       skins: ['green'],
       skin: 'green',
@@ -103,6 +101,7 @@ describe('newFarm', () => {
       basket: { cap: 100, crops: {} },
       life: { harvest: {}, animals: {}, coins: 0, gems: 0 },
       boosts: {},
+      table: FARM.TABLE_VERSION,
     })
   })
 
@@ -135,8 +134,14 @@ describe('cleanFarm (파이썬 tests/test_farm.py)', () => {
   })
 
   it('농장이 아닌 값은 새 농장이 된다', () => {
-    for (const bad of [null, [], 'x', {}, { crops: null }, 5, true, undefined]) {
+    for (const bad of [null, [], 'x', 5, true, undefined]) {
       expect(cleanFarm(bad), String(bad)).toEqual(newFarm())
+    }
+    // 표시(table)가 없는 기록이라 정리한 농장에도 표시가 없음 (Game 이 fitTable 로 옮기고 적음, 파이썬과 같음)
+    const fresh: Loose = loose(newFarm())
+    delete fresh.table
+    for (const bad of [{}, { crops: null }]) {
+      expect(cleanFarm(bad), JSON.stringify(bad)).toEqual(fresh)
     }
     expect(cleanFarmReport(null).problems).toEqual(['farm'])
     expect(cleanFarmReport({}).problems).toEqual([])
@@ -152,10 +157,10 @@ describe('cleanFarm (파이썬 tests/test_farm.py)', () => {
     ]
     const c = cleanFarm(f)
     const rice = CROPS.find((x) => x.name === RICE)!
-    expect(rice.levels.length).toBe(20)
+    expect(rice.levels.length).toBe(50)
     expect(c.crops).toEqual([
       { id: '없는 작물', level: 1, stage: 0, progress: 0.0 }, // 표에 없는 작물도 지우지 않음 (서버 콘텐츠)
-      { id: RICE, level: 20, stage: 3, progress: 0.0 }, // 최고 레벨로, 다 자랐으면 진행 0
+      { id: RICE, level: 50, stage: 3, progress: 0.0 }, // 최고 레벨로, 다 자랐으면 진행 0
       { id: WALNUT, level: 1, stage: 0, progress: 0.0 },
       { id: DAISY, level: 1, stage: 0, progress: 0.0 }, // 빠진 기본 작물은 뒤에 채움
     ])
@@ -200,8 +205,9 @@ describe('cleanFarm (파이썬 tests/test_farm.py)', () => {
     expect(c.exp).toBe(0)
     expect(c.fonts).toEqual(['default'])
     expect(c.animals).toEqual({})
-    expect(c.crops.map((st) => st.id)).toEqual([DAISY, RICE])
+    expect(c.crops.map((st) => st.id)).toEqual([DAISY])
     expect(c.crops[0]).toEqual({ id: DAISY, level: 3, stage: 1, progress: 4.0 })
+    expect('table' in c).toBe(false) // 표시가 없는 예전 기록 (Game 이 v2 로 옮김)
     expect(c.counts).toEqual({ keys: 0, clicks: 0 })
     expect(c.arcade).toEqual(ZERO_ARCADE)
     expect(c.season).toBe(1)
@@ -348,7 +354,7 @@ describe('파이썬 read_count / 실수 읽기 (숫자 모양 바꿔 읽기)', (
     const name40 = '😀'.repeat(40) // UTF-16 으로는 80칸이지만 글자는 40
     const name41 = '😀'.repeat(41)
     const c = cleanFarm({ crops: [{ id: name40 }, { id: name41 }] })
-    expect(c.crops.map((x) => x.id)).toEqual([name40, DAISY, RICE])
+    expect(c.crops.map((x) => x.id)).toEqual([name40, DAISY])
   })
 
   it('동물: 문자열·소수 마릿수, 0 마리는 조용히 빼고, 켠 동물은 가진 것만 칸 수까지', () => {
@@ -392,7 +398,7 @@ describe('모르는 id 와 dev 표시 (지우지 않음)', () => {
       font: 'mystery',
       dev: 'edited',
       foo: 1,
-      crops: [{ id: '망고', level: 3, stage: 1, progress: 5 }],
+      crops: [{ id: '구아바', level: 3, stage: 1, progress: 5 }],
     }
     const { farm, problems } = cleanFarmReport(d)
     expect(farm.skins).toEqual(['green', 'xmas'])
@@ -402,9 +408,8 @@ describe('모르는 id 와 dev 표시 (지우지 않음)', () => {
     expect(farm.font).toBe('mystery')
     expect(farm.dev).toBe('edited')
     expect(farm.crops).toEqual([
-      { id: '망고', level: 3, stage: 1, progress: 5.0 }, // 표에 없는 서버 작물
+      { id: '구아바', level: 3, stage: 1, progress: 5.0 }, // 표에 없는 서버 작물
       { id: DAISY, level: 1, stage: 0, progress: 0.0 },
-      { id: RICE, level: 1, stage: 0, progress: 0.0 },
     ])
     expect('foo' in farm).toBe(false)
     expect(problems).toEqual(['effects[2]'])
@@ -676,7 +681,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
 describe('작물 표 (knownCrops / fitCrops)', () => {
   it('knownCrops: 지금 표에 있는 작물만, 상태 그대로 (같은 객체)', () => {
     const f = newFarm()
-    f.crops.push({ id: '미래 작물', level: 3, stage: 0, progress: 0 })
+    f.crops.push(newCrop(RICE), { id: '미래 작물', level: 3, stage: 0, progress: 0 })
     const known = knownCrops(f, CROPS)
     expect(known.map((c) => c.id)).toEqual([DAISY, RICE])
     expect(known[0]).toBe(f.crops[0])
@@ -686,6 +691,7 @@ describe('작물 표 (knownCrops / fitCrops)', () => {
   it('fitCrops: 표의 최고 레벨 위는 잘라 맞추고 바뀌었으면 true, 표에 없는 작물은 건드리지 않는다', () => {
     const f = newFarm()
     const rice = CROPS.find((x) => x.name === RICE)!
+    f.crops.push(newCrop(RICE))
     f.crops[1].level = 99
     f.crops.push({ id: '미래 작물', level: 99, stage: 0, progress: 0 })
     expect(fitCrops(f, CROPS)).toBe(true)
@@ -724,7 +730,7 @@ describe('파이썬이 만든 정답 농장 (web/test/golden/*.json)', () => {
     expect(c.dev).toBe('edited')
     expect(c.animals).toEqual({ cat: 1, ghost_cat: 2 })
     expect(c.animal_on).toEqual(['ghost_cat'])
-    expect(c.crops.map((x) => x.id)).toEqual(['데이지', '망고', '쌀'])
+    expect(c.crops.map((x) => x.id)).toEqual(['데이지', '구아바', '쌀'])
   })
 
   for (const name of files) {

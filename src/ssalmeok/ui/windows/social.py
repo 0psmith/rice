@@ -6,13 +6,15 @@
   - 이번 시즌: 지금 시즌 시작일부터 친 수 (period_leaderboard 'season'). 위에 '<시즌 이름> · 12월 1일부터'(current_season).
     지난 시즌 보기와 내 기록 줄은 없습니다.
 - 친구: 닉네임으로 찾아 친구 요청, 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기)
-농장 요약은 레벨·총 입력·스킨과 가진 동물 그림(그림이 없으면 이름)입니다. 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
+농장 요약은 레벨·총 입력·스킨과, 그 사람이 마이페이지에서 정한 대표 작물·대표 동물(최대 5, 이슈 #156) 그림입니다.
+대표를 정하지 않았으면 가진 동물 앞 5마리 (view.mypage.other_farm). 로그인하지 않았으면 계정 창을 여는 버튼만 보입니다.
 서버가 '의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다 (까닭 svc.flag_reason 에 맞는 글, view.online.flag_texts).
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import FARM_ANIMAL, SOCIAL_LIST_H, SOCIAL_TABS
+from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.nickname import NicknameEdit
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
@@ -22,9 +24,9 @@ from ssalmeok.ui.windows.account import warn_row
 from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, SEASON, TOTAL, animal_name, back_button_text,
                                   farm_lines, flag_texts, has_back, kst_today, my_periods_text, period_cells, period_head,
                                   period_range, rank_cells, season_head)
+from ssalmeok.view.mypage import crop_label, other_animal_head, other_farm
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
-FARM_ANIMALS_MAX = 40           # 농장 요약에 보여 줄 동물 수
 
 
 class SocialWindow(RowsMixin, PopupWindow):
@@ -570,14 +572,31 @@ class SocialWindow(RowsMixin, PopupWindow):
             gl.addWidget(label(name, "lsub"), i // 2, (i % 2) * 2)
             gl.addWidget(label(value, "ltext"), i // 2, (i % 2) * 2 + 1)
         vl.addWidget(info)
-        animals = [a for a in (data.get("animals") or []) if isinstance(a, str)][:FARM_ANIMALS_MAX]
+        show = other_farm(data)             # 대표 작물·동물 (대표를 정하지 않았으면 동물 앞 5마리, 이슈 #156)
+        if show["crop"]:
+            row = clear(QWidget())
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 4, 0, 0)
+            rl.setSpacing(6)
+            rl.addWidget(label("대표 작물", "lsub"))
+            pm = crop_pixmap(show["crop"], 3, FARM_ANIMAL)
+            if pm is not None:
+                pic = clear(QLabel())
+                pic.setPixmap(pm)
+                pic.setFixedSize(FARM_ANIMAL + 4, FARM_ANIMAL + 4)
+                pic.setAlignment(Qt.AlignCenter)
+                rl.addWidget(pic)
+            rl.addWidget(label(crop_label(show["crop"], show["crop_level"]), "ltext"))
+            rl.addStretch(1)
+            vl.addWidget(row)
+        animals = show["animals"]
         if animals:
             grid = clear(QWidget())
-            ag = QGridLayout(grid)
+            ag = QHBoxLayout(grid)
             ag.setContentsMargins(0, 4, 0, 0)
             ag.setSpacing(4)
-            cols = 10
-            for i, aid in enumerate(animals):
+            ag.addWidget(label(other_animal_head(show), "lsub"))
+            for aid in animals:
                 pm = self.animal_picture(aid)
                 if pm is not None:
                     pic = QLabel()
@@ -588,7 +607,7 @@ class SocialWindow(RowsMixin, PopupWindow):
                 else:
                     pic = label(animal_name(aid), "tiny")
                 set_tip(pic, animal_name(aid))
-                ag.addWidget(pic, i // cols, i % cols)
-            ag.setColumnStretch(cols, 1)
+                ag.addWidget(pic)
+            ag.addStretch(1)
             vl.addWidget(grid)
         lay.addWidget(fr)

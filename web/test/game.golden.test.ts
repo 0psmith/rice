@@ -104,6 +104,8 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return game.sell(s.name as string)
     case 'basket':
       return { used: game.basketUsed(), cap: game.basketCap(), free: game.basketFree(), value: game.basketValue(), price: game.basketPrice() }
+    case 'table_moved':
+      return game.tableMoved
     default:
       throw new Error(`모르는 단계: ${s.op}`)
   }

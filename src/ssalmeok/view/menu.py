@@ -4,7 +4,7 @@
 준비됐는지(ready)와 온라인 기능인지(online)를 적습니다. 새 창이 생기면 그 항목의 ready 를 켜고 동작만 이으면 됩니다."""
 
 SOON = "준비 중"                     # 아직 만들지 않은 항목 표시
-OFFLINE = "온라인 꺼짐"              # 온라인 기능을 쓸 수 없는 판(서버 주소·키 없음)에서 마이페이지·순위 표시
+OFFLINE = "온라인 꺼짐"              # 온라인 기능을 쓸 수 없는 판(서버 주소·키 없음)에서 순위 표시
 MENU_COLS = 3                        # 펼침 판 한 줄 칸 수 (3 x 3)
 
 # 대메뉴 항목 (화면 순서: 위 줄부터 왼쪽 -> 오른쪽)
@@ -12,7 +12,8 @@ MENU_ITEMS = (
     {"id": "basket", "name": "바구니", "icon": "basket", "ready": True, "online": False},
     {"id": "shop", "name": "상점", "icon": "shop", "ready": True, "online": False},
     {"id": "gacha", "name": "뽑기", "icon": "gacha", "ready": True, "online": False},
-    {"id": "account", "name": "마이페이지", "icon": "friends", "ready": True, "online": True},   # 마이페이지 창이 생기기 전까지 계정 창을 엶 (이슈 #155)
+    # 마이페이지 창 (이슈 #156). 온라인 기능이 없어도 열려 내 통계를 보이므로 online 이 아님 (대표 고르기만 창 안에서 막힘)
+    {"id": "account", "name": "마이페이지", "icon": "friends", "ready": True, "online": False},
     {"id": "arcade", "name": "오락실", "icon": "arcade", "ready": True, "online": False},
     {"id": "achievements", "name": "도전과제", "icon": "trophy", "ready": False, "online": False},
     {"id": "ranking", "name": "순위", "icon": "stats", "ready": True, "online": True},

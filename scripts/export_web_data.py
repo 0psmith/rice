@@ -8,7 +8,7 @@ import pathlib
 
 from ssalmeok.core import animals, content, farm
 from ssalmeok.core.balance import arcade as arcade_balance
-from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, levels, macro, rates, shake
+from ssalmeok.core.balance import basket, boosts, cosmetics, crops, gacha, legacy_v1, levels, macro, rates, shake
 from ssalmeok.core.game import (BATCH_SPREAD_MAX, CARRY_LEVEL_MAX_SECS, REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS,
                                 REMOTE_MAX_PRESSES)
 from ssalmeok.net import config
@@ -113,7 +113,10 @@ def build():
                  "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern,
                  "LIFE_MAPS": list(farm.LIFE_MAPS), "LIFE_SUMS": list(farm.LIFE_SUMS),
                  "BOOST_KINDS": list(farm.BOOST_KINDS), "BOOST_UNTIL_MAX": farm.BOOST_UNTIL_MAX,
-                 "BOOST_MULT_MAX": farm.BOOST_MULT_MAX},
+                 "BOOST_MULT_MAX": farm.BOOST_MULT_MAX,
+                 "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX},
+        # 레벨디자인 v1 작물 표 (core/balance/legacy_v1.py, 이슈 #153): v1 기록을 v2 로 옮길 때 환불 코인 셈에만 씀
+        "legacy_crops": plain(legacy_v1.CROPS_V1),
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).
         "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
         # 바구니 (core/balance/basket.py): 칸 수·확장 가격·그림 단계, 농장 basket 정리에 쓰는 상한

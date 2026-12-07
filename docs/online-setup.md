@@ -42,6 +42,7 @@
    - `20261226000000_welcome_mail.sql`: 환영 우편(이슈 #112). 표 `private.mail_welcome`(새 계정에 넣을 우편 목록)을 만들고, 보낸 관리자 없는(`created_by` null) 전체 우편 '달팽이 선물'(물건 `animal` `snail` 1마리, 기한 없음)을 **지금 프로필이 있는 계정마다** 넣고, 새 프로필이 생기면 같은 우편을 넣는 트리거 `profiles_welcome_mail`을 더합니다. `mail_inbox`를 다시 만들어 운영 우편 줄에 `sender`(서버가 보낸 우편이면 `'SYSTEM'`, 관리자 우편이면 null) 칸만 더합니다(예전 앱은 이 칸을 버리고 보통 운영 우편으로 받음). **`20261222000000_mail.sql` 뒤에** 올려야 합니다. **2026-12-07 실제 서버에 올림**(2.11.0 게시 때 `db push`). 올리는 순간 우편이 나가므로, 달팽이 펫이 서버 `pets` 표에서 숨김(`hidden`)이면 먼저 콘텐츠 관리 창 펫 탭에서 [다시 보이기]를 합니다(숨겨도 받는 데는 문제없지만 뽑기에는 나오지 않음).
    - `20261227000000_whack_points.sql`: 두더지 잡기 기본 점수 10 → 30(이슈 #122). `private.arcade_check_whack`의 점수 상한만 3배로 넓힙니다(예전 앱의 점수도 그대로 받음). **새 앱보다 먼저** 올려야 합니다(안 올린 서버는 새 앱의 높은 점수를 `score`로 거절해 보석·순위가 없음). **2026-12-07 실제 서버에 올림**(2.11.0 게시 때 `db push`).
    - `20261228000000_clear_flag_dev.sql`: 관리 창 [풀기](`admin_clear_flag`)가 `saves.farm`의 `dev` 표시도 지움(이슈 #131). 안 지우면 `debug`·`edited` 표시가 남은 기록이 다음 올리기에서 다시 표시됨. 점검은 `supabase/tests/11_admin.test.sql`. 아직 서버에 올리지 않음(2.11.1 게시 때 `db push`).
+   - `20261230000000_showcase.sql`: 마이페이지 대표 작물·동물(이슈 #156). 표 `showcase`(사람마다 대표 작물 하나·대표 동물 5마리까지)와 `set_showcase`, `my_showcase`를 새로 만들고, `friend_farm`을 다시 만들어 `animals`를 대표 동물(없으면 앞의 5마리)로 줄이고 `showcase` 칸을 더합니다(돌려주는 모양은 같아 예전 앱도 그대로 읽음). 아직 서버에 올리지 않음(게시 때 `db push`). 올리기 전에는 새 앱의 마이페이지가 `my_showcase` 404를 받고 대표 고르기만 조용히 꺼집니다.
    - 오류가 나면 아무것도 바뀌지 않은 상태입니다. 오류 글을 그대로 개발 담당에게 보여 주세요.
    - 같은 파일을 두 번 실행하면 "already exists" 오류가 납니다. 이미 된 것이니 걱정하지 않아도 됩니다.
 
@@ -331,7 +332,9 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `remove_friend(other uuid)` | 없음. 보낸 요청 취소도 이것으로 하고, 관계가 없어도 오류가 나지 않음 |
 | `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
 | `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
-| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`animals`는 배열, `day_*` 칸은 뺌). 기록이 없으면 `null` |
+| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`day_*`·`keys_all`·`clicks_all` 칸은 뺌). 기록이 없으면 `null`. `animals`는 대표 동물 중 아직 가진 것(고른 순서), 대표가 없으면 가진 동물 앞의 5마리. `showcase`는 대표를 정한 적이 없으면 `null`, 있으면 `{crop(아직 가진 대표 작물 또는 null), crop_level, animals}`(`20261230000000_showcase.sql`) |
+| `set_showcase(p_crop text = null, p_animals text[] = '{}')` | `{crop, animals}`. 마이페이지 대표 작물 하나·대표 동물 5마리까지. 서버 기록(`saves.farm`)에 있는 것만(작물은 가졌는지만 보고 만렙은 앱이 확인). 둘 다 비우면 줄을 지움(정하지 않은 것과 같음). 프로필이 있어야 함 |
+| `my_showcase()` | `{crop, animals}`. 정한 적이 없으면 `{crop: null, animals: []}` |
 | `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null, p_gems bigint = 0)` | `{presses, clicks, gems, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고(보석도) `applied: false`. 한 번에 키 입력 200000, 클릭 20000, 보석 100까지. `p_gems`를 모르는 예전 앱의 호출도 그대로 됨 |
 | `report_device(p_device_id text, p_device_name text, p_app_version text, p_os text, p_edition text)` | 없음. 이 기기 줄을 넣거나 고치고 `last_seen`을 지금으로. `null`로 보낸 칸은 전 값을 그대로 둠. 이름은 100자로 자름. 새 기기가 21번째면 가장 오래 보지 못한 줄을 지움 |
 | `touch_save(p_device_id text)` | 이 기기가 `saves.device_id`면 `updated_at`을 새로 하고 그 시각, 아니면 `null`. 기록 내용·순위 요약은 그대로 |
@@ -482,7 +485,7 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `nickname_invalid` | `create_profile`, profiles PATCH | 앞뒤 공백을 자른 뒤 2~12자가 아니거나, 제어 문자·보이지 않는 글자가 있음 |
 | `nickname_taken` | `create_profile`, profiles PATCH | 대소문자 상관없이 같은 닉네임이 있음 |
 | `profile_exists` | `create_profile` | 이미 프로필이 있음 |
-| `no_profile` | `send_friend_request` | 내 프로필이 아직 없음 |
+| `no_profile` | `send_friend_request`, `set_showcase` | 내 프로필이 아직 없음 |
 | `not_owner` | `set_role` | owner가 아님 |
 | `role_invalid` | `set_role` | `user`/`admin`/`owner`가 아님 (`pet_admin`도 거절) |
 | `last_owner` | `set_role` | 마지막 owner를 내리려 함 |
@@ -492,6 +495,8 @@ DB(RPC·REST)의 오류는 HTTP 400과 `{"code": "P0001", "message": "<코드>"}
 | `already_requested` | `send_friend_request` | 이미 보낸 요청이 있음 |
 | `too_many_requests` | `send_friend_request` | 보낸 대기 중 요청이 50개 이상 |
 | `not_friend` | `friend_farm` | 수락된 친구가 아님 |
+| `showcase_invalid` | `set_showcase` | 동물이 5마리 넘음·겹침, id 모양이 틀림, 작물 이름이 비었거나 40자 초과 |
+| `showcase_not_owned` | `set_showcase` | 서버 기록(`saves.farm`)에 없는 작물·동물(기록이 없어도) |
 | `scope_invalid` | `leaderboard` | `global`/`friends`가 아님 |
 | `pet_invalid` | pets 쓰기 | `motions` 모양이 틀림 |
 | `pet_id_immutable` | pets 고치기 | `id`를 바꾸려 함 |

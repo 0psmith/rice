@@ -14,7 +14,7 @@ from online_fake import FakeCloud  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core import content as C  # noqa: E402
-from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.core.farm import new_crop, new_farm  # noqa: E402
 from ssalmeok.net.content import ContentCache  # noqa: E402
 from ssalmeok.net.pets import PetCache  # noqa: E402
 from ssalmeok.ui import content_sync, pet_sync  # noqa: E402
@@ -90,30 +90,30 @@ class ContentUICase(WindowCase):
 class StartupTest(ContentUICase):
     def farm(self):
         f = new_farm()
-        f["crops"].append({"id": "블루베리", "level": 2, "stage": 3, "progress": 0.0})
+        f["crops"].append({"id": "구스베리", "level": 2, "stage": 3, "progress": 0.0})
         f["skins"].append("neon")
         f["skin"] = "neon"
         f["coins"] = 5000
         return f
 
     def test_cache_applied_before_farm_is_read(self):
-        self.cloud.put_content("crop", "blueberry", crop_data(levels=((50, 0), (60, 100), (70, 200))), crop_files())
+        self.cloud.put_content("crop", "gooseberry", crop_data(levels=((50, 0), (60, 100), (70, 200))), crop_files())
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files((200, 0, 0)))
         self.prepare_cache()
-        self.assertNotIn("블루베리", C.CROP_BY_NAME)
+        self.assertNotIn("구스베리", C.CROP_BY_NAME)
         self.write_save(123, {}, self.farm())
         seen = []
         real_load = store.load
 
         def load(*a, **kw):
-            seen.append(("블루베리" in C.CROP_BY_NAME, "neon" in C.SKIN_BY_ID))
+            seen.append(("구스베리" in C.CROP_BY_NAME, "neon" in C.SKIN_BY_ID))
             return real_load(*a, **kw)
 
         with mock.patch("ssalmeok.ui.controller.load", load):
             win = self.make_window()
         self.assertEqual(seen, [(True, True)])
-        self.assertIn("블루베리", [st["id"] for st in win.game.crops()])
-        self.assertIn("블루베리", win.strip.card_ids())
+        self.assertIn("구스베리", [st["id"] for st in win.game.crops()])
+        self.assertIn("구스베리", win.strip.card_ids())
         self.assertEqual(win.ctl.look_ids()[0], "neon")
         win.show()
         APP.processEvents()
@@ -125,15 +125,15 @@ class StartupTest(ContentUICase):
         win = self.make_window()
         win.show()
         APP.processEvents()
-        self.assertNotIn("블루베리", [st["id"] for st in win.game.crops()])
-        self.assertNotIn("블루베리", win.strip.card_ids())
+        self.assertNotIn("구스베리", [st["id"] for st in win.game.crops()])
+        self.assertNotIn("구스베리", win.strip.card_ids())
         self.assertEqual(win.ctl.look_ids()[0], "neon")                 # 고른 것은 그대로, 모양만 기본
         self.assertIsNone(win.backdrop.bg_pixmap())
         self.assertEqual(style.skin_colors("neon"), style.skin_colors("green"))
         win.ctl.debug_add(presses=1000)                                 # 자라기·저장 (표에 없는 작물은 그대로)
         win.ctl.save_now()
         farm = self.read_save()["farm"]
-        self.assertIn({"id": "블루베리", "level": 2, "stage": 3, "progress": 0.0}, farm["crops"])
+        self.assertIn({"id": "구스베리", "level": 2, "stage": 3, "progress": 0.0}, farm["crops"])
         self.assertEqual((farm["skins"], farm["skin"]), (["green", "neon"], "neon"))
         self.shot(win, "startup_without_cache.png")
 
@@ -149,7 +149,7 @@ class LiveApplyTest(ContentUICase):
         got = []
         win.ctl.changed.connect(got.append)
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files((220, 20, 20)))
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files((10, 10, 230)))
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files((10, 10, 230)))
         self.cloud.put_content("font", "srvfont", font_data(), {"font": font_bytes()})
         blue = C.bundled_item("skin", "blue")
         self.cloud.put_content("skin", "blue", dict(blue["data"], price=4321))
@@ -166,8 +166,8 @@ class LiveApplyTest(ContentUICase):
         self.assertEqual(rgb(win.backdrop.bg_pixmap()), (220, 20, 20))
         # 작물: 상점 새 작물에 그림과 가격
         rows = self.shop_rows(win, "crop_new")
-        self.assertEqual(rows["블루베리"]["price"], 100)
-        self.assertEqual(rgb(crop_pixmap("블루베리", 3, 32)), (10, 10, 230))
+        self.assertEqual(rows["구스베리"]["price"], 100)
+        self.assertEqual(rgb(crop_pixmap("구스베리", 3, 32)), (10, 10, 230))
         # 글꼴: 등록되어 살 수 있음
         self.assertTrue(C.FONT_BY_ID["srvfont"]["ok"])
         self.assertEqual(style.FAMILY["srvfont"], "Do Hyeon")
@@ -189,10 +189,10 @@ class LiveApplyTest(ContentUICase):
         APP.processEvents()
         self.shot(shop, "shop_price_change.png")
         # 작물을 사면 카드에 그림
-        self.assertTrue(win.game.buy("crop", "블루베리"))
+        self.assertTrue(win.game.buy("crop", "구스베리"))
         win.ctl.emit({"crops", "money"})
         APP.processEvents()
-        self.assertIn("블루베리", win.strip.card_ids())
+        self.assertIn("구스베리", win.strip.card_ids())
         self.shot(win, "live_server_skin_and_crop.png")
         # 쓰고 있는 스킨의 그림이 서버에서 바뀌면 다시 받아 바로 반영
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files((20, 200, 20)), rev=2)
@@ -209,8 +209,8 @@ class LiveApplyTest(ContentUICase):
         APP.processEvents()
         self.assertIsNone(win.backdrop.bg_pixmap())
         self.assertEqual(win.game.farm["skin"], "neon")
-        self.assertNotIn("블루베리", win.strip.card_ids())
-        self.assertIn("블루베리", [st["id"] for st in win.game.farm["crops"]])
+        self.assertNotIn("구스베리", win.strip.card_ids())
+        self.assertIn("구스베리", [st["id"] for st in win.game.farm["crops"]])
         self.shot(win, "content_removed_fallback.png")
 
     def test_preview_of_hidden_item_is_dropped(self):
@@ -225,7 +225,7 @@ class LiveApplyTest(ContentUICase):
 
     def test_levels_shrink_fits_crop_level(self):
         f = new_farm()
-        f["crops"][1]["level"] = 15                                     # 쌀 Lv.15
+        f["crops"].append(dict(new_crop("쌀"), level=15))               # 쌀 Lv.15
         self.write_save(0, {}, f)
         win = self.make_window()
         rice = C.bundled_item("crop", "rice")

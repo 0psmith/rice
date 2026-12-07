@@ -70,10 +70,10 @@ class ViewTest(unittest.TestCase):
             rows = A.rows_from_live(kind)
             self.assertEqual([r["id"] for r in rows], [b["id"] for b in C.bundled(kind)])
             self.assertTrue(all(A.badges(r) == [A.BUNDLED] for r in rows))
-        rice = next(r for r in A.rows_from_live("crop") if r["id"] == "rice")
-        self.assertEqual(A.row_title(rice), "쌀")
-        self.assertIn("Lv.1 해금", A.row_desc(rice))
-        self.assertIn("무료", A.row_desc(rice))
+        daisy = next(r for r in A.rows_from_live("crop") if r["id"] == "daisy")
+        self.assertEqual(A.row_title(daisy), "데이지")
+        self.assertIn("Lv.1 해금", A.row_desc(daisy))
+        self.assertIn("무료", A.row_desc(daisy))
 
     def test_server_rows_merge(self):
         blue = C.bundled_item("skin", "blue")
@@ -127,9 +127,9 @@ class ViewTest(unittest.TestCase):
         slots = {s: A.slot_state(write_png(self.tmp, f"{s}.png", 32, 32)) for s in C.SLOTS["crop"]}
         _, errors = A.check("crop", "nut2", cform, slots, True, A.rows_from_live("crop"))
         self.assertEqual(errors, ["'호두' 은 이미 다른 작물이 쓰는 이름이에요"])
-        cform["name"] = "블루베리"
+        cform["name"] = "구스베리"
         cform["levels"] = [["10", "5"]]
-        _, errors = A.check("crop", "blueberry", cform, slots, True, A.rows_from_live("crop"))
+        _, errors = A.check("crop", "gooseberry", cform, slots, True, A.rows_from_live("crop"))
         self.assertEqual(errors, ["레벨 1 의 올리는 비용은 0 이어야 해요"])
 
     def test_slots(self):
@@ -480,7 +480,7 @@ class CropTest(ContentAdminCase):
         with mock.patch.object(cw, "confirm", return_value=True) as ask:
             self.assertTrue(ed.save())
             self.idle()
-        self.assertIn("300코인에서 450코인(으)로", ask.call_args[0][1])
+        self.assertIn("1,700,000코인에서 450코인(으)로", ask.call_args[0][1])
         row = self.cloud.content[("crop", "walnut")]
         self.assertEqual((row["data"]["name"], row["data"]["price"]), ("호두", 450))
         self.assertEqual(set(row["files"]), {"seed", "growing", "harvest"})   # 처음 올릴 때 내장 그림째
@@ -492,10 +492,10 @@ class CropTest(ContentAdminCase):
         cw.new_item()
         ed = cw.editor
         self.assertFalse(ed.fields["name"].isReadOnly())
-        ed.fields["id"].setText("blueberry")
+        ed.fields["id"].setText("gooseberry")
         ed.fields["name"].setText("호두")
         self.assertIn("'호두' 은 이미 다른 작물이 쓰는 이름이에요", ed.problems)
-        ed.fields["name"].setText("블루베리")
+        ed.fields["name"].setText("구스베리")
         n = len(ed.form["levels"])
         ed.levels.add()
         self.assertEqual(len(ed.form["levels"]), n + 1)
@@ -512,14 +512,14 @@ class CropTest(ContentAdminCase):
         self.assertEqual(ed.problems, [])
         self.assertTrue(ed.save())
         self.idle()
-        row = self.cloud.content[("crop", "blueberry")]
-        self.assertEqual(row["data"]["name"], "블루베리")
-        ed = self.edit(cw, "crop", "blueberry")                         # 서버에 생긴 작물도 이름 잠금
+        row = self.cloud.content[("crop", "gooseberry")]
+        self.assertEqual(row["data"]["name"], "구스베리")
+        ed = self.edit(cw, "crop", "gooseberry")                         # 서버에 생긴 작물도 이름 잠금
         self.assertTrue(ed.fields["name"].isReadOnly())
 
     def test_starter_crop_cannot_hide(self):
         win, cw = self.open_content()
-        ed = self.edit(cw, "crop", "rice")
+        ed = self.edit(cw, "crop", "daisy")
         self.assertFalse(ed.hide_btn.isEnabled())
         self.assertEqual(ed.hide_why.text(), "처음부터 가지고 시작하는 작물은 숨길 수 없어요")
 

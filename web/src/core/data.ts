@@ -90,6 +90,21 @@ export interface FarmConsts {
   BOOST_UNTIL_MAX: number
   /** 농장 boosts 레벨 부스터 배수의 상한 (모양 확인용, 파이썬 farm.BOOST_MULT_MAX) */
   BOOST_MULT_MAX: number
+  /** 코인 값의 상한 (바구니 작물마다의 coins, life.coins. 파이썬 farm.COIN_MAX) */
+  COIN_MAX: number
+  /** 농장 'table': 지금 레벨디자인 표의 판 번호 (파이썬 farm.TABLE_VERSION, 이슈 #153) */
+  TABLE_VERSION: number
+  /** 'table' 로 받아 두는 가장 큰 번호 (파이썬 farm.TABLE_MAX) */
+  TABLE_MAX: number
+}
+
+/** 레벨디자인 v1 작물 한 줄 (파이썬 core/balance/legacy_v1.py 의 CROPS_V1). levels[i] = [i+1 레벨 수확 코인, i+1 레벨로 올리는 비용] */
+export interface LegacyCropRow {
+  name: string
+  unlock: number
+  price: number
+  steps: number[]
+  levels: number[][]
 }
 
 /** 바구니 숫자 (core/balance/basket.py). BASKET_PRICES[i]: (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 코인.
@@ -130,6 +145,8 @@ export const BUNDLED: { skin: BundledRow[]; effect: BundledRow[]; font: BundledR
 export const ANIMALS: AnimalRow[] = raw.animals
 export const SERVER: { url: string; key: string; providers: string[] } = raw.server
 export const FARM: FarmConsts = raw.farm
+/** 레벨디자인 v1 작물 표 (v1 기록을 v2 로 옮길 때 환불 코인 셈에만 씀) */
+export const LEGACY_CROPS: LegacyCropRow[] = raw.legacy_crops
 export const GACHA: GachaConsts = raw.gacha
 /** 농장 arcade 를 정리할 때 쓰는 숫자 */
 export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade

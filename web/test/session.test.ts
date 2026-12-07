@@ -150,9 +150,10 @@ describe('입력을 받는 때', () => {
     const t = c.makeTab()
     await started(t)
     const g = t.s.game
+    g.farm.crops.push({ id: '쌀', level: 1, stage: 0, progress: 0.0 }) // 레벨디자인 v2: 처음 작물은 데이지뿐이라 쌀을 더함
     const [a, b] = g.crops()
     g.farm.basket.crops[a.id] = { n: { '1': 60 }, coins: 600 }
-    g.farm.basket.crops['망고'] = { n: { '3': 40 }, coins: 4000 } // 표에 없는 작물도 팔 수 있음
+    g.farm.basket.crops['구아바'] = { n: { '3': 40 }, coins: 4000 } // 표에 없는 작물도 팔 수 있음
     t.s.save()
     b.stage = 3
     const saved = c.storage.getItem('ssalmeok:record')
@@ -176,6 +177,7 @@ describe('입력을 받는 때', () => {
     const off = t.s.onHarvest(() => n++)
     t.s.press()
     expect(n).toBe(0)
+    g.farm.crops.push({ id: '쌀', level: 1, stage: 0, progress: 0.0 }) // 레벨디자인 v2: 처음 작물은 데이지뿐이라 쌀을 더함
     const [a, b] = g.crops()
     a.stage = 3
     t.s.harvest(a.id)
@@ -187,7 +189,7 @@ describe('입력을 받는 때', () => {
     t.s.press() // 터치로 자라며 자동 수확
     expect(n).toBe(2)
     g.farm.auto = false
-    g.farm.basket.crops['망고'] = { n: { '3': g.basketCap() }, coins: 1 }
+    g.farm.basket.crops['구아바'] = { n: { '3': g.basketCap() }, coins: 1 }
     b.stage = 3
     expect(t.s.harvest(b.id)).toBe('full')
     expect(n).toBe(2)

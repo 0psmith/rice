@@ -21,6 +21,7 @@ import re
 
 from ssalmeok.core.balance import cosmetics as _cos
 from ssalmeok.core.balance import crops as _crops
+from ssalmeok.core.balance import level_design as _design
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.petfiles import PetError, gif_info_bytes, png_info_bytes
 from ssalmeok.paths import resource_path
@@ -60,9 +61,8 @@ FONT_DIR = _cos.FONT_DIR                # resources/fonts/<file>
 IMG_DIR = "images"                      # resources/images/<작물 키>_{1_seed,3_growing,4_harvest}.png, 새싹은 sprout.png
 SHEET_EXTS = ("png", "jpg", "jpeg", "webp")
 # 내장 작물 이름 -> 그림 이름(내장 작물의 id). 서버 작물은 id 가 그림 폴더 이름입니다.
-CROP_IMG = {"데이지": "daisy", "쌀": "rice", "호두": "walnut", "밤": "chestnut", "딸기": "strawberry",
-            "인삼": "ginseng", "고추": "pepper", "배": "pear", "사과": "apple", "마늘": "garlic",
-            "고구마": "sweetpotato", "별": "star"}
+# 레벨디자인 v2 표(core/balance/level_design.py, xlsx 의 '그림 id' 칸)에서 만듭니다 (101종, 예전 12종의 id 는 그대로).
+CROP_IMG = {c["name"]: c["id"] for c in _design.CROPS}
 CROP_SLOT_FILE = {"seed": "{c}_1_seed", "growing": "{c}_3_growing", "harvest": "{c}_4_harvest"}
 STAGE_SLOTS = ("seed", None, "growing", "harvest")     # 작물 단계(0~3) -> 그림 칸. 새싹(1)은 모든 작물이 SPROUT 를 같이 씀
 SPROUT = "sprout"

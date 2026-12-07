@@ -18,7 +18,7 @@ _spec.loader.exec_module(wg)
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_boosts"]
+         "farm_life", "farm_boosts", "farm_table"]
 
 
 def load(name):
@@ -274,12 +274,12 @@ class ScenarioTest(unittest.TestCase):
     def test_unknown_ids_stay(self):
         g = load("unknown_ids")
         last = g["after"][-1]["farm"]
-        self.assertIn("망고", [c["id"] for c in last["crops"]])
+        self.assertIn("구아바", [c["id"] for c in last["crops"]])
         self.assertIn("neon_x", last["skins"])
         self.assertEqual(last["dev"], "edited")
         self.assertIn("ghost_cat", last["animals"])
-        mango = next(c for c in last["crops"] if c["id"] == "망고")
-        self.assertEqual((mango["stage"], mango["progress"], mango["level"]), (1, 5.0, 3))   # 자라지 않음
+        guava = next(c for c in last["crops"] if c["id"] == "구아바")
+        self.assertEqual((guava["stage"], guava["progress"], guava["level"]), (1, 5.0, 3))   # 자라지 않음
 
     def test_farm_arcade_by_game(self):
         """오락실 게임별 셈(arcade.by_game): 있음·없음(채움)·망가짐·gems 보다 큼·이상한 키를 모두 다루고, 읽어 들인 뒤 남음"""
@@ -309,7 +309,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertTrue(any(isinstance(r, int) and r > 0 for r in harvests))
         sold = [r for _, r in results(g, "sell")]
         self.assertIn(None, sold)
-        self.assertIn(777, sold)                                        # 표에 없는 작물(망고)도 적힌 값으로 팜
+        self.assertIn(777, sold)                                        # 표에 없는 작물(구아바)도 적힌 값으로 팜
         remote = [r["harvested"] for _, r in results(g, "remote")]
         self.assertIn(5, remote)                                        # 남은 칸 5: 앞의 5개만
         self.assertIn(100, remote)                                      # 빈 바구니 100칸을 다 채우고 멈춤
@@ -333,7 +333,7 @@ class ScenarioTest(unittest.TestCase):
         caps = {r["farm"]["basket"]["cap"] for _, r in cleaned}
         self.assertTrue({100, 200, 1900, 2000} <= caps)
         names = {n for _, r in cleaned for n in r["farm"]["basket"]["crops"]}
-        self.assertTrue({"망고", "__proto__", "constructor"} <= names)
+        self.assertTrue({"구아바", "__proto__", "constructor"} <= names)
         self.assertTrue(any(r["problems"] == ["basket"] and not r["farm"]["basket"]["crops"] for _, r in cleaned))
 
     def test_farm_life(self):
@@ -343,7 +343,7 @@ class ScenarioTest(unittest.TestCase):
         problems = {p for _, r in results(g, "clean") for p in r["problems"]}
         self.assertTrue({"life", "life.harvest", "life.animals", "life.coins", "life.gems", "life.harvest.", "life.animals.x"} <= problems)
         names = {n for _, r in results(g, "clean") for n in r["farm"]["life"]["harvest"]}
-        self.assertTrue({"망고", "__proto__"} <= names)
+        self.assertTrue({"구아바", "__proto__"} <= names)
         loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
         self.assertEqual(g["after"][loads[0]]["farm"]["life"]["animals"], {"cat": 3, "ghost_cat": 2})
         harvests = [(s["name"], r, g["after"][i]["farm"]["life"]["harvest"]) for i, (s, r) in
@@ -379,6 +379,31 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(after[loads[2] + 2]["farm"]["boosts"]["crop"]["id"], "b2")                  # 사면 덮어씀
         season = next(i for i, s in enumerate(steps) if s["op"] == "season")
         self.assertEqual(after[season]["farm"]["boosts"], after[season - 1]["farm"]["boosts"])
+
+    def test_farm_table(self):
+        """레벨디자인 v2 로 옮기기 (이슈 #153): 표시 정리, 회수·환불, 한 번만, 해금 레벨 경계, 시즌 초기화 뒤에도 표시"""
+        g = load("farm_table")
+        cleaned = results(g, "clean")
+        self.assertEqual([("table" in r["farm"], r["farm"].get("table"), r["problems"]) for _, r in cleaned], [
+            (False, None, []), (True, 2, []), (True, 1, []), (True, 3, []), (True, 10 ** 6, []), (False, None, ["table"]),
+            (False, None, ["table"]), (False, None, ["table"]), (True, 2, []), (False, None, ["table"]),
+            (False, None, ["table"]), (False, None, ["table"]), (False, None, ["table"]), (False, None, ["table"])])
+        moved = [r for _, r in results(g, "table_moved")]
+        refund = 300 + 800 + 1300 + 6100000 + 890000 + 445800000       # 호두 Lv3 + 고구마 Lv2 + 별(예전 최고 20 까지)
+        first = {"crops": ["호두", "고구마", "별"], "coins": refund}
+        self.assertEqual(moved, [first, None, first, first, None, {"crops": [], "coins": 0}, {"crops": [], "coins": 0},
+                                 {"crops": [], "coins": 0}, {"crops": ["쌀"], "coins": 100 + 170 + 250}, {"crops": ["쌀"], "coins": 0}])
+        loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
+        farm = g["after"][loads[0]]["farm"]
+        self.assertEqual([c["id"] for c in farm["crops"]], ["데이지", "쌀", "감자", "구아바"])
+        self.assertEqual(farm["crops"][1], {"id": "쌀", "level": 3, "stage": 2, "progress": 7.0})
+        self.assertEqual((farm["coins"], farm["auto"], farm["table"]), (1000 + refund, True, 2))
+        self.assertEqual(farm["basket"], {"cap": 300, "crops": {"호두": {"n": {"3": 2}, "coins": 300}}})
+        self.assertEqual(farm["life"]["coins"], 77)                     # 환불은 번 코인이 아님
+        self.assertEqual(g["after"][loads[1]]["farm"]["crops"], g["steps"][loads[1]]["data"]["crops"])
+        seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
+        self.assertEqual(g["after"][seasons[0]]["farm"]["table"], 2)
+        self.assertTrue(all(a["farm"]["table"] == 2 for a in g["after"][loads[0]:]))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.cosmetics import EFFECTS, FONTS, SKINS
 from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.core.balance.levels import LEVELS
-from ssalmeok.core.farm import new_farm
+from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.view.gacha import dex_cells
 from ssalmeok.view.info import crop_rows, level_rows
@@ -17,10 +17,11 @@ NO_ART = lambda sid: False                     # noqa: E731  (배경 그림 없�
 
 def sample_game():
     f = new_farm()
-    f.update({"coins": 1000, "gems": 3, "exp": LEVELS[9], "skins": ["green", "blue"], "skin": "blue",
+    f.update({"coins": 2000, "gems": 3, "exp": LEVELS[19], "skins": ["green", "blue"], "skin": "blue",
               "effects": ["rain"], "animals": {ANIMALS[0]["id"]: 2, ANIMALS[1]["id"]: 1},
               "animal_on": [ANIMALS[0]["id"]]})
-    f["crops"][0]["level"] = 20
+    f["crops"][0]["level"] = 50                     # 데이지 최고 레벨
+    f["crops"].append(new_crop("쌀"))               # 10레벨에 산 쌀 (레벨디자인 v2)
     return Game(f, clock=lambda: 1000.0)
 
 
@@ -37,19 +38,19 @@ class ShopLogicTest(unittest.TestCase):
     def test_new_crops_tab(self):
         r = rows(tab_items(sample_game(), 0, NO_ART))
         self.assertEqual([x["name"] for x in r], [c["name"] for c in CROPS[2:]])
-        self.assertEqual((r[0]["name"], r[0]["note"], r[0]["price"]), ("호두", "", 300))   # Lv. 10 이라 열림
-        self.assertEqual(r[1]["note"], "Lv. 20에 열려요")
+        self.assertEqual((r[0]["name"], r[0]["note"], r[0]["price"]), ("보리", "", 500))   # Lv. 20 이라 열림
+        self.assertEqual(r[1]["note"], "Lv. 30에 열려요")
 
     def test_level_tab(self):
         r = rows(tab_items(sample_game(), 1, NO_ART))
         self.assertEqual([x["arg"] for x in r], ["데이지", "쌀"])
         self.assertEqual((r[0]["note"], r[0]["price"]), ("최고 레벨", None))
-        self.assertEqual(r[1]["desc"], "작물 Lv. 1 → Lv. 2 · 수확 20 → 21코인")
-        self.assertEqual(r[1]["price"], 100)
+        self.assertEqual(r[1]["desc"], "작물 Lv. 1 → Lv. 2 · 수확 12 → 13코인")
+        self.assertEqual(r[1]["price"], 30)
 
     def test_feature_tab_and_boost_note(self):
         """기능 탭: 코인 줄(자동 수확·작물 부스트)과 보석 줄(레벨 부스터·동물 칸, 예전 뽑기 > 기능)이 함께, 줄마다 재화"""
-        g = sample_game()                              # 코인 1000, 보석 3
+        g = sample_game()                              # 코인 2000, 보석 3
         items = tab_items(g, 2, NO_ART)
         self.assertEqual([t for kind, t in items if kind == "sub"], ["작물", "레벨 부스터", "동물 칸"])
         r = rows(items)
@@ -57,7 +58,7 @@ class ShopLogicTest(unittest.TestCase):
         self.assertEqual([x["name"] for x in r],
                          ["자동 수확", "바구니 확장", "30분 2배", "레벨 2배 (5분)", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기"])
         self.assertEqual([x["cur"] for x in r], ["coin", "coin", "coin", "gem", "gem", "gem"])
-        self.assertEqual((r[0]["price"], r[1]["price"]), (77777, 1000))
+        self.assertEqual((r[0]["price"], r[1]["price"]), (20000, 1800))
         self.assertEqual([x["price"] for x in r[3:]], [1, 2, 3])
         self.assertEqual([x["can_buy"] for x in (r[0], r[1], *r[3:])], [False, True, True, True, True])   # 코인 / 보석으로 따로 봄
         g.farm["gems"] = 1
@@ -132,16 +133,17 @@ class InfoLogicTest(unittest.TestCase):
     def test_level_rows(self):
         r = level_rows(LEVELS[9])
         self.assertEqual(len(r), len(LEVELS))
-        self.assertEqual((r[9]["text"], r[9]["state"], r[9]["unlock"]), ("Lv. 10 ◀", "cur", ["호두"]))
+        self.assertEqual((r[9]["text"], r[9]["state"], r[9]["unlock"]), ("Lv. 10 ◀", "cur", ["쌀"]))
         self.assertEqual((r[0]["text"], r[0]["gap"], r[0]["state"]), ("Lv. 1 ✓", "-", "past"))
-        self.assertEqual((r[1]["need"], r[1]["gap"]), ("10", "+10"))
+        self.assertEqual((r[1]["need"], r[1]["gap"]), ("30", "+30"))
+        self.assertEqual((r[999]["text"], r[999]["need"], r[999]["unlock"]), ("Lv. 1000", "30,000,000", ["별"]))
         self.assertEqual(r[10]["state"], "future")
 
     def test_crop_rows(self):
         r = crop_rows("데이지", 2)
-        self.assertEqual(len(r), 20)
+        self.assertEqual(len(r), 50)
         self.assertEqual((r[0]["cost"], r[0]["coins"], r[0]["state"]), ("-", "10", "past"))
-        self.assertEqual((r[1]["text"], r[1]["cost"], r[1]["state"]), ("Lv. 2 ◀", "60", "cur"))
+        self.assertEqual((r[1]["text"], r[1]["cost"], r[1]["state"]), ("Lv. 2 ◀", "25", "cur"))
 
 
 if __name__ == "__main__":

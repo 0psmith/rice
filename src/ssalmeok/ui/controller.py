@@ -45,6 +45,7 @@ from ssalmeok.view.basket import FULL_NOTE
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
+from ssalmeok.view.level_design import moved_note
 from ssalmeok.view.monitors import monitor_setting
 from ssalmeok.view import scale
 from ssalmeok.view.online import NICK_CHANGED
@@ -120,7 +121,13 @@ class Controller(QObject):
             ctl.early_log.append((time.time(), "revert", {"why": "edited_reverted", "after": ctl._snap()}))
         elif store.last_load_used_edited:       # 정상 기록이 없어 바뀐 파일의 기록을 'edited' 표시와 함께 씀
             ctl.early_log.append((time.time(), "revert", {"why": "edited_used", "after": ctl._snap()}))
-        return ctl, store.last_load_note
+        note = store.last_load_note
+        if game.table_moved is not None:        # 레벨디자인 v1 기록을 v2 로 옮김 (이슈 #153): 다음 자동 저장에서 남기고, 회수했으면 한 번 안내
+            ctl.unsaved = True
+            moved = moved_note(game.table_moved)
+            note = "\n".join(t for t in (note, moved) if t)
+            game.table_moved = None
+        return ctl, note
 
     def remember_load(self, edited, used_edited=False):
         """켤 때 읽은 저장 파일이 앱 밖에서 바뀌었는지(edited), 그 기록을 그대로 쓰는지(used_edited) 적고 지금 기록의 해시를 기억합니다."""
@@ -277,6 +284,7 @@ class Controller(QObject):
         old = g.farm
         best, cps, recent, last = g.best, g.cur_cps, list(g.recent), g.last_press
         g.replace(int(total), farm)
+        g.table_moved = None                    # 같이 치는 기기는 레벨디자인 옮기기를 안내하지 않음 (주 기기가 옮겨 올림)
         g.best, g.cur_cps, g.last_press = best, cps, last
         g.recent.extend(recent)
         if pending > 0:
@@ -648,10 +656,13 @@ class Controller(QObject):
         (reset / import / sync / season): 주면 바뀌기 전후 요약과 줄거나 사라진 동물·새로 생긴 동물을 남깁니다."""
         before = (self._snap(), dict(self.game.farm["animals"])) if why and self.game_log is not None else None
         self.game.replace(total, farm)
+        moved, self.game.table_moved = moved_note(self.game.table_moved), None   # 레벨디자인 v1 기록을 받았으면 v2 로 옮김 (이슈 #153)
         self.fix_looks()
         self.pv = dict.fromkeys(PREVIEW_KINDS)
         self._pending.clear()
         self.emit(ALL, save_now=True)
+        if moved:
+            self.note.emit(moved)
         if before is not None:
             old = before[1]
             now = self.game.farm["animals"]

@@ -686,7 +686,7 @@ class GifGlobTest(unittest.TestCase):
 # ---------- F1: 우클릭 메뉴 ----------
 class MenuTest(Case):
     POPUPS = {"설정": "settings_win"}
-    SUB_POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "마이페이지": "account_win", "순위": "social_win",
+    SUB_POPUPS = {"상점": "shop_win", "뽑기": "gacha_win", "오락실": "arcade_win", "마이페이지": "mypage_win", "순위": "social_win",
                   "공지": "notice_win"}
 
     @staticmethod

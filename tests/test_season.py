@@ -246,8 +246,9 @@ class SeasonFarmTest(unittest.TestCase):
         self.assertEqual(r["season"], 2)
         self.assertEqual(set(r), set(f))                        # 모든 항목을 정함 (새 항목이 생기면 이 테스트가 알려 줌)
         self.assertEqual(r["basket"], fresh["basket"])         # 바구니는 내용·칸 모두 처음으로 (주인 결정 D4)
-        self.assertEqual(set(SEASON_KEEP) | {"coins", "crops", "auto", "exp", "season", "basket"},
+        self.assertEqual(set(SEASON_KEEP) | {"coins", "crops", "auto", "exp", "season", "basket", "table"},
                          set(new_farm()) | {"dev"})
+        self.assertEqual(r["table"], fresh["table"])           # 새 시즌 농장은 지금 레벨디자인 표 (이슈 #153)
         self.assertEqual(clean_farm(r), r)
         r["animals"]["cat"] = 9
         self.assertEqual(f["animals"]["cat"], 2)                # 복사본
