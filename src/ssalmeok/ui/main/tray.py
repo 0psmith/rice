@@ -113,6 +113,7 @@ class TrayKeeper(QObject):
         hide_all()
         win.menu_panel.close()
         win.mail_fx.dismiss()
+        win.dock.close_all()                    # 숨은 독킹 탭도 (하나를 닫으면 이웃 탭이 보이므로 먼저 모두)
         for w in win.popups():
             if w.isVisible():
                 w.close()
