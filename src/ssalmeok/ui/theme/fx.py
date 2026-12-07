@@ -4,7 +4,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
-from ssalmeok.ui.theme.consts import MINI_RADIUS
+from ssalmeok.ui.theme.consts import MINI_RADIUS, NORMAL_RADIUS
 
 
 class EffectOverlay(QWidget):
@@ -25,10 +25,11 @@ class EffectOverlay(QWidget):
             pixmaps = self.source.fx_pixmaps()
             if not pixmaps:
                 return
-            if self.source.mini:                       # 미니는 둥근 모서리 안쪽만
-                path = QPainterPath()
-                path.addRoundedRect(QRectF(0, 0, self.width(), self.height()), MINI_RADIUS, MINI_RADIUS)
-                p.setClipPath(path)
+            # 창 모양 안쪽만: 미니는 창 전체, 기본 화면은 테두리 1px 안쪽에 놓여 반지름도 1 작게
+            r = MINI_RADIUS if self.source.mini else NORMAL_RADIUS - 1
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(0, 0, self.width(), self.height()), r, r)
+            p.setClipPath(path)
             for pm in pixmaps:
                 p.drawPixmap(0, 0, pm)
         finally:

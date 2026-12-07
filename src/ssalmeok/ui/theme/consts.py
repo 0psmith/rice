@@ -39,6 +39,14 @@ MINI_PAD = 12                  # 미니 좌우 여백
 MINI_CLOCK_TOP = 8             # 미니 시계의 위쪽 여백
 MINI_CLOCK_OVERLAP = 4         # 시계와 총합계 사이를 이만큼(픽셀) 더 좁힘 (클수록 가까워짐)
 MINI_RADIUS = 16               # 미니 모서리 둥글기
+NORMAL_RADIUS = 10             # 기본 화면 모서리 둥글기 (바깥 테두리 기준, 이슈 #135)
+
+
+def window_radius(mini):
+    """창 모서리 둥글기: 미니 / 기본 화면"""
+    return MINI_RADIUS if mini else NORMAL_RADIUS
+
+
 MINI_CELL, MINI_GAP = 28, 3    # 미니 작물 칸 크기 / 간격 (그림은 TABLE_IMG=16픽셀)
 MINI_COLS = 6                  # 미니 작물 한 줄에 보이는 칸 수 (6칸 = 너비 216)
 MINI_ROWS = 2                  # 미니에서 한 번에 보이는 줄 수 (넘으면 마우스 휠로 위아래)
