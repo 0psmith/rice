@@ -135,6 +135,26 @@ export const LOCK = '🔒'
 export const BOOST_NAMES: Record<BoostKind, string> = { crop: '작물', level: '레벨' }
 
 /** '작물 x2 · 28:41' (부스트 중이 아니면 빈 글자). name=false 면 'x2 · 28:41' */
+/** 한도가 다시 차기까지 남은 시간 글자: '2시간 5분' / '3시간' / '45분'. 분은 올림이라 0분이 되지 않음 (1분 안쪽도 '1분') */
+export function resetLeftText(ms: number): string {
+  const min = Math.max(1, Math.ceil((Number.isFinite(ms) ? ms : 0) / 60_000))
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  if (h && m) return `${h}시간 ${m}분`
+  return h ? `${h}시간` : `${m}분`
+}
+
+/** 상단 바 보석을 눌렀을 때의 안내 (웹에만 있음, 이슈 #172): 이번 구간(3시간)에 터치·흔들기로 받은 보석 수 / 한도와
+ * 한도가 다시 차기까지 남은 시간. tap·shake 는 이번 구간에 받은 수, leftMs 는 core/shake.ts 의 gemPeriodLeftMs */
+export function gemLimitText(v: { tap: number; shake: number; leftMs: number }): string {
+  const S = DATA.shake
+  return [
+    `${S.GEM_PERIOD_HOURS}시간마다 받을 수 있는 보석`,
+    `터치 ${v.tap} / ${S.TAP_GEM_PERIOD_MAX} · 흔들기 ${v.shake} / ${S.SHAKE_PERIOD_MAX}`,
+    `${resetLeftText(v.leftMs)} 뒤에 다시 차요`,
+  ].join('\n')
+}
+
 export function boostText(game: Game, kind: BoostKind, name = true): string {
   const info = game.boostInfo(kind)
   if (info === null) return ''
