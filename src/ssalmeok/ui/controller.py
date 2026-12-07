@@ -58,7 +58,7 @@ BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"
              "boost": {"money"}, "basket": {"money"}}
 # 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "bg_anim": True, "mini_crops": True, "auto_update": True}
+            "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True}
 
 
 class Controller(QObject):
