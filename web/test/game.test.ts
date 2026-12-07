@@ -122,14 +122,14 @@ describe('보석 쓰기 payGems (파이썬 pay_gems, 닉네임 바꾸기 값)', 
 describe('읽기', () => {
   it('레벨과 다음 레벨 정보 (파이썬 level_of / next_level_info)', () => {
     expect(levelOf(0)).toBe(1)
-    expect(levelOf(10)).toBe(2)
-    expect(levelOf(49)).toBe(2)
-    expect(nextLevelInfo(0)).toEqual([0, 10])
+    expect(levelOf(30)).toBe(2)
+    expect(levelOf(119)).toBe(2)
+    expect(nextLevelInfo(0)).toEqual([0, 30])
     expect(nextLevelInfo(DATA.levels[DATA.levels.length - 1])).toBeNull()
     const { game } = makeGame()
-    game.countPresses(50)
+    game.countPresses(130)
     expect(game.level()).toBe(3)
-    expect(game.nextLevelInfo()).toEqual([50, 77])
+    expect(game.nextLevelInfo()).toEqual([120, 270])
   })
 
   it('부스트 정보는 (배수, 끝나는 벽시계 시각), 끝나면 null 이고 expired 에 적힌다', () => {

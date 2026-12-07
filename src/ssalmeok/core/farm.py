@@ -39,16 +39,26 @@ n 은 수확할 때의 작물 레벨 -> 개수, coins 는 수확할 때 정해�
 작물 이름은 farm["crops"][].id 와 같은 저장 키이고, 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)도 지우지 않습니다(값이 있어 팔 수 있음).
 cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/basket.py, 상점에서 코인으로 늘림).
 시즌 초기화에서는 코인처럼 내용·칸 모두 처음으로 돌아갑니다 (SEASON_KEEP 에 없음, 주인 결정 D4).
-예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈)."""
+예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈).
+
+'table' (정수): 이 기록이 어느 레벨디자인 표에 맞춰져 있는지 (이슈 #153, docs/plans/2026-12-08-레벨디자인-v2.md). 새 농장은 TABLE_VERSION(2).
+항목이 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록) v1 표 기록이라 fit_table 이 한 번 v2 로 옮기고 표시를 적습니다:
+새 표로 계산한 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 작물만, 처음부터 주는 작물은 빼고)을 회수하고,
+예전 표의 구입가 + 그 작물 레벨까지 올리는 데 쓴 비용을 코인으로 돌려줍니다. 그 밖의 작물·바구니·칸·자동 수확은 그대로.
+시즌 초기화(new_farm 의 값)에도 TABLE_VERSION 입니다. 이 항목을 모르는 예전 앱은 읽을 때 버리므로, 그 앱이 다시 올린 기록은
+다음에 한 번 더 옮겨집니다 (예전 앱이 예전 값으로 산 작물만 다시 회수·환불되므로 같은 코인이 두 번 들어오지 않음)."""
 import copy
 import math
 import re
 
+from ssalmeok.core.balance import level_design as _design
 from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP
 from ssalmeok.core.balance.basket import BASKET_LEVEL_MAX, BASKET_MAX, BASKET_SANE_MAX, BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
+from ssalmeok.core.balance.legacy_v1 import LEGACY_BY_NAME, refund_of
+from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.content import ID_RE
 
 
@@ -60,8 +70,16 @@ LEGACY_ARCADE_GAME = "word_rain"  # 2.9.0 전 유일한 게임: by_game 이 없�
 ARCADE_GAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # 농장 'arcade' by_game 의 게임 id 모양
 BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 레벨 열쇠 모양 ("1" ~ "999")
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
+# 코인 값의 상한 (바구니 작물마다의 coins, 평생 얻은 코인 life.coins). 레벨디자인 v2 에서는 별 50레벨 수확 3.39억 x 바구니 2,000칸이
+# 6.8천억이고 서버 코인 배율(최대 10배)까지 곱하면 COUNT_MAX 를 넘으므로 따로 크게 둡니다 (웹의 정수 한계 2^53 ≈ 9천조 안쪽).
+COIN_MAX = 10 ** 15
 LIFE_MAPS = ("harvest", "animals")  # 농장 'life' 의 {이름: 정수} 칸 (작물별 수확 수, 동물별 얻은 수)
-LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 칸마다 상한은 COUNT_MAX
+LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 상한은 coins 가 COIN_MAX, gems 가 COUNT_MAX
+LIFE_MAX = {"coins": COIN_MAX, "gems": COUNT_MAX}
+TABLE_VERSION = 2                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v2, 이슈 #153). 없거나 더 작으면 fit_table 이 옮김
+TABLE_MAX = 10 ** 6                 # 'table' 로 받아 두는 가장 큰 번호 (더 새 판을 쓰는 앱의 기록도 지우지 않게)
+# 옮길 때 보는 새 표 (앱에 든 v2 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
+_TABLE_CROPS = {c["name"]: c for c in _design.CROPS}
 
 
 def mark_dev(farm, kind):
@@ -106,7 +124,47 @@ def new_farm():
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
-            "arcade": new_arcade(), "basket": new_basket(), "life": new_life()}
+            "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "table": TABLE_VERSION}
+
+
+def table_of(farm):
+    """농장의 레벨디자인 표 판 번호 (없거나 이상하면 1: 표시가 생기기 전 기록은 v1 표)"""
+    v = farm.get("table") if isinstance(farm, dict) else None
+    if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+        return 1
+    return v
+
+
+def fit_table(farm):
+    """v1 표 기록(table 표시 없음)을 v2 표로 한 번 옮깁니다 (이슈 #153, 주인 결정 2026-12-07). farm 을 그 자리에서 고칩니다.
+    - 플레이어 레벨은 새 표로 셉니다 (level_of(exp)).
+    - 가진 작물 중 예전 표(legacy_v1)에도 있고 새 표(앱에 든 v2 표)에도 있는 작물만 봅니다. 새 표에서 처음부터 주는 작물(가격 0·해금 1)은
+      두고, 플레이어 레벨이 새 해금 레벨보다 낮은 작물은 농장에서 빼고(회수), 예전 구입가 + 그 작물 레벨까지 올리는 데 쓴 예전 비용을
+      코인으로 돌려줍니다(refund_of). 해금 레벨에 닿은 작물은 레벨·자람 그대로 두고 값만 새 표를 씁니다.
+    - 예전 표에 없는 작물(서버 콘텐츠로만 있던 작물 등)은 건드리지 않습니다. 바구니(회수한 작물이 담긴 것 포함)·바구니 칸·자동 수확도 그대로.
+    - 환불 코인은 번 코인이 아니라 평생 얻은 코인(life.coins)에 더하지 않습니다.
+    - 끝나면 table 을 TABLE_VERSION 으로 적습니다 (회수한 것이 없어도). 이미 TABLE_VERSION 이상이면 아무것도 하지 않습니다.
+    옮겼으면 {"crops": [회수한 작물 이름, 농장 순서], "coins": 환불 코인}, 이미 옮긴 기록이면 None."""
+    if table_of(farm) >= TABLE_VERSION:
+        return None
+    exp = farm.get("exp", 0)
+    level = level_of(exp if isinstance(exp, (int, float)) and not isinstance(exp, bool) else 0)
+    crops = farm.get("crops") if isinstance(farm.get("crops"), list) else []   # 손으로 만든 농장도 오류 없이
+    keep, taken, refund = [], [], 0
+    for st in crops:
+        name = st.get("id") if isinstance(st, dict) else None
+        new = _TABLE_CROPS.get(name) if isinstance(name, str) else None
+        if new is None or name not in LEGACY_BY_NAME or (new["price"] == 0 and new["unlock"] <= 1) or level >= new["unlock"]:
+            keep.append(st)
+            continue
+        lv = st.get("level", 1)
+        refund += refund_of(name, lv if isinstance(lv, int) and not isinstance(lv, bool) else 1)
+        taken.append(name)
+    if taken:
+        farm["crops"] = keep
+        farm["coins"] = farm.get("coins", 0) + refund
+    farm["table"] = TABLE_VERSION
+    return {"crops": taken, "coins": refund}
 
 
 def new_life():
@@ -399,7 +457,7 @@ def _read_basket(d, problems):
     더 크거나 배수가 아니면 아래로 맞춘 배수(최대 BASKET_MAX)로 하고(산 칸을 되도록 잃지 않게) 어느 쪽이든 problems 에 'basket.cap'.
     crops: dict 가 아니면 빈 것('basket.crops'). 작물 이름은 글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하 (아니면 빼고 'basket.crops').
     표에 없는 이름도 남깁니다. n 은 레벨 열쇠("1"~"999") -> 1 이상의 정수 (이상한 칸만 빼고 'basket.<이름>', 0 은 조용히 뺌).
-    n 이 dict 가 아니거나 coins 가 0 이상 COUNT_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
+    n 이 dict 가 아니거나 coins 가 0 이상 COIN_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
     담긴 수가 0인 작물과 모르는 칸은 조용히 뺍니다. 담긴 수가 cap 보다 많아도 지우지 않습니다(그동안 수확만 막힘).
     담긴 수 합이 BASKET_SANE_MAX 를 넘으면 망가진 기록으로 보고 내용을 비우고 'basket'."""
     raw = d.get("basket")
@@ -427,7 +485,7 @@ def _read_basket(d, problems):
             problems.append("basket.crops")
             continue
         bad = f"basket.{name}"
-        coins = _whole(e.get("coins"), 0, COUNT_MAX) if isinstance(e, dict) else None
+        coins = _whole(e.get("coins"), 0, COIN_MAX) if isinstance(e, dict) else None
         if coins is None or not isinstance(e.get("n"), dict):
             problems.append(bad)
             continue
@@ -453,7 +511,7 @@ def _read_life(d, problems):
     """평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
     harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
     animals 면 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
-    0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 COUNT_MAX 이하의 정수만 (아니면 0, 'life.<칸>').
+    0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 LIFE_MAX(coins 는 COIN_MAX, gems 는 COUNT_MAX) 이하의 정수만 (아니면 0, 'life.<칸>').
     모르는 칸은 조용히 뺍니다. 동물이 지금 가진 수 이상인지는 fit_life 가 맞춥니다."""
     raw = d.get("life")
     out = new_life()
@@ -475,7 +533,7 @@ def _read_life(d, problems):
             elif n:
                 out[k][key] = n
     for k in LIFE_SUMS:
-        n = _whole(raw.get(k, 0), 0, COUNT_MAX)
+        n = _whole(raw.get(k, 0), 0, LIFE_MAX[k])
         if n is None:
             problems.append(f"life.{k}")
         else:
@@ -518,6 +576,12 @@ def clean_farm_report(d):
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
     farm["basket"] = _read_basket(d, problems)      # 바구니 (예전 저장 파일에는 없음: 빈 바구니)
     farm["life"] = _read_life(d, problems)          # 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fit_life 가 가진 수부터)
+    if "table" in d:                                # 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fit_table 이 옮김
+        t = _whole(d["table"], 1, TABLE_MAX)
+        if t is None:
+            problems.append("table")                # 이상한 값은 없는 것으로 (옮기기 규칙은 예전 표에서 산 작물만 보므로 안전)
+        else:
+            farm["table"] = t
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

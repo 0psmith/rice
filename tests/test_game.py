@@ -5,7 +5,7 @@ import unittest
 
 from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.levels import LEVELS, level_of
-from ssalmeok.core.farm import new_farm
+from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.game import Game
 
 
@@ -40,6 +40,7 @@ def make(clock=None, rng=None, **farm):
 class GrowTest(unittest.TestCase):
     def test_press_counts_and_grows(self):
         g = make()
+        g.farm["crops"].append(new_crop("쌀"))         # 레벨디자인 v2: 처음부터 가진 작물은 데이지뿐, 쌀은 산 것
         g.count_presses(69)
         daisy, rice = g.crop_state("데이지"), g.crop_state("쌀")
         self.assertEqual((daisy["stage"], daisy["progress"]), (0, 69))
@@ -47,7 +48,7 @@ class GrowTest(unittest.TestCase):
         self.assertEqual((daisy["stage"], daisy["progress"]), (1, 0))
         g.count_presses(230)                              # 데이지 70+100+130 = 300 이면 다 자람
         self.assertEqual((daisy["stage"], daisy["progress"]), (3, 0.0))
-        self.assertEqual((rice["stage"], rice["progress"]), (2, 50))    # 쌀 100+150 뒤 50
+        self.assertEqual((rice["stage"], rice["progress"]), (2, 130))   # 쌀 70+100 뒤 130
         self.assertEqual((g.total, g.exp), (300, 300))
 
     def test_ripe_crop_stops_growing(self):
@@ -113,39 +114,47 @@ class GrowTest(unittest.TestCase):
 
     def test_income(self):
         g = make()
-        self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000 + 20 / 450 * 1000)
+        self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000)          # 데이지 1레벨만
+        g.farm["crops"].append(new_crop("쌀"))
+        self.assertAlmostEqual(g.income_per_1000(), 10 / 300 * 1000 + 12 / 310 * 1000)
 
 
 class LevelTest(unittest.TestCase):
     def test_level_of(self):
         self.assertEqual(level_of(0), 1)
-        self.assertEqual(level_of(9), 1)
-        self.assertEqual(level_of(10), 2)
+        self.assertEqual(level_of(29), 1)
+        self.assertEqual(level_of(30), 2)
+        self.assertEqual(level_of(-5), 1)
+        self.assertEqual(level_of(30_000_000), 1000)
+        self.assertEqual(level_of(29_999_999), 999)
         self.assertEqual(level_of(LEVELS[9]), 10)
         self.assertEqual(level_of(LEVELS[-1] * 10), len(LEVELS))
 
 
 class ShopTest(unittest.TestCase):
     def test_buy_crop_needs_level_and_coins(self):
-        g = make(coins=300)
-        self.assertFalse(g.buy("crop", "호두"))          # Lv. 10 부터
+        g = make(coins=50)
+        self.assertFalse(g.buy("crop", "쌀"))            # Lv. 10 부터
         g.exp = LEVELS[9]
-        self.assertTrue(g.buy("crop", "호두"))
+        self.assertTrue(g.buy("crop", "쌀"))
         self.assertEqual(g.farm["coins"], 0)
-        self.assertEqual(g.crop_state("호두"), {"id": "호두", "level": 1, "stage": 0, "progress": 0.0})
-        self.assertIsNone(g.price_for("crop", "호두"))   # 이미 있음
+        self.assertEqual(g.crop_state("쌀"), {"id": "쌀", "level": 1, "stage": 0, "progress": 0.0})
+        self.assertIsNone(g.price_for("crop", "쌀"))     # 이미 있음
         g.farm["coins"] = 10**9
-        self.assertFalse(g.buy("crop", "호두"))
+        self.assertFalse(g.buy("crop", "쌀"))
+        self.assertFalse(g.buy("crop", "보리"))          # Lv. 20 부터 (코인이 넉넉해도)
 
     def test_buy_crop_level(self):
-        g = make(coins=59)
-        self.assertEqual(g.price_for("level", "데이지"), 60)
+        g = make(coins=24)
+        self.assertEqual(g.price_for("level", "데이지"), 25)
         self.assertFalse(g.buy("level", "데이지"))
-        g.farm["coins"] = 60
+        g.farm["coins"] = 25
         self.assertTrue(g.buy("level", "데이지"))
         self.assertEqual(g.crop_state("데이지")["level"], 2)
         self.assertEqual(g.farm["coins"], 0)
-        g.crop_state("데이지")["level"] = 20
+        g.crop_state("데이지")["level"] = 49
+        self.assertEqual(g.price_for("level", "데이지"), 1700)   # 50레벨로 올리는 값 (레벨디자인 v2)
+        g.crop_state("데이지")["level"] = 50
         self.assertIsNone(g.price_for("level", "데이지"))   # 최고 레벨
 
     def test_buy_auto_skin_font_effect(self):
@@ -159,7 +168,7 @@ class ShopTest(unittest.TestCase):
         self.assertEqual(g.farm["effects"], ["rain"])
         self.assertIsNone(g.price_for("effect", "rain"))
         self.assertIsNone(g.price_for("font", "default"))   # 기본 글꼴은 이미 가짐
-        self.assertEqual(g.farm["coins"], 10**6 - 77777 - 1000 - 5000)
+        self.assertEqual(g.farm["coins"], 10**6 - 20000 - 1000 - 5000)
 
     def test_select_skin_and_font(self):
         g = make()
@@ -175,7 +184,7 @@ class ShopTest(unittest.TestCase):
 class BoostTest(unittest.TestCase):
     def test_prices(self):
         g = make()
-        self.assertEqual(g.boost_price("b2"), 230)
+        self.assertEqual(g.boost_price("b2"), 100)
         self.assertIsNone(g.price_for("boost", "b5"))    # 없앤 3분 5배는 못 삼
         self.assertFalse(g.buy("boost", "b5"))
 
@@ -183,7 +192,7 @@ class BoostTest(unittest.TestCase):
         clk = Clock(1000.0)
         g = make(clock=clk, coins=1000)
         self.assertTrue(g.buy("boost", "b2"))            # 30분 2배
-        self.assertEqual(g.farm["coins"], 1000 - 230)
+        self.assertEqual(g.farm["coins"], 1000 - 100)
         self.assertEqual(g.boost_info("crop"), (2, 2800.0))
         self.assertIsNone(g.price_for("boost", "b2"))    # 사용 중에는 못 삼
         g.press(10, clk.t)
@@ -320,8 +329,8 @@ class GachaTest(unittest.TestCase):
         self.assertIsNone(g.do_pull())                   # 보석 부족
         g.gems = 5
         rng.value = 0.5
-        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 78})   # 1,000타당 수입 그대로 (×1)
-        self.assertEqual(g.farm["coins"], 78)
+        self.assertEqual(g.do_pull(), {"kind": "coin", "amount": 33})   # 1,000타당 수입 그대로 (×1)
+        self.assertEqual(g.farm["coins"], 33)
 
     def test_seeded_pulls_are_repeatable(self):
         def run(seed):
@@ -336,7 +345,7 @@ class GachaTest(unittest.TestCase):
         gems = [r for r in a if r["kind"] == "gem"]
         self.assertEqual(sum(fa["animals"].values()), len(animals))
         self.assertEqual(fa["gems"], len(gems))                          # 보석 결과는 1개씩
-        self.assertEqual(fa["coins"], 78 * (20 - len(animals) - len(gems)))
+        self.assertEqual(fa["coins"], 33 * (20 - len(animals) - len(gems)))
 
     def test_exchange_dups(self):
         g = make(animals={"cat": 3, "dog": 1, "fox": 2}, gems=1)

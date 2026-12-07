@@ -13,7 +13,7 @@ from content_files import crop_data, crop_files, effect_data, font_bytes, font_d
 
 from ssalmeok.core import content as C
 from ssalmeok.core.balance import cosmetics, crops
-from ssalmeok.core.farm import clean_farm, clean_farm_report, fit_crops, new_farm
+from ssalmeok.core.farm import clean_farm, clean_farm_report, fit_crops, new_crop, new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.view.cosmetics import can_preview
 from ssalmeok.view.info import level_rows
@@ -63,8 +63,8 @@ class ValidateTest(unittest.TestCase):
 
     def test_crop(self):
         self.assertEqual(C.validate("crop", crop_data())[1], [])
-        self.assertEqual(C.validate("crop", crop_data(unlock=100))[1], [])
-        for bad in (crop_data(unlock=0), crop_data(unlock=101), crop_data(price=-5), crop_data(steps=(1, 2)),
+        self.assertEqual(C.validate("crop", crop_data(unlock=1000))[1], [])      # 레벨디자인 v2: 1~1,000레벨
+        for bad in (crop_data(unlock=0), crop_data(unlock=1001), crop_data(price=-5), crop_data(steps=(1, 2)),
                     crop_data(steps=(1, 0, 3)), crop_data(levels=()), crop_data(levels=((10, 5),)),
                     crop_data(levels=((10, 0), (0, 5))), crop_data(levels=((10, 0), (11, -1))),
                     crop_data(levels=[(i + 1, 0 if i == 0 else 1) for i in range(51)]), crop_data(name=""),
@@ -85,13 +85,14 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(any("다른 작물" in e for e in errors), errors)
         self.assertEqual(C.locked_name("crop", "rice"), "쌀")
         self.assertTrue(C.name_locked("crop", "daisy"))
-        self.assertFalse(C.name_locked("crop", "blueberry"))
+        self.assertFalse(C.name_locked("crop", "gooseberry"))
         self.assertFalse(C.name_locked("skin", "green"))
 
     def test_hide_rules(self):
         self.assertFalse(C.can_hide("skin", "green"))
         self.assertFalse(C.can_hide("font", "default"))
-        self.assertFalse(C.can_hide("crop", "rice"))                # 처음부터 가진 작물
+        self.assertFalse(C.can_hide("crop", "daisy"))               # 처음부터 가진 작물
+        self.assertTrue(C.can_hide("crop", "rice"))                 # 레벨디자인 v2: 쌀은 10레벨에 사는 작물
         self.assertFalse(C.can_hide("crop", "x", crop_data(price=0, unlock=1)))
         self.assertTrue(C.can_hide("crop", "walnut"))
         self.assertTrue(C.can_hide("skin", "blue"))
@@ -148,7 +149,7 @@ class BundledTest(unittest.TestCase):
         self.assertEqual([b["id"] for b in C.bundled("effect")], [e["id"] for e in C._BUILTIN["effect"]])
         self.assertEqual([b["id"] for b in C.bundled("font")], [f["id"] for f in C._BUILTIN["font"]])
         self.assertEqual([b["data"]["name"] for b in C.bundled("crop")], [c["name"] for c in C._BUILTIN["crop"]])
-        self.assertEqual(len(C.bundled("crop")), 12)
+        self.assertEqual(len(C.bundled("crop")), 101)                # 레벨디자인 v2
         art = {"spring", "summer", "autumn", "winter", "spring_night", "summer_night", "autumn_night", "winter_night",
                "xmas_outdoor", "xmas_indoor", "study"}
         for b in C.bundled("skin"):
@@ -211,7 +212,7 @@ class MergeTest(unittest.TestCase):
                  self.item("skin", "beta", skin_data("베타"), sort=1),
                  self.item("skin", "blue", dict(skin_data("새 파랑", 1234)), sheet_files((0, 0, 255))),
                  self.item("skin", "pink", skin_data("분홍", 1000, "pink"), status="hidden"),
-                 self.item("crop", "blueberry", crop_data(), crop_files())]
+                 self.item("crop", "gooseberry", crop_data(), crop_files())]
         changed = C.apply_server(items)
         self.assertIn(("skin", "zeta"), changed)
         self.assertGreater(C.generation(), gen)
@@ -227,20 +228,20 @@ class MergeTest(unittest.TestCase):
         self.assertTrue(cosmetics.SKIN_BY_ID["pink"]["hidden"])
         self.assertFalse(C.sellable("skin", "pink"))
         self.assertTrue(C.sellable("skin", "zeta"))
-        self.assertEqual(crops.CROP_BY_NAME["블루베리"]["levels"], [(50, 0), (60, 100)])
-        self.assertTrue(C.crop_file("블루베리", 3).startswith(self.tmp))
+        self.assertEqual(crops.CROP_BY_NAME["구스베리"]["levels"], [(50, 0), (60, 100)])
+        self.assertTrue(C.crop_file("구스베리", 3).startswith(self.tmp))
         self.assertEqual(C.apply_server(items), [])                 # 같으면 아무것도 안 함
         self.assertEqual(C.apply_server([]), sorted(changed))       # 서버 것이 빠지면 내장으로
         self.assertNotIn("zeta", cosmetics.SKIN_BY_ID)
         self.assertEqual(cosmetics.SKIN_BY_ID["blue"]["price"], cosmetics.SKIN_PRICE)
-        self.assertNotIn("블루베리", crops.CROP_BY_NAME)
+        self.assertNotIn("구스베리", crops.CROP_BY_NAME)
 
     def test_protected_and_bad_items(self):
         green = dict(C.bundled_item("skin", "green")["data"], price=99, name="초록")
         items = [self.item("skin", "green", green, status="hidden"),
-                 self.item("crop", "rice", dict(C.bundled_item("crop", "rice")["data"], name="현미", price=7),
+                 self.item("crop", "daisy", dict(C.bundled_item("crop", "daisy")["data"], name="꽃", price=7),
                            crop_files(), status="hidden"),
-                 self.item("crop", "dupe", crop_data(name="데이지"), crop_files()),
+                 self.item("crop", "dupe", crop_data(name="쌀"), crop_files()),
                  self.item("skin", "badcolor", dict(skin_data(), colors={"BG": "#000000"})),
                  self.item("effect", "nofile", effect_data()),
                  self.item("skin", "Bad-Id", skin_data()),
@@ -248,11 +249,11 @@ class MergeTest(unittest.TestCase):
         C.apply_server(items)
         g = cosmetics.SKIN_BY_ID["green"]
         self.assertEqual((g["name"], g["price"], g["hidden"]), ("초록", 0, False))     # 숨김·가격은 지킴
-        self.assertIn("쌀", crops.CROP_BY_NAME)                       # 작물 이름은 내장 이름 그대로
-        self.assertNotIn("현미", crops.CROP_BY_NAME)
-        self.assertEqual(crops.CROP_BY_NAME["쌀"]["price"], 7)
-        self.assertFalse(crops.CROP_BY_NAME["쌀"]["hidden"])          # 처음부터 가진 작물은 숨기지 않음
-        self.assertEqual([c["id"] for c in crops.CROPS if c["name"] == "데이지"], ["daisy"])   # 이름이 겹치는 서버 작물은 뺌
+        self.assertIn("데이지", crops.CROP_BY_NAME)                   # 작물 이름은 내장 이름 그대로
+        self.assertNotIn("꽃", crops.CROP_BY_NAME)
+        self.assertEqual(crops.CROP_BY_NAME["데이지"]["price"], 7)
+        self.assertFalse(crops.CROP_BY_NAME["데이지"]["hidden"])      # 처음부터 가진 작물은 숨기지 않음
+        self.assertEqual([c["id"] for c in crops.CROPS if c["name"] == "쌀"], ["rice"])      # 이름이 겹치는 서버 작물은 뺌
         for sid in ("badcolor", "Bad-Id"):
             self.assertNotIn(sid, cosmetics.SKIN_BY_ID)
         self.assertNotIn("nofile", cosmetics.EFFECT_BY_ID)
@@ -284,7 +285,8 @@ class FarmSafetyTest(unittest.TestCase):
 
     def farm(self):
         f = new_farm()
-        f["crops"].append({"id": "블루베리", "level": 2, "stage": 1, "progress": 3.0})
+        f["crops"].append(new_crop("쌀"))
+        f["crops"].append({"id": "구스베리", "level": 2, "stage": 1, "progress": 3.0})
         f["skins"].append("neon")
         f["skin"] = "neon"
         f["effects"] = ["srvrain"]
@@ -293,24 +295,24 @@ class FarmSafetyTest(unittest.TestCase):
     def test_clean_keeps_unknown(self):
         f, problems = clean_farm_report(json.loads(json.dumps(self.farm())))
         self.assertEqual(problems, [])
-        self.assertEqual(f["crops"][-1], {"id": "블루베리", "level": 2, "stage": 1, "progress": 3.0})
+        self.assertEqual(f["crops"][-1], {"id": "구스베리", "level": 2, "stage": 1, "progress": 3.0})
         self.assertEqual((f["skins"], f["skin"], f["effects"]), (["green", "neon"], "neon", ["srvrain"]))
         self.assertEqual(clean_farm(f, strict=True), f)
 
     def test_unknown_crop_not_grown_or_sold(self):
         g = Game(clean_farm(self.farm()), clock=lambda: 0.0)
         self.assertEqual([st["id"] for st in g.crops()], ["데이지", "쌀"])
-        self.assertIsNone(g.crop_state("블루베리"))
+        self.assertIsNone(g.crop_state("구스베리"))
         g.grow(1000)
-        self.assertEqual(g.farm["crops"][-1], {"id": "블루베리", "level": 2, "stage": 1, "progress": 3.0})
-        self.assertIsNone(g.price_for("crop", "블루베리"))
-        self.assertIsNone(g.price_for("level", "블루베리"))
-        self.assertIsNone(g.harvest("블루베리"))
+        self.assertEqual(g.farm["crops"][-1], {"id": "구스베리", "level": 2, "stage": 1, "progress": 3.0})
+        self.assertIsNone(g.price_for("crop", "구스베리"))
+        self.assertIsNone(g.price_for("level", "구스베리"))
+        self.assertIsNone(g.harvest("구스베리"))
         g.farm["auto"] = True
         g.press(500, 1.0)
         self.assertGreater(g.income_per_1000(), 0)
         names = [r["name"] for kind, r in tab_items(g, 1, lambda s: False) if kind == "row"]
-        self.assertNotIn("블루베리", names)
+        self.assertNotIn("구스베리", names)
 
     def test_crop_comes_back_when_known(self):
         g = Game(clean_farm(self.farm()), clock=lambda: 0.0)
@@ -319,15 +321,15 @@ class FarmSafetyTest(unittest.TestCase):
             files[slot] = os.path.join(self.tmp, slot + ".png")
             with open(files[slot], "wb") as f:
                 f.write(data)
-        C.apply_server([{"kind": "crop", "id": "blueberry", "data": crop_data(), "files": files, "rev": 1}])
-        self.assertEqual([st["id"] for st in g.crops()][-1], "블루베리")
-        self.assertEqual(g.harvest_coins(g.crop_state("블루베리")), 60)
-        self.assertEqual(g.price_for("level", "블루베리"), None)       # 표의 최고 레벨 (2)
+        C.apply_server([{"kind": "crop", "id": "gooseberry", "data": crop_data(), "files": files, "rev": 1}])
+        self.assertEqual([st["id"] for st in g.crops()][-1], "구스베리")
+        self.assertEqual(g.harvest_coins(g.crop_state("구스베리")), 60)
+        self.assertEqual(g.price_for("level", "구스베리"), None)       # 표의 최고 레벨 (2)
         g.grow(1000)
-        self.assertEqual(g.crop_state("블루베리")["stage"], 3)
+        self.assertEqual(g.crop_state("구스베리")["stage"], 3)
 
     def test_fit_crops_after_levels_shrink(self):
-        f = clean_farm(new_farm())
+        f = clean_farm(dict(new_farm(), crops=[new_crop("데이지"), new_crop("쌀")]))
         f["crops"][1]["level"] = 20
         rice = dict(C.bundled_item("crop", "rice")["data"], levels=[[20, 0], [21, 100]])
         files = {s: p for s, p in C.bundled_item("crop", "rice")["files"].items()}

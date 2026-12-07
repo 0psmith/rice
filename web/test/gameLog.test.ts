@@ -258,6 +258,7 @@ describe('주 기기면', () => {
     expect(one).not.toBeNull()
     expect(ten?.length).toBe(10)
     // 팔기: 하나, 모두 (작물마다 한 줄)
+    g.farm.crops.push({ id: '쌀', level: 1, stage: 0, progress: 0.0 }) // 레벨디자인 v2: 처음 작물은 데이지뿐이라 쌀을 더함
     const [a, b] = g.crops()
     for (const st of [a, b, a]) {
       st.stage = 3
@@ -270,6 +271,7 @@ describe('주 기기면', () => {
     expect(t.s.sellAll()).not.toBeNull()
     // 중복 교환
     const aid = g.animals[0].id
+    for (const k of Object.keys(g.farm.animals)) g.farm.animals[k] = 1 // 뽑기(난수)로 생긴 다른 중복은 지워 늘 2마리만 바꾸게
     g.farm.animals[aid] = 3
     const got = t.s.exchange()
     expect(got).toBeGreaterThan(0)

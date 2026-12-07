@@ -34,8 +34,11 @@ class CleanFarmTest(unittest.TestCase):
         self.assertEqual(set(clean_farm(rich_farm())), set(new_farm()))
 
     def test_not_a_farm(self):
-        for bad in (None, [], "x", {}, {"crops": None}):
+        for bad in (None, [], "x"):
             self.assertEqual(clean_farm(bad), new_farm(), bad)
+        old = {k: v for k, v in new_farm().items() if k != "table"}   # 표 판 번호가 없는 dict 는 예전(v1) 기록: 번호도 없게 둠
+        for bad in ({}, {"crops": None}):
+            self.assertEqual(clean_farm(bad), old, bad)
 
     def test_crops_cleanup(self):
         f = new_farm()
@@ -44,7 +47,7 @@ class CleanFarmTest(unittest.TestCase):
         c = clean_farm(f)
         self.assertEqual(c["crops"], [
             {"id": "없는 작물", "level": 1, "stage": 0, "progress": 0.0},  # 표에 없는 작물도 지우지 않음 (서버 콘텐츠)
-            {"id": "쌀", "level": 20, "stage": 3, "progress": 0.0},       # 최고 레벨로, 다 자랐으면 진행 0
+            {"id": "쌀", "level": 50, "stage": 3, "progress": 0.0},       # 최고 레벨로, 다 자랐으면 진행 0
             {"id": "호두", "level": 1, "stage": 0, "progress": 0.0},
             {"id": "데이지", "level": 1, "stage": 0, "progress": 0.0},    # 빠진 기본 작물은 뒤에 채움
         ])
@@ -73,7 +76,8 @@ class CleanFarmTest(unittest.TestCase):
         self.assertEqual(c["exp"], 0)
         self.assertEqual(c["fonts"], ["default"])
         self.assertEqual(c["animals"], {})
-        self.assertEqual([st["id"] for st in c["crops"]], ["데이지", "쌀"])
+        self.assertEqual([st["id"] for st in c["crops"]], ["데이지"])     # 빠진 기본 작물만 채움 (v2: 데이지뿐)
+        self.assertNotIn("table", c)                                      # 예전 기록: 옮기기 전 (fit_table 이 옮김)
 
 
 class FieldDefenseTest(unittest.TestCase):

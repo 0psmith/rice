@@ -19,7 +19,8 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, sellable
-from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, fit_life, known_crops, new_crop, new_farm
+from ssalmeok.core.farm import (fit_arcade, fit_basket, fit_counts, fit_life, fit_table, known_crops, new_crop,
+                               new_farm)
 from ssalmeok.core.fmt import round_price
 
 
@@ -130,6 +131,8 @@ class Game:
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
         fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
         fit_life(self.farm)                 # 평생 누적: 없으면 0, 동물은 가진 수 이상 (core/farm.py)
+        # 레벨디자인 v1 기록이면 v2 표로 한 번 옮김 (이슈 #153, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
+        self.table_moved = fit_table(self.farm)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -864,13 +867,15 @@ class Game:
         배율(rates)은 서버에서 받은 값이라 그대로 둡니다.
         (창 설정은 Game 밖이라 그대로. 매크로 막기 상태도 이 컴퓨터의 키 입력 상태라 그대로: 같이 치는 기기가 20초마다
         서버 기록으로 맞춰도 의심이 풀리지 않게)
-        평생 횟수(farm 'counts')는 없으면 0으로 만들고, keys 는 total 이상으로 맞춥니다."""
+        평생 횟수(farm 'counts')는 없으면 0으로 만들고, keys 는 total 이상으로 맞춥니다.
+        레벨디자인 v1 기록(farm 'table' 없음)이면 v2 표로 옮기고 결과를 table_moved 에 둡니다 (core/farm.py 의 fit_table)."""
         self.total = total
         self.farm = farm
         fit_counts(farm, total)
         fit_arcade(farm)
         fit_basket(farm)
         fit_life(farm)
+        self.table_moved = fit_table(farm)      # 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()

@@ -20,9 +20,9 @@ insert into public.profiles (user_id, nickname, public_rank) values
 
 -- ---------- 레벨 표 ----------
 select is(private.level_of(0), 1, '경험치 0 = 레벨 1');
-select is(private.level_of(5000), 10, '5000 = 레벨 10 (앱의 level_of 와 같음)');
-select is(private.level_of(999999999), 100, '끝을 넘으면 최고 레벨');
-select is(private.level_cap(1000), 10, '총 1000번이면 경험치 최대 5000 → 레벨 10까지');
+select is(private.level_of(5000), 13, '5000 = 레벨 13 (레벨디자인 v2, 앱의 level_of 와 같음)');
+select is(private.level_of(999999999), 1000, '끝을 넘으면 최고 레벨');
+select is(private.level_cap(1000), 13, '총 1000번이면 경험치 최대 5000 → 레벨 13까지 (v1 표로는 10)');
 
 -- ---------- 처음 올린 기록 ----------
 insert into public.saves (user_id, farm, level, total) values
@@ -39,7 +39,7 @@ insert into public.saves (user_id, farm, level, total) values
   ('c1000000-0000-0000-0000-00000000000c', '{"coins": 1}', 10, 1000);
 select is((select flagged from public.stats where user_id = 'c1000000-0000-0000-0000-00000000000c'), false,
           '레벨 부스터를 끝까지 써서 갈 수 있는 레벨은 괜찮음');
-update public.saves set level = 11, farm = '{"coins": 2}' where user_id = 'c1000000-0000-0000-0000-00000000000c';
+update public.saves set level = 14, farm = '{"coins": 2}' where user_id = 'c1000000-0000-0000-0000-00000000000c';
 select results_eq($$ select flagged, flag_reason from public.stats where user_id = 'c1000000-0000-0000-0000-00000000000c' $$,
                   $$ values (true, 'level'::text) $$, '총 입력으로 갈 수 없는 레벨은 표시 (level)');
 update public.saves set level = 1, farm = '{"coins": 3}' where user_id = 'c1000000-0000-0000-0000-00000000000c';
@@ -47,7 +47,7 @@ select results_eq($$ select flagged, flag_reason from public.stats where user_id
                   $$ values (true, 'level'::text) $$, '표시와 까닭은 남음');
 
 update public.app_config set value = '10' where key = 'exp_cap_mult';
-select is(private.level_cap(1000), 12, '경험치 배율 한도를 올리면 레벨 한도도 오름 (10000 → 레벨 12)');
+select is(private.level_cap(1000), 19, '경험치 배율 한도를 올리면 레벨 한도도 오름 (10000 → 레벨 19)');
 update public.app_config set value = '5' where key = 'exp_cap_mult';
 
 -- ---------- 디버그·파일 변경 표시 ----------

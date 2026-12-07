@@ -332,7 +332,8 @@ describe('고른 답 잃지 않기', () => {
       })
     })
     await c.tab.online.start()
-    await new Promise((r) => setTimeout(r, 20)) // 충돌 상자가 떠 있음 (답을 기다림)
+    // 충돌 상자가 떠 있음 (답을 기다림). 테스트를 한꺼번에 돌려 느릴 때도 있어 뜰 때까지 (최대 2초) 기다림
+    for (let i = 0; i < 200 && kinds.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
     expect(kinds).toEqual(['conflict'])
     // 그 사이 새 시즌 안내가 생김
     ;(c.tab.online as unknown as { seasonNotice(d: unknown, reset: boolean): void }).seasonNotice({ season: 2, backup: null }, true)

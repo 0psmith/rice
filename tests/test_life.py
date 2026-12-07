@@ -49,9 +49,9 @@ class FarmLifeTest(unittest.TestCase):
 
     def test_good_values_kept_with_unknown_names(self):
         f = rich_farm()
-        f["life"] = {"harvest": {"쌀": 12, "망고": 3}, "animals": {"cat": 5, "ghost_pet": 2}, "coins": COUNT_MAX, "gems": 7}
+        f["life"] = {"harvest": {"쌀": 12, "구아바": 3}, "animals": {"cat": 5, "ghost_pet": 2}, "coins": COUNT_MAX, "gems": 7}
         farm, problems = clean_farm_report(json.loads(json.dumps(f)))
-        self.assertEqual(farm["life"], f["life"])            # 표에 없는 작물(망고)·동물(ghost_pet)도 남김
+        self.assertEqual(farm["life"], f["life"])            # 표에 없는 작물(구아바)·동물(ghost_pet)도 남김
         self.assertEqual(problems, [])
 
     def test_bad_values_cleaned_one_by_one(self):

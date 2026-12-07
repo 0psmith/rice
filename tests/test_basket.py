@@ -50,8 +50,7 @@ def tearDownModule():
 def make(rates=None, auto=False, crops=None, basket=None, **farm):
     f = new_farm()
     f.update(farm, auto=auto)
-    if crops is not None:
-        f["crops"] = crops
+    f["crops"] = crops if crops is not None else [new_crop("데이지"), new_crop("쌀")]   # 데이지 + 산 쌀 (레벨디자인 v2)
     if basket is not None:
         f["basket"] = basket
     g = Game(f, clock=Clock(), rng=FakeRng(0.99))
@@ -88,12 +87,12 @@ class HarvestTest(unittest.TestCase):
         """레벨을 올려도 이미 담긴 값은 그대로, 새로 담는 것만 새 레벨 값"""
         g = make(coins=10 ** 6)
         ripe(g, "쌀")
-        g.harvest("쌀")                                                # Lv1 20
+        g.harvest("쌀")                                                # Lv1 12
         self.assertTrue(g.buy("level", "쌀"))
-        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1}, "coins": 20})
+        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1}, "coins": 12})
         ripe(g, "쌀")
-        self.assertEqual(g.harvest("쌀"), 21)                         # Lv2 21
-        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1, "2": 1}, "coins": 41})
+        self.assertEqual(g.harvest("쌀"), 13)                         # Lv2 13
+        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1, "2": 1}, "coins": 25})
 
     def test_rates_at_harvest(self):
         for rate, want in ((1, 10), (2, 20), (0.1, 1)):
@@ -115,7 +114,7 @@ class HarvestTest(unittest.TestCase):
                 g.harvest("쌀")
             got = g.farm["basket"]["crops"]
             self.assertEqual(got["데이지"]["coins"], int(10 * rate * 7 + 1e-9), rate)
-            self.assertEqual(got["쌀"]["coins"], int(20 * rate * 7 + 1e-9), rate)
+            self.assertEqual(got["쌀"]["coins"], int(12 * rate * 7 + 1e-9), rate)
 
     def test_full_blocks_manual_harvest(self):
         g = make()
@@ -147,8 +146,8 @@ class HarvestTest(unittest.TestCase):
         self.assertEqual(g.auto_count, {"데이지": 2, "쌀": 1})
 
     def test_unknown_crop_not_harvested(self):
-        g = make(crops=[new_crop("데이지"), {"id": "블루베리", "level": 3, "stage": 3, "progress": 0.0}])
-        self.assertIsNone(g.harvest("블루베리"))
+        g = make(crops=[new_crop("데이지"), {"id": "구스베리", "level": 3, "stage": 3, "progress": 0.0}])
+        self.assertIsNone(g.harvest("구스베리"))
 
 
 class GrowManyTest(unittest.TestCase):
@@ -212,19 +211,19 @@ class SellAndExpandTest(unittest.TestCase):
 
     def test_sell_unknown_crop(self):
         """표에 없는 작물(서버 콘텐츠를 못 받음)도 값이 적혀 있어 팔 수 있음"""
-        g = make(basket={"cap": 100, "crops": {"블루베리": {"n": {"7": 3}, "coins": 999}}})
-        self.assertEqual(g.sell("블루베리"), 999)
+        g = make(basket={"cap": 100, "crops": {"구스베리": {"n": {"7": 3}, "coins": 999}}})
+        self.assertEqual(g.sell("구스베리"), 999)
 
     def test_price_table(self):
         self.assertEqual(len(BASKET_PRICES), 19)
-        self.assertEqual(sum(BASKET_PRICES), 4_456_800)
+        self.assertEqual(sum(BASKET_PRICES), 206_369_300)              # 레벨디자인 v2
         g = make(coins=sum(BASKET_PRICES))
         seen = []
         while g.price_for("basket") is not None:
             seen.append((g.basket_cap(), g.price_for("basket")))
             self.assertTrue(g.buy("basket"))
-        self.assertEqual(seen[0], (100, 1000))
-        self.assertEqual(seen[-1], (1900, 1_500_000))
+        self.assertEqual(seen[0], (100, 1800))
+        self.assertEqual(seen[-1], (1900, 110_000_000))
         self.assertEqual((g.basket_cap(), g.farm["coins"]), (BASKET_MAX, 0))
         self.assertFalse(g.buy("basket"))                             # 최대
 
@@ -250,7 +249,7 @@ class CleanFarmTest(unittest.TestCase):
         self.assertEqual(g.farm["basket"], new_basket())
 
     def test_good_basket_kept(self):
-        b = {"cap": 300, "crops": {"딸기": {"n": {"5": 1, "4": 4}, "coins": 4363}, "블루베리": {"n": {"2": 1}, "coins": 9}}}
+        b = {"cap": 300, "crops": {"딸기": {"n": {"5": 1, "4": 4}, "coins": 4363}, "구스베리": {"n": {"2": 1}, "coins": 9}}}
         farm, problems = self.read(copy.deepcopy(b))
         self.assertEqual((farm["basket"], problems), (b, []))         # 표에 없는 작물도 남김
 
@@ -340,7 +339,7 @@ class ViewTest(unittest.TestCase):
         rows = {r["name"]: r for r in V.basket_rows(g)}
         self.assertEqual([r["name"] for r in V.basket_rows(g)], [c["name"] for c in CROPS])   # 표 순서로 모두
         s = rows["딸기"]
-        self.assertEqual(s["top"], "딸기  Lv5  915코인")
+        self.assertEqual(s["top"], "딸기  Lv5  1,340코인")
         self.assertEqual(s["sell"], "판매 시 5,989")
         self.assertEqual(s["detail"], "Lv5 1개, Lv4 4개, Lv3 2개 소지중")
         self.assertTrue(s["can_sell"] and s["owned"] and not s["locked"])
@@ -353,7 +352,7 @@ class ViewTest(unittest.TestCase):
 
     def test_hidden_and_unknown(self):
         hidden = "호두"
-        g = make(basket={"cap": 100, "crops": {"블루베리": {"n": {"2": 3}, "coins": 77}}})
+        g = make(basket={"cap": 100, "crops": {"구스베리": {"n": {"2": 3}, "coins": 77}}})
         with mock.patch.dict(next(c for c in CROPS if c["name"] == hidden), {"hidden": True}):
             names = [r["name"] for r in V.basket_rows(g)]
             self.assertNotIn(hidden, names)                             # 숨긴 작물: 없으면 안 보임
@@ -361,7 +360,7 @@ class ViewTest(unittest.TestCase):
             self.assertIn(hidden, [r["name"] for r in V.basket_rows(g)])     # 바구니에 있으면 보임
         last = V.basket_rows(g)[-1]
         self.assertEqual((last["name"], last["crop"], last["top"], last["unknown"], last["can_sell"]),
-                         ("블루베리", None, "블루베리", True, True))           # 표에 없는 작물은 맨 아래, 팔 수 있음
+                         ("구스베리", None, "구스베리", True, True))           # 표에 없는 작물은 맨 아래, 팔 수 있음
         self.assertNotEqual(V.rows_sig(V.basket_rows(g)), V.rows_sig(V.basket_rows(make())))
 
     def test_small_texts(self):
@@ -377,11 +376,11 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(V.sell_all_tip(0, 0), "바구니에 담긴 것이 없어요")
 
     def test_shop_feature_row(self):
-        g = make(coins=1500)
+        g = make(coins=1800)
         rows = {r["key"]: r for kind, r in tab_items(g, FEATURE, lambda _sid: False) if kind == "row"}
         r = rows[("basket", None)]
         self.assertEqual((r["name"], r["desc"], r["price"], r["can_buy"], r["cur"]),
-                         ("바구니 확장", "바구니를 확장합니다.(100칸→200칸)", 1000, True, "coin"))
+                         ("바구니 확장", "바구니를 확장합니다.(100칸→200칸)", 1800, True, "coin"))
         g.farm["basket"]["cap"] = BASKET_MAX
         r = {r["key"]: r for kind, r in tab_items(g, FEATURE, lambda _sid: False) if kind == "row"}[("basket", None)]
         self.assertEqual((r["note"], r["price"]), ("최대", None))
@@ -420,7 +419,7 @@ class ControllerTest(unittest.TestCase):
 
     def test_sell_all(self):
         farm = self.ctl.game.farm
-        farm["basket"]["crops"] = {"데이지": {"n": {"1": 2}, "coins": 20}, "블루베리": {"n": {"7": 3}, "coins": 999}}
+        farm["basket"]["crops"] = {"데이지": {"n": {"1": 2}, "coins": 20}, "구스베리": {"n": {"7": 3}, "coins": 999}}
         coins0 = farm["coins"]
         seen = []
         self.ctl.changed.connect(seen.append)
@@ -443,7 +442,7 @@ class ControllerTest(unittest.TestCase):
     def test_buy_basket(self):
         self.assertTrue(self.ctl.buy("basket"))
         self.assertEqual(self.got, [frozenset({"money"})])
-        self.assertEqual((self.game.basket_cap(), self.game.farm["coins"]), (200, 4000))
+        self.assertEqual((self.game.basket_cap(), self.game.farm["coins"]), (200, 3200))
 
     def test_mirror_and_remote_input(self):
         """같이 치는 기기는 서버 기록의 바구니를 그대로 보고, 주 기기는 받은 입력을 바구니에 담음"""
@@ -495,7 +494,7 @@ class BasketWindowTest(WindowCase):
         self.assertEqual(w._stage, "third")
         self.assertEqual(list(w._rows), [c["name"] for c in content.items("crop")])
         row = w._rows["딸기"]
-        self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  915코인", "판매 시 5,989"))
+        self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  1,340코인", "판매 시 5,989"))
         self.assertGreater(w.scroll.verticalScrollBar().maximum(), 0)   # 휠로 스크롤
         # 줄에는 판매 버튼이 없고 (일괄 판매만, 이슈 #166), 레벨별 개수는 늘 보임
         self.assertFalse(hasattr(row, "sell_btn"))

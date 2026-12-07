@@ -84,21 +84,48 @@ class LevelsWindow(PopupWindow):
         self.outer.addWidget(self.scroll)
         self._level = None
         self.cur_row = None
+        self._rows = []             # 레벨마다 (줄 틀, 레벨 글자, 필요 타자 글자): 레벨이 오를 때 바뀐 줄만 고침
 
     def on_changed(self, kinds):
+        if "all" in kinds:                  # 표가 바뀌었을 수 있음 (서버 콘텐츠로 해금 작물 등): 처음부터 다시 만듦
+            self._level = None
         self.refresh()
 
     def refresh(self, first=False):
-        """위쪽 글자(레벨 반영 숫자)는 항상 고치고, 표는 현재 레벨이 바뀌었을 때만 다시 만듭니다.
-        처음 열 때는 현재 레벨 줄이 보이는 자리로 스크롤합니다."""
+        """위쪽 글자(레벨 반영 숫자)는 항상 고치고, 표는 현재 레벨이 바뀌었을 때만 고칩니다.
+        처음 열 때(와 표가 바뀌었을 때)만 줄을 모두 새로 만들고, 레벨이 오르면 상태가 바뀐 줄만 고칩니다
+        (레벨이 1000개라 모두 새로 만들면 1초 가까이 걸림, 이슈 #153). 처음 열 때는 현재 레벨 줄이 보이는 자리로 스크롤합니다."""
         self.take_pending()
         exp = self.game.exp
         self.head_lbl.setText(levels_head(exp))
         cur = level_of(exp)
         if cur == self._level and not first:
             return
-        self._level = cur
-        self.rebuild(exp, first)
+        old, self._level = self._level, cur
+        if first or old is None or not self._rows:
+            self.rebuild(exp, first)
+        else:
+            self.restyle(exp, old, cur)
+
+    @staticmethod
+    def _set_obj(w, obj):
+        if w.objectName() != obj:
+            w.setObjectName(obj)
+            w.style().unpolish(w)
+            w.style().polish(w)
+
+    def restyle(self, exp, old, cur):
+        """old 레벨 ~ cur 레벨 사이 줄만 상태(지나옴 / 지금 / 앞으로)에 맞게 글자와 모양을 고칩니다"""
+        rows = level_rows(exp)
+        for i in range(min(old, cur) - 1, min(max(old, cur), len(rows))):
+            r = rows[i]
+            fr, lv, need = self._rows[i]
+            lv.setText(r["text"])
+            self._set_obj(fr, "lvcur" if r["state"] == "cur" else "lvrow")
+            self._set_obj(lv, STATE_OBJ[r["state"]])
+            self._set_obj(need, "ltext" if r["state"] != "future" else "lsub")
+            if r["state"] == "cur":
+                self.cur_row = fr
 
     def rebuild(self, exp, first):
         content = QWidget()
@@ -106,11 +133,15 @@ class LevelsWindow(PopupWindow):
         lay.setContentsMargins(12, 4, 12, 8)
         lay.setSpacing(2)
         self.cur_row = None
+        self._rows = []
         for r in level_rows(exp):
             fr, hl = table_row(r["state"])
             obj = STATE_OBJ[r["state"]]
-            hl.addWidget(_cell(r["text"], obj, 80, Qt.AlignLeft))
-            hl.addWidget(_cell(r["need"], "ltext" if r["state"] != "future" else "lsub", 130, Qt.AlignRight))
+            lv = _cell(r["text"], obj, 80, Qt.AlignLeft)
+            need = _cell(r["need"], "ltext" if r["state"] != "future" else "lsub", 130, Qt.AlignRight)
+            self._rows.append((fr, lv, need))
+            hl.addWidget(lv)
+            hl.addWidget(need)
             hl.addWidget(_cell(r["gap"], "lsub", 110, Qt.AlignRight))
             cell = clear(QWidget())
             cl = QHBoxLayout(cell)
