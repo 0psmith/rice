@@ -134,10 +134,19 @@ class SmokeTest(WindowCase):
         for i in range(len(g.tab_btns)):
             g.select_tab(i)
             APP.processEvents()
-        g.select_dex_mode(1)
-        g.select_dex_mode(0)
         g.select_tab(0)                                 # 뽑기 탭
         g.do_pull()
+
+        win.open_mypage()                               # 마이페이지: 내 농장 / 내동물 / 도감 / 친구 (이슈 #157, #158)
+        m = win.mypage_win
+        for i in range(len(m.tab_btns)):
+            m.select_tab(i)
+            APP.processEvents()
+        m.animals_tab.select_dex_mode(1)
+        m.animals_tab.select_dex_mode(0)
+        for i in range(4):
+            m.dex_tab.select_sub(i)
+            APP.processEvents()
 
         win.open_settings()
         for i in range(len(win.settings_win.tab_btns)):
@@ -255,7 +264,7 @@ class GachaPickupTabTest(ShotCase):
     def test_pickup_tab_is_coming_soon(self):
         from ssalmeok.ui.theme.consts import GACHA_TABS
         from ssalmeok.view.gacha import PICKUP_SOON, PICKUP_TITLE
-        self.assertEqual(GACHA_TABS, ["뽑기", "픽업", "내 동물", "이력"])
+        self.assertEqual(GACHA_TABS, ["뽑기", "픽업", "이력"])          # '내 동물'은 마이페이지로 (이슈 #158)
         self.write_save(0, {"auto_update": False}, new_farm())
         win = self.make_window()
         win.show()
@@ -268,31 +277,30 @@ class GachaPickupTabTest(ShotCase):
         self.assertIn(PICKUP_SOON, texts)
         self.assertEqual(PICKUP_SOON, "이벤트 픽업 뽑기는 준비 중이에요.")
         self.shot(g, "pickup_tab")
-        g.select_tab(GACHA_TABS.index("내 동물"))                  # 다른 탭으로 가면 안내는 사라짐
+        g.select_tab(GACHA_TABS.index("뽑기"))                     # 다른 탭으로 가면 안내는 사라짐
         APP.processEvents()
         self.assertNotIn(PICKUP_SOON, [lb.text() for lb in g.scroll.widget().findChildren(QLabel)])
 
 
 class GachaDexExchangeTest(ShotCase):
-    """내 동물 탭의 중복 교환 버튼은 중복이 있든 없든 늘 보이고, 없으면 꺼짐 (이슈 #20). SSALMEOK_SHOTS 로 그림 저장."""
+    """마이페이지 내동물 탭(예전 뽑기 창 '내 동물', 이슈 #158)의 중복 교환 버튼은 중복이 있든 없든 늘 보이고, 없으면 꺼짐 (이슈 #20).
+    SSALMEOK_SHOTS 로 그림 저장."""
 
     def open_dex(self, animals):
-        from ssalmeok.ui.theme.consts import GACHA_TABS
+        from ssalmeok.ui.theme.consts import MYPAGE_TABS
         farm = new_farm()
         farm["animals"] = animals
         self.write_save(0, {"auto_update": False}, farm)
         win = self.make_window()
         win.show()
-        win.open_gacha()
-        g = win.gacha_win
-        g.select_tab(GACHA_TABS.index("내 동물"))
+        win.open_mypage(MYPAGE_TABS.index("내동물"))
         APP.processEvents()
-        return win, g
+        return win, win.mypage_win
 
     def test_disabled_without_dups(self):
         from ssalmeok.ui.widgets import tips
         win, g = self.open_dex({"cat": 1})
-        btn = g.exchange_btn
+        btn = g.animals_tab.exchange_btn
         self.assertTrue(btn.isVisible())
         self.assertFalse(btn.isEnabled())
         self.assertEqual(btn.text(), "중복 일괄 교환")
@@ -308,11 +316,11 @@ class GachaDexExchangeTest(ShotCase):
 
     def test_enabled_with_dups_same_place(self):
         win, g = self.open_dex({"cat": 1})
-        off = g.exchange_btn.mapTo(g, g.exchange_btn.rect().topRight())
+        off = g.animals_tab.exchange_btn.mapTo(g, g.animals_tab.exchange_btn.rect().topRight())
         win.game.farm["animals"]["cat"] = 3
         win.ctl.changed.emit(frozenset({"animals"}))
         APP.processEvents()
-        btn = g.exchange_btn
+        btn = g.animals_tab.exchange_btn
         self.assertTrue(btn.isEnabled())
         self.assertTrue(btn.text().startswith("중복 일괄 교환 (+"))
         self.assertEqual(btn.toolTip(), "")
@@ -323,8 +331,8 @@ class GachaDexExchangeTest(ShotCase):
             ask.assert_called_once()
         APP.processEvents()
         self.assertEqual(win.game.gems, 4)                             # 중복 2마리 x 2
-        self.assertFalse(g.exchange_btn.isEnabled())                   # 바꾸고 나면 다시 꺼짐
-        self.assertTrue(g.exchange_btn.isVisible())
+        self.assertFalse(g.animals_tab.exchange_btn.isEnabled())       # 바꾸고 나면 다시 꺼짐
+        self.assertTrue(g.animals_tab.exchange_btn.isVisible())
 
 
 class SaveSafetyTest(WindowCase):

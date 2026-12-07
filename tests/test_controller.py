@@ -17,9 +17,10 @@ from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.ui.theme.consts import GACHA_TABS, SETTINGS_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import MYPAGE_TABS, SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
-from ssalmeok.ui.windows.gacha import DexBox, PopPicture  # noqa: E402
+from ssalmeok.ui.windows.gacha import PopPicture  # noqa: E402
+from ssalmeok.ui.windows.mypage_animals import DexBox  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
 
 A0, A1 = ANIMALS[0]["id"], ANIMALS[1]["id"]
@@ -239,16 +240,16 @@ class RefreshTest(WindowCase):
         return [lb.text() for lb in widget.findChildren(QLabel)]
 
     def test_u1_gacha_after_reset(self):
-        """U1/C5: 초기화 뒤 '내 동물' 탭에 예전 칸이 남지 않고, 가지지 않은 동물은 켜지지 않음"""
+        """U1/C5: 초기화 뒤 마이페이지 '내동물' 탭에 예전 칸이 남지 않고, 가지지 않은 동물은 켜지지 않음"""
         win = self.window(animals={A0: 1})
-        win.open_gacha(GACHA_TABS.index("내 동물"))
-        g = win.gacha_win
+        win.open_mypage(MYPAGE_TABS.index("내동물"))
+        g = win.mypage_win
         self.assertEqual(len([b for b in g.scroll.widget().findChildren(DexBox) if b.cb is not None]), 1)
         win.ctl.reset()
         APP.processEvents()
         self.assertEqual([b for b in g.scroll.widget().findChildren(DexBox) if b.cb is not None], [])
         self.assertIsNone(win.ctl.toggle_animal(False, A0))
-        g.toggle_animal(A0)                                          # 혹시 남은 콜백이 불려도
+        g.animals_tab.toggle_animal(A0)                              # 혹시 남은 콜백이 불려도
         self.assertEqual(win.game.farm["animal_on"], [])
         self.assertEqual(win.animals.sprites, {})
 
@@ -308,21 +309,21 @@ class RefreshTest(WindowCase):
         self.assertIsNot(g.scroll.widget(), before_g)
 
     def test_u6_settings_follow_gacha(self):
-        """U6: 뽑기 창에서 동물을 켜면 설정 창 숫자도 바뀌고, '뽑기 창 열기'는 '내 동물' 탭으로 엶"""
+        """U6: 마이페이지 내동물 탭에서 동물을 켜면 설정 창 숫자도 바뀌고, '마이페이지 열기'는 '내동물' 탭으로 엶 (이슈 #158)"""
         win = self.window(animals={A0: 1})
         win.open_settings()
         sw = win.settings_win
         sw.select_tab(SETTINGS_TABS.index("동물"))
         self.assertTrue(any("켜 둔 동물 0/3마리" in t for t in self.labels(sw.scroll.widget())))
-        win.open_gacha(0)
-        win.gacha_win.select_tab(GACHA_TABS.index("내 동물"))
-        win.gacha_win.toggle_animal(A0)
+        win.open_mypage()
+        win.mypage_win.select_tab(MYPAGE_TABS.index("내동물"))
+        win.mypage_win.animals_tab.toggle_animal(A0)
         APP.processEvents()
         self.assertTrue(any("켜 둔 동물 1/3마리" in t for t in self.labels(sw.scroll.widget())))
-        win.gacha_win.select_tab(0)
-        btn = next(b for b in sw.scroll.widget().findChildren(QPushButton) if b.text() == "뽑기 창 열기")
+        win.mypage_win.select_tab(0)
+        btn = next(b for b in sw.scroll.widget().findChildren(QPushButton) if b.text() == "마이페이지 열기")
         btn.click()
-        self.assertEqual(win.gacha_win.tab, GACHA_TABS.index("내 동물"))
+        self.assertEqual(win.mypage_win.tab, MYPAGE_TABS.index("내동물"))
 
     @mock.patch("ssalmeok.ui.windows.shop.SHOP_FLASH_MS", 60_000)   # 느린 컴퓨터(CI)에서 확인 전에 반짝임이 끝나지 않게
     def test_u12_flash_for_cosmetics(self):

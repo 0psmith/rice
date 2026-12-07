@@ -177,6 +177,37 @@ class AnimalAssets:
         return frames
 
 
+class AnimalStills:
+    """동물 멈춤 그림(서 있는 첫 장, 없으면 걷기 첫 장) 캐시. 뽑기 창 결과·마이페이지 내동물·도감 칸이 씁니다.
+    zoom: 2배가 기본 크기 (AnimalAssets 프레임 그대로), 4면 그 2배. 동물 목록이 바뀌면(서버 펫을 받음) 스스로 비웁니다."""
+
+    def __init__(self, assets):
+        self.assets = assets
+        self.cache = {}
+        self.gen = core_animals.generation()
+
+    def clear(self):
+        self.cache.clear()
+
+    def get(self, aid, zoom=2):
+        """그림 또는 None"""
+        gen = core_animals.generation()
+        if self.gen != gen:
+            self.gen = gen
+            self.cache.clear()
+        key = (aid, zoom)
+        if key not in self.cache:
+            try:
+                frames = self.assets.frames(aid, "idle", False) or self.assets.frames(aid, "walk", False)
+            except Exception:
+                frames = None
+            pm = frames[0] if frames else None
+            if pm is not None and zoom > 2:
+                pm = _zoom(pm, zoom // 2)
+            self.cache[key] = pm
+        return self.cache[key]
+
+
 def draw_sprites(painter, sprites, h):
     """동물들을 높이 h인 칸 아래에서 2px 위에 발을 맞춰 그립니다 (화면 안 줄과 작업표시줄 창이 같이 씀)."""
     for sp in sprites.values():

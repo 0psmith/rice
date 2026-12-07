@@ -1,7 +1,8 @@
 """쌀먹 - 마이페이지 창 글자와 고르기 규칙 (화면 없이 계산만, 이슈 #156). 창은 ui/windows/mypage.py.
 - 내 농장 탭: 위 카드의 'Lv.17'·'<닉네임>님의 농장', 통계 줄(my_stats), 대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지).
 - 대표 선택은 서버에만 저장합니다 (net/showcase.py). 여기서는 고를 수 있는 것과 켜고 끄는 규칙만 정합니다.
-- 다른 사람 농장 보기(친구·순위 창)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸)."""
+- 다른 사람 농장 보기(순위 창·마이페이지 친구 탭)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸).
+- 친구 탭(이슈 #158)의 로그인 안내 글. 도감 탭(이슈 #157)의 칸·글자는 view/collection.py."""
 from ssalmeok.core import animals as animal_list
 from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
@@ -9,7 +10,6 @@ from ssalmeok.core.farm import known_crops
 from ssalmeok.core.fmt import fmt
 from ssalmeok.net.showcase import ANIMALS_MAX, clean_showcase
 
-SOON_TEXT = "준비 중이에요. 다음 업데이트에서 채워질 거예요."
 CROP_NONE = "만렙 작물이 생기면 고를 수 있어요"
 ANIMAL_NONE = "동물이 생기면 고를 수 있어요"
 LOGIN_NOTE = "로그인하면 대표 작물·동물을 골라 친구에게 보여 줄 수 있어요."
@@ -20,6 +20,9 @@ LOAD_FAIL_NOTE = "대표를 불러오지 못했어요."
 FULL_NOTE = f"대표 동물은 {ANIMALS_MAX}마리까지 고를 수 있어요."
 SAVED_NOTE = "저장했어요. 친구가 내 농장을 보면 이렇게 보여요."
 ZONE_EMPTY = "대표 동물을 고르면 여기에 보여요"
+FRIENDS_OFF = "온라인 기능을 쓸 수 없어요"
+FRIENDS_LOGIN = ("로그인이 필요해요", "로그인하면 친구를 맺고 친구 농장을 볼 수 있어요.")
+FRIENDS_NEED_PROFILE = ("닉네임을 먼저 정해 주세요", "계정 창에서 닉네임을 정하면 친구를 맺을 수 있어요.")
 
 
 def level_text(exp):
@@ -146,7 +149,7 @@ def crop_tip(name):
     return f"{name} (최고 레벨 {top})" if top else str(name)
 
 
-# ----- 다른 사람 농장 보기 (친구·순위 창) -----
+# ----- 다른 사람 농장 보기 (순위 창·마이페이지 친구 탭) -----
 def other_farm(data):
     """friend_farm 결과에서 대표 부분 -> {"crop", "crop_level", "animals"(5마리까지), "picked"(대표 동물을 정했음)}.
     대표 칸(showcase)이 없는 예전 서버면 동물 목록 앞 5마리"""

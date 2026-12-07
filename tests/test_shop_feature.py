@@ -11,6 +11,7 @@ from test_window import APP, WindowCase
 from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
 from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.ui.theme.consts import MYPAGE_TABS  # noqa: E402
 from ssalmeok.ui.widgets.common import MoneyBox  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS  # noqa: E402
 
@@ -107,14 +108,17 @@ class GachaTabsTest(WindowCase):
         win.open_gacha()
         APP.processEvents()
         g = win.gacha_win
-        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "픽업", "내 동물", "이력"])
+        self.assertEqual([b.text() for b in g.tab_btns], ["뽑기", "픽업", "이력"])       # '내 동물'은 마이페이지로 (이슈 #158)
         self.assertEqual(g.tab, 0)                                            # 처음은 뽑기 탭
         self.assertTrue(any("모은 동물" in t for t in texts(g.scroll.widget())))
         shot(g, "gacha_pull")
-        g.select_tab(2)
+        g.my_animals_btn.click()                                              # [내 동물]: 마이페이지 내동물 탭
         APP.processEvents()
-        self.assertTrue(any("동물을 고르세요" in t for t in texts(g.scroll.widget())))
-        shot(g, "gacha_dex")
+        m = win.mypage_win
+        self.assertTrue(m.isVisible())
+        self.assertEqual(m.tab, MYPAGE_TABS.index("내동물"))
+        self.assertTrue(any("화면 안에 나올 동물" in t for t in texts(m.scroll.widget())))
+        shot(m, "gacha_dex")
 
 
 if __name__ == "__main__":

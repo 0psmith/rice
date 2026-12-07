@@ -1,27 +1,28 @@
 """쌀먹 Qt - 뽑기 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
-탭: 뽑기 / 픽업(준비 중) / 내 동물(도감) / 이력 (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
+탭: 뽑기 / 픽업(준비 중) / 이력 (보석으로 사는 레벨 부스터·동물 칸은 상점 > 기능 탭). 사고 뽑는 규칙은 core.game.Game, 줄과 글자 계산은 view.gacha,
 누른 뒤의 상태 변경과 저장은 controller 가 맡습니다. 이 창은 모양과, controller.changed 를 받아 다시 그리는 일을 합니다.
+예전 '내 동물' 탭(도감·동물 켜기·중복 교환)은 마이페이지 '내동물' 탭으로 옮겼습니다 (이슈 #158, ui/windows/mypage_animals.py).
+뽑기 탭의 [내 동물]이 그 탭을 엽니다.
 이력 탭(이슈 #110)은 ctl.game_log(ui/game_log.py)의 load_history 로 서버 이력(로그인했을 때) 또는 이 컴퓨터 이력을 받아 보여 주고,
 글자는 view.gacha_history 가 만듭니다. 탭을 열 때·창을 다시 열 때·뽑은 뒤·로그인이 바뀔 때 다시 받습니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from ssalmeok.core import animals as core_animals
 from ssalmeok.net.game_log import HISTORY_PAGE
-from ssalmeok.ui.main.animals import _zoom
-from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, MULTI_COLS, MULTI_PIC,
-                                      POP_MS, PULL10_BTN_W, PULL_BTN_W)
+from ssalmeok.ui.main.animals import AnimalStills
+from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, GACHA_H, GACHA_TABS, MULTI_COLS, MULTI_PIC, MYPAGE_TABS, POP_MS,
+                                      PULL10_BTN_W, PULL_BTN_W)
 from ssalmeok.ui.theme.images import get_pixmap
-from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow
-from ssalmeok.ui.widgets.dialog import confirm
-from ssalmeok.view.gacha import (PICKUP_SOON, PICKUP_TITLE, dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
-                                 multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
+from ssalmeok.view.gacha import (MY_ANIMALS_BUTTON, MY_ANIMALS_TIP, PICKUP_SOON, PICKUP_TITLE, multi_cells, multi_summary,
+                                 multi_tip, pull_info, pull_shape, result_lines)
 from ssalmeok.view.gacha_history import (HIST_EMPTY, HIST_LOADING, HIST_MORE, HIST_MORE_FAILED, HIST_MORE_LOADING, HIST_REFRESH,
                                          entry_lines, more_visible, source_lines)
-PULL_TAB, PICKUP_TAB, DEX_TAB, HIST_TAB = (GACHA_TABS.index(n) for n in ("뽑기", "픽업", "내 동물", "이력"))   # 탭 번호는 이름으로 찾음
+PULL_TAB, PICKUP_TAB, HIST_TAB = (GACHA_TABS.index(n) for n in ("뽑기", "픽업", "이력"))   # 탭 번호는 이름으로 찾음
+MY_ANIMALS_TAB = MYPAGE_TABS.index("내동물")      # 뽑기 탭의 [내 동물]이 여는 마이페이지 탭
 
 
 class PopPicture(QWidget):
@@ -59,31 +60,19 @@ class PopPicture(QWidget):
             p.end()
 
 
-class DexBox(ClickCard):
-    """도감 칸 하나(그림 상자). 눌렀다 그 안에서 떼면 callback (None 이면 누를 수 없는 칸)."""
-
-    def __init__(self, callback, on):
-        super().__init__("dexbox", callback, clickable=callback is not None)
-        self.setProperty("on", "true" if on else "false")
-        self.setFixedSize(DEX_BOX, DEX_BOX)
-
-
 class GachaWindow(PopupWindow):
-    KINDS = frozenset({"money", "animals", "online"})
+    KINDS = frozenset({"money", "animals", "online"})   # animals: 뽑기 탭의 '모은 동물' 수
 
     def __init__(self, win):
         """win: MainWindow (부모로 두면 같은 스타일시트(스킨·글꼴)를 물려받아 스킨을 바꾸면 같이 바뀜)"""
         super().__init__(win, "뽑기", "gachawin")
-        self.tab = 0                    # GACHA_TABS 의 번호: 뽑기 / 픽업 / 내 동물 / 이력
-        self.dex_mode = 0               # 도감 선택 대상: 0 = 화면 안 동물 칸, 1 = 작업표시줄 동물 칸
+        self.tab = 0                    # GACHA_TABS 의 번호: 뽑기 / 픽업 / 이력
         self.result = None              # 가장 최근 뽑기 결과 (저장 안 함): 1회면 dict, 연속 뽑기면 결과 list
         self._pulls = 0                 # 뽑은 횟수 (결과가 바뀌면 다시 그리려는 표시)
-        self.dex_msg = ""
         self._pop = False               # 방금 뽑았으면 결과 그림을 튀어나오게
         self._sig = None
         self._to_top = False
-        self._stills = {}
-        self._stills_gen = core_animals.generation()
+        self.stills = AnimalStills(win.assets)
         self.hist = None                # 이력 탭 자료 (net.game_log.gacha_history 결과). None 이면 다음에 보일 때 받음
         self.hist_loading = False
         self.hist_gen = 0               # 받기 번호 (늦게 온 답은 버림)
@@ -104,7 +93,6 @@ class GachaWindow(PopupWindow):
 
     def closeEvent(self, e):
         self.result = None              # 닫으면 결과 그림은 다음에 홍보 그림으로 돌아감
-        self.dex_msg = ""
         self.drop_history()             # 다시 열면 이력을 새로 받음
         super().closeEvent(e)
 
@@ -120,40 +108,29 @@ class GachaWindow(PopupWindow):
                 self.result = None      # 뽑기 탭을 나가면 결과 그림은 홍보 그림으로 돌아감
             if i == HIST_TAB:
                 self.drop_history()     # 이력 탭을 열 때마다 새로 받음
-            self.dex_msg = ""
             self._to_top = True
         self.style_tabs()
         self.refresh(True)
 
-    def select_dex_mode(self, mode):
-        if mode == self.dex_mode:
-            return
-        self.dex_mode = mode
-        self.dex_msg = ""
-        self._to_top = True
-        self.refresh(True)
-
     # ----- 갱신 -----
     def on_changed(self, kinds):
-        if "all" in kinds:                         # 초기화·불러오기: 예전 결과와 안내는 지움
+        if "all" in kinds:                         # 초기화·불러오기: 예전 결과는 지움
             self.result = None
-            self.dex_msg = ""
-            self._stills.clear()                   # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
+            self.stills.clear()                    # 동물 그림도 다시 (디버그 창에서 동물 목록을 바꾼 경우)
         login = "online" in kinds and self.tab == HIST_TAB and self.hist is not None and self._uid() != self.hist_uid
         if login:                                  # 로그인·로그아웃·다른 계정: 이력 출처가 바뀌므로 다시 받음
             self.drop_history()
-        self.refresh("all" in kinds or login or (self.tab == DEX_TAB and "animals" in kinds))
+        self.refresh("all" in kinds or login)
 
     def shape(self):
         """지금 탭의 '모양'. 같으면 다시 만들지 않습니다 (보석 숫자만 바뀐 경우)."""
         return (0, pull_shape(self.game), self._pulls)
 
     def refresh(self, force=False):
-        """위쪽 보석 숫자는 항상 고치고, 탭 안은 force이거나 모양이 바뀐 경우만 다시 만듭니다.
-        도감은 동물이 바뀔 때만 다시 만듭니다 (보석이 늘 때마다 스크롤 위치가 튀지 않게)."""
+        """위쪽 보석 숫자는 항상 고치고, 탭 안은 force이거나 모양이 바뀐 경우만 다시 만듭니다."""
         self.take_pending()
         self.gem_box.set_amount(self.game.gems)
-        if self.tab != PULL_TAB:                   # 픽업(정적)·내 동물(도감)·이력은 모양 비교 없이 force일 때만
+        if self.tab != PULL_TAB:                   # 픽업(정적)·이력은 모양 비교 없이 force일 때만
             if force:
                 self._sig = None
                 self.rebuild()
@@ -171,12 +148,10 @@ class GachaWindow(PopupWindow):
             content = self.build_pull()
         elif self.tab == PICKUP_TAB:
             content = self.build_pickup()
-        elif self.tab == HIST_TAB:
+        else:
             if self.hist is None and not self.hist_loading:
                 self.load_history()
             content = self.build_history()
-        else:
-            content = self.build_dex()
         self.swap(self.scroll, content, keep)
 
     # ----- 픽업 탭 -----
@@ -342,19 +317,7 @@ class GachaWindow(PopupWindow):
     # ----- 뽑기 탭 -----
     def still(self, aid, zoom):
         """동물 그림(서 있는 첫 장)을 zoom배로 (2배가 기본 크기). 없으면 None."""
-        key = (aid, zoom)
-        gen = core_animals.generation()
-        if self._stills_gen != gen:                # 동물 목록이 바뀜 (서버 펫을 받음): 그림을 다시 읽음
-            self._stills_gen = gen
-            self._stills.clear()
-        if key not in self._stills:
-            assets = self.win.assets
-            frames = assets.frames(aid, "idle", False) or assets.frames(aid, "walk", False)
-            pm = frames[0] if frames else None
-            if pm is not None and zoom > 2:
-                pm = _zoom(pm, zoom // 2)
-            self._stills[key] = pm
-        return self._stills[key]
+        return self.stills.get(aid, zoom)
 
     def build_pull(self):
         content = QWidget()
@@ -402,7 +365,16 @@ class GachaWindow(PopupWindow):
         il = QVBoxLayout(info)
         il.setContentsMargins(0, 0, 0, 0)
         il.setSpacing(2)
-        il.addWidget(label(f"모은 동물 {pi['got']}/{pi['total']}마리", "tbold"))
+        got = clear(QWidget())                     # '모은 동물 3/20마리' 옆 [내 동물] (마이페이지 내동물 탭, 이슈 #158)
+        gl = QHBoxLayout(got)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(6)
+        gl.addWidget(label(f"모은 동물 {pi['got']}/{pi['total']}마리", "tbold"))
+        self.my_animals_btn = button(MY_ANIMALS_BUTTON, "ghost", lambda _=False: self.win.open_mypage(MY_ANIMALS_TAB))
+        set_tip(self.my_animals_btn, MY_ANIMALS_TIP)
+        gl.addWidget(self.my_animals_btn)
+        gl.addStretch(1)
+        il.addWidget(got)
         odds = label(pi["odds"], "sub")
         odds.setWordWrap(True)                     # 버튼이 둘이라 자리가 좁음: 글꼴이 넓으면 줄을 바꿈
         il.addWidget(odds)
@@ -495,74 +467,6 @@ class GachaWindow(PopupWindow):
         vl.addWidget(label(cell["sub"], obj, Qt.AlignCenter))
         return holder
 
-    # ----- 내 동물 탭 (도감) -----
-    def build_dex(self):
-        farm = self.game.farm
-        walk = self.dex_mode == 1
-        content = QWidget()
-        lay = QVBoxLayout(content)
-        lay.setContentsMargins(14, 8, 14, 12)
-        lay.setSpacing(6)
-        top = clear(QWidget())
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(4)
-        for i, (nm, n_on, n_all) in enumerate(dex_modes(farm)):
-            b = button(f"{nm} {n_on}/{n_all}", "tab", lambda _=False, i=i: self.select_dex_mode(i))
-            b.setCheckable(True)
-            b.setChecked(i == self.dex_mode)
-            tl.addWidget(b)
-        tl.addStretch(1)
-        ex = exchange_button(self.game)             # 버튼은 늘 같은 자리에, 중복이 없으면 꺼 두고 까닭을 말풍선으로
-        self.exchange_btn = button(ex["text"], "buy", self.exchange_dups)
-        self.exchange_btn.setEnabled(ex["enabled"])
-        set_tip(self.exchange_btn, ex["tip"])
-        tl.addWidget(self.exchange_btn)
-        lay.addWidget(top)
-        lay.addWidget(label(self.dex_msg or dex_hint(walk), "gold9" if self.dex_msg else "sub"))
-        grid_box = clear(QWidget())
-        grid = QGridLayout(grid_box)
-        grid.setContentsMargins(0, 4, 0, 0)
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(10)
-        for i, cell in enumerate(dex_cells(farm, walk)):
-            grid.addWidget(self.dex_cell(cell), i // DEX_COLS, i % DEX_COLS, Qt.AlignTop)
-        lay.addWidget(grid_box, 0, Qt.AlignHCenter)
-        lay.addStretch(1)
-        return content
-
-    def dex_cell(self, cell):
-        aid, n = cell["id"], cell["n"]
-        holder = clear(QWidget())
-        vl = QVBoxLayout(holder)
-        vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(2)
-        box = DexBox((lambda a=aid: self.toggle_animal(a)) if n else None, cell["on"])
-        gl = QGridLayout(box)
-        gl.setContentsMargins(2, 2, 2, 2)
-        if n:
-            pm = self.still(aid, 2)
-            if pm is not None:
-                pic = clear(QLabel())
-                pic.setPixmap(pm)
-                pic.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-                gl.addWidget(pic, 0, 0, Qt.AlignCenter)
-            else:
-                gl.addWidget(label(cell["name"], "dexname", Qt.AlignCenter), 0, 0, Qt.AlignCenter)
-        else:
-            gl.addWidget(label("?", "qmark", Qt.AlignCenter), 0, 0, Qt.AlignCenter)
-        if n >= 2:
-            cnt = label(f"x{n}", "cnt")
-            cnt.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            gl.addWidget(cnt, 0, 0, Qt.AlignBottom | Qt.AlignRight)
-        if cell["on"]:
-            chk = label("✔", "hdr")
-            chk.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            gl.addWidget(chk, 0, 0, Qt.AlignTop | Qt.AlignLeft)
-        vl.addWidget(box, 0, Qt.AlignHCenter)
-        vl.addWidget(label(cell["name"] if n else "???", "dexname" if n else "rdesc", Qt.AlignCenter))
-        return holder
-
     # ----- 동작 (상태 변경과 저장은 controller, 다시 그리기는 changed 를 받아서) -----
     def do_pull(self):
         """한 번 뽑기. 결과를 적어 둔 뒤 한 번만 다시 그려서 결과 그림이 튀어나오는 모습이 남게 합니다."""
@@ -583,23 +487,3 @@ class GachaWindow(PopupWindow):
                 self.result = res
                 self._pop = True
                 self._pulls += 1
-
-    def toggle_animal(self, aid):
-        walk = self.dex_mode == 1
-        with self.ctl.hold():
-            res = self.ctl.toggle_animal(walk, aid)
-            self.dex_msg = toggle_message(res, walk)
-        if res not in ("on", "off"):                 # 바뀐 게 없으면 알림이 없으니 안내만 다시 그림
-            self.refresh(True)
-
-    def confirm(self, title, text, yes, no):
-        return confirm(self, title, text, yes, no)
-
-    def exchange_dups(self):
-        text = exchange_question(self.game)
-        if text is None or not self.confirm("중복 교환", text, "교환", "취소"):
-            return
-        with self.ctl.hold():
-            gained = self.ctl.exchange_dups()
-            if gained:
-                self.dex_msg = f"보석 {gained}개를 받았어요"

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart, elevation
 from ssalmeok.storage.save import export_name, read_import
-from ssalmeok.ui.theme.consts import GACHA_TABS, NORMAL_W, SETTINGS_LIST_H, SETTINGS_TABS
+from ssalmeok.ui.theme.consts import MYPAGE_TABS, NORMAL_W, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import has_art, skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, swatch_row
@@ -27,7 +27,7 @@ from ssalmeok.view import elevation as elevation_text
 from ssalmeok.view import scale, tray
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
-GACHA_DEX_TAB = GACHA_TABS.index("내 동물")     # 뽑기 창의 '내 동물' 탭 번호
+MY_ANIMALS_TAB = MYPAGE_TABS.index("내동물")    # 마이페이지 '내동물' 탭 번호 (동물 고르기, 이슈 #158)
 RECORD_TAB = SETTINGS_TABS.index("기록")     # 기록 탭 번호
 
 
@@ -301,8 +301,8 @@ class SettingsWindow(RowsMixin, PopupWindow):
         if not self.ctl.switch("walk_taskbar"):
             self.text_block(self.card(lay)[0], "작업표시줄 동물은 꺼져 있어요",
                             "일반 탭의 '이 컴퓨터에서 동물 걷기'를 켜야 위 두 스위치가 적용돼요")
-        self.action(lay, "동물 고르기", "어떤 동물을 나오게 할지는 뽑기 창의 '내 동물' 탭에서 골라요", "뽑기 창 열기",
-                    lambda _=False: self.win.open_gacha(GACHA_DEX_TAB))
+        self.action(lay, "동물 고르기", "어떤 동물을 나오게 할지는 마이페이지의 '내동물' 탭에서 골라요", "마이페이지 열기",
+                    lambda _=False: self.win.open_mypage(MY_ANIMALS_TAB))
 
     def fill_update(self, lay):
         """업데이트: 지금 버전과 마지막 확인 결과, 지금 확인, 자동 확인 켜기/끄기 (ui.windows.update.UpdateManager)"""

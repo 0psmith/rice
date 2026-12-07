@@ -3,7 +3,7 @@
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·바구니·오락실·설정·공지·표) 열기,
 대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
-상단 바의 동기화 표시, 대메뉴의 마이페이지(계정 창)·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
+상단 바의 동기화 표시, 대메뉴의 마이페이지(내 농장·내동물·도감·친구)·순위(순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py).
@@ -563,7 +563,7 @@ class MainWindow(QWidget):
         show_note(w, text)
 
     def open_gacha(self, tab=None):
-        """뽑기 창. tab을 주면 그 탭으로 (설정의 '뽑기 창 열기'는 '내 동물' 탭)"""
+        """뽑기 창. tab을 주면 그 탭으로"""
         if self.gacha_win is None:
             self.gacha_win = GachaWindow(self)
         w = self.gacha_win
@@ -666,16 +666,17 @@ class MainWindow(QWidget):
         self.account_win.refresh()
         self.show_popup(self.account_win, 60)
 
-    def open_mypage(self):
-        """마이페이지 창 (대메뉴 > 마이페이지): 내 농장 통계·대표 작물/동물. 온라인 기능이 없거나 로그인 전이어도 열리고 통계는 보임"""
+    def open_mypage(self, tab=None):
+        """마이페이지 창 (대메뉴 > 마이페이지): 내 농장·내동물·도감·친구 탭. 온라인 기능이 없거나 로그인 전이어도 열리고 통계는 보임.
+        tab(MYPAGE_TABS 번호)을 주면 그 탭으로 (뽑기 창의 [내 동물], 설정 > 동물의 '마이페이지 열기'는 내동물 탭)"""
         if self.mypage_win is None:
             from ssalmeok.ui.windows.mypage import MyPageWindow
             self.mypage_win = MyPageWindow(self)
-        self.mypage_win.reload()
+        self.mypage_win.reload(tab)
         self.show_popup(self.mypage_win, 60)
 
     def open_social(self):
-        """친구·순위 창"""
+        """순위 창 (친구 관리는 마이페이지 친구 탭, 이슈 #158)"""
         if self.social_win is None:
             from ssalmeok.ui.windows.social import SocialWindow
             self.social_win = SocialWindow(self)

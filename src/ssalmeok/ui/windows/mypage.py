@@ -1,6 +1,10 @@
 """쌀먹 Qt - 마이페이지 창 (대메뉴 > 마이페이지, 이슈 #156). 틀은 ui.widgets.popup.PopupWindow.
-탭: 내 농장 / 내동물 / 도감 / 친구 (MYPAGE_TABS). 이번에는 '내 농장'만 있고 나머지는 '준비 중' 안내 한 줄 (#157, #158).
-제목줄의 [계정]은 계정 창(로그인·닉네임·연결·삭제)을 엽니다.
+탭: 내 농장 / 내동물 / 도감 / 친구 (MYPAGE_TABS). 탭마다 스크롤 목록이 따로 있고(QStackedWidget), 처음 보일 때 만들고
+바뀜(changed)이 그 탭에 상관있을 때만 다시 만듭니다 (안 보이는 탭은 표시만 해 두었다가 열 때).
+- 내동물: 예전 뽑기 창 '내 동물' 탭 (ui/windows/mypage_animals.py, 이슈 #158)
+- 도감: 작물 / 배경 / 동물 / 효과 칸 (ui/windows/mypage_dex.py, 이슈 #157)
+- 친구: 예전 친구·순위 창 '친구' 탭 (ui/windows/friends.py, 이슈 #158)
+제목줄의 [계정]은 계정 창(로그인·닉네임·연결·삭제)을 엽니다. MainWindow.open_mypage(tab) 로 탭을 골라 엽니다.
 
 내 농장 탭 (기획 시안 배치):
 - 위 카드(FarmHero): 지금 스킨의 배경 그림 첫 프레임만(재생하지 않음, 그림이 없는 스킨이면 스킨 바탕색) 위에
@@ -14,7 +18,7 @@
 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.net.showcase import Showcase
 from ssalmeok.ui.theme.consts import (HERO_ANIMAL, HERO_BADGE, HERO_H, MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_H,
@@ -23,16 +27,21 @@ from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.friends import FriendsTab
+from ssalmeok.ui.windows.mypage_animals import MyAnimalsTab
+from ssalmeok.ui.windows.mypage_dex import CollectionTab
 from ssalmeok.view.mypage import (ANIMAL_NONE, CROP_NONE, LOAD_FAIL_NOTE, LOGIN_NOTE, NEED_PROFILE_NOTE, OFFLINE_NOTE,
-                                  OLD_SERVER_NOTE, SAVED_NOTE, SOON_TEXT, ZONE_EMPTY, animal_head, crop_label, crop_tip,
+                                  OLD_SERVER_NOTE, SAVED_NOTE, ZONE_EMPTY, animal_head, crop_label, crop_tip,
                                   empty_pick, farm_title, fit_pick, level_text, max_crops, my_stats, owned_animals,
                                   same_pick, toggle_animal, toggle_crop)
 from ssalmeok.view.online import animal_name
 
-FARM_TAB = MYPAGE_TABS.index("내 농장")
+FARM_TAB, ANIMALS_TAB, DEX_TAB, FRIENDS_TAB = (MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "도감", "친구"))
+FARM_KINDS = frozenset({"online", "money", "crops", "animals", "cosmetics"})     # 내 농장 탭을 다시 그릴 바뀜
 HERO_RADIUS = 8
 ZONE_CSS = "background: rgba(0, 0, 0, 90); border-radius: 6px;"     # 대표동물존·뱃지존 바탕 (배경 그림 위에서 보이게)
 
@@ -134,7 +143,7 @@ class PickBox(ClickCard):
 
 
 class MyPageWindow(RowsMixin, PopupWindow):
-    KINDS = frozenset({"online", "money", "crops", "animals", "cosmetics"})
+    KINDS = FARM_KINDS                      # 내동물·도감·친구 탭이 보는 바뀜도 이 안에 있음
 
     def __init__(self, win):
         super().__init__(win, "마이페이지", "mypagewin")
@@ -154,26 +163,58 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.save_btn = None
         self.add_head_widget(button("계정", "ghost", lambda _=False: self.win.open_account()))
         self.tab_btns = self.make_tabs(MYPAGE_TABS, self.select_tab)
-        self.scroll = self.make_scroll(MYPAGE_LIST_H)
-        self.outer.addWidget(self.scroll)
+        self.stack = QStackedWidget()               # 탭마다 목록 하나 (다른 탭을 다녀와도 다시 만들지 않음)
+        self.scrolls = []
+        for _ in MYPAGE_TABS:
+            sc = self.make_scroll(MYPAGE_LIST_H)
+            self.scrolls.append(sc)
+            self.stack.addWidget(sc)
+        self.scroll = self.scrolls[self.tab]
+        self.outer.addWidget(self.stack)
+        self.pages = {ANIMALS_TAB: MyAnimalsTab(self, ANIMALS_TAB), DEX_TAB: CollectionTab(self, DEX_TAB),
+                      FRIENDS_TAB: FriendsTab(self, FRIENDS_TAB)}
+        self.animals_tab, self.dex_tab, self.friends_tab = (self.pages[t] for t in (ANIMALS_TAB, DEX_TAB, FRIENDS_TAB))
+        self.stale = set(range(len(MYPAGE_TABS)))  # 다음에 보일 때 다시 만들 탭 (아직 안 만든 탭 포함)
         self.style_tabs()
 
     def drag_bottom(self):
-        return self.scroll.y()                      # 목록 위쪽(제목줄·탭)에서 끌어 옮김
+        return self.stack.y()                       # 목록 위쪽(제목줄·탭)에서 끌어 옮김
+
+    def confirm(self, title, text, yes, no="취소", danger=False):
+        """확인 상자 (테스트가 바꿔 끼우는 자리)"""
+        return confirm(self, title, text, yes, no, danger=danger)
 
     # ----- 탭 -----
     def style_tabs(self):
         for i, b in enumerate(self.tab_btns):
             b.setChecked(i == self.tab)
 
-    def select_tab(self, i):
+    def show_tab(self, i):
+        """탭 번호만 바꾸고 그 목록을 앞에 둠 (그리기는 부른 쪽)"""
+        if i != self.tab and self.tab in self.pages:
+            self.pages[self.tab].left()
         self.tab = i
+        self.scroll = self.scrolls[i]
+        self.stack.setCurrentIndex(i)
         self.style_tabs()
-        self.refresh()
+
+    def select_tab(self, i):
+        self.show_tab(i)
+        if i == FRIENDS_TAB:
+            self.friends_tab.reload()               # 친구 탭을 열 때마다 목록을 새로 받음
+        if i == FARM_TAB or i in self.stale:
+            self.refresh()
+
+    def refresh_tab(self, i, top=False):
+        """탭 i 를 다시 그림: 보이는 탭이면 바로, 아니면 다음에 열 때. top 이면 맨 위로"""
+        if i == self.tab and self.isVisible():
+            self.refresh(top=top)
+        else:
+            self.stale.add(i)
 
     def select_pick_tab(self, kind):
         self.pick_tab = kind
-        self.refresh()
+        self.refresh_tab(FARM_TAB)
 
     # ----- 서버 -----
     def online_state(self):
@@ -200,12 +241,19 @@ class MyPageWindow(RowsMixin, PopupWindow):
             return True
         return False
 
-    def reload(self):
-        """창을 열 때: 대표를 서버에서 다시 받고 그립니다 (로그인했을 때만)"""
+    def reload(self, tab=None):
+        """창을 열 때: 대표·친구 목록을 서버에서 다시 받고 그립니다 (로그인했을 때만). tab 을 주면 그 탭으로.
+        닫혀 있는 동안 무엇이 바뀌었는지 모르므로 모든 탭을 다시 만들 표시를 합니다 (지금 탭만 바로 그림)."""
         self._check_user()
         self.msg = ""
+        if tab is not None:
+            self.show_tab(tab)
         self.load()
-        self.refresh()
+        self.friends_tab.check_user()
+        if self.tab == FRIENDS_TAB:
+            self.friends_tab.reload()
+        self.stale = set(range(len(MYPAGE_TABS)))
+        self.refresh(top=tab is not None)
 
     def load(self):
         if self.online_state() != "ready" or self.loading:
@@ -227,7 +275,7 @@ class MyPageWindow(RowsMixin, PopupWindow):
                 self.unsupported = False
                 self.saved = {"crop": res["crop"], "animals": list(res["animals"])}
                 self.draft = fit_pick(self.saved, self.game.farm)
-            self.refresh()
+            self.refresh_tab(FARM_TAB)
         self.svc.call(sc.mine, done)
 
     def save(self):
@@ -249,9 +297,9 @@ class MyPageWindow(RowsMixin, PopupWindow):
                 self.saved = {"crop": res["crop"], "animals": list(res["animals"])}
                 self.draft = fit_pick(self.saved, self.game.farm)
                 self.msg = SAVED_NOTE
-            self.refresh()
+            self.refresh_tab(FARM_TAB)
         self.svc.call(lambda: sc.save(pick["crop"], pick["animals"]), done)
-        self.refresh()
+        self.refresh_tab(FARM_TAB)
 
     # ----- 고르기 -----
     def pick(self):
@@ -266,25 +314,40 @@ class MyPageWindow(RowsMixin, PopupWindow):
             return
         self.draft = toggle_crop(self.pick(), name)
         self.msg = ""
-        self.refresh()
+        self.refresh_tab(FARM_TAB)
 
     def click_animal(self, aid):
         if not self.can_pick():
             return
         self.draft, self.msg = toggle_animal(self.pick(), aid)
-        self.refresh()
+        self.refresh_tab(FARM_TAB)
 
     def dirty(self):
         """서버에 저장된 것과 다르게 골랐는지 ([저장]을 켬). 저장된 대표가 이 농장에 없으면 그것을 뺀 선택도 다른 것으로 봄"""
         return self.can_pick() and not same_pick(self.pick(), self.saved)
 
     # ----- 그리기 -----
+    def wants(self, i, kinds):
+        """탭 i 가 이 바뀜에 다시 그려야 하는지"""
+        if i == FARM_TAB:
+            return "all" in kinds or bool(FARM_KINDS & kinds)
+        return self.pages[i].wants(kinds)
+
     def on_changed(self, kinds):
         if self._check_user() or ({"online", "all"} & kinds and self.saved is None and not self.unsupported):
             self.load()                             # 로그인이 바뀌었거나, 닉네임을 정해 이제 받을 수 있음
-        if kinds == {"money"} and self.tab == FARM_TAB and self.stat_lbls:
-            self.update_stats()
+        for page in self.pages.values():
+            page.changed(kinds)
+        for i in range(len(MYPAGE_TABS)):
+            if i != self.tab and self.wants(i, kinds):
+                self.stale.add(i)                   # 안 보이는 탭은 열 때 다시 만듦
+        if not self.wants(self.tab, kinds):
             return
+        if self.tab == FARM_TAB and kinds == {"money"} and self.stat_lbls:
+            self.update_stats()                     # 키 입력: 통계 글자만
+            return
+        if self.tab == DEX_TAB and not self.dex_tab.update(kinds):
+            return                                  # 도감 칸 모양이 그대로: 구석의 수만 고침
         self.refresh()
 
     @staticmethod
@@ -306,25 +369,31 @@ class MyPageWindow(RowsMixin, PopupWindow):
             if self.lv_lbl.text() != text:
                 self.lv_lbl.setText(text)
 
-    def refresh(self):
+    def refresh(self, top=False):
+        """지금 탭을 다시 만듭니다 (확인 상자가 떠 있으면 닫힌 뒤에). 적어 둔 바뀜은 다른 탭에 표시만 남김"""
         if modal_active():
             self.defer({"all"})
             return
+        pending = frozenset(self._pending)
         self.take_pending()
+        for i in range(len(MYPAGE_TABS)):
+            if i != self.tab and pending and self.wants(i, pending):
+                self.stale.add(i)
+        self.stale.discard(self.tab)
+        page = self.pages.get(self.tab)
+        if page is not None:
+            self.swap(self.scroll, page.build(), 0 if top else None)
+            if hasattr(page, "after_swap"):
+                page.after_swap()
+            return
         self.stat_lbls, self.lv_lbl, self.save_btn = {}, None, None
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
-        if self.tab == FARM_TAB:
-            self.fill_farm(lay)
-        else:
-            note = label(SOON_TEXT, "lsub")
-            note.setWordWrap(True)
-            lay.addSpacing(30)
-            lay.addWidget(note, 0, Qt.AlignHCenter)
+        self.fill_farm(lay)
         lay.addStretch(1)
-        self.swap(self.scroll, content)
+        self.swap(self.scroll, content, 0 if top else None)
 
     def fill_farm(self, lay):
         pick = self.pick() if self.can_pick() else None
