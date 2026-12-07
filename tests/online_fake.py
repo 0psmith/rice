@@ -20,7 +20,7 @@ policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의
 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, 20261219000000_arcade_whack.sql 흉내):
 arcade_config / arcade_start / arcade_finish / arcade_board / arcade_inbox / arcade_mailbox / arcade_claim 을 서버와 같은 숫자·규칙으로
 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
-arcade_runs {id: 판}, arcade_daily {(사용자, 한국 시각 날짜, 게임): 준 보석}, arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
+arcade_runs {id: 판}, arcade_daily (판 보석을 없앤 뒤로는 쓰지 않음, 20261231000001_arcade_no_gems.sql), arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
 arcade_old = True 면 arcade_mailbox 가 없는 예전 서버 (404).
 운영 우편 (supabase/migrations/20261222000000_mail.sql 흉내): mail_inbox / mail_claim (관리자 보내기·목록은 tests/admin_fake.py).
 상태: ops_mail {id: 우편 {id, title, body, gems, coins, items, to_all, created_at, expires_at(epoch 초 또는 None), by}},
@@ -138,7 +138,7 @@ class FakeCloud:
         self.seen = {}              # policy_seen: uid -> {"version", "app_version", "seen_at"}
         self.heads = 0              # policy_head 를 받은 수
         # 오락실
-        self.arcade = self.arcade_clean(None)       # app_config 'arcade' (모든 칸이 있는 설정)
+        self.arcade = self.arcade_clean({"daily_cap": 0})   # app_config 'arcade' (모든 칸이 있는 설정, 판 보석을 없애 하루 상한 0)
         self.arcade_runs = {}       # id -> 판 {id, user_id, game, started_at, ended_at, seconds, score, counts, gems, week, status, reason}
         self.arcade_daily = {}      # (uid, date, game) -> 그날 그 게임으로 준 보석 (상한도 게임마다)
         self.arcade_weeks = {}      # (game, date) -> {"top_score", "winner", "bonus", "podium": [{rank, user_id, score, gems}]}
@@ -1031,20 +1031,15 @@ class FakeCloud:
             cfg = self.arcade_cfg()
             why = getattr(self, f"arcade_check_{run['game']}")(score, counts, secs, cfg["games"][run["game"]])
             st = "done" if why is None else "rejected"
-            today, cur = self.kst_date(now), self.arcade_week(0)
-            key = (uid, today, run["game"])
-            given = self.arcade_daily.setdefault(key, 0)
-            give = 0
-            if st == "done" and secs >= cfg["min_seconds"]:
-                give = min(max(score, 0) // cfg["gem_score"], max(cfg["daily_cap"] - given, 0))
-                self.arcade_daily[key] = given + give
+            cur = self.arcade_week(0)
+            # 판 보석 없음 (20261231000001_arcade_no_gems.sql, 이슈 #162): 보석 0, arcade_daily 를 쓰지 않음, runs_today 를 더함
             run.update(ended_at=now, seconds=round(secs, 1), score=max(score or 0, 0),
-                       counts=counts if isinstance(counts, dict) else None, gems=give, week=cur, status=st, reason=why)
+                       counts=counts if isinstance(counts, dict) else None, gems=0, week=cur, status=st, reason=why)
             mine = [r["score"] for r in self.arcade_runs.values() if r["user_id"] == uid and r["game"] == run["game"]
                     and r["week"] == cur and r["status"] == "done"]
             rk = next((x[3] for x in self.arcade_ranked(run["game"], cur) if x[0] == uid), None)
-            return 200, {"gems": give, "score": run["score"], "best": max(mine) if mine else None, "rank": rk,
-                         "cap_left": max(cfg["daily_cap"] - given - give, 0), "status": st}
+            return 200, {"gems": 0, "score": run["score"], "best": max(mine) if mine else None, "rank": rk,
+                         "cap_left": 0, "status": st, "runs_today": self.quest_arcade_today(uid)}
 
     def _arcade_board(self, req):
         uid, bad = self._arcade_user(req)

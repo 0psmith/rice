@@ -2,8 +2,10 @@
 서버 약속 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, docs/online-setup.md 의 "오락실"):
 - arcade_config() -> 지금 설정 (누구나, 로그인 안 해도). core.arcade.clean_config 로 정리.
 - arcade_start(p_game) -> {"run_id", "started_at"}. 시작 시각은 서버 시각.
-- arcade_finish(p_run_id, p_score, p_counts) -> {"gems", "score", "best", "rank", "cap_left", "status"}.
-  status 는 done / rejected (rejected 는 보석 0, 순위에 안 오름). best·rank 는 이번 주 이 게임의 내 최고와 등수
+- arcade_finish(p_run_id, p_score, p_counts) -> {"gems", "score", "best", "rank", "cap_left", "status", "runs_today"}.
+  status 는 done / rejected (rejected 는 순위에 안 오름). best·rank 는 이번 주 이 게임의 내 최고와 등수
+  gems·cap_left 는 판 보석을 없앤 뒤(20261231000001_arcade_no_gems.sql, 이슈 #162) 늘 0 이라 읽지 않습니다. runs_today 는
+  오늘 일일 퀘스트로 센 판 수(그 마이그레이션 전 서버에는 없음)
   (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts 는 게임마다 칸이 다름 (COUNT_KEYS: 단어 소나기 words·letters·stage, 두더지 잡기 hits·taps·stage).
 - arcade_board(p_game) -> {"week", "top": [{rank, nickname, score, at}] (50), "me": {best, rank} 또는 None,
   "last": {nickname, score} 또는 None, "last_podium": [{rank, nickname, score, gems}] (지난 주 1~3등), "ends_at"(이번 주 끝)}.
@@ -64,15 +66,14 @@ def clean_run_id(d):
 
 
 def clean_finish(d):
-    """arcade_finish 결과 -> {"gems", "score", "cap_left": 0 이상 정수, "best", "rank": 정수 또는 None,
-    "status": "done" / "rejected" (모르면 rejected). done 이 아니면 gems 는 0"""
+    """arcade_finish 결과 -> {"score": 0 이상 정수, "best", "rank": 정수 또는 None, "status": "done" / "rejected" (모르면 rejected),
+    "runs_today": 오늘 일일 퀘스트로 센 판 수 (0 이상 정수, 예전 서버면 None)}. 서버의 gems·cap_left 는 읽지 않음 (판 보석 없음)"""
     d = _first(d)
     d = d if isinstance(d, dict) else {}
     status = d.get("status")
     status = status if status in STATUSES else "rejected"
-    return {"gems": _whole(d.get("gems")) if status == "done" else 0, "score": _whole(d.get("score")), "best": _opt(d.get("best")),
-            "rank": _opt(d.get("rank"), 1), "cap_left": _whole(d.get("cap_left")),
-            "status": status}
+    return {"score": _whole(d.get("score")), "best": _opt(d.get("best")), "rank": _opt(d.get("rank"), 1),
+            "status": status, "runs_today": _opt(d.get("runs_today"))}
 
 
 def clean_board(d):
@@ -268,6 +269,6 @@ class Arcade:
         return per_user_best(rows) if per_user else rows
 
     def admin_void(self, run_id):
-        """판 무효 -> True (정산 전이면 순위에서 빠짐, 준 보석은 그대로)"""
+        """판 무효 -> True (정산 전이면 순위에서 빠짐)"""
         self._rpc("admin_arcade_void", {"p_run_id": self._run_id(run_id, "arcade_run_invalid")})
         return True

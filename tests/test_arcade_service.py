@@ -1,5 +1,5 @@
-"""오락실 판 흐름(ui/arcade.py 의 ArcadeService)과 Controller.arcade_* 테스트: 판 시작·끝, 보석(서버 값과 앱 쪽 남은 수 중 작은 쪽),
-로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(앱 규칙, 다시 보내지 않음), 같이 치는 기기(0개), 주간 보상 우편함(직접 받기, 한 번만).
+"""오락실 판 흐름(ui/arcade.py 의 ArcadeService)과 Controller.arcade_* 테스트: 판 시작·끝(판 보석 없음, 이슈 #162: 순위와 오늘 판 수만),
+로그인 안 함(서버에 쓰지 않음), 끝낼 때 서버가 닫힘(기록 안 됨, 다시 보내지 않음), 같이 치는 기기(서버에 기록), 주간 보상 우편함(직접 받기, 한 번만).
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 화면 없이(offscreen) 돕니다."""
 import contextlib
 import gc
@@ -23,7 +23,7 @@ from ssalmeok.view.arcade import bonus_text, mail_text, ops_bonus_text, post_tex
 
 GAME = "word_rain"
 COUNTS = {"words": 40, "letters": 200, "stage": 2}     # 서버 점검(60초, 초당 10글자)을 통과하는 횟수: 점수 12000 까지
-SCORE = 5000                                            # 보석 5000 // 500 = 10개
+SCORE = 5000
 
 
 class ArcadeCase(OnlineCase):
@@ -65,41 +65,58 @@ class ArcadeCase(OnlineCase):
 
 
 class RunTest(ArcadeCase):
-    def test_logged_in_server_gems_saved(self):
+    """판 보석은 없음 (이슈 #162): 어느 모드든 보석·농장 arcade 칸이 그대로이고, 서버 판이면 순위와 오늘 판 수(runs_today)"""
+
+    def assert_no_gems(self, gems, arcade):
+        self.assertEqual(self.ctl.game.gems, gems)
+        self.assertEqual(self.ctl.game.farm["arcade"], arcade)
+
+    def snapshot(self):
+        return self.ctl.game.gems, copy.deepcopy(self.ctl.game.farm["arcade"])
+
+    def test_logged_in_server_no_gems(self):
         arc = self.service("u1")
-        gems = self.ctl.game.gems
+        before = self.snapshot()
         res = self.play()
         self.assertEqual(res["mode"], "server")
-        self.assertEqual(res["gems"], 10)
+        self.assertNotIn("gems", res)
+        self.assertNotIn("capped", res)
         self.assertEqual((res["score"], res["rank"], res["best"]), (SCORE, 1, SCORE))
-        self.assertFalse(res["capped"])
         self.assertEqual(res["min_seconds"], DEFAULT_CONFIG["min_seconds"])
-        self.assertEqual(self.ctl.game.gems, gems + 10)
-        self.assertEqual(self.ctl.game.farm["arcade"]["gems"], 10)
-        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"], {GAME: 10})     # 서버 값은 그 판의 게임 칸에
+        self.assertEqual(res["runs_today"], 1)              # 서버가 센 오늘 판 수 (일일 퀘스트)
+        self.assert_no_gems(*before)
         self.assertEqual(len(self.arcade_calls("start")), 1)
         self.assertEqual(len(self.arcade_calls("finish")), 1)
-        saved = self.read_save()                            # 보석은 바로 저장
-        self.assertEqual(saved["farm"]["gems"], gems + 10)
-        self.assertIn(frozenset({"money"}), self.kinds)
+        self.assertEqual(self.cloud.arcade_daily, {})
         self.assertIsNone(arc.run)
+
+    def test_old_farm_arcade_kept(self):
+        """예전 앱이 남긴 농장 arcade 칸(오늘 번 보석)은 지우지도 늘리지도 않음 (예전 앱 호환)"""
+        farm = new_farm()
+        farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": [3], "by_game": {GAME: 12}}
+        self.service("u1", farm=farm)
+        before = self.snapshot()
+        self.assertEqual(before[1]["by_game"], {GAME: 12})
+        res = self.play()
+        self.assertEqual(res["mode"], "server")
+        self.assert_no_gems(*before)
 
     def test_not_logged_in_no_server_writes(self):
         arc = self.service(None)
         arc.refresh()                                       # 설정 읽기(익명)만 허용
         self.idle()
-        gems = self.ctl.game.gems
+        before = self.snapshot()
         res = self.play()
         self.assertEqual(res["mode"], "local")
-        self.assertEqual(res["gems"], 10)                   # 앱 규칙: 5000 // 500
-        self.assertEqual(self.ctl.game.gems, gems + 10)
+        self.assertIsNone(res["runs_today"])
+        self.assert_no_gems(*before)
         self.assertEqual(set(self.arcade_calls()), {"/rest/v1/rpc/arcade_config"})
         writes = [r.path for r in self.cloud.srv.requests if r.path != "/rest/v1/rpc/arcade_config"]
         self.assertEqual(writes, [])
 
     def test_server_closed_at_end_is_offline_once(self):
         arc = self.service("u1")
-        gems = self.ctl.game.gems
+        before = self.snapshot()
         arc.begin(GAME)
         self.idle()
         self.assertTrue(arc.run["id"])
@@ -108,19 +125,17 @@ class RunTest(ArcadeCase):
         self.idle()
         [res] = self.results
         self.assertEqual(res["mode"], "offline")
-        self.assertEqual(res["gems"], 10)                   # 앱 규칙대로
-        self.assertEqual(self.ctl.game.gems, gems + 10)
+        self.assert_no_gems(*before)
         self.ctl.online.client.url = self.cloud.url         # 다시 연결돼도 다시 보내지 않음
         arc.refresh()
         self.idle()
         self.assertEqual(self.arcade_calls("finish"), [])
         self.assertEqual(len(self.results), 1)
-        self.assertEqual(self.ctl.game.gems, gems + 10)
 
     def test_run_invalid_is_offline(self):
-        """잃어버린 답을 다시 보내 arcade_run_invalid 가 와도 앱 규칙으로 한 번만 (서버 답은 쓴 적 없음)"""
+        """잃어버린 답을 다시 보내 arcade_run_invalid 가 오면 기록 안 됨 (offline)"""
         arc = self.service("u1")
-        gems = self.ctl.game.gems
+        before = self.snapshot()
         arc.begin(GAME)
         self.idle()
         self.cloud.arcade_runs[arc.run["id"]]["status"] = "done"
@@ -129,102 +144,53 @@ class RunTest(ArcadeCase):
         self.idle()
         [res] = self.results
         self.assertEqual(res["mode"], "offline")
-        self.assertEqual(self.ctl.game.gems, gems + 10)
+        self.assert_no_gems(*before)
 
-    def test_helper_gets_nothing(self):
+    def test_helper_records_on_server(self):
+        """같이 치는 기기도 판을 서버에 기록 (보석이 없어 농장을 바꾸지 않음, 설계 8절 8번): 순위·오늘 판 수에 들어감"""
         arc = self.service("u1")
         self.ctl.online.helping = True
-        gems = self.ctl.game.gems
+        self.assertTrue(arc.server_ready())
+        before = self.snapshot()
         res = self.play()
-        self.assertEqual(res["mode"], "helper")
-        self.assertEqual(res["gems"], 0)
-        self.assertEqual(self.ctl.game.gems, gems)
-        self.assertEqual(self.arcade_calls("start") + self.arcade_calls("finish"), [])
+        self.assertEqual((res["mode"], res["rank"], res["runs_today"]), ("server", 1, 1))
+        self.assertEqual(len(self.arcade_calls("start")), 1)
+        self.assertEqual(len(self.arcade_calls("finish")), 1)
+        self.assert_no_gems(*before)
         self.assertIsNone(arc.run)
 
-    def test_became_helper_while_finishing(self):
-        """끝을 보낸 뒤 답이 오기 전에 같이 치는 기기가 됨: 보석을 주지 않고 helper"""
+    def test_whack_server_run(self):
+        """두더지 판: 서버 판으로 기록되고 보석은 없음"""
         arc = self.service("u1")
-        gems = self.ctl.game.gems
-        arc.begin(GAME)
-        self.idle()
-        self.cloud.time_shift += 60
-        arc.end(GAME, SCORE, COUNTS, 60.0)
-        self.ctl.online.helping = True
-        self.idle()
-        [res] = self.results
-        self.assertEqual((res["mode"], res["gems"]), ("helper", 0))
-        self.assertEqual(self.ctl.game.gems, gems)
-
-    def test_local_left_smaller_than_server(self):
-        """다른 기기에서 받은 뒤 동기화돼 앱 쪽 남은 수(2)가 서버(30)보다 적음 -> 작은 쪽만큼만"""
-        farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 2, "claimed": [],
-                          "by_game": {GAME: DEFAULT_CONFIG["daily_cap"] - 2}}
-        self.service("u1", farm=farm)
-        gems = self.ctl.game.gems
-        res = self.play()
-        self.assertEqual(res["mode"], "server")
-        self.assertEqual(res["gems"], 2)
-        self.assertTrue(res["capped"])
-        self.assertEqual(self.ctl.game.gems, gems + 2)
-        self.assertEqual(self.ctl.game.arcade_left(GAME, self.arc.cfg), 0)
-
-    def test_server_grant_capped_per_game(self):
-        """서버가 준 보석은 그 판의 게임 칸에만 쌓이고, 다른 게임의 남은 수는 그대로"""
-        arc = self.service("u1")
-        res = self.play()
-        self.assertEqual(res["mode"], "server")
-        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"][GAME], res["gems"])
-        self.assertEqual(arc.left(GAME), DEFAULT_CONFIG["daily_cap"] - res["gems"])
-        self.assertEqual(arc.left("whack"), DEFAULT_CONFIG["daily_cap"])
-
-    def test_whack_server_grant_lands_in_whack_only(self):
-        """로그인한 두더지 판: 서버가 준 보석(1500 // 500 = 3)은 farm arcade.by_game["whack"]에만 쌓이고, word_rain 상한은 그대로."""
-        arc = self.service("u1")
-        cap = DEFAULT_CONFIG["daily_cap"]
-        gems = self.ctl.game.gems
-        counts = {"hits": 20, "taps": 25, "stage": 3}
+        before = self.snapshot()
         arc.begin("whack")
         self.idle()
         self.cloud.time_shift += 60.0
-        arc.end("whack", 1500, counts, 60.0)
+        arc.end("whack", 1500, {"hits": 20, "taps": 25, "stage": 3}, 60.0)
         self.idle()
         [res] = self.results
-        self.assertEqual((res["mode"], res["gems"], res["score"]), ("server", 3, 1500))
-        self.assertEqual(self.ctl.game.gems, gems + 3)
-        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"], {"whack": 3})
-        self.assertEqual(arc.left("whack"), cap - 3)
-        self.assertEqual(arc.left(GAME), cap)
-        self.assertEqual(self.cloud.arcade_daily, {("u1", self.cloud.kst_date(self.cloud.server_time()), "whack"): 3})
-
-    def test_local_grant_uses_run_game(self):
-        """로그인하지 않은 판은 앱 규칙으로, 그 판의 게임 하루 상한만 씀"""
-        arc = self.service(None)
-        cap = DEFAULT_CONFIG["daily_cap"]
-        arc.begin("whack")
-        arc.end("whack", cap * DEFAULT_CONFIG["gem_score"], {}, 60.0)
-        [res] = self.results
-        self.assertEqual((res["mode"], res["gems"]), ("local", cap))
-        self.assertEqual(arc.left("whack"), 0)
-        self.assertEqual(arc.left(GAME), cap)
-        self.assertEqual(self.ctl.game.farm["arcade"]["by_game"], {"whack": cap})
+        self.assertEqual((res["mode"], res["score"], res["runs_today"]), ("server", 1500, 1))
+        self.assert_no_gems(*before)
 
     def test_short_run(self):
-        self.service(None)
-        gems = self.ctl.game.gems
-        res = self.play(seconds=5.0)
+        """min_seconds 보다 짧은 판: 서버에는 기록(순위)되지만 오늘 판 수에 들어가지 않음"""
+        self.service("u1")
+        res = self.play(score=300, counts={"words": 2, "letters": 10, "stage": 1}, seconds=5.0, shift=5.0)
         self.assertEqual(res["mode"], "short")
-        self.assertEqual(res["gems"], 0)
-        self.assertEqual(self.ctl.game.gems, gems)
+        self.assertEqual((res["rank"], res["runs_today"]), (1, 0))
 
-    def test_local_cap(self):
-        farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": DEFAULT_CONFIG["daily_cap"] - 3, "claimed": [],
-                          "by_game": {GAME: DEFAULT_CONFIG["daily_cap"] - 3}}
-        self.service(None, farm=farm)
-        res = self.play()
-        self.assertEqual((res["mode"], res["gems"], res["capped"]), ("local", 3, True))
+    def test_short_local_is_local(self):
+        """로그인하지 않은 판은 짧아도 '기록 안 됨'(local)만"""
+        self.service(None)
+        res = self.play(seconds=5.0)
+        self.assertEqual(res["mode"], "local")
+
+    def test_rejected(self):
+        """서버가 인정하지 않은 판: rejected, 오늘 판 수에 안 들어감"""
+        self.service("u1")
+        res = self.play(score=SCORE, counts={"words": 5, "letters": 5000, "stage": 2})
+        self.assertEqual(res["mode"], "rejected")
+        self.assertEqual(res["runs_today"], 0)
 
     def test_end_while_start_pending(self):
         """시작 답이 오기 전에 끝남: 답을 받은 뒤 끝을 보냄"""
@@ -233,14 +199,13 @@ class RunTest(ArcadeCase):
         arc.refresh()
         self.idle()
         self.assertEqual(arc.cfg["min_seconds"], 0)
-        gems = self.ctl.game.gems
+        before = self.snapshot()
         arc.begin(GAME)
         arc.end(GAME, 600, {"words": 5, "letters": 20, "stage": 1}, 1.0)
         self.idle()
         [res] = self.results
         self.assertEqual(res["mode"], "server")
-        self.assertEqual(res["gems"], 1)
-        self.assertEqual(self.ctl.game.gems, gems + 1)
+        self.assert_no_gems(*before)
         self.assertEqual(len(self.arcade_calls("finish")), 1)
 
     def test_start_failure_logged_in_is_offline(self):
@@ -252,15 +217,16 @@ class RunTest(ArcadeCase):
         arc.end(GAME, SCORE, COUNTS, 60.0)
         self.idle()
         [res] = self.results
-        self.assertEqual((res["mode"], res["gems"]), ("offline", 10))
+        self.assertEqual(res["mode"], "offline")
 
-    def test_today(self):
-        farm = new_farm()
-        farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": [], "by_game": {GAME: 12}}
-        arc = self.service(None, farm=farm)
-        self.assertEqual(arc.today(GAME), (12, DEFAULT_CONFIG["daily_cap"]))
-        self.assertEqual(arc.left(GAME), DEFAULT_CONFIG["daily_cap"] - 12)
-        self.assertEqual(arc.today("whack"), (0, DEFAULT_CONFIG["daily_cap"]))
+    def test_no_gem_api(self):
+        """판 보석 함수는 없음 (Game·Controller·ArcadeService)"""
+        arc = self.service(None)
+        for obj, name in ((self.ctl.game, "arcade_left"), (self.ctl.game, "arcade_reward"), (self.ctl, "arcade_reward"),
+                          (arc, "left"), (arc, "today")):
+            self.assertFalse(hasattr(obj, name), name)
+        self.assertNotIn("gem_score", arc.cfg)
+        self.assertNotIn("daily_cap", arc.cfg)
 
 
 class MailCase(ArcadeCase):
@@ -501,13 +467,16 @@ class MailTest(MailCase):
         self.assertEqual(self.arc.unclaimed(), [])
 
     def test_config_applied(self):
-        self.cloud.arcade = {"daily_cap": 7, "gem_score": 100}
+        """서버 설정을 받아 씀. 예전 서버의 판 보석 칸(daily_cap·gem_score)은 읽지 않음"""
+        self.cloud.arcade = {"daily_cap": 7, "gem_score": 100, "weekly_bonus": 80, "min_seconds": 20}
         arc = self.service(None)
         seen = []
         arc.changed.connect(lambda: seen.append(1))
         arc.refresh()
         self.idle()
-        self.assertEqual((arc.cfg["daily_cap"], arc.cfg["gem_score"]), (7, 100))
+        self.assertEqual((arc.cfg["weekly_bonus"], arc.cfg["min_seconds"]), (80, 20))
+        self.assertNotIn("daily_cap", arc.cfg)
+        self.assertNotIn("gem_score", arc.cfg)
         self.assertTrue(seen)
 
 
@@ -739,18 +708,14 @@ class StartTest(ArcadeCase):
             self.assertEqual(refresh.call_count, 1)
         self.assertEqual(arc.cfg, ui_arcade.clean_config(None))
 
-    def test_controller_reward_and_bonus(self):
+    def test_controller_bonus(self):
+        """주간 보상(우편)은 그대로: 한 번만 더하고 바로 저장"""
         self.make()
         gems = self.ctl.game.gems
-        cfg = copy.deepcopy(DEFAULT_CONFIG)
-        cfg["daily_cap"] = 4
-        self.assertEqual(self.ctl.arcade_reward(10, GAME, cfg), 4)
-        self.assertEqual(self.ctl.arcade_reward(10, GAME, cfg), 0)
-        self.assertEqual(self.ctl.arcade_reward(10, "whack", cfg), 4)         # 다른 게임은 따로 셈
         self.assertTrue(self.ctl.arcade_bonus(3, 50))
         self.assertFalse(self.ctl.arcade_bonus(3, 50))
-        self.assertEqual(self.ctl.game.gems, gems + 58)
-        self.assertEqual(self.read_save()["farm"]["gems"], gems + 58)
+        self.assertEqual(self.ctl.game.gems, gems + 50)
+        self.assertEqual(self.read_save()["farm"]["gems"], gems + 50)
         self.assertIn(frozenset({"money"}), self.kinds)
 
 

@@ -1,16 +1,18 @@
-"""쌀먹 Qt - 오락실 판 흐름 (ArcadeService, ctl.arcade). 판 시작 -> 끝 -> 보석 -> 주간 보상 우편함을 여기 한 곳에서 맡습니다.
-규칙은 core/arcade (gems_for, clean_config)와 Game.arcade_*, 통신은 net/arcade.py 의 Arcade, 글자는 view/arcade.py 에 있고,
+"""쌀먹 Qt - 오락실 판 흐름 (ArcadeService, ctl.arcade). 판 시작 -> 끝 -> 순위, 주간 보상 우편함을 여기 한 곳에서 맡습니다.
+규칙은 core/arcade (clean_config), 통신은 net/arcade.py 의 Arcade, 글자는 view/arcade.py 에 있고,
 여기서는 순서대로 부르기만 합니다. 통신은 ctl.online.run 으로 스레드에서 하고, 결과는 화면 스레드에서 반영합니다.
 
+판마다 주던 보석과 하루 상한은 없앴습니다(이슈 #162). 서버에 기록된 판(done, min_seconds 이상)은 일일 퀘스트 '오락실 3회 완료'로
+세어지고(서버 arcade_runs), 판 결과에는 점수·순위·최고와 서버가 알려 준 오늘 판 수(runs_today)만 있습니다. 퀘스트 창의 진행도는
+ui/quest.py 의 QuestService 가 finished 를 받아 곧 서버에서 다시 읽습니다. 보석이 없으므로 같이 치는 기기도 판을 서버에
+기록합니다(설계 8절 8번: 주간 순위에 오르고 계정의 오늘 판 수에 들어감).
+
 판의 모드 (finished 로 보내는 결과 dict 의 "mode", view/arcade.py 의 result_lines 가 읽음):
-- server   서버가 점수를 받아 보석을 정함. 더하는 보석은 min(서버 보석, 이 컴퓨터의 오늘 남은 수)
-- rejected 서버가 기록으로 인정하지 않음 (보석 0)
-- offline  로그인했지만 시작·끝을 서버에 알리지 못함 (끊김, 시간 초과, 잃어버린 답을 다시 보내 arcade_run_invalid 등).
-           앱 규칙(gems_for, 하루 상한)으로 한 번만 주고 다시 보내지 않음 (서버의 답을 쓴 적이 없으니 두 번 받을 수 없음)
-- local    로그인하지 않음: 서버에 아무것도 쓰지 않고 앱 규칙대로
-- helper   같이 치는 기기: 서버를 부르지 않고 보석 0 (농장은 주 기기의 것이라)
-- short    판이 min_seconds 보다 짧음 (보석 0). 서버·앱 어느 쪽이든 (rejected·helper 가 아니면) 이것으로 보임
-capped 는 하루 상한 때문에 점수만큼 받지 못했을 때 True 입니다.
+- server   서버가 판을 기록함 (순위·최고, runs_today)
+- rejected 서버가 기록으로 인정하지 않음 (순위에 안 오름)
+- offline  로그인했지만 시작·끝을 서버에 알리지 못함 (끊김, 시간 초과, 잃어버린 답을 다시 보내 arcade_run_invalid 등): 기록 안 됨
+- local    로그인하지 않음: 서버에 아무것도 쓰지 않음 (기록 안 됨)
+- short    서버가 기록했지만 판이 min_seconds 보다 짧아 일일 퀘스트 판 수에 들어가지 않음
 
 우편함(우클릭 "우편함" 창): 오락실 주간 보상(1~3등)과 운영 우편(관리자가 보낸 보석·코인·글, 이슈 #69)을 한 목록으로 둡니다.
 refresh() 가 (config 면 설정도 받고) 우편함(net.mail.Mailbox.inbox: 받은 것도 포함, 최근 것이 위)을 읽어 mail 에 두고
@@ -31,7 +33,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ssalmeok.core.arcade import GAME_BY_ID, clean_config, gems_for
+from ssalmeok.core.arcade import GAME_BY_ID, clean_config
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.mail import ARCADE, COINS_MAX, GEMS_MAX, expired, has_reward
@@ -46,12 +48,12 @@ MAIL_LIVE_MS = 10 * 60 * 1000   # 우편 실시간 알림이 살아 있을 때 �
 MAIL_BELL_SPREAD_MS = 3_000     # 우편 알림 뒤 읽기 전 0~이만큼 더 기다림 ('전체' 운영 우편이면 켜 둔 앱이 한순간에 몰리지 않게)
 CONFIG_BELL_SPREAD_MS = 8_000   # 정책 알림 뒤 설정을 받기 전 0~이만큼 (ui/theme/consts.POLICY_BELL_SPREAD_MS 와 같은 까닭)
 
-SERVER, REJECTED, OFFLINE, LOCAL, HELPER, SHORT = "server", "rejected", "offline", "local", "helper", "short"
+SERVER, REJECTED, OFFLINE, LOCAL, SHORT = "server", "rejected", "offline", "local", "short"
 
 
 class ArcadeService(QObject):
-    changed = Signal()              # 설정(cfg)이 바뀜 (오늘 받은 보석 / 상한 글자를 다시 그림)
-    finished = Signal(dict)         # 판 결과 {"score", "gems", "rank", "best", "mode", "capped", "min_seconds"}
+    changed = Signal()              # 설정(cfg)이 바뀜 (주간 보상 안내 글자를 다시 그림)
+    finished = Signal(dict)         # 판 결과 {"score", "rank", "best", "mode", "min_seconds", "seconds", "runs_today"}
     bonus = Signal(str)             # 주간 보상을 받음 (claim, 안내 글)
     mail_changed = Signal()         # mail 이 바뀜 (우편함 창, 메뉴의 받을 수)
     mail_arrived = Signal(str)      # 받을 우편이 새로 옴 (안내 글)
@@ -92,8 +94,8 @@ class ArcadeService(QObject):
         return bool(on is not None and on.logged_in)
 
     def server_ready(self):
-        """판을 서버에 알릴 수 있는지: 로그인했고 같이 치는 기기가 아님"""
-        return self._logged_in() and not self._helping()
+        """판을 서버에 알릴 수 있는지: 로그인함 (같이 치는 기기도: 판 보석이 없어 농장을 바꾸지 않음)"""
+        return self._logged_in()
 
     def _api(self):
         from ssalmeok.net.arcade import Arcade
@@ -104,15 +106,6 @@ class ArcadeService(QObject):
         from ssalmeok.net.mail import Mailbox
         on = self._online()
         return Mailbox(on.client, on.auth)
-
-    def left(self, game):
-        """오늘 그 게임(게임 id)으로 오락실에서 더 받을 수 있는 보석 수 (이 컴퓨터의 농장 기준, 하루 상한은 게임마다)"""
-        return self.ctl.game.arcade_left(game, self.cfg)
-
-    def today(self, game):
-        """(오늘 그 게임으로 받은 보석, 하루 상한) (view.arcade.today_text 에 그대로)"""
-        cap = self.cfg["daily_cap"]
-        return cap - self.left(game), cap
 
     # ---------- 설정과 우편함 ----------
     def refresh(self, config=True):
@@ -327,7 +320,7 @@ class ArcadeService(QObject):
 
     # ---------- 판 ----------
     def begin(self, game_id):
-        """판 시작. 서버를 쓸 수 있으면(로그인, 같이 치는 기기 아님) 서버에 시작을 알립니다 (답은 스레드에서).
+        """판 시작. 서버를 쓸 수 있으면(로그인) 서버에 시작을 알립니다 (답은 스레드에서).
         아니면 판 번호 없이 진행합니다. 앞 판이 남아 있으면 버립니다."""
         run = {"game": game_id, "id": 0, "pending": False, "end": None}
         self.run = run
@@ -354,8 +347,6 @@ class ArcadeService(QObject):
         self.run = None
         score = max(0, int(score))
         seconds = float(seconds)
-        if self._helping():
-            return self._send(self._result(score, seconds, 0, HELPER))
         if run is None:
             run = {"game": game_id, "id": 0, "pending": False, "end": None}
         if run["pending"]:
@@ -364,50 +355,32 @@ class ArcadeService(QObject):
         return self._finish(run, score, counts, seconds)
 
     def _finish(self, run, score, counts, seconds):
-        if self._helping():
-            return self._send(self._result(score, seconds, 0, HELPER))
-        if not run["id"]:
-            return self._grant_local(score, seconds, OFFLINE if self._logged_in() else LOCAL, run["game"])
-        if not self._logged_in():              # 판 사이에 로그아웃
-            return self._grant_local(score, seconds, LOCAL, run["game"])
+        if not run["id"] or not self._logged_in():     # 서버 판이 없음 / 판 사이에 로그아웃: 기록 안 됨
+            return self._send(self._result(score, seconds, OFFLINE if self._logged_in() else LOCAL))
         api = self._api()
 
         def done(fin, err):
-            if self._helping():                 # 기다리는 사이 같이 치는 기기가 됨: 농장은 주 기기의 것이라 주지 않음
-                self._send(self._result(score, seconds, 0, HELPER))
-            elif err is not None or fin is None:  # 끊김·시간 초과·arcade_run_invalid: 앱 규칙으로 한 번만, 다시 보내지 않음
-                self._grant_local(score, seconds, OFFLINE, run["game"])
+            if err is not None or fin is None:  # 끊김·시간 초과·arcade_run_invalid: 기록 안 됨, 다시 보내지 않음
+                self._send(self._result(score, seconds, OFFLINE))
             else:
-                self._grant_server(score, seconds, fin, run["game"])
+                self._from_server(score, seconds, fin)
 
         self._online().run(lambda: api.finish(run["id"], score, counts, run["game"]), done, "arcade")
         return None
 
-    def _short(self, seconds):
-        return seconds < self.cfg["min_seconds"]
-
-    def _grant_local(self, score, seconds, mode, game):
-        want = gems_for(score, seconds, self.cfg)
-        added = self.ctl.arcade_reward(want, game, self.cfg) if want > 0 else 0
-        if self._short(seconds):
-            mode = SHORT
-        return self._send(self._result(score, seconds, added, mode, capped=added < want))
-
-    def _grant_server(self, score, seconds, fin, game):
+    def _from_server(self, score, seconds, fin):
         if fin["status"] != "done":
-            return self._send(self._result(score, seconds, 0, REJECTED, rank=fin["rank"], best=fin["best"]))
-        if self._short(seconds):
-            return self._send(self._result(score, seconds, 0, SHORT, rank=fin["rank"], best=fin["best"]))
-        want = max(gems_for(score, seconds, self.cfg), fin["gems"])
-        left = self.left(game)
-        give = min(fin["gems"], left)
-        added = self.ctl.arcade_reward(give, game, self.cfg) if give > 0 else 0
-        capped = added < want and (left < want or fin["cap_left"] == 0)
-        return self._send(self._result(score, seconds, added, SERVER, rank=fin["rank"], best=fin["best"], capped=capped))
+            mode = REJECTED
+        elif seconds < self.cfg["min_seconds"]:
+            mode = SHORT
+        else:
+            mode = SERVER
+        return self._send(self._result(score, seconds, mode, rank=fin["rank"], best=fin["best"],
+                                       runs_today=fin.get("runs_today")))
 
-    def _result(self, score, seconds, gems, mode, rank=None, best=None, capped=False):
-        return {"score": score, "gems": gems, "rank": rank, "best": best, "mode": mode, "capped": bool(capped),
-                "min_seconds": self.cfg["min_seconds"], "seconds": seconds}
+    def _result(self, score, seconds, mode, rank=None, best=None, runs_today=None):
+        return {"score": score, "rank": rank, "best": best, "mode": mode, "min_seconds": self.cfg["min_seconds"],
+                "seconds": seconds, "runs_today": runs_today}
 
     def _send(self, res):
         self.finished.emit(res)

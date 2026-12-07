@@ -1004,36 +1004,15 @@ class Game:
         """기록 초기화: 총 횟수, 최고 기록, 농장, 부스터를 처음으로."""
         self.replace(0, new_farm())
 
-    # ----- 오락실 (보석 셈. 저장과 화면 알림은 부르는 쪽(Controller)이 합니다) -----
-    def arcade_left(self, game, cfg):
-        """오늘(한국 시간, clock() 기준) 그 게임(game: 게임 id)으로 오락실에서 더 벌 수 있는 보석 수. 하루 상한은 게임마다 따로 셉니다.
-        cfg 는 core.arcade.clean_config 를 거친 설정. 농장 arcade.day 가 오늘이거나 미래면(시계를 뒤로 돌려도 상한을 피하지 못하게)
-        그 게임으로 번 수(by_game)를 그대로 쓰고, 지난 날짜면 오늘은 아직 번 게 없는 것으로 봅니다(여기서는 농장을 고치지 않음)."""
-        arcade = self.farm["arcade"]
-        used = arcade["by_game"].get(game, 0) if arcade["day"] >= kst_day(self.clock()) else 0
-        return max(0, cfg["daily_cap"] - used)
-
-    def arcade_reward(self, n, game, cfg):
-        """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고, 실제로 더한 수(min(n, 그 게임의 오늘 남은 수))를 돌려줍니다.
-        보석과 농장 arcade(day, gems, by_game)를 바꿉니다. 저장된 날짜가 지난 날짜면 오늘로 새로 세고,
-        오늘이거나 미래면 그 기록에 더합니다(날짜를 뒤로 되돌리지 않음). 저장·알림은 하지 않습니다."""
-        add = min(max(0, int(n)), self.arcade_left(game, cfg))
-        if add > 0:
-            arcade = self.farm["arcade"]
-            today = kst_day(self.clock())
-            if arcade["day"] < today:
-                arcade["day"], arcade["gems"], arcade["by_game"] = today, 0, {}
-            arcade["by_game"][game] = arcade["by_game"].get(game, 0) + add
-            arcade["gems"] += add
-            self.earn_gems(add)
-        return add
-
+    # ----- 오락실 우편 보상 (저장과 화면 알림은 부르는 쪽(Controller)이 합니다) -----
+    # 판마다 주던 보석과 하루 상한(arcade_left·arcade_reward)은 없앴습니다(이슈 #162). 농장 arcade 의 day·gems·by_game 칸은
+    # 예전 앱 호환으로 남겨 두지만 더 세지 않습니다(clean_farm 정리 규칙은 그대로).
     def arcade_bonus(self, reward_id, gems, coins=0):
         """오락실 주간 1~3등 보석(또는 보석·코인만 있는 우편)을 한 번만 더함 (mail_bonus 를 물건 없이). 더했으면 True."""
         return self.mail_bonus(reward_id, gems, coins) is not None
 
     def mail_bonus(self, reward_id, gems, coins=0, items=()):
-        """우편 보상(오락실 주간 1~3등 보석, 운영 우편의 보석·코인·물건)을 한 번만 더합니다(하루 상한과 따로).
+        """우편 보상(오락실 주간 1~3등 보석, 운영 우편의 보석·코인·물건)을 한 번만 더합니다.
         번호(reward_id: 오락실은 우편 번호, 운영 우편은 MAIL_KEY_BASE + 우편 번호)를 이미 받았으면 None(더하지 않음).
         받은 번호는 농장 arcade.claimed 에 최근 CLAIMED_KEEP 개만 남깁니다. 번호나 보석·코인 수가 이상해도 None.
         더했으면 물건 결과 목록(grant, 물건이 없으면 빈 목록). 저장·알림은 하지 않습니다."""

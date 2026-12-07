@@ -469,7 +469,8 @@ def _read_arcade(d, problems):
     (이상한 항목은 빼고, 같은 번호는 한 번만, 뒤에서 CLAIMED_KEEP 개). 모르는 칸은 조용히 뺍니다.
     by_game 은 게임 id 모양의 키와 0 이상 ARCADE_GEMS_MAX 이하의 정수 값만 남기고(아닌 칸만 빼고 문제), gems 보다 큰 값은 gems 로 줄입니다
     (조용히). by_game 이 아예 없으면(예전 저장 파일) 2.9.0 전에는 단어 소나기뿐이었으므로 {"word_rain": gems} 로 채웁니다
-    (문제로 적지 않음. 날짜가 지났으면 Game.arcade_left 가 어차피 0부터 셉니다). dict 가 아니게 망가졌을 때도 같게 채우되 문제로 적습니다."""
+    (문제로 적지 않음). dict 가 아니게 망가졌을 때도 같게 채우되 문제로 적습니다.
+    판 보석은 없앴으므로(이슈 #162) day·gems·by_game 은 더 세지 않고 예전 앱 호환으로 정리해 남기기만 합니다."""
     raw = d.get("arcade")
     out = new_arcade()
     if raw is None:

@@ -57,31 +57,25 @@ class Base(unittest.TestCase):
 
 
 class RunTest(Base):
-    def test_start_and_finish_give_gems(self):
+    def test_start_and_finish(self):
+        """판 보석 없음 (이슈 #162): 결과는 점수·순위·오늘 판 수만"""
         rid = self.api.start("word_rain")
         self.assertIsInstance(rid, int)
         self.assertGreater(rid, 0)
         self.cloud.time_shift += 20
-        got = self.api.finish(rid, 1700, GOOD, "word_rain")                     # 1700 // 500 = 3
-        self.assertEqual(got, {"gems": 3, "score": 1700, "best": 1700, "rank": 1, "cap_left": 27, "status": "done"})
+        got = self.api.finish(rid, 1700, GOOD, "word_rain")
+        self.assertEqual(got, {"score": 1700, "best": 1700, "rank": 1, "status": "done", "runs_today": 1})
+        self.assertEqual(self.cloud.arcade_daily, {})
 
-    def test_too_short_gives_no_gems_but_ranks(self):
+    def test_too_short_ranks_but_not_counted(self):
         got = self.play(self.api, 1000, secs=5, cts=counts(5, 40, 1))       # min_seconds 10 보다 짧음
-        self.assertEqual((got["gems"], got["status"], got["rank"], got["best"]), (0, "done", 1, 1000))
+        self.assertEqual((got["status"], got["rank"], got["best"], got["runs_today"]), ("done", 1, 1000, 0))
 
-    def test_daily_cap_and_next_day(self):
-        first = self.play(self.api, 90000)                         # 180 보석이지만 하루 30
-        self.assertEqual((first["gems"], first["cap_left"]), (30, 0))
-        second = self.play(self.api, 2000)
-        self.assertEqual((second["gems"], second["cap_left"]), (0, 0))
+    def test_runs_today_and_next_day(self):
+        self.assertEqual(self.play(self.api, 90000)["runs_today"], 1)
+        self.assertEqual(self.play(self.api, 2000)["runs_today"], 2)
         self.cloud.time_shift += DAY                                # 다음 날
-        third = self.play(self.api, 2000)
-        self.assertEqual((third["gems"], third["cap_left"]), (4, 26))
-
-    def test_cap_counts_all_games_partial(self):
-        self.play(self.api, 12000)                                  # 24 보석
-        got = self.play(self.api, 12000)                            # 남은 6
-        self.assertEqual((got["gems"], got["cap_left"]), (6, 0))
+        self.assertEqual(self.play(self.api, 2000)["runs_today"], 1)
 
     def test_rejected_checks(self):
         cases = (("letters", 2000, counts(5, 5000, 2)),             # 글자가 너무 많음
@@ -93,7 +87,7 @@ class RunTest(Base):
         for reason, score, cts in cases:
             with self.subTest(reason=reason, counts=cts):
                 got = self.play(self.api, score, cts=cts)
-                self.assertEqual((got["status"], got["gems"], got["best"], got["rank"]), ("rejected", 0, None, None))
+                self.assertEqual((got["status"], got["best"], got["rank"], got["runs_today"]), ("rejected", None, None, 0))
                 self.assertEqual(self.cloud.arcade_runs[max(self.cloud.arcade_runs)]["reason"], reason)
         self.assertEqual(self.api.board("word_rain")["top"], [])
 
@@ -101,7 +95,7 @@ class RunTest(Base):
         rid = self.api.start("word_rain")                           # 앱을 거치지 않고 이상한 횟수를 바로 보냄
         self.cloud.time_shift += 20
         got = self.api.client.rpc("arcade_finish", {"p_run_id": rid, "p_score": 500, "p_counts": {"words": "x"}})
-        self.assertEqual((got["status"], got["gems"]), ("rejected", 0))
+        self.assertEqual((got["status"], got["gems"], got["cap_left"]), ("rejected", 0, 0))     # 서버는 보석 칸을 0 으로 남김
         self.assertEqual(self.cloud.arcade_runs[rid]["reason"], "counts")
 
     def test_boundaries_are_inclusive(self):
@@ -155,18 +149,16 @@ class RunTest(Base):
             self.api.start("word_rain")
         self.assertGreater(self.api.start("whack"), 0)              # 다른 게임은 따로 셈
 
-    def test_whack_run_checked_and_capped_per_game(self):
-        """두더지 판은 가짜 서버(= 서버 private.arcade_check_whack)가 확인하고, 하루 보석은 게임 칸에 따로 쌓임."""
-        day = self.cloud.kst_date(self.cloud.server_time())
+    def test_whack_run_checked(self):
+        """두더지 판은 가짜 서버(= 서버 private.arcade_check_whack)가 확인함 (보석 없음)"""
         rid = self.api.start("whack")
         self.cloud.time_shift += 60
         got = self.api.finish(rid, 1500, {"hits": 20, "taps": 25, "stage": 3}, "whack")
-        self.assertEqual(got, {"gems": 3, "score": 1500, "best": 1500, "rank": 1, "cap_left": 27, "status": "done"})
-        self.assertEqual(self.cloud.arcade_daily, {("a", day, "whack"): 3})
+        self.assertEqual(got, {"score": 1500, "best": 1500, "rank": 1, "status": "done", "runs_today": 1})
         rid = self.api.start("whack")
         self.cloud.time_shift += 60
         bad = self.api.finish(rid, 1500, {"hits": 30, "taps": 25, "stage": 3}, "whack")
-        self.assertEqual((bad["status"], bad["gems"]), ("rejected", 0))
+        self.assertEqual((bad["status"], bad["runs_today"]), ("rejected", 1))
         self.assertEqual(self.cloud.arcade_runs[rid]["reason"], "taps")
 
     def test_sends_whole_numbers_only(self):
@@ -194,7 +186,7 @@ class RunTest(Base):
         n = len(self.cloud.srv.requests)
         for call in (lambda: guest.start("word_rain"), lambda: guest.finish(1, 1, GOOD, "word_rain"), lambda: guest.board("word_rain"),
                      guest.inbox, lambda: guest.claim([1]), lambda: guest.admin_top("word_rain"),
-                     lambda: guest.admin_void(1), lambda: guest.admin_config({"daily_cap": 5})):
+                     lambda: guest.admin_void(1), lambda: guest.admin_config({"weekly_bonus": 5})):
             with self.assertRaises(AuthError):
                 call()
         self.assertEqual(len(self.cloud.srv.requests), n)           # 서버에는 보내지도 않음
@@ -369,19 +361,19 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(self.api.start("word_rain"), 12)
 
     def test_finish(self):
-        self.reply("arcade_finish", {"gems": "x", "score": None, "best": "y", "rank": -1, "cap_left": [], "status": "??"})
+        empty = {"score": 0, "best": None, "rank": None, "status": "rejected", "runs_today": None}
+        self.reply("arcade_finish", {"gems": "x", "score": None, "best": "y", "rank": -1, "cap_left": [], "status": "??",
+                                     "runs_today": -1})
+        self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"), empty)
+        self.reply("arcade_finish", {"gems": 9, "score": 1.9e3, "best": 2000, "rank": "3", "cap_left": "7", "status": "done",
+                                     "runs_today": "2"})
         self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"),
-                         {"gems": 0, "score": 0, "best": None, "rank": None, "cap_left": 0, "status": "rejected"})
-        self.reply("arcade_finish", {"gems": -4, "score": 1.9e3, "best": 2000, "rank": "3", "cap_left": "7", "status": "done"})
-        self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"),
-                         {"gems": 0, "score": 1900, "best": 2000, "rank": 3, "cap_left": 7, "status": "done"})
+                         {"score": 1900, "best": 2000, "rank": 3, "status": "done", "runs_today": 2})   # 보석 칸은 읽지 않음
+        self.reply("arcade_finish", {"gems": 9, "score": 5, "status": "done"})                       # 예전 서버: 판 수 없음
+        self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain")["runs_today"], None)
         for bad in (None, [], "x", 5):
             self.reply("arcade_finish", bad)
-            self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain")["gems"], 0)
-        # 거절된 판(또는 모르는 상태)이면 서버가 보석을 줬다고 해도 0
-        for st in ("rejected", "??", None):
-            self.reply("arcade_finish", {"gems": 9, "score": 5, "status": st})
-            self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain")["gems"], 0, st)
+            self.assertEqual(self.api.finish(1, 5, GOOD, "word_rain"), empty)
 
     def test_clean_counts_per_game(self):
         self.assertEqual(N.clean_counts({"hits": 3, "taps": 5, "stage": 2, "words": 9}, "whack"),
@@ -491,7 +483,7 @@ class AdminTest(Base):
         self.boss = self.arcade("boss")
 
     def test_not_admin(self):
-        for call in (lambda: self.api.admin_config({"daily_cap": 5}), lambda: self.api.admin_top("word_rain"),
+        for call in (lambda: self.api.admin_config({"weekly_bonus": 5}), lambda: self.api.admin_top("word_rain"),
                      lambda: self.api.admin_void(1)):
             with self.assertRaises(ApiError) as cm:
                 call()
@@ -499,18 +491,23 @@ class AdminTest(Base):
             self.assertEqual(str(cm.exception), AD.ADMIN_MESSAGES["not_admin"])
 
     def test_config_change_takes_effect(self):
-        got = self.boss.admin_config({"daily_cap": 5, "gem_score": 100, "games": {"word_rain": {"stage_words": 5}}})
-        self.assertEqual(self.cloud.arcade["daily_cap"], 5)
+        got = self.boss.admin_config({"min_seconds": 15, "games": {"word_rain": {"stage_words": 5}}})
+        self.assertEqual(self.cloud.arcade["min_seconds"], 15)
         self.assertEqual(self.cloud.arcade["games"]["word_rain"]["stage_words"], 5)
-        self.assertEqual(self.cloud.arcade["min_seconds"], 10)                  # 준 칸만 바뀜
+        self.assertEqual(self.cloud.arcade["weekly_bonus"], 50)                 # 준 칸만 바뀜
         if clean_config is not None:
             self.assertEqual(got, clean_config(self.cloud.arcade_cfg()))
         before = self.cloud.policy_version
         self.boss.admin_config({"weekly_bonus": 70})
         self.assertGreater(self.cloud.policy_version, before)                    # 정책 번호가 오름
-        result = self.play(self.api, 1700)                                     # 1700 // 100 = 17 이지만 하루 5
-        self.assertEqual((result["gems"], result["cap_left"]), (5, 0))
-        self.assertEqual(self.play(self.api, 1700, cts=counts(5, 100, 2))["status"], "done")   # 5단어면 2단계(단계당 5단어)
+        self.assertEqual(self.play(self.api, 1700, cts=counts(5, 100, 2), secs=20)["status"], "done")   # 5단어면 2단계(단계당 5단어)
+
+    def test_old_gem_keys_ignored(self):
+        """예전 관리 창이 판 보석 칸(gem_score·daily_cap)을 보내도 서버는 무시하고 하루 상한 0 을 지킴 (20261231000001)"""
+        got = self.boss.admin_config({"daily_cap": 5, "gem_score": 100, "weekly_bonus": 60})
+        self.assertEqual((self.cloud.arcade["daily_cap"], self.cloud.arcade["gem_score"]), (0, 500))
+        self.assertEqual(got["weekly_bonus"], 60)
+        self.assertNotIn("daily_cap", got)
 
     def test_config_bonus_order(self):
         for bad in ({"weekly_bonus_2": 60}, {"weekly_bonus_3": 31}, {"weekly_bonus": 20}):
@@ -522,15 +519,16 @@ class AdminTest(Base):
         self.assertEqual((got["weekly_bonus"], got["weekly_bonus_2"], got["weekly_bonus_3"]), (20, 20, 5))
 
     def test_config_invalid(self):
-        for bad in ({"daily_cap": 5000}, {"daily_cap": 1.5}, {"nope": 1}, {"games": {"pong": {"x": 1}}},
-                    {"games": {"word_rain": {"max_lps": 0}}}, {"games": {"word_rain": {"nope": 1}}}, {"gem_score": "5"},
+        before = dict(self.cloud.arcade)
+        for bad in ({"min_seconds": 5000}, {"weekly_bonus": 1.5}, {"nope": 1}, {"games": {"pong": {"x": 1}}},
+                    {"games": {"word_rain": {"max_lps": 0}}}, {"games": {"word_rain": {"nope": 1}}}, {"weekly_bonus_3": "5"},
                     {"games": 3}):
             with self.subTest(bad=bad):
                 with self.assertRaises(ApiError) as cm:
                     self.boss.admin_config(bad)
                 self.assertTrue(cm.exception.matches("arcade_config_invalid"))
                 self.assertEqual(str(cm.exception), N.ARCADE_MESSAGES["arcade_config_invalid"])
-        self.assertEqual(self.cloud.arcade, self.cloud.arcade_clean(None))      # 하나도 바뀌지 않음
+        self.assertEqual(self.cloud.arcade, before)                             # 하나도 바뀌지 않음
         self.boss.admin_config({"games": {"word_rain": {"max_lps": 12.5}}})
         self.assertEqual(self.cloud.arcade["games"]["word_rain"]["max_lps"], 12.5)
 
@@ -545,7 +543,6 @@ class AdminTest(Base):
         self.assertEqual([t["nickname"] for t in self.boss.admin_top("word_rain")], ["에이", "씨"])
         board = self.api.board("word_rain")
         self.assertEqual([t["nickname"] for t in board["top"]], ["에이", "씨"])   # 순위에서도 빠짐
-        self.assertEqual(self.cloud.arcade_daily[("b", self.cloud.kst_date(self.cloud.server_time()), "word_rain")], 10)   # 준 보석은 그대로
         with self.assertRaises(ApiError) as cm:
             self.boss.admin_void(9999)
         self.assertTrue(cm.exception.matches("arcade_run_invalid"))
