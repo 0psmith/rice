@@ -1,5 +1,5 @@
 """오락실 창(ui/windows/arcade)과 단어 소나기 화면 테스트 (offscreen): 우클릭 메뉴, 목록(카드·오늘 받은 보석·순위 펼치기),
-게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(받은 보석), 창을 닫으면 판 버리기, 우편함 창과 새 우편 안내, 명예의 전당.
+탭(게임 / 명예의 전당), 게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(받은 보석), 창을 닫으면 판 버리기, 우편함 창과 새 우편 안내, 명예의 전당.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 한글 조합(IME)은 offscreen 에서 흉내 낼 수 없어서
 영어 글자로 치고, 조합 중인 글자를 넣는 도우미(with_preedit)는 따로 확인합니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 목록·게임·멈춤·결과·순위·우편함 화면 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/arcade)."""
@@ -23,7 +23,7 @@ from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 from ssalmeok.core.arcade import GAMES, kst_day  # noqa: E402
 from ssalmeok.core.arcade.whack import GAME_SECONDS, MISS_PENALTY, Target  # noqa: E402
 from ssalmeok.net import config  # noqa: E402
-from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
+from ssalmeok.ui.theme.consts import ARCADE_TABS, ARCADE_W  # noqa: E402
 from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui.windows.arcade import whack as W  # noqa: E402
 from ssalmeok.ui.windows.arcade.word_rain import MAX_DT, with_preedit  # noqa: E402
@@ -87,6 +87,13 @@ class ArcadeUICase(WindowCase):
         win.open_arcade()
         self.idle()
         return win.arcade_win
+
+    def open_hall(self, win):
+        """오락실 창을 열어 명예의 전당 탭으로"""
+        aw = self.open(win)
+        aw.select_tab(ARCADE_TABS.index("명예의 전당"))
+        self.idle()
+        return aw
 
     def shot(self, widget, name):
         APP.processEvents()
@@ -643,8 +650,141 @@ class MailboxTest(ArcadeUICase):
         self.shot(mw, "mailbox_ops_claimed")
 
 
+class TabTest(ArcadeUICase):
+    """목록의 탭 둘: 게임(카드·순위 펼침) / 명예의 전당. 게임·결과 화면에서는 탭 줄이 숨고 돌아오면 떠나기 전 탭"""
+
+    def test_names_and_default(self):
+        win = self.window()
+        aw = self.open(win)
+        self.assertEqual(ARCADE_TABS, ["게임", "명예의 전당"])
+        self.assertEqual([b.text() for b in aw.tab_btns], ARCADE_TABS)
+        self.assertEqual(aw.tab, ARCADE_TABS.index("게임"))
+        self.assertEqual([b.isChecked() for b in aw.tab_btns], [True, False])
+        self.assertTrue(all(b.isVisibleTo(aw) for b in aw.tab_btns))
+
+    def test_games_tab_has_cards_not_hall(self):
+        win = self.window()
+        aw = self.open(win)
+        t = texts(aw)
+        self.assertEqual(len(aw.cards), len(GAMES))
+        self.assertIn("오늘 보석 0 / 30", t)
+        self.assertIn(GAMES[0]["name"], t)
+        self.assertIsNone(aw.fame_time)
+        self.assertNotIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
+        self.assertFalse(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
+        self.assertIn("친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요.", t)
+        self.shot(aw, "tab_games")
+
+    def test_hall_tab_has_fame_not_cards(self):
+        win = self.window()
+        aw = self.open_hall(win)
+        t = texts(aw)
+        self.assertEqual([b.isChecked() for b in aw.tab_btns], [False, True])
+        self.assertEqual(aw.cards, [])
+        self.assertEqual(aw.today_lbls, {})
+        self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
+        self.assertIn("보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요", t)
+        self.assertEqual(buttons(aw, "시작"), [])
+        self.assertNotIn("오늘 보석 0 / 30", t)
+        self.shot(aw, "tab_hall")
+
+    def test_switch_back_and_forth(self):
+        win = self.window()
+        aw = self.open(win)
+        aw.tab_btns[1].click()
+        APP.processEvents()
+        self.assertEqual(aw.tab, 1)
+        self.assertEqual(aw.cards, [])
+        aw.tab_btns[0].click()
+        APP.processEvents()
+        self.assertEqual(aw.tab, 0)
+        self.assertEqual(len(aw.cards), len(GAMES))
+
+    def test_tabs_hidden_during_game_and_result_and_tab_kept(self):
+        win = self.window()
+        aw = self.open_hall(win)
+        aw.select_tab(ARCADE_TABS.index("게임"))
+        view = self.play(aw)
+        self.assertEqual(aw.page_name(), "game")
+        self.assertFalse(aw.tabs_bar.isVisibleTo(aw))
+        self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result"))
+        self.idle()
+        self.assertFalse(aw.tabs_bar.isVisibleTo(aw))
+        aw.show_list()
+        self.assertTrue(aw.tabs_bar.isVisibleTo(aw))
+        self.assertEqual(aw.tab, ARCADE_TABS.index("게임"))
+        self.assertEqual(len(aw.cards), len(GAMES))
+
+    def test_hall_tab_kept_after_game_page(self):
+        win = self.window()
+        aw = self.open_hall(win)
+        aw.stack.setCurrentWidget(aw.result_page)                     # 결과 화면에 갔다 옴 (탭은 그대로 기억)
+        self.assertFalse(aw.tabs_bar.isVisibleTo(aw))
+        aw.show_list()
+        self.assertEqual(aw.tab, ARCADE_TABS.index("명예의 전당"))
+        self.assertTrue(aw.tab_btns[1].isChecked())
+        self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", texts(aw))
+
+    def test_reopen_returns_to_games_tab(self):
+        win = self.window()
+        aw = self.open_hall(win)
+        aw.close()
+        APP.processEvents()
+        aw = self.open(win)
+        self.assertEqual(aw.tab, ARCADE_TABS.index("게임"))
+        self.assertEqual([b.isChecked() for b in aw.tab_btns], [True, False])
+        self.assertEqual(len(aw.cards), len(GAMES))
+
+    def test_expanded_board_survives_tab_switch(self):
+        win = self.window()
+        self.login_as("u1")
+        aw = self.open(win)
+        aw.toggle_board(GAME)
+        self.idle()
+        aw.select_tab(1)
+        aw.select_tab(0)
+        self.idle()
+        self.assertEqual(aw.expanded, GAME)
+        self.assertIn("이번 주 순위", texts(aw))
+
+    def test_mail_notice_on_both_tabs(self):
+        win = self.window()
+        self.login_as("u1")
+        aw = self.open(win)
+        for tab in (0, 1):
+            aw.select_tab(tab)
+            aw.clear_notice()
+            win.ctl.arcade.mail_arrived.emit("주간 보상이 왔어요")
+            APP.processEvents()
+            self.assertIn("주간 보상이 왔어요", texts(aw))
+            self.assertTrue(buttons(aw, "우편함 열기"))
+        aw.select_tab(0)                            # 탭을 옮겨도 안내는 남음
+        self.assertTrue(buttons(aw, "우편함 열기"))
+
+    def test_key_presses_do_not_rebuild_hall(self):
+        win = self.window()
+        aw = self.open_hall(win)
+        before = aw.scroll.widget()
+        win.ctl.changed.emit(frozenset({"money"}))
+        APP.processEvents()
+        self.assertIs(aw.scroll.widget(), before)
+
+    def test_countdown_reload_on_games_tab(self):
+        """정산 시각이 지나면 게임 탭에서도 순위를 다시 받음 (명예의 전당 글자가 없어도)"""
+        win = self.window()
+        self.login_as("u1")
+        aw = self.open(win)
+        self.idle()
+        ends = aw.fame_ends()
+        n = len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board"))
+        aw.now = lambda: ends + 1
+        aw.tick_fame()
+        self.idle()
+        self.assertGreater(len(self.cloud.srv.find("POST", "/rest/v1/rpc/arcade_board")), n)
+
+
 class FameTest(ArcadeUICase):
-    """오락실 목록 맨 위 명예의 전당: 이번 주 1~3등(받을 사람), 지난 주 1~3등과 받은 보석, 정산까지 남은 시간"""
+    """오락실 명예의 전당 탭: 이번 주 1~3등(받을 사람), 지난 주 1~3등과 받은 보석, 정산까지 남은 시간"""
 
     def add_run(self, uid, score, back=0):
         rid = len(self.cloud.arcade_runs) + 1
@@ -658,7 +798,7 @@ class FameTest(ArcadeUICase):
 
     def test_logged_out(self):
         win = self.window()
-        aw = self.open(win)
+        aw = self.open_hall(win)
         t = self.fame_texts(aw)
         self.assertIn("명예의 전당", t)
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
@@ -674,7 +814,7 @@ class FameTest(ArcadeUICase):
         self.add_run("c", 600, back=1)
         for uid, score in (("u1", 500), ("b", 900), ("c", 300), ("d", 100)):
             self.add_run(uid, score)
-        aw = self.open(win)
+        aw = self.open_hall(win)
         self.idle()
         t = self.fame_texts(aw)
         for want in ("단어 소나기", "이번 주", "지난 주", "타자왕", "900점", "쌀먹왕", "500점", "느림보", "300점",
@@ -688,7 +828,7 @@ class FameTest(ArcadeUICase):
     def test_no_records(self):
         win = self.window()
         self.login_as("u1")
-        aw = self.open(win)
+        aw = self.open_hall(win)
         self.idle()
         t = self.fame_texts(aw)
         self.assertIn("이번 주 기록이 아직 없어요", t)
@@ -697,7 +837,7 @@ class FameTest(ArcadeUICase):
     def test_countdown_and_reload_once_after_end(self):
         win = self.window()
         self.login_as("u1")
-        aw = self.open(win)
+        aw = self.open_hall(win)
         self.idle()
         ends = aw.fame_ends()
         aw.now = lambda: ends - (5 * 3600 + 12 * 60 + 30)
