@@ -7,7 +7,8 @@
 //  - 글자 숫자는 아스키 숫자만 읽습니다 ("５" 같은 전각 숫자는 이상한 값).
 //  - 크기 제한이 없는 파이썬 정수 대신 일반 숫자를 씁니다 (2^53 넘는 값은 오차가 생김. 상한이 있는 칸은 문제 없음).
 // 웹은 농장에 'dev' 표시를 새로 붙이지 않습니다 (붙어 있는 표시는 지우지 않음).
-import { ARCADE, BASKET, CROPS, DEFAULTS, FARM, GACHA } from './data'
+import { ARCADE, BASKET, CROPS, DEFAULTS, FARM, GACHA, LEGACY_CROPS } from './data'
+import { levelOf } from './levels'
 
 /** 작물 표에서 이 모듈이 읽는 칸 (서버 작물과 합친 표도 이 모양이면 됨) */
 export interface CropLike {
@@ -83,13 +84,27 @@ export interface Farm {
   arcade: Arcade
   basket: Basket
   life: Life
+  /** 레벨디자인 표 판 번호 (이슈 #153). 없으면 v1 표 기록이라 fitTable 이 한 번 옮김 */
+  table?: number
   dev?: DevMark
+}
+
+/** fitTable 결과: 회수한 작물 이름(농장 순서)과 돌려준 코인 */
+export interface TableMoved {
+  crops: string[]
+  coins: number
 }
 
 const UNKNOWN_CROP_NAME = FARM.UNKNOWN_CROP_NAME
 const DEV_MARKS = FARM.DEV_MARKS as readonly string[]
 const COUNT_KEYS = FARM.COUNT_KEYS as ['keys', 'clicks']
 const COUNT_MAX = FARM.COUNT_MAX
+const COIN_MAX = FARM.COIN_MAX // 코인 값 상한 (바구니 작물마다의 coins, life.coins)
+const LIFE_MAX: Record<string, number> = { coins: COIN_MAX, gems: COUNT_MAX }
+export const TABLE_VERSION = FARM.TABLE_VERSION
+// 옮길 때 보는 새 표 (앱에 든 v2 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
+const TABLE_CROPS = new Map(CROPS.map((c) => [c.name, c]))
+const LEGACY_BY_NAME = new Map(LEGACY_CROPS.map((c) => [c.name, c]))
 const SEASON_KEEP = FARM.SEASON_KEEP
 const LIFE_MAPS = FARM.LIFE_MAPS as ['harvest', 'animals']
 const LIFE_SUMS = FARM.LIFE_SUMS as ['coins', 'gems']
@@ -255,6 +270,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     arcade: newArcade(),
     basket: newBasket(),
     life: newLife(),
+    table: TABLE_VERSION,
   }
 }
 
@@ -290,6 +306,62 @@ export function fitCrops(farm: { crops: CropState[] }, crops: readonly CropLike[
     }
   }
   return changed
+}
+
+// ---------- 레벨디자인 표 (이슈 #153) ----------
+
+/** 예전 표(v1)로 작물 name 을 사서 level 까지 올리는 데 쓴 코인 (구입가 + 2~level 레벨 비용 합). 예전 표에 없는 작물이면 null.
+ * level 은 1 ~ 예전 표의 최고 레벨로 맞춰 셉니다 (파이썬 legacy_v1.refund_of) */
+export function refundOf(name: string, level: number): number | null {
+  const c = LEGACY_BY_NAME.get(name)
+  if (!c) return null
+  const lv = Math.max(1, Math.min(Math.trunc(level), c.levels.length))
+  let sum = c.price
+  for (let i = 1; i < lv; i++) sum += c.levels[i][1]
+  return sum
+}
+
+/** 농장의 레벨디자인 표 판 번호 (없거나 이상하면 1: 표시가 생기기 전 기록은 v1 표) */
+export function tableOf(farm: unknown): number {
+  const v = isDict(farm) ? dget(farm, 'table') : undefined
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return 1
+  return v
+}
+
+/** v1 표 기록(table 표시 없음)을 v2 표로 한 번 옮깁니다 (파이썬 core/farm.py 의 fit_table 그대로). farm 을 그 자리에서 고칩니다.
+ * 새 표로 센 플레이어 레벨이 새 해금 레벨보다 낮은 작물(예전 표에도 있던 것만, 처음부터 주는 작물은 빼고)을 회수하고
+ * 예전 구입가 + 그 레벨까지 올리는 데 쓴 예전 비용을 코인으로 돌려줍니다 (life.coins 에는 더하지 않음).
+ * 바구니·바구니 칸·자동 수확·예전 표에 없는 작물은 그대로. 옮겼으면 결과, 이미 옮긴 기록이면 null */
+export function fitTable(farm: { crops?: unknown; exp?: unknown; coins?: unknown; table?: unknown }): TableMoved | null {
+  if (tableOf(farm) >= TABLE_VERSION) return null
+  const exp = typeof farm.exp === 'number' && Number.isFinite(farm.exp) ? farm.exp : 0
+  const level = levelOf(exp)
+  const crops = Array.isArray(farm.crops) ? (farm.crops as unknown[]) : []
+  const keep: unknown[] = []
+  const taken: string[] = []
+  let refund = 0
+  for (const st of crops) {
+    const name = isDict(st) ? dget(st, 'id') : undefined
+    const row = typeof name === 'string' ? TABLE_CROPS.get(name) : undefined
+    if (
+      row === undefined ||
+      !LEGACY_BY_NAME.has(name as string) ||
+      (row.price === 0 && row.unlock <= 1) ||
+      level >= row.unlock
+    ) {
+      keep.push(st)
+      continue
+    }
+    const lv = dget(st as Dict, 'level', 1)
+    refund += refundOf(name as string, typeof lv === 'number' && Number.isInteger(lv) ? lv : 1) ?? 0
+    taken.push(name as string)
+  }
+  if (taken.length) {
+    farm.crops = keep
+    farm.coins = (typeof farm.coins === 'number' ? farm.coins : 0) + refund
+  }
+  farm.table = TABLE_VERSION
+  return { crops: taken, coins: refund }
 }
 
 // ---------- 평생 횟수, 오락실 ----------
@@ -541,7 +613,7 @@ function whole(v: unknown, lo: number, hi: number): number | null {
  * 더 크거나 배수가 아니면 아래로 맞춘 배수(최대 BASKET_MAX)로 하고(산 칸을 되도록 잃지 않게) 어느 쪽이든 problems 에 'basket.cap'.
  * crops: dict 가 아니면 빈 것('basket.crops'). 작물 이름은 글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하 (아니면 빼고 'basket.crops').
  * 표에 없는 이름도 남깁니다. n 은 레벨 열쇠("1"~"999") -> 1 이상의 정수 (이상한 칸만 빼고 'basket.<이름>', 0 은 조용히 뺌).
- * n 이 dict 가 아니거나 coins 가 0 이상 COUNT_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
+ * n 이 dict 가 아니거나 coins 가 0 이상 COIN_MAX 이하의 정수가 아니면 그 작물을 빼고 'basket.<이름>'.
  * 담긴 수가 0인 작물과 모르는 칸은 조용히 뺍니다. 담긴 수가 cap 보다 많아도 지우지 않습니다(그동안 수확만 막힘).
  * 담긴 수 합이 BASKET_SANE_MAX 를 넘으면 망가진 기록으로 보고 내용을 비우고 'basket' (파이썬 _read_basket 그대로).
  * (JSON 의 작물 이름은 늘 글자라 '글자가 아닌 이름' 경우는 없음) */
@@ -574,7 +646,7 @@ function readBasket(d: Dict, problems: string[]): Basket {
       continue
     }
     const bad = `basket.${name}`
-    const coins = isDict(e) ? whole(dget(e, 'coins'), 0, COUNT_MAX) : null
+    const coins = isDict(e) ? whole(dget(e, 'coins'), 0, COIN_MAX) : null
     const rawN = isDict(e) ? dget(e, 'n') : undefined
     if (coins === null || !isDict(rawN)) {
       problems.push(bad)
@@ -608,7 +680,7 @@ function readBasket(d: Dict, problems: string[]): Basket {
 /** 평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
  * harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
  * animals 면 아무 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
- * 0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 COUNT_MAX 이하의 정수만 (아니면 0, 'life.<칸>').
+ * 0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 LIFE_MAX(coins 는 COIN_MAX, gems 는 COUNT_MAX) 이하의 정수만 (아니면 0, 'life.<칸>').
  * 모르는 칸은 조용히 뺍니다. 동물이 지금 가진 수 이상인지는 fitLife 가 맞춥니다 (파이썬 _read_life 그대로). */
 function readLife(d: Dict, problems: string[]): Life {
   const raw = dget(d, 'life')
@@ -632,7 +704,7 @@ function readLife(d: Dict, problems: string[]): Life {
     }
   }
   for (const k of LIFE_SUMS) {
-    const n = whole(dget(raw, k, 0), 0, COUNT_MAX)
+    const n = whole(dget(raw, k, 0), 0, LIFE_MAX[k])
     if (n === null) problems.push(`life.${k}`)
     else out[k] = n
   }
@@ -698,6 +770,12 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   farm.arcade = readArcade(d, problems) // 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
   farm.basket = readBasket(d, problems) // 바구니 (예전 저장 파일에는 없음: 빈 바구니)
   farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
+  if (Object.hasOwn(d, 'table')) {
+    // 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fitTable 이 옮김. 이상한 값은 없는 것으로
+    const t = whole(d.table, 1, FARM.TABLE_MAX)
+    if (t === null) problems.push('table')
+    else farm.table = t
+  }
   const dev = dget(d, 'dev')
   if (typeof dev === 'string' && DEV_MARKS.includes(dev)) farm.dev = dev as DevMark // 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
   return { farm, problems }

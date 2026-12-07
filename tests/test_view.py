@@ -140,8 +140,8 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(progress.exp_tip_text(g), "")                     # 다 보이면 말풍선 없음
         g.farm["exp"], g.total = 2_500_000, 2_000_000
         self.assertEqual(progress.exp_tip_text(g), "레벨 반영 2,500,000\n(+부스터 500,000)")
-        lv, sub, ratio = progress.level_progress(LEVELS[1] + 20)            # Lv.2 (10) ~ Lv.3 (50)
-        self.assertEqual((lv, sub, ratio), (2, "다음 레벨까지 20", 0.5))
+        lv, sub, ratio = progress.level_progress(LEVELS[1] + 45)            # Lv.2 (30) ~ Lv.3 (120)
+        self.assertEqual((lv, sub, ratio), (2, "다음 레벨까지 45", 0.5))
         self.assertEqual(progress.level_progress(LEVELS[-1] + 5)[1:], ("최고 레벨", 1.0))
 
 

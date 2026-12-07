@@ -29,6 +29,7 @@ import { ShopTab } from './shop'
 import { renderLoading, renderLogin, renderNickname, updateNickname } from './login'
 import { applyFont, applySkinColors } from './theme'
 import { BAND_TEXT, summaryRows } from './view'
+import { movedNote } from '../view/levelDesignText'
 import './style.css'
 
 export interface TabDef {
@@ -256,6 +257,12 @@ export class App {
       this.overlay.classList.toggle('on', s.viewOnly)
       this.current?.def.update?.(k)
       for (const cb of [...this.listeners]) cb(k)
+      if (g.tableMoved) {
+        // 레벨디자인 v1 기록을 v2 로 옮겼으면 한 번 안내 (이슈 #153, 파이썬 Controller 의 note 와 같은 글)
+        const note = movedNote(g.tableMoved)
+        g.tableMoved = null
+        if (note) this.toast(note, 8000)
+      }
     } else if (screen === 'login' && (all || kinds.has('online'))) {
       renderLogin(this.screens.login, this)
     } else if (screen === 'nickname' && all) {
@@ -361,12 +368,12 @@ export class App {
   }
 
   /** 잠깐 보이는 안내 */
-  toast(text: string): void {
+  toast(text: string, ms = 3200): void {
     if (!text) return
     this.toastEl.textContent = text
     this.toastEl.classList.add('on')
     if (this.toastTimer !== null) clearTimeout(this.toastTimer)
-    this.toastTimer = setTimeout(() => this.toastEl.classList.remove('on'), 3200)
+    this.toastTimer = setTimeout(() => this.toastEl.classList.remove('on'), ms)
   }
 
   /** 온라인 서비스가 묻는 것 (충돌 고르기 / 새 시즌 안내 / 같이 치는 중 막힌 동작) */

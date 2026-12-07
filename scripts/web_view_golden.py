@@ -65,7 +65,7 @@ from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.net import account, social
 from ssalmeok.net import game_log
-from ssalmeok.view import basket, cosmetics, gacha, macro, online, progress, rates, shop, sprites
+from ssalmeok.view import basket, cosmetics, gacha, level_design, macro, online, progress, rates, shop, sprites
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "web" / "test" / "golden_view"
@@ -669,7 +669,7 @@ BASKET_FARMS = [
     ("mixed", _farm(coins=50, crops=[_crop("데이지", 3), _crop("쌀", 1, 3), _crop("호두", 2)],
                     basket={"cap": 300, "crops": {
                         "쌀": _entry({"1": 12, "2": 3}, 150), "데이지": _entry({"3": 4, "2": 1, "10": 2}, 1234567),
-                        "딸기": _entry({"5": 1}, 915), "망고": _entry({"4": 2}, 777), "수박": _entry({"1": 1}, 0)}}),
+                        "딸기": _entry({"5": 1}, 915), "구아바": _entry({"4": 2}, 777), "두리안": _entry({"1": 1}, 0)}}),
      {"coin": 1.5}, []),
     ("full", _farm(crops=[_crop("데이지", 20), _crop("쌀", 7)], basket={"cap": 100, "crops": {"쌀": _entry({"7": 100}, 9000)}}),
      None, []),
@@ -713,12 +713,22 @@ def build_basket():
     }
 
 
+# ---------- 레벨디자인 v2 로 옮긴 뒤 안내 (view/level_design.py, 웹 web/src/view/levelDesignText.ts, 이슈 #153) ----------
+MOVED_CASES = [None, {}, {"crops": [], "coins": 0}, {"crops": ["호두"], "coins": 2400},
+               {"crops": ["호두", "고구마", "별"], "coins": 452590300}, {"crops": ["쌀", "호두", "밤", "딸기"], "coins": 1234567},
+               {"crops": ["쌀"], "coins": 0}, {"crops": ["쌀"]}, {"crops": ["쌀"], "coins": None}]
+
+
+def build_level_design():
+    return {"cases": [{"moved": m, "text": level_design.moved_note(m)} for m in MOVED_CASES]}
+
+
 def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
                "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname(),
                "game_log": build_game_log(),
-               "basket": build_basket()}
+               "basket": build_basket(), "level_design": build_level_design()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out

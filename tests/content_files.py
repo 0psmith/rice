@@ -41,7 +41,7 @@ def skin_data(name="네온", price=500, base="green"):
     return dict(d, name=name, price=price, colors=dict(d["colors"]))
 
 
-def crop_data(name="블루베리", unlock=1, price=100, steps=(10, 20, 30), levels=((50, 0), (60, 100))):
+def crop_data(name="구스베리", unlock=1, price=100, steps=(10, 20, 30), levels=((50, 0), (60, 100))):
     return {"name": name, "unlock": unlock, "price": price, "steps": list(steps), "levels": [list(x) for x in levels]}
 
 

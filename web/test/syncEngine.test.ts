@@ -332,9 +332,9 @@ describe('엔진: 주 기기', () => {
     expect([c.eng.absorbed().a.presses, c.eng.absorbedGems()]).toEqual([3, { a: 5 }])
   })
 
-  it('(c) PC 가 올린 농장(서버 작물 망고, 스킨 xmas, dev debug)을 받아 그대로 다시 올리면 같은 농장', async () => {
+  it('(c) PC 가 올린 농장(서버 작물 구아바, 스킨 xmas, dev debug)을 받아 그대로 다시 올리면 같은 농장', async () => {
     const pc = farm({ coins: 777, exp: 5000, skins: ['green', 'xmas'], skin: 'xmas', dev: 'debug', animals: { cat: 2, unknown_pet: 1 } })
-    pc.crops.push({ id: '망고', level: 7, stage: 2, progress: 0.25 })
+    pc.crops.push({ id: '구아바', level: 7, stage: 2, progress: 0.25 })
     const [, pcFarm] = normalize(5000, pc) // PC 가 정리해 올린 모양
     c.srv.users.get('u1')!.save = pcRow([5000, pcFarm], 3_600_000, c)
     const [d, server] = await c.eng.checkStart(0, newFarm())

@@ -109,12 +109,12 @@ class RowTest(unittest.TestCase):
 class CacheTest(ContentCase):
     def test_sync_downloads_checks_and_applies(self):
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files((255, 0, 0)))
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files())
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files())
         self.cloud.put_content("font", "srvfont", font_data(), {"font": font_bytes()})
         self.cloud.put_content("effect", "srvrain", effect_data(), sheet_files((0, 255, 0), frames=2), status="hidden")
         cache = self.cache()
         res = cache.sync()
-        self.assertEqual(sorted(res["updated"]), ["crop/blueberry", "effect/srvrain", "font/srvfont", "skin/neon"])
+        self.assertEqual(sorted(res["updated"]), ["crop/gooseberry", "effect/srvrain", "font/srvfont", "skin/neon"])
         self.assertEqual(res["failed"], {})
         self.assertEqual(len(self.downloads()), 2 + 3 + 1 + 2)
         items = {(i["kind"], i["id"]): i for i in cache.items()}
@@ -124,7 +124,7 @@ class CacheTest(ContentCase):
                 self.assertTrue(p.startswith(os.path.join(self.save_dir, "content")) and os.path.isfile(p))
         self.assertTrue(C.apply_server(cache.items()))
         self.assertIn("neon", C.SKIN_BY_ID)
-        self.assertIn("블루베리", C.CROP_BY_NAME)
+        self.assertIn("구스베리", C.CROP_BY_NAME)
         self.assertTrue(C.EFFECT_BY_ID["srvrain"]["hidden"])
         # 다시 맞춰도 받지 않음. 정보만 바뀌면(rev 오름, 지문 같음) 파일은 그대로
         n = len(self.downloads())
@@ -166,12 +166,12 @@ class CacheTest(ContentCase):
         self.assertNotIn("half", [i["id"] for i in cache.items()])
 
     def test_missing_file_on_disk_is_downloaded_again(self):
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files())
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files())
         cache = self.cache()
         cache.sync()
-        os.remove(cache.file_path("crop/blueberry/seed.png"))
+        os.remove(cache.file_path("crop/gooseberry/seed.png"))
         self.assertEqual(cache.items(), [])                         # 파일이 다 있는 것만
-        self.assertEqual(cache.sync()["updated"], ["crop/blueberry"])
+        self.assertEqual(cache.sync()["updated"], ["crop/gooseberry"])
         self.assertEqual(len(cache.items()), 1)
 
     def test_gone_becomes_hidden(self):
@@ -205,13 +205,13 @@ class CacheTest(ContentCase):
         self.assertEqual(len(cache.items()), 1)
 
     def test_garbage_file_is_rejected(self):
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files())
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files())
         for key in list(self.cloud.content_objects):
             self.cloud.content_objects[key] = b"<html>login</html>"
-        for slot, f in self.cloud.content[("crop", "blueberry")]["files"].items():
+        for slot, f in self.cloud.content[("crop", "gooseberry")]["files"].items():
             f["sha"] = None
         res = self.cache().sync()
-        self.assertIn("crop/blueberry", res["failed"])
+        self.assertIn("crop/gooseberry", res["failed"])
         self.assertEqual(self.cache().items(), [])
 
     def test_bundled_file_reused(self):
@@ -249,7 +249,7 @@ class ScheduleCacheTest(ContentCase):
         prev = {k: old[k] for k in ("data", "files", "status", "sort")}
         self.cloud.put_content("skin", "neon", skin_data("새 네온"), sheet_files((0, 0, 255)), rev=2, at=now + 3600,
                                prev=prev, names={"normal": "normal_new.png", "mini": "mini_new.png"})
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files(), at=now + 1800)
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files(), at=now + 1800)
         return now
 
     def test_prev_before_and_current_after(self):
@@ -261,9 +261,9 @@ class ScheduleCacheTest(ContentCase):
         before = {i["id"]: i for i in cache.items(now)}
         self.assertEqual(before["neon"]["data"]["name"], "옛 네온")
         self.assertTrue(before["neon"]["files"]["normal"].endswith("normal.png"))
-        self.assertNotIn("blueberry", before)                       # prev 가 없으면 그 시각까지 없음
+        self.assertNotIn("gooseberry", before)                       # prev 가 없으면 그 시각까지 없음
         mid = {i["id"]: i for i in cache.items(now + 1801)}          # (시각 글자 왕복의 소수점 오차를 피해 1초 뒤)
-        self.assertEqual((mid["neon"]["data"]["name"], "blueberry" in mid), ("옛 네온", True))
+        self.assertEqual((mid["neon"]["data"]["name"], "gooseberry" in mid), ("옛 네온", True))
         after = {i["id"]: i for i in cache.items(now + 3601)}
         self.assertEqual(after["neon"]["data"]["name"], "새 네온")
         self.assertTrue(after["neon"]["files"]["normal"].endswith("normal_new.png"))
@@ -385,12 +385,12 @@ class StoreTest(ContentCase):
         self.assertEqual((got["status"], got["at"]), (C.HIDDEN, P.parse_time(P.iso_time(at + 600))))
 
     def test_list_includes_hidden_with_previews(self):
-        self.cloud.put_content("crop", "blueberry", crop_data(), crop_files(), status="hidden")
+        self.cloud.put_content("crop", "gooseberry", crop_data(), crop_files(), status="hidden")
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files())
         s = self.store("joe")                               # 읽기는 누구나
         rows = s.list()
         self.assertEqual([(r["kind"], r["id"], r["hidden"]) for r in rows],
-                         [("crop", "blueberry", True), ("skin", "neon", False)])
+                         [("crop", "gooseberry", True), ("skin", "neon", False)])
         self.assertTrue(all(p and os.path.isfile(p) for r in rows for p in r["local"].values()))
         self.assertEqual([r["id"] for r in s.list("skin")], ["neon"])
 
@@ -402,7 +402,7 @@ class StoreTest(ContentCase):
                  ("effect", "rainy", effect_data(), {"normal": self.local("n.png", make_png(1008, 400))}),
                  ("font", "srvfont", font_data(), {"font": self.local("f.png", make_png(16, 16))}),
                  ("crop", "rice2", crop_data(name="쌀"), crop_files()),
-                 ("crop", "blueberry", crop_data(), {"seed": self.local("s.png", make_png(16, 32))}),
+                 ("crop", "gooseberry", crop_data(), {"seed": self.local("s.png", make_png(16, 32))}),
                  ("skin", "green", dict(C.bundled_item("skin", "green")["data"], price=5), {}),
                  ("skin", "neon", skin_data(), {"sprout": self.local("x.png", make_png(16, 16))})]
         for kind, iid, data, files in cases:
@@ -416,17 +416,17 @@ class StoreTest(ContentCase):
     def test_crop_name_locked_on_server(self):
         s = self.store()
         files = {k: self.local(f"{k}.png", v) for k, v in crop_files().items()}
-        s.save("crop", "blueberry", crop_data(), files)
+        s.save("crop", "gooseberry", crop_data(), files)
         self.cloud.apply_now()                              # 예약 시각이 지남
         restore_content()
         C.apply_server(self.cache().items() if self.cache().sync() else [])
         with self.assertRaises(N.ContentInvalidError) as cm:
-            s.save("crop", "blueberry", crop_data(name="딸기2"), files)
+            s.save("crop", "gooseberry", crop_data(name="딸기2"), files)
         self.assertIn("바꿀 수 없어요", str(cm.exception))
-        self.cloud.content[("crop", "blueberry")]["data"]["name"] = "블루베리"
+        self.cloud.content[("crop", "gooseberry")]["data"]["name"] = "구스베리"
         restore_content()                                   # 앱이 몰라도 서버가 막음
         with self.assertRaises(N.ContentError) as cm:
-            s.save("crop", "blueberry", crop_data(name="딸기2"), files)
+            s.save("crop", "gooseberry", crop_data(name="딸기2"), files)
         self.assertIn("작물 이름은 바꿀 수 없어요", str(cm.exception))
 
     def test_not_admin(self):
@@ -448,7 +448,7 @@ class StoreTest(ContentCase):
         s.save("skin", "neon", skin_data(), {})
         self.assertEqual(s.set_status("skin", "neon", "hidden")["status"], "hidden")
         self.assertEqual(s.set_status("skin", "neon", "active")["status"], "active")
-        for kind, iid in (("skin", "green"), ("font", "default"), ("crop", "rice")):
+        for kind, iid in (("skin", "green"), ("font", "default"), ("crop", "daisy")):
             with self.assertRaises(N.ContentInvalidError, msg=iid):
                 s.set_status(kind, iid, "hidden")
         # 서버에 없는 내장 항목을 숨기면 내장 정보·그림으로 먼저 만듦

@@ -46,7 +46,7 @@ function fontData(name = '서버 도현', price = 10, family = 'Do Hyeon'): Font
   return { name, price, family, pixel: null, scale: 1.0, bold: false }
 }
 function cropData(over: Partial<CropData> = {}): CropData {
-  return { name: '블루베리', unlock: 1, price: 100, steps: [10, 20, 30], levels: [[50, 0], [60, 100]], ...over }
+  return { name: '구스베리', unlock: 1, price: 100, steps: [10, 20, 30], levels: [[50, 0], [60, 100]], ...over }
 }
 
 /** 서버 항목 (apply_server 의 인자 모양: 그림 칸 -> 주소) */
@@ -58,7 +58,7 @@ describe('내장 콘텐츠 bundled', () => {
   it('내장 순서 그대로, 그림은 res/ 주소', () => {
     expect(bundled('skin')[0]).toMatchObject({ id: 'green', hidden: false, server: false, rev: 0 })
     expect(bundled('skin').map((s) => s.id)).toEqual(DATA.skins.map((s) => s.id))
-    expect(bundled('crop')).toHaveLength(12)
+    expect(bundled('crop')).toHaveLength(101)
     expect(bundled('crop').map((c) => c.data.name)).toEqual(CROPS.map((c) => c.name))
     const green = bundled('skin')[0]
     expect(green.files).toEqual({ normal: null, mini: null }) // 그림 없는 기본 스킨 (단색)
@@ -137,7 +137,7 @@ describe('정보 검사 validate', () => {
     expect(validate('crop', cropData({ levels: [[10, 0], [0, 5]] })).errors).toEqual([
       '레벨 2: 수확 코인은 1 이상의 정수로 적어 주세요',
     ])
-    expect(validate('crop', cropData({ unlock: 101 })).errors).toEqual(['해금 레벨은 1~100 사이로 적어 주세요'])
+    expect(validate('crop', cropData({ unlock: 1001 })).errors).toEqual(['해금 레벨은 1~1000 사이로 적어 주세요'])
     expect(validate('pet' as Kind, {}).errors).toEqual(['모르는 종류예요'])
     expect(validate('skin', 'x').errors).toEqual(['정보가 비어 있어요'])
   })
@@ -170,10 +170,10 @@ describe('정보 검사 validate', () => {
 
   it('작물', () => {
     expect(validate('crop', cropData()).errors).toEqual([])
-    expect(validate('crop', cropData({ unlock: 100 })).errors).toEqual([])
+    expect(validate('crop', cropData({ unlock: 1000 })).errors).toEqual([])
     const bads: CropData[] = [
       cropData({ unlock: 0 }),
-      cropData({ unlock: 101 }),
+      cropData({ unlock: 1001 }),
       cropData({ price: -5 }),
       cropData({ steps: [1, 2] }),
       cropData({ steps: [1, 0, 3] }),
@@ -198,19 +198,20 @@ describe('지킬 것', () => {
   it('숨길 수 있는지', () => {
     expect(canHide('skin', 'green')).toBe(false)
     expect(canHide('font', 'default')).toBe(false)
-    expect(canHide('crop', 'rice')).toBe(false) // 처음부터 가진 작물
+    expect(canHide('crop', 'daisy')).toBe(false) // 처음부터 가진 작물
+    expect(canHide('crop', 'rice')).toBe(true) // 레벨디자인 v2 부터 쌀은 사는 작물
     expect(canHide('crop', 'x', { price: 0, unlock: 1 })).toBe(false)
     expect(canHide('crop', 'walnut')).toBe(true)
     expect(canHide('skin', 'blue')).toBe(true)
     expect(hideError('skin', 'green')).toContain('숨길 수 없어요')
     expect(hideError('skin', 'green')).toBe('기본 스킨은 숨길 수 없어요')
-    expect(hideError('crop', 'rice')).toBe('처음부터 가지고 시작하는 작물은 숨길 수 없어요')
+    expect(hideError('crop', 'daisy')).toBe('처음부터 가지고 시작하는 작물은 숨길 수 없어요')
   })
 
   it('이름 잠금 (내장 작물만)', () => {
     expect(lockedName('crop', 'rice')).toBe('쌀')
     expect(lockedName('crop', 'daisy')).toBe('데이지')
-    expect(lockedName('crop', 'blueberry')).toBeNull()
+    expect(lockedName('crop', 'gooseberry')).toBeNull()
     expect(lockedName('skin', 'green')).toBeNull()
   })
 
@@ -231,7 +232,7 @@ describe('합치기 merge', () => {
       srv('skin', 'beta', skinData('베타'), [], { sort: 1 }),
       srv('skin', 'blue', skinData('새 파랑', 1234), SHEETS),
       srv('skin', 'pink', { ...skinData('분홍', 1000) }, [], { status: 'hidden' }),
-      srv('crop', 'blueberry', cropData(), CROP_SLOTS),
+      srv('crop', 'gooseberry', cropData(), CROP_SLOTS),
     ]
     const base = bundled('skin')
     const got = merge('skin', items)
@@ -246,18 +247,18 @@ describe('합치기 merge', () => {
     // 서버 것으로 바꾸면 내장 그림은 따라오지 않음 (서버가 준 칸만)
     expect(got.find((s) => s.id === 'alpha')?.files).toEqual({ normal: null, mini: null })
     const crops = merge('crop', items)
-    expect(crops.find((c) => c.id === 'blueberry')?.data.levels).toEqual([[50, 0], [60, 100]])
-    expect(crops).toHaveLength(13)
+    expect(crops.find((c) => c.id === 'gooseberry')?.data.levels).toEqual([[50, 0], [60, 100]])
+    expect(crops).toHaveLength(102)
     expect(merge('skin', [])).toEqual(bundled('skin')) // 서버 것이 없으면 내장 그대로
   })
 
   it('기본 스킨·글꼴, 처음부터 가진 작물, 작물 이름, 겹치는 이름', () => {
-    const rice = bundled('crop').find((c) => c.id === 'rice')!.data
+    const daisy = bundled('crop').find((c) => c.id === 'daisy')!.data
     const items = [
       srv('skin', 'green', { ...skinData('초록', 99) }, [], { status: 'hidden' }),
       srv('font', 'default', { ...fontData('기본', 5, 'Malgun Gothic') }, ['font'], { status: 'hidden' }),
-      srv('crop', 'rice', { ...rice, name: '현미', price: 7 }, CROP_SLOTS, { status: 'hidden' }),
-      srv('crop', 'dupe', cropData({ name: '데이지' }), CROP_SLOTS),
+      srv('crop', 'daisy', { ...daisy, name: '꽃', price: 7 }, CROP_SLOTS, { status: 'hidden' }),
+      srv('crop', 'dupe', cropData({ name: '쌀' }), CROP_SLOTS),
       srv('crop', 'dupe2', cropData({ name: '새 작물' }), CROP_SLOTS, { sort: 1 }),
       srv('crop', 'dupe3', cropData({ name: '새 작물' }), CROP_SLOTS, { sort: 2 }), // 같은 서버 작물끼리도 이름이 겹치면 뒤의 것은 뺌
       srv('skin', 'badcolor', { ...skinData(), colors: { BG: '#000000' } }),
@@ -276,10 +277,10 @@ describe('합치기 merge', () => {
     for (const sid of ['badcolor', 'Bad-Id']) expect(skins.find((s) => s.id === sid)).toBeUndefined()
     expect(merge('effect', items).find((e) => e.id === 'nofile')).toBeUndefined()
     const crops = merge('crop', items)
-    const r = crops.find((c) => c.id === 'rice')!
-    expect([r.data.name, r.data.price, r.hidden]).toEqual(['쌀', 7, false]) // 이름은 내장 그대로, 숨기지 않음
-    expect(crops.map((c) => c.data.name)).not.toContain('현미')
-    expect(crops.filter((c) => c.data.name === '데이지').map((c) => c.id)).toEqual(['daisy'])
+    const r = crops.find((c) => c.id === 'daisy')!
+    expect([r.data.name, r.data.price, r.hidden]).toEqual(['데이지', 7, false]) // 이름은 내장 그대로, 숨기지 않음
+    expect(crops.map((c) => c.data.name)).not.toContain('꽃')
+    expect(crops.filter((c) => c.data.name === '쌀').map((c) => c.id)).toEqual(['rice'])
     expect(crops.filter((c) => c.data.name === '새 작물').map((c) => c.id)).toEqual(['dupe2'])
   })
 
@@ -439,9 +440,9 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
       },
       {
         kind: 'crop',
-        id: 'blueberry',
+        id: 'gooseberry',
         data: cropData(),
-        files: Object.fromEntries(CROP_SLOTS.map((s) => [s, { path: `crop/blueberry/${s}_1a2b3c4d.png`, sha: sha('e') }])),
+        files: Object.fromEntries(CROP_SLOTS.map((s) => [s, { path: `crop/gooseberry/${s}_1a2b3c4d.png`, sha: sha('e') }])),
         status: 'active',
         sort: 0,
         rev: 1,
@@ -456,13 +457,13 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
     const before = byId(scheduled(), NOW)
     expect(nameOf(before.neon)).toBe('옛 네온')
     expect(before.neon.files.normal).toBe(fileUrl('skin/neon/normal.png', 'a'))
-    expect(before.blueberry).toBeUndefined() // prev 가 없으면 그 시각까지 없음
+    expect(before.gooseberry).toBeUndefined() // prev 가 없으면 그 시각까지 없음
   })
 
   it('중간: 작물은 나타났고 네온은 아직 예전 모습', () => {
     const mid = byId(scheduled(), NOW + 1801_000)
-    expect([nameOf(mid.neon), 'blueberry' in mid]).toEqual(['옛 네온', true])
-    expect(mid.blueberry.files.seed).toBe(fileUrl('crop/blueberry/seed_1a2b3c4d.png', 'e'))
+    expect([nameOf(mid.neon), 'gooseberry' in mid]).toEqual(['옛 네온', true])
+    expect(mid.gooseberry.files.seed).toBe(fileUrl('crop/gooseberry/seed_1a2b3c4d.png', 'e'))
   })
 
   it('적용 시각이 지나면 새 값', () => {
@@ -470,7 +471,7 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
     expect(nameOf(after.neon)).toBe('새 네온')
     expect(after.neon.files.normal).toBe(fileUrl('skin/neon/normal_new.png', 'b'))
     expect(after.neon.rev).toBe(2)
-    expect(after.blueberry).toBeDefined()
+    expect(after.gooseberry).toBeDefined()
   })
 
   it('딱 적용 시각이면 이미 적용 (now < at 일 때만 예전 모습)', () => {
@@ -503,8 +504,8 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
       rows[0].data = BAD
       expect(byId(rows, NOW).neon).toBeUndefined() // prev 는 멀쩡해도 행째로 뺌
       expect(byId(rows, NOW + 3601_000).neon).toBeUndefined()
-      expect(byId(rows, NOW).blueberry).toBeUndefined() // 다른 행은 그대로 (작물은 아직 나타나기 전)
-      expect(byId(rows, NOW + 1801_000).blueberry).toBeDefined()
+      expect(byId(rows, NOW).gooseberry).toBeUndefined() // 다른 행은 그대로 (작물은 아직 나타나기 전)
+      expect(byId(rows, NOW + 1801_000).gooseberry).toBeDefined()
     })
 
     it('아직 적용 전인 예약의 prev 가 이상하면 행째로 뺌, 적용된 뒤에는 prev 를 보지 않아 나타남', () => {
@@ -526,7 +527,7 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
     it('꼭 있어야 할 그림 칸이 모자라도 행째로 뺌', () => {
       const rows = scheduled()
       delete rows[1].files.seed // 작물은 세 칸 다 있어야 함
-      expect(byId(rows, NOW + 1801_000).blueberry).toBeUndefined()
+      expect(byId(rows, NOW + 1801_000).gooseberry).toBeUndefined()
       expect(nameOf(byId(rows, NOW + 1801_000).neon)).toBe('옛 네온') // 다른 행은 그대로
     })
   })
@@ -540,7 +541,7 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
 
   it('이상한 행은 건너뜀', () => {
     const rows = [...scheduled(), 'junk', { kind: 'pet', id: 'x' }, null]
-    expect(itemsAt(rows, new Date(NOW + 7200_000)).map((i) => i.id)).toEqual(['blueberry', 'neon']) // 열쇠(kind/id) 순서
+    expect(itemsAt(rows, new Date(NOW + 7200_000)).map((i) => i.id)).toEqual(['gooseberry', 'neon']) // 열쇠(kind/id) 순서
   })
 
   it('itemsAt -> merge 로 예약 전후의 표가 달라진다', () => {
@@ -548,15 +549,15 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
     const nameNow = merge('skin', itemsAt(rows, new Date(NOW))).find((s) => s.id === 'neon')!.data.name
     const nameLater = merge('skin', itemsAt(rows, new Date(NOW + 3601_000))).find((s) => s.id === 'neon')!.data.name
     expect([nameNow, nameLater]).toEqual(['옛 네온', '새 네온'])
-    expect(merge('crop', itemsAt(rows, new Date(NOW))).some((c) => c.id === 'blueberry')).toBe(false)
-    expect(merge('crop', itemsAt(rows, new Date(NOW + 1801_000))).some((c) => c.id === 'blueberry')).toBe(true)
+    expect(merge('crop', itemsAt(rows, new Date(NOW))).some((c) => c.id === 'gooseberry')).toBe(false)
+    expect(merge('crop', itemsAt(rows, new Date(NOW + 1801_000))).some((c) => c.id === 'gooseberry')).toBe(true)
   })
 })
 
 describe('ContentTables', () => {
   it('처음에는 내장 표', () => {
     const t = new ContentTables()
-    expect(t.items('crop')).toHaveLength(12)
+    expect(t.items('crop')).toHaveLength(101)
     expect(t.get('skin', 'green')?.data.name).toBe(DATA.skins[0].data.name)
     expect(t.get('skin', 'nope')).toBeUndefined()
     expect(t.cropByName('쌀')?.id).toBe('rice')
@@ -567,8 +568,8 @@ describe('ContentTables', () => {
 
   it('작물 표는 farm.ts 가 받는 모양 (이름·가격·해금·레벨표)으로도 꺼낼 수 있음', () => {
     const rows = new ContentTables().cropRows()
-    expect(rows).toHaveLength(12)
-    expect(rows[1]).toMatchObject({ id: 'rice', name: '쌀', price: 0, unlock: 1, hidden: false })
+    expect(rows).toHaveLength(101)
+    expect(rows[1]).toMatchObject({ id: 'rice', name: '쌀', price: 50, unlock: 10, hidden: false })
     expect(rows[1].levels[1]).toEqual(CROPS[1].levels[1])
     expect(rows.map((r) => r.name)).toEqual(CROPS.map((c) => c.name))
   })
@@ -579,20 +580,20 @@ describe('ContentTables', () => {
       srv('skin', 'zeta', skinData('제타'), SHEETS, { sort: 5 }),
       srv('skin', 'blue', skinData('새 파랑', 1234), SHEETS),
       srv('skin', 'pink', skinData('분홍', 1000), [], { status: 'hidden' }),
-      srv('crop', 'blueberry', cropData(), CROP_SLOTS),
+      srv('crop', 'gooseberry', cropData(), CROP_SLOTS),
     ]
     expect(t.applyServer(items)).toBe(true)
     expect(t.generation).toBe(1)
     expect(t.get('skin', 'blue')?.data).toMatchObject({ name: '새 파랑', price: 1234 })
-    expect(t.cropByName('블루베리')?.data.levels).toEqual([[50, 0], [60, 100]])
-    expect(t.get('crop', 'blueberry')?.server).toBe(true)
-    expect(t.cropRows().map((c) => c.name)).toContain('블루베리')
+    expect(t.cropByName('구스베리')?.data.levels).toEqual([[50, 0], [60, 100]])
+    expect(t.get('crop', 'gooseberry')?.server).toBe(true)
+    expect(t.cropRows().map((c) => c.name)).toContain('구스베리')
     expect(t.applyServer(items)).toBe(false) // 같으면 그대로
     expect(t.generation).toBe(1)
     expect(t.applyServer([])).toBe(true) // 서버 것이 빠지면 내장으로
     expect(t.get('skin', 'zeta')).toBeUndefined()
     expect(t.get('skin', 'blue')?.data.price).toBe(1000)
-    expect(t.cropByName('블루베리')).toBeUndefined()
+    expect(t.cropByName('구스베리')).toBeUndefined()
     expect(t.generation).toBe(2)
   })
 
@@ -623,7 +624,7 @@ describe('ContentTables', () => {
     expect(t.items('skin').map((s) => s.id)).toEqual(['green', 'blue'])
     expect(t.generation).toBe(1)
     t.set('crop', bundled('crop').slice(0, 3))
-    expect(t.cropRows().map((c) => c.name)).toEqual(['데이지', '쌀', '호두'])
+    expect(t.cropRows().map((c) => c.name)).toEqual(['데이지', '쌀', '보리'])
     expect(t.cropByName('별')).toBeUndefined()
   })
 
@@ -692,10 +693,10 @@ describe('ContentTables', () => {
     expect(t.cropFile('없는 작물', 1)).toBeNull()
     expect(t.cropFile('쌀', 4)).toBeNull()
     expect(t.cropFile('쌀', -1)).toBeNull()
-    t.applyServer([srv('crop', 'blueberry', cropData(), CROP_SLOTS)])
-    expect(t.cropFile('블루베리', 3)).toBe('https://files.test/crop/blueberry/harvest.png')
-    expect(t.cropFile('블루베리', 1)).toBe('res/images/sprout.png')
-    expect(t.fileOf('crop', 'blueberry', 'seed')).toBe('https://files.test/crop/blueberry/seed.png')
+    t.applyServer([srv('crop', 'gooseberry', cropData(), CROP_SLOTS)])
+    expect(t.cropFile('구스베리', 3)).toBe('https://files.test/crop/gooseberry/harvest.png')
+    expect(t.cropFile('구스베리', 1)).toBe('res/images/sprout.png')
+    expect(t.fileOf('crop', 'gooseberry', 'seed')).toBe('https://files.test/crop/gooseberry/seed.png')
   })
 
   it('글꼴은 내장이든 서버 것이든 쓸 수 있고, 그림 못 불러온 글꼴만 끌 수 있다', () => {
@@ -718,10 +719,10 @@ describe('ContentTables', () => {
 
   it('표를 아는 숨기기·이름 잠금', () => {
     const t = new ContentTables()
-    t.applyServer([srv('crop', 'blueberry', cropData({ price: 0, unlock: 1 }), CROP_SLOTS)])
-    expect(t.hideError('crop', 'blueberry')).toContain('숨길 수 없어요') // 지금 표에서 처음부터 가진 작물
+    t.applyServer([srv('crop', 'gooseberry', cropData({ price: 0, unlock: 1 }), CROP_SLOTS)])
+    expect(t.hideError('crop', 'gooseberry')).toContain('숨길 수 없어요') // 지금 표에서 처음부터 가진 작물
     expect(t.canHide('crop', 'walnut')).toBe(true)
-    expect(t.lockedName('crop', 'blueberry')).toBe('블루베리') // 서버에 이미 있는 작물 이름
+    expect(t.lockedName('crop', 'gooseberry')).toBe('구스베리') // 서버에 이미 있는 작물 이름
     expect(t.lockedName('crop', 'rice')).toBe('쌀')
     expect(t.lockedName('crop', 'nothing')).toBeNull()
   })

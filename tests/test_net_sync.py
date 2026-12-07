@@ -53,7 +53,7 @@ class HashSummaryTest(unittest.TestCase):
 
     def test_summary(self):
         s = S.summary(*B, when="t")
-        self.assertEqual(s, {"level": 6, "coins": 9, "gems": 0, "animals": 1, "basket": 0, "total": 200, "time": "t"})
+        self.assertEqual(s, {"level": 3, "coins": 9, "gems": 0, "animals": 1, "basket": 0, "total": 200, "time": "t"})
         f = dict(B[1], basket={"cap": 100, "crops": {"쌀": {"n": {"1": 3, "2": 1}, "coins": 81}}})
         self.assertEqual(S.summary(B[0], f)["basket"], 4)           # 팔지 않은 바구니도 고르기 상자에 보임
         self.assertEqual(S.summary(None, None)["total"], 0)        # 이상한 서버 값도 깨지지 않음

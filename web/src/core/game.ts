@@ -29,10 +29,12 @@ import { BASKET, DATA, GACHA } from './data'
 import {
   type CropState,
   type Farm,
+  type TableMoved,
   fitArcade,
   fitBasket,
   fitCounts,
   fitLife,
+  fitTable,
   knownCrops,
   newCrop,
   newFarm,
@@ -166,6 +168,8 @@ export class Game {
   private coinFrac = new Map<string, number>()
   /** 작물 이름 -> 자동 수확한 횟수 (저장 안 함, replace 해도 그대로). 화면이 늘어난 것을 보고 수확 그림을 잠깐 보입니다 */
   autoCount: Record<string, number> = {}
+  /** 레벨디자인 v1 기록을 v2 로 옮긴 결과 (farm.ts 의 fitTable, 이슈 #153). 만들 때·replace 때 채우고, 화면이 안내한 뒤 null 로 */
+  tableMoved: TableMoved | null = null
 
   constructor(farm: Farm, opts: GameOptions) {
     this.farm = farm
@@ -181,6 +185,7 @@ export class Game {
     fitArcade(this.farm) // 오락실 기록: 없으면 기본값 (웹은 읽지도 고치지도 않음)
     fitBasket(this.farm) // 바구니: 없으면 빈 바구니
     fitLife(this.farm) // 평생 누적: 없으면 0, 동물은 가진 수 이상
+    this.tableMoved = fitTable(this.farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (이슈 #153)
   }
 
   // ----- 자주 쓰는 값 -----
@@ -765,6 +770,7 @@ export class Game {
     fitArcade(farm)
     fitBasket(farm)
     fitLife(farm)
+    this.tableMoved = fitTable(farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기)
     this.best = 0
     this.curCps = 0
     this.recent = []
@@ -782,6 +788,7 @@ export class Game {
     const { best, curCps, lastPress, lastPressMono } = this
     const recent = this.recent
     this.replace(total, farm)
+    this.tableMoved = null // 같이 치는 기기는 레벨디자인 옮기기를 안내하지 않음 (주 기기가 옮겨 올림)
     this.best = best
     this.curCps = curCps
     this.lastPress = lastPress
