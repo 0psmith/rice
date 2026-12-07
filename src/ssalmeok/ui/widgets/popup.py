@@ -12,7 +12,8 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLayout, QScrollArea, QVBoxLayout, QWidget
 
-from ssalmeok.ui.theme.consts import MODAL_RETRY_MS, POPUP_W
+from ssalmeok.ui.theme.consts import MODAL_RETRY_MS, NORMAL_RADIUS, POPUP_W
+from ssalmeok.ui.theme.shape import corner_masks, paint_frame
 from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label, set_tip
 from ssalmeok.ui.widgets.tips import hide_if_within
 
@@ -72,7 +73,41 @@ def beside_pos(anchor, w, h, area, gap=POPUP_GAP):
     return best[1], best[2]
 
 
-def dock_pos(anchor, w, h, area, gap=POPUP_GAP):
+DOCK_GAP = 0                # 독킹된 창은 기본 창에 틈 없이 붙음 (모서리가 이어지게, 이슈 #145)
+
+
+def joined_radii(a, b, r):
+    """붙은 두 창 a(기본 창), b(별도 창)의 모서리 반지름 (왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래).
+    a, b: (왼쪽, 위, 너비, 높이). b 가 a 의 오른쪽·왼쪽 변에 틈 없이 붙어 있으면, 맞닿은 쪽 모서리 중
+    상대 창의 변에 닿는 것은 0(각지게)으로 해 바깥 모양이 이어지게 합니다. 안 붙어 있으면 None.
+    -> (a 반지름, b 반지름, b 가 붙은 쪽 'right'/'left')"""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    if by >= ay + ah or ay >= by + bh:
+        return None
+    if bx == ax + aw:
+        side = "right"
+    elif bx + bw == ax:
+        side = "left"
+    else:
+        return None
+
+    def covered(y, top, height):
+        return top <= y <= top + height
+
+    a_top, a_bot = covered(ay, by, bh), covered(ay + ah, by, bh)
+    b_top, b_bot = covered(by, ay, ah), covered(by + bh, ay, ah)
+    ra, rb = [r, r, r, r], [r, r, r, r]
+    if side == "right":             # a 의 오른쪽(1, 2), b 의 왼쪽(0, 3)
+        ra[1], ra[2] = (0 if a_top else r), (0 if a_bot else r)
+        rb[0], rb[3] = (0 if b_top else r), (0 if b_bot else r)
+    else:
+        ra[0], ra[3] = (0 if a_top else r), (0 if a_bot else r)
+        rb[1], rb[2] = (0 if b_top else r), (0 if b_bot else r)
+    return tuple(ra), tuple(rb), side
+
+
+def dock_pos(anchor, w, h, area, gap=DOCK_GAP):
     """독킹된 별도 창(w x h)의 자리 (ui/main/dock.py): 기본 창(anchor) 오른쪽, 화면 작업 영역(area)에 안 들어가면 왼쪽.
     윗변은 기본 창 윗변에 맞추되 위아래로는 화면 안으로 밉니다. 양쪽 다 안 들어가면 오른쪽을 화면 안으로 밀어 넣음."""
     ax, ay, aw, ah = anchor
@@ -166,6 +201,7 @@ class PopupWindow(QWidget):
         self._retry.timeout.connect(self.flush_pending)
         self.setObjectName(obj)
         self.setWindowTitle(title)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)    # 둥근 모서리 바깥을 투명하게 (보이기 전에 정함)
         self.outer = QVBoxLayout(self)
         self.outer.setContentsMargins(1, 1, 1, 1)         # 둘레 테두리 1px (paintEvent가 칠함)
         self.outer.setSpacing(0)
@@ -186,6 +222,7 @@ class PopupWindow(QWidget):
         self.head_lay.addWidget(self.close_btn)
         self.outer.addWidget(head)
         self._drag_win = None           # 독킹 중 제목줄을 끌 때: (누른 곳, 기본 창 자리)
+        self.corners = corner_masks(self)   # 안쪽 위젯이 덮은 둥근 모서리를 다시 지움 (이슈 #145)
         self.head = head
         if self.KINDS and self.ctl is not None:
             self.ctl.changed.connect(self._on_changed)
@@ -341,15 +378,41 @@ class PopupWindow(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        self.place_corners()                # 나중에 만든 위젯보다 위로
         if self._pending:
             QTimer.singleShot(0, self.flush_pending)
 
     # ----- 바탕 / 끌기 / 닫기 -----
+    def shape(self):
+        """(모서리 반지름, 지울 테두리) — 기본 창에 붙어 있으면 dock.popup_shape"""
+        dock = getattr(self.win, "dock", None)
+        if dock is not None and dock.is_docked(self):
+            return dock.popup_shape()
+        return (NORMAL_RADIUS,) * 4, None
+
+    def corner_radii(self):
+        return self.shape()[0]
+
+    def place_corners(self):
+        for c in self.corners:
+            c.place(NORMAL_RADIUS)
+            c.update()
+
+    def update(self, *a):
+        super().update(*a)
+        if not a:
+            for c in getattr(self, "corners", ()):
+                c.update()
+
     def paintEvent(self, e):
+        """둥근 모서리 + 1px 테두리. 기본 창에 붙어 있으면 맞닿은 모서리는 각지게, 맞닿은 테두리는 기본 창 것 한 줄만."""
+        radii, seam = self.shape()
         p = QPainter(self)
         try:
-            p.fillRect(0, 0, self.width(), self.height(), QColor(self.win.line))
-            p.fillRect(1, 1, self.width() - 2, self.height() - 2, QColor(self.win.bg))
+            paint_frame(p, self.width(), self.height(), self.win.line, self.win.bg, radii)
+            if seam is not None:
+                x, y0, y1 = seam
+                p.fillRect(x, y0, 1, y1 - y0, QColor(self.win.bg))
         finally:
             p.end()
 
@@ -381,6 +444,7 @@ class PopupWindow(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self.place_corners()
         if self.docked():
             self.win.dock.place()           # 크기가 바뀌면 (왼쪽에 붙었을 때) 자리도 바뀜
 

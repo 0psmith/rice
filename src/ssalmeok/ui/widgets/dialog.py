@@ -1,14 +1,16 @@
 """쌀먹 Qt - 앱 모양 상자 (이슈 #139). 확인·고르기·안내 상자는 모두 여기 것을 씁니다 (QMessageBox 는 쓰지 않음).
-테두리 없는 창에 스킨 바탕·테두리를 직접 그리고, 제목·설명·(안쪽 내용)·아래 버튼 줄로 됩니다. 버튼은 common.button 이고
+테두리 없는 창에 스킨 바탕·테두리를 둥근 모서리로 직접 그리고, 제목·설명·(안쪽 내용)·아래 버튼 줄로 됩니다. 버튼은 common.button 이고
 모양은 objectName: ghost(아니요·취소 쪽), buy(하는 쪽), danger(되돌릴 수 없는 동작: 빨강).
 - confirm(부모, 제목, 글, 하는 쪽 글자, 취소 글자, danger) -> True / False (Esc·닫기는 False)
 - choose(부모, 제목, 글, [(글자, 값, 모양)], escape=None) -> 누른 버튼의 값 (Esc 는 escape)
 - notice(부모, 제목, 글, [(글자, 값, 모양)], on_pick) -> 기다리지 않는 상자 (게임은 그대로 돎)
 기다리는 상자는 popup.modal() 로 감싸, 떠 있는 동안 다른 창 다시 그리기를 미룹니다."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 
+from ssalmeok.ui.theme.consts import NORMAL_RADIUS
+from ssalmeok.ui.theme.shape import paint_frame
 from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
 from ssalmeok.ui.widgets.popup import modal, topmost_of
 
@@ -41,6 +43,7 @@ class AppDialog(QDialog):
         self.setObjectName("syncdialog")
         self.setWindowTitle(title)
         self.setModal(True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)    # 둥근 모서리 바깥을 투명하게
         self.setFixedWidth(DIALOG_W)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 16)
@@ -90,8 +93,7 @@ class AppDialog(QDialog):
         line, bg = self.colors()
         p = QPainter(self)
         try:
-            p.fillRect(0, 0, self.width(), self.height(), QColor(line))
-            p.fillRect(1, 1, self.width() - 2, self.height() - 2, QColor(bg))
+            paint_frame(p, self.width(), self.height(), line, bg, (NORMAL_RADIUS,) * 4)
         finally:
             p.end()
 

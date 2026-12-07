@@ -2,7 +2,8 @@
 윗변에 붙고, 기본 창을 옮기면 따라옵니다. 독킹 모드(설정 dock_popups, 컴퓨터마다)가 켜져 있는 동안 다른 메뉴를 열면
 새 창을 따로 띄우지 않고 붙어 있던 창을 닫고 그 자리에 엽니다. 토글을 끄면 그 자리에 남은 일반 창이 되고 모드도 꺼집니다.
 미니 화면에서는 붙은 창을 숨기고, 기본 화면으로 돌아오면 다시 보입니다. 붙은 창의 제목줄을 끌면 기본 창이 같이 움직입니다."""
-from ssalmeok.ui.widgets.popup import PopupWindow, dock_pos, screen_area
+from ssalmeok.ui.theme.consts import NORMAL_RADIUS
+from ssalmeok.ui.widgets.popup import PopupWindow, dock_pos, joined_radii, screen_area
 
 DOCK_KEY = "dock_popups"
 
@@ -12,6 +13,7 @@ class Dock:
         self.win = win
         self.current = None             # 지금 붙어 있는 별도 창 (닫으면 None, 모드는 그대로)
         self.parked = False             # 미니 화면이라 붙은 창을 잠깐 숨김
+        self._shape = None              # 마지막으로 그린 이어진 모양 (바뀔 때만 다시 그림)
 
     def on(self):
         return bool(self.win.ctl.switch(DOCK_KEY))
@@ -58,12 +60,50 @@ class Dock:
     def place(self):
         """붙은 창을 기본 창 옆 자리로."""
         w, win = self.current, self.win
-        if w is None or self.parked:
+        if w is not None and not self.parked:
+            anchor = (win.x(), win.y(), win.width(), win.height())
+            x, y = dock_pos(anchor, w.width(), w.height(), screen_area(win))
+            if (x, y) != (w.x(), w.y()):
+                w.move(x, y)
+        self.sync_shape()
+
+    # ----- 이어진 모양 (이슈 #145) -----
+    def joint(self):
+        """붙은 창이 기본 창에 틈 없이 붙어 보이면 joined_radii 결과, 아니면 None"""
+        w, win = self.current, self.win
+        if w is None or self.parked or win.mini or not w.isVisible() or not win.isVisible():
+            return None
+        return joined_radii((win.x(), win.y(), win.width(), win.height()),
+                            (w.x(), w.y(), w.width(), w.height()), NORMAL_RADIUS)
+
+    def main_radii(self):
+        """기본 창(기본 화면) 모서리 반지름"""
+        j = self.joint()
+        return j[0] if j else (NORMAL_RADIUS,) * 4
+
+    def popup_shape(self):
+        """붙은 창의 (모서리 반지름, 지울 테두리 (x, 위, 아래) 또는 None). 맞닿은 테두리는 기본 창 것만 보이게
+        겹치는 높이만큼 붙은 창 쪽 테두리를 바탕색으로 덮습니다 (양 끝 1px 은 남겨 가로 테두리와 이어지게)."""
+        j = self.joint()
+        if not j:
+            return (NORMAL_RADIUS,) * 4, None
+        w, win = self.current, self.win
+        y0 = max(0, win.y() - w.y()) + 1
+        y1 = min(w.height(), win.y() + win.height() - w.y()) - 1
+        x = 0 if j[2] == "right" else w.width() - 1
+        return j[1], ((x, y0, y1) if y1 > y0 else None)
+
+    def sync_shape(self):
+        """이어진 모양이 바뀌었으면 기본 창과 별도 창들을 다시 그립니다."""
+        w, win = self.current, self.win
+        key = (id(w), self.joint(), w and (w.y() - win.y(), w.height()))
+        if key == self._shape:
             return
-        anchor = (win.x(), win.y(), win.width(), win.height())
-        x, y = dock_pos(anchor, w.width(), w.height(), screen_area(win))
-        if (x, y) != (w.x(), w.y()):
-            w.move(x, y)
+        self._shape = key
+        win.update()
+        for p in win.findChildren(PopupWindow):
+            if p.isVisible():
+                p.update()
 
     def set_mini(self, mini):
         """미니 화면으로 가면 붙은 창을 숨기고, 돌아오면 다시 보입니다."""
@@ -83,3 +123,4 @@ class Dock:
     def sync_buttons(self):
         for p in self.win.findChildren(PopupWindow):
             p.sync_dock_button()
+        self.sync_shape()

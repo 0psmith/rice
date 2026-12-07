@@ -1,10 +1,10 @@
 """쌀먹 Qt - 화면 효과(비, 눈 등). 창의 모든 위젯 위에 투명한 그림을 겹쳐 그립니다. 마우스는 그대로 아래 위젯으로 갑니다.
 어떤 효과를 보일지, 지금 몇 번째 프레임인지, 갱신 간격은 view/effects.py 가 화면 없이 계산합니다."""
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
-from ssalmeok.ui.theme.consts import MINI_RADIUS, NORMAL_RADIUS
+from ssalmeok.ui.theme.shape import inset, rounded_path
 
 
 class EffectOverlay(QWidget):
@@ -26,10 +26,8 @@ class EffectOverlay(QWidget):
             if not pixmaps:
                 return
             # 창 모양 안쪽만: 미니는 창 전체, 기본 화면은 테두리 1px 안쪽에 놓여 반지름도 1 작게
-            r = MINI_RADIUS if self.source.mini else NORMAL_RADIUS - 1
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0, 0, self.width(), self.height()), r, r)
-            p.setClipPath(path)
+            radii = self.source.radii()
+            p.setClipPath(rounded_path(0, 0, self.width(), self.height(), radii if self.source.mini else inset(radii)))
             for pm in pixmaps:
                 p.drawPixmap(0, 0, pm)
         finally:
