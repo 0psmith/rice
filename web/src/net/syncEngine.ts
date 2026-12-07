@@ -674,6 +674,7 @@ export class SyncEngine {
     const held = this.foldable() // 기록 길로 넣을 밀린 보석 (서버가 받은 적 없음)
     const owed = this.owedGems() // 서버 기록에는 있지만 화면 기록에는 아직 없는 보석 (빠지지 않게 다시 넣음)
     f.gems += held + owed
+    f.life.gems += held + owed // 평생 얻은 보석도 (화면 기록이 뒤에 Game.addGems 로 더할 때와 같은 모양)
     const hash = await this.hash(t, f)
     if (held > 0) {
       // 쓰기 전에 표시를 남김: 응답을 잃어도 다음에 들어갔는지 정함. 못 남기면 보내지 않음

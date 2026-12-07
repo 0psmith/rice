@@ -55,7 +55,8 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import clean_farm_report, fit_counts, new_arcade, new_basket, new_counts, season_of, season_reset
+from ssalmeok.core.farm import (clean_farm_report, fit_counts, fit_life, new_arcade, new_basket, new_counts, new_life, season_of,
+                                season_reset)
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -158,6 +159,7 @@ def normalize(total, farm):
     farm, _ = clean_farm_report(farm if isinstance(farm, dict) else {})
     farm["exp"] = max(farm["exp"], total)
     fit_counts(farm, total)                     # 평생 횟수: keys 는 total 이상 (Game 과 같은 규칙)
+    fit_life(farm)                              # 평생 누적: 동물은 가진 수 이상 (Game 과 같은 규칙)
     return total, farm
 
 
@@ -167,7 +169,8 @@ def record_hash(total, farm):
     counts 를 모르는 예전 앱이 만든 해시(sync.json)·서버 기록과 같게 보여, 업데이트만 했는데 바뀐 것으로 보지 않게.
     오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다. 게임별 셈(by_game)은 게임이 늘 때마다 모양이 달라지고
     (예전 기록은 word_rain 으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
-    바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게)."""
+    바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게).
+    평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은 지금 가진 수 그대로)이면 넣지 않습니다."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
@@ -176,6 +179,8 @@ def record_hash(total, farm):
         del farm["arcade"]
     if farm["basket"] == new_basket():          # 바구니도 같은 까닭: 빈 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["basket"]
+    if farm["life"] == dict(new_life(), animals=dict(farm["animals"])):    # 평생 누적도 같은 까닭
+        del farm["life"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

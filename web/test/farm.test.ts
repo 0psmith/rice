@@ -76,7 +76,7 @@ describe('newFarm', () => {
     const f = newFarm()
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
-      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket',
+      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -101,6 +101,7 @@ describe('newFarm', () => {
       counts: { keys: 0, clicks: 0 },
       arcade: ZERO_ARCADE,
       basket: { cap: 100, crops: {} },
+      life: { harvest: {}, animals: {}, coins: 0, gems: 0 },
     })
   })
 
@@ -666,7 +667,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
   it('SEASON_KEEP 은 파이썬과 같은 목록이다', () => {
     expect(FARM.SEASON_KEEP).toEqual([
       'skins', 'skin', 'effects', 'fonts', 'font', 'gems',
-      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade',
+      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life',
     ])
   })
 })
