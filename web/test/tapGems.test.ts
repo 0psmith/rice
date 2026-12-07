@@ -35,11 +35,12 @@ function tapN(tg: TapGems, n: number): number {
 }
 
 describe('TapGems 숫자', () => {
-  it('50~150번, 하루 20개 (흔들기 10개와 따로)', () => {
+  it('50~150번, 3시간에 30개 (흔들기 10개와 따로)', () => {
     expect(S.TAP_GEM_MIN).toBe(50)
     expect(S.TAP_GEM_MAX).toBe(150)
-    expect(S.TAP_GEM_DAY_MAX).toBe(20)
-    expect(S.TAP_GEM_DAY_MAX).not.toBe(S.SHAKE_DAY_MAX)
+    expect(S.TAP_GEM_PERIOD_MAX).toBe(30)
+    expect(S.GEM_PERIOD_HOURS).toBe(3)
+    expect(S.TAP_GEM_PERIOD_MAX).not.toBe(S.SHAKE_PERIOD_MAX)
   })
 })
 
@@ -103,42 +104,55 @@ describe('TapGems 횟수', () => {
   })
 })
 
-describe('TapGems 하루 한도', () => {
-  it('하루 20개까지만 받고, 그 뒤엔 터치를 쌓지도 않음', () => {
+describe('TapGems 구간(3시간) 한도', () => {
+  it('한 구간에 30개까지만 받고, 그 뒤엔 터치를 쌓지도 않음', () => {
     const { tg } = make(() => 0)
     let total = 0
-    for (let i = 0; i < S.TAP_GEM_DAY_MAX + 5; i++) total += tapN(tg, S.TAP_GEM_MIN)
-    expect(total).toBe(S.TAP_GEM_DAY_MAX)
-    expect(tg.todayLeft()).toBe(0)
+    for (let i = 0; i < S.TAP_GEM_PERIOD_MAX + 5; i++) total += tapN(tg, S.TAP_GEM_MIN)
+    expect(total).toBe(S.TAP_GEM_PERIOD_MAX)
+    expect(tg.periodLeft()).toBe(0)
     expect(tg.add(1000)).toBe(0)
     expect(tg.progress()).toBe(0)
   })
 
   it('한 번에 많이 넘겨도 한도를 넘지 않음', () => {
     const { tg } = make(() => 0)
-    expect(tg.add(100_000)).toBe(S.TAP_GEM_DAY_MAX)
-    expect(tg.todayLeft()).toBe(0)
+    expect(tg.add(100_000)).toBe(S.TAP_GEM_PERIOD_MAX)
+    expect(tg.periodLeft()).toBe(0)
   })
 
-  it('한국 시간 자정이 지나면 다시 20개', () => {
+  it('3시간 구간이 바뀌면 같은 날에도 다시 30개 (바뀌기 전엔 그대로)', () => {
+    const clock = new Clock() // 한국 시간 12:00
+    const { tg } = make(() => 0, { clock })
+    expect(tg.add(100_000)).toBe(S.TAP_GEM_PERIOD_MAX)
+    clock.t = Date.UTC(2026, 11, 5, 5, 59, 59, 999) // 14:59:59.999 (같은 구간)
+    expect(tg.periodLeft()).toBe(0)
+    expect(tg.add(1000)).toBe(0)
+    clock.t = Date.UTC(2026, 11, 5, 6, 0, 0) // 15:00 (다음 구간)
+    expect(tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX)
+    expect(tapN(tg, S.TAP_GEM_MIN)).toBe(1)
+    expect(tg.add(100_000)).toBe(S.TAP_GEM_PERIOD_MAX - 1)
+  })
+
+  it('한국 시간 자정이 지나면 다시 30개', () => {
     const clock = new Clock()
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 0) // 한국 시간 12/5 23:59
     const { tg } = make(() => 0, { clock })
-    expect(tg.add(100_000)).toBe(S.TAP_GEM_DAY_MAX)
+    expect(tg.add(100_000)).toBe(S.TAP_GEM_PERIOD_MAX)
     expect(tg.add(S.TAP_GEM_MIN)).toBe(0)
     clock.t = Date.UTC(2026, 11, 5, 15, 0, 0) // 한국 시간 12/6 00:00
-    expect(tg.todayLeft()).toBe(S.TAP_GEM_DAY_MAX)
+    expect(tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX)
     expect(tapN(tg, S.TAP_GEM_MIN)).toBe(1)
-    expect(tg.todayLeft()).toBe(S.TAP_GEM_DAY_MAX - 1)
+    expect(tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX - 1)
   })
 
-  it('한국 시간 자정 직전(UTC 14:59:59)엔 같은 날', () => {
+  it('한국 시간 자정 직전(UTC 14:59:59)엔 같은 구간', () => {
     const clock = new Clock()
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 59)
     const { tg } = make(() => 0, { clock })
     tapN(tg, S.TAP_GEM_MIN)
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 59, 999)
-    expect(tg.todayLeft()).toBe(S.TAP_GEM_DAY_MAX - 1)
+    expect(tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX - 1)
   })
 
   it('자정을 지나도 쌓아 둔 터치는 이어서 셈', () => {
@@ -153,14 +167,14 @@ describe('TapGems 하루 한도', () => {
 })
 
 describe('TapGems 저장 (새로 고침)', () => {
-  it('쌓은 터치·채울 횟수·오늘 받은 수가 새로 고쳐도 남음 (난수가 달라도 저장한 값을 씀)', () => {
+  it('쌓은 터치·채울 횟수·이번 구간에 받은 수가 새로 고쳐도 남음 (난수가 달라도 저장한 값을 씀)', () => {
     const store = new MemStore()
     const clock = new Clock()
     const a = make(() => 0, { store, clock }).tg
     expect(tapN(a, S.TAP_GEM_MIN)).toBe(1)
     tapN(a, 20)
     const b = make(() => 0.999999, { store, clock }).tg
-    expect(b.todayLeft()).toBe(S.TAP_GEM_DAY_MAX - 1)
+    expect(b.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX - 1)
     expect(b.target()).toBe(S.TAP_GEM_MIN)
     expect(b.progress()).toBe(20)
     expect(tapN(b, S.TAP_GEM_MIN - 21)).toBe(0)
@@ -178,6 +192,16 @@ describe('TapGems 저장 (새로 고침)', () => {
     expect(gems).toBe(2) // 100번 = 50 + 50
   })
 
+  it('예전 기록(하루 한도 때의 day)은 받은 수 0부터, 쌓은 터치·채울 횟수는 그대로', () => {
+    const store = new MemStore()
+    store.setItem(TAP_GEM_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 20, taps: 10, need: 60 }))
+    const { tg } = make(() => 0, { store })
+    expect(tg.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX)
+    expect(tg.target()).toBe(60)
+    expect(tg.progress()).toBe(10)
+    expect(JSON.parse(store.getItem(TAP_GEM_STORE_KEY)!)).toMatchObject({ period: '2026-12-05T12', claimed: 0 })
+  })
+
   it('날짜가 바뀐 뒤 불러오면 받은 수는 0, 쌓은 터치는 그대로', () => {
     const store = new MemStore()
     const clock = new Clock()
@@ -186,7 +210,7 @@ describe('TapGems 저장 (새로 고침)', () => {
     tapN(a, 7)
     clock.t += 24 * 3_600_000
     const b = make(() => 0, { store, clock }).tg
-    expect(b.todayLeft()).toBe(S.TAP_GEM_DAY_MAX)
+    expect(b.periodLeft()).toBe(S.TAP_GEM_PERIOD_MAX)
     expect(b.progress()).toBe(7)
   })
 
@@ -211,17 +235,17 @@ describe('TapGems 저장 (새로 고침)', () => {
       expect(tg.target()).toBeGreaterThanOrEqual(S.TAP_GEM_MIN)
       expect(tg.target()).toBeLessThanOrEqual(S.TAP_GEM_MAX)
       expect(tg.progress()).toBe(0)
-      expect(tg.todayLeft()).toBeGreaterThanOrEqual(0)
-      expect(tg.todayLeft()).toBeLessThanOrEqual(S.TAP_GEM_DAY_MAX)
+      expect(tg.periodLeft()).toBeGreaterThanOrEqual(0)
+      expect(tg.periodLeft()).toBeLessThanOrEqual(S.TAP_GEM_PERIOD_MAX)
       expect(tapN(tg, tg.target())).toBe(1) // 그래도 정상으로 돎
     }
   })
 
-  it('받은 수가 한도를 넘게 적혀 있으면 한도로 봄 (그날은 못 받음)', () => {
+  it('받은 수가 한도를 넘게 적혀 있으면 한도로 봄 (그 구간은 못 받음)', () => {
     const store = new MemStore()
-    store.setItem(TAP_GEM_STORE_KEY, JSON.stringify({ day: '2026-12-05', claimed: 99999, taps: 10, need: 60 }))
+    store.setItem(TAP_GEM_STORE_KEY, JSON.stringify({ period: '2026-12-05T12', claimed: 99999, taps: 10, need: 60 }))
     const { tg } = make(() => 0, { store })
-    expect(tg.todayLeft()).toBe(0)
+    expect(tg.periodLeft()).toBe(0)
     expect(tg.add(1000)).toBe(0)
   })
 

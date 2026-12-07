@@ -1,7 +1,7 @@
-// "흔들어!" 시간표·하루 한도 시험 (순수 규칙). 가짜 시계·가짜 난수·가짜 저장소만 씁니다.
+// "흔들어!" 시간표·구간(3시간) 한도 시험 (순수 규칙). 가짜 시계·가짜 난수·가짜 저장소만 씁니다.
 import { describe, expect, it } from 'vitest'
 import { DATA } from '../src/core/data'
-import { ShakeSchedule, type ShakeStore, TICK_MAX_MS } from '../src/core/shake'
+import { ShakeSchedule, type ShakeStore, TICK_MAX_MS, gemPeriod } from '../src/core/shake'
 
 const S = DATA.shake
 const FIRST_MIN_MS = S.SHAKE_FIRST_MIN * 1000
@@ -106,7 +106,7 @@ describe('ShakeSchedule 시간표', () => {
     expect(run(sch, 1)).toBe('idle')
     expect(sch.open()).toBe(false)
     expect(sch.claim(1)).toBe(0)
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
   })
 
   it('닫힌 뒤 다음 이벤트는 3~5분 뒤 (난수로)', () => {
@@ -163,15 +163,15 @@ describe('ShakeSchedule 시간표', () => {
     const clock = new Clock()
     clock.t = Date.UTC(2026, 11, 5, 14, 30, 0) // 한국 시간 12/5 23:30
     const { sch } = make(() => 0, { clock })
-    for (let i = 0; i < S.SHAKE_DAY_MAX - 1; i++) earn(sch, 1) // 어제 9개
-    expect(sch.todayLeft()).toBe(1)
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX - 1; i++) earn(sch, 1) // 어제 9개
+    expect(sch.periodLeft()).toBe(1)
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 50) // 23:59:50 에 창이 열림
     expect(toOpen(sch)).toBe(true)
     for (let i = 0; i < S.SHAKE_NEED; i++) sch.hit()
     clock.t = Date.UTC(2026, 11, 5, 15, 0, 5) // 창이 열린 채 자정을 지남
     expect(run(sch, 5000)).toBe('open')
     expect(sch.claim(2)).toBe(2) // 어제 남은 1개가 아니라 새 날 한도로
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX - 2)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 2)
   })
 })
 
@@ -184,14 +184,14 @@ describe('ShakeSchedule 받기와 보석', () => {
     expect(sch.progress()).toBeCloseTo(2 / S.SHAKE_NEED)
     expect(sch.claim(1)).toBe(0)
     expect(sch.open()).toBe(true)
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
     sch.hit()
     expect(sch.progress()).toBe(1)
     expect(sch.claim(1)).toBe(1)
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX - 1)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 1)
     expect(sch.open()).toBe(false) // 받으면 닫힘
     expect(sch.claim(1)).toBe(0) // 두 번 받을 수 없음
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX - 1)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 1)
   })
 
   it('배율 2.0이면 2개, 1.5면 2개(반올림), 1.49면 1개, 1보다 작아도 1개', () => {
@@ -225,35 +225,35 @@ describe('ShakeSchedule 받기와 보석', () => {
     expect(n).toBeLessThanOrEqual(2)
   })
 
-  it('하루 한도: 2개씩 받아도 10개를 넘지 않음 (마지막은 남은 만큼만)', () => {
+  it('구간 한도: 2개씩 받아도 10개를 넘지 않음 (마지막은 남은 만큼만)', () => {
     const { sch } = make(() => 0.999999) // 늘 2개
     let total = 0
     for (let i = 0; i < 5; i++) total += earn(sch, 1)
-    expect(total).toBe(S.SHAKE_DAY_MAX)
-    expect(sch.todayLeft()).toBe(0)
+    expect(total).toBe(S.SHAKE_PERIOD_MAX)
+    expect(sch.periodLeft()).toBe(0)
     const nine = make(() => 0.999999)
     for (let i = 0; i < 4; i++) earn(nine.sch, 1) // 8개
-    expect(nine.sch.todayLeft()).toBe(2)
+    expect(nine.sch.periodLeft()).toBe(2)
     expect(earn(nine.sch, 1.5)).toBe(2) // 2 * 1.5 = 3 이지만 남은 2개만
-    expect(nine.sch.todayLeft()).toBe(0)
+    expect(nine.sch.periodLeft()).toBe(0)
     const odd = make(() => 0.999999)
     for (let i = 0; i < 4; i++) earn(odd.sch, 1) // 8개
     earn(odd.sch, 0.1) // 2 * 0.1 -> 최소 1개
-    expect(odd.sch.todayLeft()).toBe(1)
+    expect(odd.sch.periodLeft()).toBe(1)
   })
 
-  it('오늘 9개 받은 뒤 배율 2.0이면 남은 1개만', () => {
+  it('이번 구간에 9개 받은 뒤 배율 2.0이면 남은 1개만', () => {
     const { sch } = make()
-    for (let i = 0; i < S.SHAKE_DAY_MAX - 1; i++) expect(earn(sch, 1)).toBe(1)
-    expect(sch.todayLeft()).toBe(1)
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX - 1; i++) expect(earn(sch, 1)).toBe(1)
+    expect(sch.periodLeft()).toBe(1)
     expect(earn(sch, 2.0)).toBe(1)
-    expect(sch.todayLeft()).toBe(0)
+    expect(sch.periodLeft()).toBe(0)
   })
 
-  it('10개를 받은 뒤엔 그날 안 열림', () => {
+  it('10개를 받은 뒤엔 그 구간에는 안 열림', () => {
     const { sch } = make()
-    for (let i = 0; i < S.SHAKE_DAY_MAX; i++) expect(earn(sch, 1)).toBe(1)
-    expect(sch.todayLeft()).toBe(0)
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX; i++) expect(earn(sch, 1)).toBe(1)
+    expect(sch.periodLeft()).toBe(0)
     for (let i = 0; i < 5; i++) expect(run(sch, GAP_MAX_MS)).toBe('idle')
     expect(sch.open()).toBe(false)
     expect(sch.claim(5)).toBe(0)
@@ -263,24 +263,47 @@ describe('ShakeSchedule 받기와 보석', () => {
     const clock = new Clock()
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 0) // 한국 시간 12/5 23:59
     const { sch } = make(() => 0, { clock })
-    for (let i = 0; i < S.SHAKE_DAY_MAX; i++) earn(sch, 1)
-    expect(sch.todayLeft()).toBe(0)
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX; i++) earn(sch, 1)
+    expect(sch.periodLeft()).toBe(0)
     expect(run(sch, GAP_MAX_MS)).toBe('idle')
     clock.t = Date.UTC(2026, 11, 5, 15, 0, 0) // 한국 시간 12/6 00:00
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
     expect(toOpen(sch)).toBe(true)
     for (let i = 0; i < S.SHAKE_NEED; i++) sch.hit()
     expect(sch.claim(1)).toBe(1)
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX - 1)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 1)
   })
 
-  it('한국 시간 자정 직전(UTC 14:59)엔 같은 날', () => {
+  it('3시간 구간: 한국 시간 0·3·6…21시에 바뀜', () => {
+    expect(S.GEM_PERIOD_HOURS).toBe(3)
+    expect(gemPeriod(Date.UTC(2026, 11, 5, 3, 0, 0))).toBe('2026-12-05T12') // 한국 시간 12:00
+    expect(gemPeriod(Date.UTC(2026, 11, 5, 5, 59, 59, 999))).toBe('2026-12-05T12') // 14:59:59.999
+    expect(gemPeriod(Date.UTC(2026, 11, 5, 6, 0, 0))).toBe('2026-12-05T15') // 15:00
+    expect(gemPeriod(Date.UTC(2026, 11, 5, 14, 59, 59))).toBe('2026-12-05T21') // 23:59:59
+    expect(gemPeriod(Date.UTC(2026, 11, 5, 15, 0, 0))).toBe('2026-12-06T00') // 다음 날 00:00
+  })
+
+  it('3시간 구간이 바뀌면 같은 날에도 다시 10개로 열림 (바뀌기 전엔 그대로)', () => {
+    const clock = new Clock() // 한국 시간 12:00
+    const { sch } = make(() => 0, { clock })
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX; i++) earn(sch, 1)
+    expect(sch.periodLeft()).toBe(0)
+    clock.t = Date.UTC(2026, 11, 5, 5, 59, 59, 999) // 14:59:59.999 (같은 구간)
+    expect(sch.periodLeft()).toBe(0)
+    expect(run(sch, GAP_MAX_MS)).toBe('idle')
+    clock.t = Date.UTC(2026, 11, 5, 6, 0, 0) // 15:00 (다음 구간)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
+    expect(earn(sch, 1)).toBe(1)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 1)
+  })
+
+  it('한국 시간 자정 직전(UTC 14:59)엔 같은 구간', () => {
     const clock = new Clock()
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 59)
     const { sch } = make(() => 0, { clock })
     earn(sch, 1)
     clock.t = Date.UTC(2026, 11, 5, 14, 59, 59, 999)
-    expect(sch.todayLeft()).toBe(S.SHAKE_DAY_MAX - 1)
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 1)
   })
 
   it('누르기 5번으로도 받음 (4번이면 아직)', () => {
@@ -335,9 +358,27 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
     const a = make(() => 0, { store, clock }).sch
     earn(a, 2)
     earn(a, 1)
-    expect(a.todayLeft()).toBe(S.SHAKE_DAY_MAX - 3)
+    expect(a.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 3)
     const b = make(() => 0, { store, clock }).sch
-    expect(b.todayLeft()).toBe(S.SHAKE_DAY_MAX - 3)
+    expect(b.periodLeft()).toBe(S.SHAKE_PERIOD_MAX - 3)
+  })
+
+  it('예전 기록(하루 한도 때의 day)은 받은 수 0부터, 남은 시간은 그대로 씀', () => {
+    const store = new MemStore()
+    store.setItem('ssalmeok.shake.v1', JSON.stringify({ day: '2026-12-05', claimed: 10, wait: 5000 }))
+    const { sch } = make(() => 0, { store })
+    expect(sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
+    expect(run(sch, 4999)).toBe('idle')
+    expect(run(sch, 1)).toBe('open')
+    expect(JSON.parse(store.getItem('ssalmeok.shake.v1')!)).toMatchObject({ period: '2026-12-05T12', claimed: 0 })
+  })
+
+  it('구간이 바뀐 뒤 불러오면 다시 10개', () => {
+    const store = new MemStore()
+    const clock = new Clock()
+    earn(make(() => 0, { store, clock }).sch, 1)
+    clock.t += S.GEM_PERIOD_HOURS * 3_600_000
+    expect(make(() => 0, { store, clock }).sch.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
   })
 
   it('날짜가 바뀐 뒤 불러오면 다시 10개', () => {
@@ -347,7 +388,7 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
     earn(a, 1)
     clock.t += 24 * 3_600_000
     const b = make(() => 0, { store, clock }).sch
-    expect(b.todayLeft()).toBe(S.SHAKE_DAY_MAX)
+    expect(b.periodLeft()).toBe(S.SHAKE_PERIOD_MAX)
   })
 
   it('다음 이벤트까지 남은 시간도 남음: 처음 기다림보다 짧게 남았으면 새로 고쳐도 그대로 (다시 시작되지 않음)', () => {
@@ -404,16 +445,16 @@ describe('ShakeSchedule 저장 (새로 고침)', () => {
       const store = new MemStore()
       store.setItem('ssalmeok.shake.v1', bad)
       const { sch } = make(() => 0, { store })
-      expect(sch.todayLeft()).toBeGreaterThanOrEqual(0)
-      expect(sch.todayLeft()).toBeLessThanOrEqual(S.SHAKE_DAY_MAX)
+      expect(sch.periodLeft()).toBeGreaterThanOrEqual(0)
+      expect(sch.periodLeft()).toBeLessThanOrEqual(S.SHAKE_PERIOD_MAX)
       // 이상한 남은 시간은 새로 뽑고, 들어온 뒤 처음 기다림(1분)이 됨
       expect(run(sch, FIRST_MIN_MS - 1)).toBe('idle')
       expect(run(sch, 1)).toBe('open')
     }
-    // 받은 수가 한도를 넘게 적혀 있으면 한도로 봄 (그날은 안 열림)
+    // 받은 수가 한도를 넘게 적혀 있으면 한도로 봄 (그 구간은 안 열림)
     const store = new MemStore()
-    store.setItem('ssalmeok.shake.v1', JSON.stringify({ day: '2026-12-05', claimed: 99999, wait: 0 }))
-    expect(make(() => 0, { store }).sch.todayLeft()).toBe(0)
+    store.setItem('ssalmeok.shake.v1', JSON.stringify({ period: '2026-12-05T12', claimed: 99999, wait: 0 }))
+    expect(make(() => 0, { store }).sch.periodLeft()).toBe(0)
   })
 
   it('저장소가 쓰기를 거부해도(사생활 보호 모드 등) 동작함', () => {
@@ -491,9 +532,9 @@ describe('ShakeSchedule 숨긴 시간 (away)', () => {
     expect(run(b, 1)).toBe('open')
   })
 
-  it('하루 한도를 다 받았으면 숨긴 시간을 채워도 안 열림', () => {
+  it('구간 한도를 다 받았으면 숨긴 시간을 채워도 안 열림', () => {
     const { sch } = make(() => 0)
-    for (let i = 0; i < S.SHAKE_DAY_MAX; i++) earn(sch, 1)
+    for (let i = 0; i < S.SHAKE_PERIOD_MAX; i++) earn(sch, 1)
     sch.away(10 * 3_600_000)
     expect(run(sch, 1000)).toBe('idle')
     expect(sch.open()).toBe(false)
