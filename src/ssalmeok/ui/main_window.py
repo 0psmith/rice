@@ -625,7 +625,7 @@ class MainWindow(QWidget):
         cmd = updater.relaunch_command()
         result = elevation.relaunch_as_admin(cmd, updater.relaunch_cwd(cmd), updater.clean_env())
         if result == elevation.OK:
-            self.close()
+            self.quit_app()                        # close() 만 하면 '닫으면 트레이로'일 때 숨기만 해 새 프로그램이 못 켜짐
             return
         try:
             self.ctl.discard_carry()
