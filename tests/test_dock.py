@@ -5,6 +5,9 @@ from unittest import mock
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP, WindowCase
 
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+
 from ssalmeok.storage.save import KEEP_ON_IMPORT, NOT_EXPORTED  # noqa: E402
 from ssalmeok.ui.theme.consts import NORMAL_RADIUS  # noqa: E402
 from ssalmeok.ui.widgets.popup import dock_pos, joined_radii  # noqa: E402
@@ -148,22 +151,97 @@ class DockWindowTest(WindowCase):
         APP.processEvents()
         self.assertTrue(shop.isVisible())
 
-    def test_mini_hides_and_restores(self):
+    def drag_title(self, w, dx=50):
+        """제목줄을 눌러 dx 만큼 끎 -> 기본 창이 움직인 x"""
+        was = w.win.x()
+        p = QPoint(30, 8)
+        QTest.mousePress(w, Qt.LeftButton, Qt.NoModifier, p)
+        QTest.mouseMove(w, p + QPoint(dx, 0))
+        APP.processEvents()
+        QTest.mouseRelease(w, Qt.LeftButton, Qt.NoModifier, p + QPoint(dx, 0))
+        APP.processEvents()
+        return w.win.x() - was
+
+    def test_mini_undocks_and_restores(self):
+        """미니 화면에서는 독킹을 잠시 풀고(창은 그대로 보임), 돌아오면 다시 붙임 (이슈 #149)"""
         win = self.make_window()
         win.show()                                              # 숨긴 창은 moveEvent 가 늦게 옴
         win.ctl.set_switch("dock_popups", True)
         win.open_shop()
         APP.processEvents()
         shop = win.shop_win
-        self.assertIs(win.dock.current, shop)
+        self.assertTrue(shop.docked())
+        self.assertEqual(self.drag_title(shop), 50)             # 붙어 있으면 기본 창이 같이 움직임
         win.set_mode(True)
         APP.processEvents()
-        self.assertFalse(shop.isVisible())
-        self.assertIs(win.dock.current, shop)
+        self.assertTrue(shop.isVisible())                       # 숨기지 않고 떠 있는 창으로
+        self.assertFalse(shop.docked())
+        self.assertIs(win.dock.current, shop)                   # 돌아가면 붙일 창으로 기억
+        self.assertTrue(shop.dock_btn.isChecked())
+        self.assertTrue(win.ctl.switch("dock_popups"))
+        self.assertEqual(shop.frame_shape(), ((R,) * 4, None))
+        pos = (shop.x(), shop.y())
+        self.assertEqual(self.drag_title(shop), 0)              # 미니 창은 끌려가지 않음
+        win.move(win.x() + 30, win.y() + 20)                    # 미니 창을 옮겨도 따라오지 않음
+        APP.processEvents()
+        self.assertEqual((shop.x(), shop.y()), pos)
         win.set_mode(False)
         APP.processEvents()
         self.assertTrue(shop.isVisible())
+        self.assertTrue(shop.docked())
         self.assertEqual((shop.x(), shop.y()), self.spot(win, shop))
+
+    def test_open_and_toggle_in_mini(self):
+        """미니에서 연 창·토글한 창은 떠 있고, 기본 화면으로 돌아오면 마지막 것이 붙음"""
+        win = self.make_window()
+        win.show()
+        win.ctl.set_switch("dock_popups", True)
+        win.set_mode(True)
+        APP.processEvents()
+        win.open_shop()                                         # 모드가 켜져 있어도 미니에서는 일반 창처럼 뜸
+        APP.processEvents()
+        shop = win.shop_win
+        self.assertTrue(shop.isVisible())
+        self.assertFalse(shop.docked())
+        self.assertEqual(self.drag_title(shop), 0)
+        win.open_gacha()                                        # 미니에서는 먼저 연 창을 닫지 않음
+        APP.processEvents()
+        gacha = win.gacha_win
+        self.assertTrue(shop.isVisible() and gacha.isVisible())
+        win.open_shop()                                         # 떠 있는 창을 다시 열어도 끌리지 않음
+        APP.processEvents()
+        self.assertEqual(self.drag_title(shop), 0)
+        shop.dock_btn.click()                                   # 미니에서 떼기: 모드 꺼짐
+        APP.processEvents()
+        self.assertFalse(win.ctl.switch("dock_popups"))
+        self.assertIsNone(win.dock.current)
+        gacha.dock_btn.click()                                  # 미니에서 붙이기: 모드만 켜지고 그대로 떠 있음
+        APP.processEvents()
+        self.assertTrue(win.ctl.switch("dock_popups"))
+        self.assertFalse(gacha.docked())
+        self.assertEqual(self.drag_title(gacha), 0)
+        pos = (shop.x(), shop.y())
+        win.set_mode(False)
+        APP.processEvents()
+        self.assertTrue(gacha.docked())
+        self.assertEqual((gacha.x(), gacha.y()), self.spot(win, gacha))
+        self.assertTrue(shop.isVisible())                       # 다른 창은 떠 있는 채
+        self.assertEqual((shop.x(), shop.y()), pos)
+
+    def test_closed_in_mini_is_not_restored(self):
+        win = self.make_window()
+        win.show()
+        win.ctl.set_switch("dock_popups", True)
+        win.open_shop()
+        APP.processEvents()
+        win.set_mode(True)
+        APP.processEvents()
+        win.shop_win.close()
+        win.set_mode(False)
+        APP.processEvents()
+        self.assertFalse(win.shop_win.isVisible())
+        self.assertIsNone(win.dock.current)
+        self.assertTrue(win.ctl.switch("dock_popups"))          # 모드는 그대로: 다음에 여는 창이 붙음
 
 
 if __name__ == "__main__":
