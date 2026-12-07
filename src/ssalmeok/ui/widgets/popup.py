@@ -234,7 +234,8 @@ class PopupWindow(QWidget):
     def sync_dock_button(self):
         if self.dock_btn is None:
             return
-        on = self.docked()
+        dock = getattr(self.win, "dock", None)
+        on = dock is not None and dock.marked(self)     # 미니에서는 풀려 있어도 '돌아가면 붙음'으로 켜진 모양
         self.dock_btn.setChecked(on)
         set_tip(self.dock_btn, DOCK_ON_TIP if on else DOCK_OFF_TIP)
 
