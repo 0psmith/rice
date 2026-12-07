@@ -270,6 +270,9 @@ QPushButton#tab:disabled {{ color: {c['LINE']}; }}
 QPushButton#tab:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; {F(10, 'bold')} }}
 QPushButton#xbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
 QPushButton#xbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
+QPushButton#dockbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
+QPushButton#dockbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
+QPushButton#dockbtn:checked {{ color: {c['HOT']}; background: {c['PANEL']}; }}
 QPushButton#danger {{ background: {DANGER_RED}; color: #ffffff; border: none; border-radius: 6px;
                       padding: 5px 14px; {F(10, 'bold')} }}
 QPushButton#danger:hover {{ background: {DANGER_RED_HOVER}; }}

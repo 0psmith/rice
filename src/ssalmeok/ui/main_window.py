@@ -26,6 +26,7 @@ from ssalmeok.ui.controller import Controller
 from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
+from ssalmeok.ui.main.dock import Dock
 from ssalmeok.ui.main.macro import MacroBand
 from ssalmeok.ui.main.mail_fx import MailFx
 from ssalmeok.ui.main.menu_panel import MenuPanel
@@ -92,6 +93,7 @@ class MainWindow(QWidget):
         self.arcade_win = None              # 오락실 창 (ui/windows/arcade)
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
+        self.dock = Dock(self)              # 별도 창 독킹 (ui/main/dock.py, 이슈 #143)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -424,6 +426,7 @@ class MainWindow(QWidget):
         self.sync_walkers()                      # 작업표시줄 동물은 화면(기본/미니)마다 켜기 설정이 따로
         self.apply_style()                       # 화면마다 모양(테두리, 둥근 모서리)이 달라 스타일을 다시 입힘
         self.restore_pos()
+        self.dock.set_mini(mini)                 # 붙은 별도 창은 미니에서 숨기고 기본 화면에서 다시
         self.refresh_all()
         self.sync_render()                       # 동물 줄은 기본 화면에서만 움직임
 
@@ -433,6 +436,11 @@ class MainWindow(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.backdrop.place()
+        self.dock.place()                        # 붙은 별도 창이 따라감
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self.dock.place()
 
     def changeEvent(self, e):
         if e.type() == QEvent.WindowStateChange:
@@ -520,8 +528,11 @@ class MainWindow(QWidget):
                 if w is not None]
 
     def show_popup(self, w, dx):
-        """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음)."""
-        if not w.isVisible():
+        """별도 창을 보여 줍니다. 이미 열려 있으면 앞으로, 아니면 기본 화면 옆에서 시작 (화면 밖으로 나가지 않게 밀어 넣음).
+        독킹 모드면 붙어 있던 창 대신 이 창을 기본 창 옆에 붙입니다 (ui/main/dock.py)."""
+        if self.dock.on():
+            self.dock.show(w)
+        elif not w.isVisible():
             w.show_near(self, dx)
         w.raise_()
         w.activateWindow()
