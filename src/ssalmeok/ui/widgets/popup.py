@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLayout, QScrollArea, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import MODAL_RETRY_MS, POPUP_W
-from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label
+from ssalmeok.ui.widgets.common import WindowDrag, button, clear, label, set_tip
 from ssalmeok.ui.widgets.tips import hide_if_within
 
 _modal_depth = 0            # 지금 떠 있는 확인 상자 수 (modal() 로 감싼 것)
@@ -70,6 +70,26 @@ def beside_pos(anchor, w, h, area, gap=POPUP_GAP):
         if best is None or cover < best[0]:
             best = (cover, x, y)
     return best[1], best[2]
+
+
+def dock_pos(anchor, w, h, area, gap=POPUP_GAP):
+    """독킹된 별도 창(w x h)의 자리 (ui/main/dock.py): 기본 창(anchor) 오른쪽, 화면 작업 영역(area)에 안 들어가면 왼쪽.
+    윗변은 기본 창 윗변에 맞추되 위아래로는 화면 안으로 밉니다. 양쪽 다 안 들어가면 오른쪽을 화면 안으로 밀어 넣음."""
+    ax, ay, aw, ah = anchor
+    right, left = ax + aw + gap, ax - w - gap
+    if area is None:
+        return right, ay
+    a_left, a_top, a_w, a_h = area
+    if right + w <= a_left + a_w:
+        x = right
+    elif left >= a_left:
+        x = left
+    else:
+        x = clamp_pos(right, ay, w, h, area)[0]
+    return x, clamp_pos(x, ay, w, h, (x, a_top, w, a_h))[1]
+
+
+DOCK_ON_TIP, DOCK_OFF_TIP = "기본 창에서 떼기", "기본 창에 붙이기 (다른 메뉴도 이 자리에 열림)"
 
 
 def screen_area(widget):
@@ -156,20 +176,38 @@ class PopupWindow(QWidget):
         self.title_lbl = label(title, "stitle")
         self.head_lay.addWidget(self.title_lbl)
         self.head_lay.addStretch(1)
+        self.dock_btn = None
+        if getattr(win, "dock", None) is not None:          # 독킹 토글 (✕ 왼쪽, ui/main/dock.py)
+            self.dock_btn = button("◨", "dockbtn", lambda _=False: self.win.dock.toggle(self, self.dock_btn.isChecked()))
+            self.dock_btn.setCheckable(True)
+            self.head_lay.addWidget(self.dock_btn)
+            self.sync_dock_button()
         self.close_btn = button("✕", "xbtn", self.close)
         self.head_lay.addWidget(self.close_btn)
         self.outer.addWidget(head)
+        self._drag_win = None           # 독킹 중 제목줄을 끌 때: (누른 곳, 기본 창 자리)
         self.head = head
         if self.KINDS and self.ctl is not None:
             self.ctl.changed.connect(self._on_changed)
+
+    def docked(self):
+        dock = getattr(self.win, "dock", None)
+        return dock is not None and dock.is_docked(self)
+
+    def sync_dock_button(self):
+        if self.dock_btn is None:
+            return
+        on = self.docked()
+        self.dock_btn.setChecked(on)
+        set_tip(self.dock_btn, DOCK_ON_TIP if on else DOCK_OFF_TIP)
 
     def set_title(self, text):
         self.setWindowTitle(text)
         self.title_lbl.setText(text)
 
     def add_head_widget(self, widget):
-        """제목줄 오른쪽(✕ 앞)에 위젯을 넣습니다 (상점 코인, 뽑기 보석)."""
-        i = self.head_lay.indexOf(self.close_btn)
+        """제목줄 오른쪽(독킹 토글·✕ 앞)에 위젯을 넣습니다 (상점 코인, 뽑기 보석)."""
+        i = self.head_lay.indexOf(self.dock_btn if self.dock_btn is not None else self.close_btn)
         self.head_lay.insertWidget(i, widget)
         self.head_lay.insertSpacing(i + 1, 10)
 
@@ -321,16 +359,30 @@ class PopupWindow(QWidget):
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and e.position().y() < self.drag_bottom():
-            self.drag.press(e)
+            if self.docked():               # 붙어 있으면 기본 창을 옮김 (이 창은 따라감)
+                self._drag_win = (e.globalPosition().toPoint(), self.win.pos())
+            else:
+                self.drag.press(e)
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e):
-        self.drag.move(e)
+        if self._drag_win is not None:
+            if e.buttons() & Qt.LeftButton:
+                start, pos = self._drag_win
+                self.win.move(pos + (e.globalPosition().toPoint() - start))
+        else:
+            self.drag.move(e)
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        self._drag_win = None
         self.drag.release()
         super().mouseReleaseEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.docked():
+            self.win.dock.place()           # 크기가 바뀌면 (왼쪽에 붙었을 때) 자리도 바뀜
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
@@ -339,9 +391,13 @@ class PopupWindow(QWidget):
         super().keyPressEvent(e)
 
     def hideEvent(self, e):
-        self.remember_pos()
+        if not self.docked():
+            self.remember_pos()
         super().hideEvent(e)
 
     def closeEvent(self, e):
         hide_if_within(self)
+        dock = getattr(self.win, "dock", None)
+        if dock is not None:
+            dock.closed(self)
         super().closeEvent(e)
