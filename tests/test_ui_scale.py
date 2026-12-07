@@ -9,7 +9,7 @@ from unittest import mock
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP, WindowCase
 
-from PySide6.QtWidgets import QLabel, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QLabel  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.update import updater  # noqa: E402
@@ -257,14 +257,14 @@ class SettingsRowTest(WindowCase):
     def test_hint_once(self):
         win = self.make_window()
         with mock.patch.object(scale, "should_hint", return_value=True), \
-                mock.patch.object(QMessageBox, "open") as op:
+                mock.patch("ssalmeok.ui.main_window.notice") as op:
             win.maybe_scale_hint()
         op.assert_called_once()
         self.assertTrue(win.ctl.settings["ui_scale_hint_seen"])
         self.assertTrue(self.read_save()["settings"]["ui_scale_hint_seen"])
         win.scale_box.close()
         # 실제 규칙: 이미 보였으면 다시 안 띄움
-        with mock.patch.object(QMessageBox, "open") as op:
+        with mock.patch("ssalmeok.ui.main_window.notice") as op:
             win.maybe_scale_hint()
         op.assert_not_called()
 

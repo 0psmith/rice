@@ -10,13 +10,14 @@
 서버가 '의심' 표시를 했으면(svc.flagged) 순위 탭의 순위표 위에 빨간 안내 한 줄을 보여 줍니다 (까닭 svc.flag_reason 에 맞는 글, view.online.flag_texts).
 통신은 ctl.online(OnlineService)이 스레드에서 하고, 결과가 오면 이 창이 다시 그립니다."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import FARM_ANIMAL, SOCIAL_LIST_H, SOCIAL_TABS
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.nickname import NicknameEdit
-from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
+from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.windows.account import warn_row
 from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, SEASON, TOTAL, animal_name, back_button_text,
                                   farm_lines, flag_texts, has_back, kst_today, my_periods_text, period_cells, period_head,
@@ -237,16 +238,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         self._act(lambda: social.remove_friend(user_id), "보낸 요청을 취소했어요.")
 
     def remove_friend(self, user_id, nickname):
-        box = QMessageBox(self)
-        box.setWindowTitle("친구 끊기")
-        box.setText(f"{nickname}님과 친구를 끊을까요?")
-        box.setIcon(QMessageBox.Question)
-        yb = box.addButton("끊기", QMessageBox.YesRole)
-        nb = box.addButton("취소", QMessageBox.NoRole)
-        box.setDefaultButton(nb)
-        with modal():
-            box.exec()
-        if box.clickedButton() is not yb:
+        if not confirm(self, "친구 끊기", f"{nickname}님과 친구를 끊을까요?", "끊기", danger=True):
             return
         social = self.svc.social
         if self.farm and self.farm["user_id"] == user_id:

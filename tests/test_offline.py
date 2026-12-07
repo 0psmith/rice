@@ -23,7 +23,7 @@ from net_fake import FakeSupabase, closed_url, free_ports
 from test_window import APP, WindowCase
 
 from PySide6.QtCore import QObject, Signal  # noqa: E402
-from PySide6.QtWidgets import QMessageBox  # noqa: E402
+from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 
 from ssalmeok.core import animals  # noqa: E402
 from ssalmeok.net import auth as A  # noqa: E402
@@ -524,7 +524,7 @@ class WindowOfflineTest(WindowCase):
             self.addCleanup(p.stop)
 
     def boxes(self):
-        return [w for w in APP.topLevelWidgets() if isinstance(w, QMessageBox) and w.isVisible()]
+        return [w for w in APP.topLevelWidgets() if isinstance(w, AppDialog) and w.isVisible()]
 
     def test_start_play_and_close_without_internet(self):
         t = time.monotonic()

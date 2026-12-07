@@ -6,7 +6,7 @@ import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart, elevation
@@ -17,6 +17,7 @@ from ssalmeok.ui.theme.style import has_art, skin_colors
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, swatch_row
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: 예전 자리에서 import 하는 곳이 있어 남겨 둠)
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
 from ssalmeok.view.cosmetics import OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, skin_state, skin_swatch
@@ -414,8 +415,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         text = (f"{ask}\n\n총 입력 {total:,} · 코인 {farm['coins']:,} · 레벨 {lv}\n\n"
                 "지금 기록은 이 파일의 기록으로 덮어써지고 되돌릴 수 없어요 (되돌리려면 먼저 내보내기를 해 두세요). "
                 "창 위치와 항상 위 같은 창 설정은 그대로 유지돼요.")
-        icon = QMessageBox.Warning if warn else QMessageBox.Question
-        if not self.confirm("기록 불러오기", text, "바꾸기", "취소", icon):
+        if not self.confirm("기록 불러오기", text, "바꾸기", "취소", True):     # 지금 기록을 덮어씀 (되돌릴 수 없음)
             return
         self.msg = "불러왔어요."
         if not self.ctl.import_data(total, imported, farm):   # 바뀐 기록으로 이 창도 다시 그려짐 (changed 'all')
@@ -423,17 +423,9 @@ class SettingsWindow(RowsMixin, PopupWindow):
             self.refresh()
 
     # ----- 기록 초기화 -----
-    def confirm(self, title, text, yes, no, icon=QMessageBox.Warning):
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setIcon(icon)
-        yb = box.addButton(yes, QMessageBox.YesRole)
-        nb = box.addButton(no, QMessageBox.NoRole)
-        box.setDefaultButton(nb)                        # 기본은 '취소'
-        with modal():                                   # 떠 있는 동안 이 창을 다시 그리지 않음 (누른 버튼이 지워지지 않게)
-            box.exec()
-        return box.clickedButton() is yb
+    def confirm(self, title, text, yes, no, danger=True):
+        """확인 상자 (테스트는 이것을 바꿔 끼움). 이 창에서 묻는 것은 모두 되돌릴 수 없어 기본이 danger"""
+        return confirm(self, title, text, yes, no, danger)
 
     def request_reset(self):
         if self.confirm("기록 초기화", "정말 초기화할까요?\n레벨, 코인, 작물, 스킨이 모두 처음으로 돌아가며 되돌릴 수 없어요.",

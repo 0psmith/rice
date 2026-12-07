@@ -22,7 +22,7 @@ _waiting = []               # 확인 상자 때문에 다시 그리기를 미룬
 
 @contextmanager
 def modal():
-    """확인 상자(QMessageBox.exec)나 파일 고르기 창을 띄우는 동안 감쌉니다. 그동안 별도 창 다시 그리기를 미루고,
+    """확인 상자(widgets/dialog.py)나 파일 고르기 창을 띄우는 동안 감쌉니다. 그동안 별도 창 다시 그리기를 미루고,
     끝나면 미룬 창을 (이벤트 루프로 돌아간 뒤) 그립니다."""
     global _modal_depth
     _modal_depth += 1

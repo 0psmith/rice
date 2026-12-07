@@ -1,7 +1,7 @@
 """쌀먹 Qt - 레벨 표 / 작물 정보 / 공지 창(공지 + 버전별 패치노트). 내용 계산은 view.info, 틀은 ui.widgets.popup.PopupWindow.
 레벨 표는 경험치가 바뀔 때(money), 작물 정보는 작물이 바뀔 때(crops) controller.changed 를 받아 다시 그립니다."""
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
 import ssalmeok.storage.save as store
 
@@ -16,7 +16,9 @@ from ssalmeok.view.info import (crop_head, crop_levelup, crop_rows, default_note
                                 notice_markdown, release_notes)
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip, text_box
 from ssalmeok.ui.widgets.pixel_button import PixelButton
-from ssalmeok.ui.widgets.popup import PopupWindow, modal
+from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.ui.widgets.dialog import confirm
+from ssalmeok.ui.widgets.tips import show_note
 
 STATE_OBJ = {"cur": "lhot", "past": "ltext", "future": "lsub"}      # 현재 레벨 강조 / 지나온 레벨 / 앞으로 레벨
 
@@ -203,18 +205,11 @@ class CropInfoWindow(PopupWindow):
             self.update_up()
 
     def notify(self, text):
-        box = QMessageBox(QMessageBox.Information, "레벨업", text, QMessageBox.Ok, self)
-        with modal():                                   # 떠 있는 동안 이 창을 다시 그리지 않음
-            box.exec()
+        """안내만 (코인이 모자람 등): 상자 없이 [레벨업] 버튼 위 말풍선"""
+        show_note(self.up_btn, text)
 
     def ask(self, text):
-        box = QMessageBox(QMessageBox.Question, "레벨업", text, QMessageBox.NoButton, self)
-        yes = box.addButton("예", QMessageBox.YesRole)
-        no = box.addButton("아니요", QMessageBox.NoRole)
-        box.setDefaultButton(no)                        # 기본은 '아니요'
-        with modal():
-            box.exec()
-        return box.clickedButton() is yes
+        return confirm(self, "레벨업", text, "올리기", "아니요")
 
     def grow_box(self, name):
         """성장 단계: 단계 그림 4장, 단계마다 새로 필요한 타자 수, 합계"""

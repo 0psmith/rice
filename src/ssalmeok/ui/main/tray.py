@@ -10,10 +10,10 @@ import sys
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from ssalmeok.ui.widgets.popup import modal
 from ssalmeok.ui.widgets.tips import hide_all
+from ssalmeok.ui.widgets.dialog import choose
 from ssalmeok.view import tray as rules
 
 MAC = sys.platform == "darwin"
@@ -100,23 +100,9 @@ class TrayKeeper(QObject):
 
     def ask(self):
         """처음 닫을 때 묻는 상자: True(트레이로 보내기) / False(완전히 끄기) / None(취소·Esc·✕)"""
-        box = QMessageBox(self.win)
-        box.setWindowTitle(rules.ASK_TITLE)
-        box.setText(rules.ask_text(MAC))
-        box.setIcon(QMessageBox.Question)
-        to_tray = box.addButton(rules.ask_tray_button(MAC), QMessageBox.AcceptRole)
-        to_quit = box.addButton(rules.ASK_QUIT, QMessageBox.DestructiveRole)
-        cancel = box.addButton(rules.ASK_CANCEL, QMessageBox.RejectRole)
-        box.setDefaultButton(to_tray)
-        box.setEscapeButton(cancel)
-        with modal():
-            box.exec()
-        clicked = box.clickedButton()
-        if clicked is to_tray:
-            return True
-        if clicked is to_quit:
-            return False
-        return None
+        return choose(self.win, rules.ASK_TITLE, rules.ask_text(MAC),
+                      [(rules.ASK_CANCEL, None, "ghost"), (rules.ASK_QUIT, False, "ghost"),
+                       (rules.ask_tray_button(MAC), True, "buy")])
 
     def hide_window(self):
         """창과 별도 창을 숨기고 아이콘을 보입니다. 프로그램은 계속 돕니다."""

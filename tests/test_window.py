@@ -329,18 +329,19 @@ class GachaDexExchangeTest(ShotCase):
 
 class SaveSafetyTest(WindowCase):
     def test_broken_save_is_kept_and_announced(self):
-        """C1: 깨진 파일로 켜면 안내 상자가 한 번 뜨고, 5초 뒤 자동 저장이 돌아도 깨진 파일은 남아 있음"""
+        """C1: 깨진 파일로 켜면 안내 말풍선이 한 번 뜨고, 5초 뒤 자동 저장이 돌아도 깨진 파일은 남아 있음"""
         os.makedirs(self.dir, exist_ok=True)
         with open(self.path, "w", encoding="utf-8") as f:
             f.write('{"total": 123456, "farm": {"coins": 7')
         win = self.make_window()
         self.assertEqual(win.game.farm, new_farm())
         self.assertTrue(win.load_note)
-        win.show_load_note()
-        self.assertIsNotNone(win.load_box)
-        self.assertIn("새로 시작", win.load_box.text())
-        self.assertEqual(win.load_note, "")                 # 한 번만
-        win.load_box.close()
+        with mock.patch("ssalmeok.ui.main_window.show_note") as note:
+            win.show_load_note()
+            win.show_load_note()
+        note.assert_called_once()                           # 한 번만
+        self.assertIn("새로 시작", note.call_args[0][1])
+        self.assertEqual(win.load_note, "")
         win.ctl.autosave()
         kept = [n for n in os.listdir(self.dir) if n.startswith("data.json.broken-")]
         self.assertEqual(len(kept), 1)

@@ -18,7 +18,8 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from ssalmeok.ui.widgets.dialog import AppDialog  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.platform import autostart  # noqa: E402
@@ -655,7 +656,7 @@ class PermissionGuideTest(unittest.TestCase):
             go = next(b for b in box.buttons() if b.text() == "시스템 설정 열기")
             go.click()
             opened.assert_called_once_with()
-        self.assertIsInstance(box, QMessageBox)
+        self.assertIsInstance(box, AppDialog)
 
     def test_settings_url(self):
         self.assertEqual(permission_ui.permission.SETTINGS_URL,

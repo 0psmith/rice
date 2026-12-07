@@ -391,7 +391,7 @@ class RatesBadgeWindowTest(WindowCase):
         self.assertFalse(box.isModal())                         # 게임·다른 창은 그대로
         self.assertIs(asker.season_started(SEASON_NOTICE), box)    # 떠 있으면 하나만
         shot(box, "season_notice.png")
-        box.buttons[True].click()
+        box.by_value[True].click()
         APP.processEvents()
         import shiboken6
         self.assertTrue(not shiboken6.isValid(box) or not box.isVisible())     # 닫히면 지워짐

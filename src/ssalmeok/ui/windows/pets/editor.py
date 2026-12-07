@@ -17,14 +17,16 @@ import threading
 
 from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
-                               QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
 
 from ssalmeok.core import petfiles as pets
 from ssalmeok.core.animals import ANIMAL_BY_ID
 from ssalmeok.core.petfiles import MOTION_NAMES, MOTIONS, PetError
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
+from ssalmeok.ui.theme.consts import TELL_MS
+from ssalmeok.ui.widgets.dialog import confirm
+from ssalmeok.ui.widgets.tips import show_note
 from ssalmeok.ui.windows.pets.frames import Anim, gif_frames, sheet_frames
 from ssalmeok.view import pet_preview
 
@@ -930,7 +932,7 @@ class PetTab(QStackedWidget):
         text = (f"'{aid}' 펫을 지울까요?\n폴더 resources/animals/{aid} 는 휴지통으로 가고 animals.json 에서 빠져요.")
         if owned:
             text += f"\n지금 저장 데이터에 이 펫이 {owned}마리 있어요. 목록에서 빠지면 보이지 않아요."
-        if not self.ask("펫 삭제", text):
+        if not self.ask("펫 삭제", text, danger=True):
             return False
         outcome = {}
 
@@ -976,13 +978,12 @@ class PetTab(QStackedWidget):
         owned = self.host.game.farm["animals"].get(old, 0)
         text = (f"코드값을 '{old}' 에서 '{new}' 로 바꿀까요?\n폴더와 파일 이름도 같이 바뀌어요.\n"
                 f"저장 데이터에 있는 '{old}' 동물은 사라져요" + (f" (지금 {owned}마리)." if owned else "."))
-        return self.ask("코드값 바꾸기", text)
+        return self.ask("코드값 바꾸기", text, danger=True)
 
-    # 확인 상자 (테스트는 이 둘을 바꿔 끼움)
-    def ask(self, title, text):
-        with modal():
-            return QMessageBox.question(self, title, text) == QMessageBox.Yes
+    # 확인 상자·안내 (테스트는 이 둘을 바꿔 끼움)
+    def ask(self, title, text, danger=False):
+        return confirm(self, title, text, title.split()[-1] if title.split() else "확인", danger=danger)
 
     def tell(self, title, text):
-        with modal():
-            QMessageBox.warning(self, title, text)
+        """서버 오류 등 안내: 상자 없이 펫 탭 위 말풍선 (조금 길게)"""
+        show_note(self, f"{title}: {text}", TELL_MS)

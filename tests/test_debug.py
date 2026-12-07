@@ -240,7 +240,7 @@ class PetEditorTest(WindowCase):
         ed.id_ed.setText("g_shiba2")
         ed.weight_ed.setText("")
         asked = []
-        with mock.patch.object(tab, "ask", side_effect=lambda t, x: asked.append(x) or False):
+        with mock.patch.object(tab, "ask", side_effect=lambda t, x, **k: asked.append(x) or False):
             self.assertFalse(ed.save())                      # 경고에서 아니요
         self.assertTrue(asked and "사라져요" in asked[0])
         self.assertTrue(os.path.isdir(os.path.join(self.root, "g_shiba")))

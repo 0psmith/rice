@@ -2,11 +2,11 @@
 권한 확인·요청은 platform/mac/permission.py 가 하고, 여기서는 쉬운 말 안내와 [시스템 설정 열기] 버튼만 맡습니다."""
 import sys
 
-from PySide6.QtCore import QUrl, Qt
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QMessageBox
 
 from ssalmeok.platform.mac import permission
+from ssalmeok.ui.widgets.dialog import notice
 
 TITLE = "입력 모니터링 권한이 필요해요"
 
@@ -33,10 +33,5 @@ def ask_if_needed(parent):
     if permission.has_access():
         return None
     permission.request_access()
-    box = QMessageBox(QMessageBox.Information, TITLE, guide_text(), QMessageBox.NoButton, parent)
-    box.setAttribute(Qt.WA_DeleteOnClose, True)
-    go = box.addButton("시스템 설정 열기", QMessageBox.AcceptRole)
-    box.addButton("나중에", QMessageBox.RejectRole)
-    go.clicked.connect(lambda _=False: open_settings())
-    box.open()
-    return box
+    return notice(parent, TITLE, guide_text(), [("나중에", False, "ghost"), ("시스템 설정 열기", True, "buy")],
+                  lambda go: go and open_settings())

@@ -5,7 +5,7 @@
 글자는 view.gacha_history 가 만듭니다. 탭을 열 때·창을 다시 열 때·뽑은 뒤·로그인이 바뀔 때 다시 받습니다."""
 from PySide6.QtCore import QEasingCurve, QTimer, QVariantAnimation, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ssalmeok.core import animals as core_animals
 from ssalmeok.net.game_log import HISTORY_PAGE
@@ -15,7 +15,8 @@ from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GAC
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.pixel_button import PixelButton
-from ssalmeok.ui.widgets.popup import PopupWindow, modal
+from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.view.gacha import (PICKUP_SOON, PICKUP_TITLE, dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
                                  multi_cells, multi_summary, multi_tip, pull_info, pull_shape, result_lines, toggle_message)
 from ssalmeok.view.gacha_history import (HIST_EMPTY, HIST_LOADING, HIST_MORE, HIST_MORE_FAILED, HIST_MORE_LOADING, HIST_REFRESH,
@@ -592,15 +593,7 @@ class GachaWindow(PopupWindow):
             self.refresh(True)
 
     def confirm(self, title, text, yes, no):
-        box = QMessageBox(self)
-        box.setWindowTitle(title)
-        box.setText(text)
-        box.setIcon(QMessageBox.Question)
-        yb = box.addButton(yes, QMessageBox.YesRole)
-        box.addButton(no, QMessageBox.NoRole)
-        with modal():                                 # 떠 있는 동안 이 창을 다시 그리지 않음 (누른 버튼이 지워지지 않게)
-            box.exec()
-        return box.clickedButton() is yb
+        return confirm(self, title, text, yes, no)
 
     def exchange_dups(self):
         text = exchange_question(self.game)

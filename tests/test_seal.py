@@ -602,9 +602,10 @@ class SettingsImportWarningTest(test_window.WindowCase):
         with mock.patch.object(sw, "pick_open_path", return_value=out), \
                 mock.patch.object(sw, "confirm", side_effect=lambda *a: asked.append(a) or False):
             sw.request_import()
-        [(title, text, yes, no, icon)] = asked
+        [(title, text, yes, no, danger)] = asked
         self.assertNotIn("dev", win.game.farm)                          # 취소했으니 기록은 그대로
-        return text, icon
+        self.assertIs(danger, True)                                     # 지금 기록을 덮어쓰므로 늘 빨간 버튼
+        return text
 
     def test_edited_file_is_refused(self):
         """쌀먹 밖에서 바뀐 파일: 묻지 않고 받지 않음, 기록은 그대로"""
@@ -625,21 +626,17 @@ class SettingsImportWarningTest(test_window.WindowCase):
         self.assertEqual(win.game.farm, before)
 
     def test_debug_file_warns(self):
-        from PySide6.QtWidgets import QMessageBox
         with with_key(None):
             rec = store.build_export(10, {}, good_farm(1))
         with with_key():
-            text, icon = self.ask(rec)
+            text = self.ask(rec)
         self.assertTrue(text.startswith(V.IMPORT_DEBUG), text)
         self.assertIn("그래도 이 파일로 기록을 바꿀까요?", text)
-        self.assertEqual(icon, QMessageBox.Warning)
 
     def test_clean_file_no_warning(self):
-        from PySide6.QtWidgets import QMessageBox
         with with_key():
-            text, icon = self.ask(store.build_export(10, {}, good_farm(1)))
+            text = self.ask(store.build_export(10, {}, good_farm(1)))
         self.assertTrue(text.startswith("이 파일로 기록을 바꿀까요?"), text)
-        self.assertEqual(icon, QMessageBox.Question)
 
 
 def load_write_seal_key():

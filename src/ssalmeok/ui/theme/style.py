@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 from ssalmeok.core.balance.cosmetics import FONTS, FONT_BY_ID, SKINS, SKIN_BY_ID
 from ssalmeok.paths import resource_path
-from ssalmeok.ui.theme.consts import BASKET_FULL_RED
+from ssalmeok.ui.theme.consts import BASKET_FULL_RED, DANGER_RED, DANGER_RED_HOVER
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.view.cards import card_alpha
 
@@ -270,11 +270,9 @@ QPushButton#tab:disabled {{ color: {c['LINE']}; }}
 QPushButton#tab:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; {F(10, 'bold')} }}
 QPushButton#xbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
 QPushButton#xbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
-QMessageBox QPushButton {{ background: {c['LINE']}; color: {c['TEXT']}; border: 1px solid transparent; border-radius: 6px;
-                           padding: 5px 14px; min-width: 56px; {F(10)} }}
-QMessageBox QPushButton:hover {{ border-color: {c['HOT']}; }}
-QMessageBox QPushButton:default {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: 1px solid {c['HOT']}; {F(10, 'bold')} }}
-QMessageBox QPushButton:default:hover {{ background: {c['HOT_HOVER']}; border-color: {c['HOT_HOVER']}; }}
+QPushButton#danger {{ background: {DANGER_RED}; color: #ffffff; border: none; border-radius: 6px;
+                      padding: 5px 14px; {F(10, 'bold')} }}
+QPushButton#danger:hover {{ background: {DANGER_RED_HOVER}; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {c['LINE']}; border-radius: 4px; min-height: 24px; }}
 QScrollBar::handle:vertical:hover {{ background: {c['HOT']}; }}

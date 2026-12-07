@@ -635,7 +635,7 @@ class AdminSeasonTest(AdminUICase):
         self.assertFalse(dlg.start_btn.isEnabled())
         name.setText("봄")
         confirm.setText("봄")
-        with mock.patch.object(W.ChoiceDialog, "exec", lambda d: d.pick("start")):
+        with mock.patch.object(W.AppDialog, "exec", lambda d: d.pick("start")):
             self.assertEqual(dlg.ask(), ("봄", "봄"))
 
     def test_server_mismatch_in_korean(self):
