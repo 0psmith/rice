@@ -27,6 +27,7 @@ from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.dock import Dock
+from ssalmeok.ui.main.magnet import Magnet
 from ssalmeok.ui.main.macro import MacroBand
 from ssalmeok.ui.main.mail_fx import MailFx
 from ssalmeok.ui.main.menu_panel import MenuPanel
@@ -94,6 +95,7 @@ class MainWindow(QWidget):
         self.mailbox_win = None             # 우편함 창 (ui/windows/mailbox.py)
         self.basket_win = None              # 바구니 창 (ui/windows/basket.py)
         self.dock = Dock(self)              # 별도 창 독킹 (ui/main/dock.py, 이슈 #143)
+        self.magnet = Magnet(self)          # 별도 창 자석 모드 (ui/main/magnet.py, 이슈 #171)
         self.mini =self.ctl.switch("mini")     # 미니 화면 (저장됨)
         self.setObjectName("rootmini" if self.mini else "root")
 
@@ -426,7 +428,8 @@ class MainWindow(QWidget):
         self.sync_walkers()                      # 작업표시줄 동물은 화면(기본/미니)마다 켜기 설정이 따로
         self.apply_style()                       # 화면마다 모양(테두리, 둥근 모서리)이 달라 스타일을 다시 입힘
         self.restore_pos()
-        self.dock.set_mini(mini)                 # 붙은 별도 창은 미니에서 숨기고 기본 화면에서 다시
+        self.dock.set_mini(mini)                 # 붙은 별도 창은 미니에서 풀고 기본 화면에서 다시
+        self.magnet.set_mini(mini)               # 자석으로 붙은 창도 기본 화면에서 다시 제자리로
         self.refresh_all()
         self.sync_render()                       # 동물 줄은 기본 화면에서만 움직임
 
@@ -441,6 +444,7 @@ class MainWindow(QWidget):
     def moveEvent(self, e):
         super().moveEvent(e)
         self.dock.place()
+        self.magnet.follow()                     # 자석으로 붙은 별도 창이 따라감
 
     def changeEvent(self, e):
         if e.type() == QEvent.WindowStateChange:

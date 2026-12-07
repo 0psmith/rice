@@ -124,6 +124,31 @@ def dock_pos(anchor, w, h, area, gap=DOCK_GAP):
     return x, clamp_pos(x, ay, w, h, (x, a_top, w, a_h))[1]
 
 
+MAGNET_SNAP = 14            # 자석 모드: 기본 창 변에서 이만큼 안이면 달라붙음
+
+
+def magnet_pos(anchor, rect, snap=MAGNET_SNAP):
+    """자석 모드(ui/main/magnet.py)에서 별도 창 rect(왼쪽, 위, 너비, 높이)를 놓을 자리 -> (x, y, 붙었는지).
+    기본 창(anchor)의 옆변(오른쪽·왼쪽) 또는 윗변·아랫변에 snap 안으로 가까우면 그 변에 틈 없이 붙이고,
+    붙은 변을 따라 가까운 끝(윗변·아랫변 또는 왼쪽·오른쪽 변)도 맞춥니다. 가깝지 않으면 그대로이고 붙지 않음."""
+    ax, ay, aw, ah = anchor
+    x, y, w, h = rect
+
+    def near(a, b):
+        return abs(a - b) <= snap
+
+    if y <= ay + ah + snap and ay <= y + h + snap and (near(x, ax + aw) or near(x + w, ax)):
+        nx = ax + aw if near(x, ax + aw) else ax - w
+        ny = ay if near(y, ay) else (ay + ah - h if near(y + h, ay + ah) else y)
+        return nx, ny, True
+    if x <= ax + aw + snap and ax <= x + w + snap and (near(y, ay + ah) or near(y + h, ay)):
+        ny = ay + ah if near(y, ay + ah) else ay - h
+        nx = ax if near(x, ax) else (ax + aw - w if near(x + w, ax + aw) else x)
+        return nx, ny, True
+    return x, y, False
+
+
+MAGNET_ON_TIP, MAGNET_OFF_TIP = "자석 끄기", "자석 켜기 (기본 창 가까이 놓으면 붙어서 같이 움직임, 독킹과 같이 못 씀)"
 DOCK_ON_TIP, DOCK_OFF_TIP = "기본 창에서 떼기", "기본 창에 붙이기 (다른 메뉴도 이 자리에 열림)"
 
 
@@ -219,6 +244,12 @@ class PopupWindow(QWidget):
         self.title_lbl = label(title, "stitle")
         self.head_lay.addWidget(self.title_lbl)
         self.head_lay.addStretch(1)
+        self.magnet_btn = None
+        if getattr(win, "magnet", None) is not None:        # 자석 토글 (독킹 토글 왼쪽, ui/main/magnet.py)
+            self.magnet_btn = button("∩", "dockbtn", lambda _=False: self.win.magnet.toggle(self, self.magnet_btn.isChecked()))
+            self.magnet_btn.setCheckable(True)
+            self.head_lay.addWidget(self.magnet_btn)
+            self.sync_magnet_button()
         self.dock_btn = None
         if getattr(win, "dock", None) is not None:          # 독킹 토글 (✕ 왼쪽, ui/main/dock.py)
             self.dock_btn = button("◨", "dockbtn", lambda _=False: self.win.dock.toggle(self, self.dock_btn.isChecked()))
@@ -229,6 +260,7 @@ class PopupWindow(QWidget):
         self.head_lay.addWidget(self.close_btn)
         self.outer.addWidget(head)
         self._drag_win = None           # 독킹 중 제목줄을 끌 때: (누른 곳, 기본 창 자리)
+        self._drag_self = None          # 자석 모드에서 제목줄을 끌 때: (누른 곳, 이 창 자리)
         self.corners = corner_masks(self)   # 안쪽 위젯이 덮은 둥근 모서리를 다시 지움 (이슈 #145)
         self.head = head
         if self.KINDS and self.ctl is not None:
@@ -237,6 +269,14 @@ class PopupWindow(QWidget):
     def docked(self):
         dock = getattr(self.win, "dock", None)
         return dock is not None and dock.is_docked(self)
+
+    def sync_magnet_button(self):
+        """자석 토글은 모드가 켜져 있으면 모든 별도 창에서 켜진 모양"""
+        if self.magnet_btn is None:
+            return
+        on = self.win.magnet.on()
+        self.magnet_btn.setChecked(on)
+        set_tip(self.magnet_btn, MAGNET_ON_TIP if on else MAGNET_OFF_TIP)
 
     def sync_dock_button(self):
         if self.dock_btn is None:
@@ -294,8 +334,8 @@ class PopupWindow(QWidget):
             dock.sync_buttons()                         # 탭 글자도 같이
 
     def add_head_widget(self, widget):
-        """제목줄 오른쪽(독킹 토글·✕ 앞)에 위젯을 넣습니다 (상점 코인, 뽑기 보석)."""
-        i = self.head_lay.indexOf(self.dock_btn if self.dock_btn is not None else self.close_btn)
+        """제목줄 오른쪽(자석·독킹 토글·✕ 앞)에 위젯을 넣습니다 (상점 코인, 뽑기 보석)."""
+        i = self.head_lay.indexOf(self.magnet_btn or self.dock_btn or self.close_btn)
         self.head_lay.insertWidget(i, widget)
         self.head_lay.insertSpacing(i + 1, 10)
 
@@ -475,7 +515,10 @@ class PopupWindow(QWidget):
         if e.button() == Qt.LeftButton and e.position().y() < self.drag_bottom():
             if self.docked():               # 붙어 있으면 기본 창을 옮김 (이 창은 따라감)
                 self._drag_win = (e.globalPosition().toPoint(), self.win.pos())
+            elif self.magnet_active():      # 자석 모드: 직접 옮기며 기본 창 가까이면 달라붙음
+                self._drag_self = (e.globalPosition().toPoint(), self.pos())
             else:
+                self.magnet_detach()        # 미니 화면 등에서 끌면 붙음이 풀림
                 self.drag.press(e)
         super().mousePressEvent(e)
 
@@ -484,14 +527,28 @@ class PopupWindow(QWidget):
             if e.buttons() & Qt.LeftButton:
                 start, pos = self._drag_win
                 self.win.move(pos + (e.globalPosition().toPoint() - start))
+        elif self._drag_self is not None:
+            if e.buttons() & Qt.LeftButton:
+                start, pos = self._drag_self
+                to = pos + (e.globalPosition().toPoint() - start)
+                self.move(*self.win.magnet.drag(self, to.x(), to.y()))
         else:
             self.drag.move(e)
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
-        self._drag_win = None
+        self._drag_win = self._drag_self = None
         self.drag.release()
         super().mouseReleaseEvent(e)
+
+    def magnet_active(self):
+        magnet = getattr(self.win, "magnet", None)
+        return magnet is not None and magnet.active()
+
+    def magnet_detach(self):
+        magnet = getattr(self.win, "magnet", None)
+        if magnet is not None:
+            magnet.detach(self)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -512,6 +569,7 @@ class PopupWindow(QWidget):
 
     def closeEvent(self, e):
         hide_if_within(self)
+        self.magnet_detach()
         dock = getattr(self.win, "dock", None)
         if dock is not None:
             dock.closed(self)
