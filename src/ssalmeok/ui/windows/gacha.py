@@ -13,7 +13,7 @@ from ssalmeok.ui.main.animals import _zoom
 from ssalmeok.ui.theme.consts import (BANNER_H, BANNER_W, DEX_BOX, DEX_COLS, GACHA_H, GACHA_TABS, MULTI_COLS, MULTI_PIC,
                                       POP_MS, PULL10_BTN_W, PULL_BTN_W)
 from ssalmeok.ui.theme.images import get_pixmap
-from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.view.gacha import (PICKUP_SOON, PICKUP_TITLE, dex_cells, dex_hint, dex_modes, exchange_button, exchange_question,
@@ -58,27 +58,13 @@ class PopPicture(QWidget):
             p.end()
 
 
-class DexBox(QFrame):
-    """도감 칸 하나(그림 상자). 눌렀다 그 안에서 떼면 callback."""
+class DexBox(ClickCard):
+    """도감 칸 하나(그림 상자). 눌렀다 그 안에서 떼면 callback (None 이면 누를 수 없는 칸)."""
 
     def __init__(self, callback, on):
-        super().__init__()
-        self.setObjectName("dexbox")
+        super().__init__("dexbox", callback, clickable=callback is not None)
         self.setProperty("on", "true" if on else "false")
         self.setFixedSize(DEX_BOX, DEX_BOX)
-        self.cb = callback
-        if callback is not None:
-            self.setCursor(Qt.PointingHandCursor)
-
-    def mousePressEvent(self, e):
-        if self.cb is not None and e.button() == Qt.LeftButton:
-            e.accept()
-        else:
-            super().mousePressEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        if self.cb is not None and e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.cb()
 
 
 class GachaWindow(PopupWindow):

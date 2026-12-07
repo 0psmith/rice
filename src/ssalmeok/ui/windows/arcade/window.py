@@ -12,7 +12,7 @@
 판 도중에 창을 닫으면 그 판은 버립니다(ctl.arcade.cancel, 보석 없음). 창을 열 때마다 설정과 우편함을 다시 확인합니다(refresh)."""
 import random
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QFontMetrics, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
@@ -24,7 +24,7 @@ from ssalmeok.ui.online import message
 from ssalmeok.ui.theme.consts import ARCADE_W, MONEY_IMG
 from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.theme.style import font_spec, qfont
-from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.whack import WhackView
@@ -49,24 +49,6 @@ def game_words(game_id):
     if game_id not in _WORDS:
         _WORDS[game_id] = load_words(resource_path(f"arcade/{game_id}/words_ko.txt"))
     return _WORDS[game_id]
-
-
-class GameCard(QFrame):
-    """누를 수 있는 게임 카드 (거의 안 움직이고 떼면 clicked). 안의 [시작] 버튼은 따로 눌림"""
-    clicked = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("shoprow")
-        self.setCursor(Qt.PointingHandCursor)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            e.accept()
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit()
 
 
 class ArcadeWindow(RowsMixin, PopupWindow):
@@ -453,7 +435,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.refresh_list()
 
     def game_card(self, lay, g):
-        card = GameCard()
+        card = ClickCard()                       # 누를 수 있는 게임 카드. 안의 [시작] 버튼은 따로 눌림
         hl = QHBoxLayout(card)
         hl.setContentsMargins(12, 10, 12, 10)
         hl.setSpacing(12)

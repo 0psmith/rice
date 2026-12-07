@@ -13,13 +13,13 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, QTimer, Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from ssalmeok.update import updater
 from ssalmeok.ui.theme.consts import POPUP_W, UPDATE_EVERY_MS, UPDATE_FIRST_MS, UPDATE_NOTES_H
 from ssalmeok.view.info import notes_markdown
-from ssalmeok.ui.widgets.common import text_box
+from ssalmeok.ui.widgets.common import button, text_box
 from ssalmeok.ui.widgets.popup import PopupWindow
 from ssalmeok.update.version import VERSION
 
@@ -297,21 +297,12 @@ class UpdateWindow(PopupWindow):
         bl.addWidget(self.msg)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.later_btn = self._button("나중에", "ghost", self.on_later)
-        self.go_btn = self._button("업데이트", "buy", self.on_go)
+        self.later_btn = button("나중에", "ghost", lambda _=False: self.on_later())
+        self.go_btn = button("업데이트", "buy", lambda _=False: self.on_go())
         row.addWidget(self.later_btn)
         row.addWidget(self.go_btn)
         bl.addLayout(row)
         self.outer.addWidget(body)
-
-    @staticmethod
-    def _button(text, obj, cb):
-        b = QPushButton(text)
-        b.setObjectName(obj)
-        b.setCursor(Qt.PointingHandCursor)
-        b.setFocusPolicy(Qt.NoFocus)
-        b.clicked.connect(lambda _=False: cb())
-        return b
 
     def show_info(self, info):
         self.info = info

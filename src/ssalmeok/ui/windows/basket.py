@@ -6,11 +6,11 @@
 키를 칠 때마다(money) 다시 그리지 않고, 줄 구성(작물·잠김)이 같으면 글자만 고칩니다."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ssalmeok.ui.theme.consts import BASKET_IMG, BASKET_LIST_H, DIM_OPACITY, SELL_BTN_W, SELL_SRC_W, SHOP_IMG
 from ssalmeok.ui.theme.images import crop_pixmap, get_pixmap
-from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.pixel_button import PixelButton
 from ssalmeok.ui.widgets.popup import PopupWindow
 from ssalmeok.view.basket import basket_header, basket_image, basket_rows, basket_stage, rows_sig, sold_text
@@ -41,15 +41,13 @@ def dimmed(pm):
     return out
 
 
-class BasketRow(QFrame):
-    """바구니 줄 하나: [그림] [위 줄 / 판매 시] [판매], 누르면 아래에 레벨별 개수"""
+class BasketRow(ClickCard):
+    """바구니 줄 하나: [그림] [위 줄 / 판매 시] [판매], 누르면(누르고 그 안에서 떼면) 아래에 레벨별 개수"""
 
     def __init__(self, r, open_, on_toggle, on_sell):
-        super().__init__()
-        self.setObjectName("shoprow")
+        super().__init__(callback=lambda: on_toggle(self.name))
         self.name = r["name"]
         self.on_toggle = on_toggle
-        self.setCursor(Qt.PointingHandCursor)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 8, 12, 8)
         outer.setSpacing(4)
@@ -106,12 +104,6 @@ class BasketRow(QFrame):
     def set_open(self, on):
         self.detail.setVisible(on)
 
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.on_toggle(self.name)
-            e.accept()
-            return
-        super().mousePressEvent(e)
 
 
 class BasketWindow(PopupWindow):

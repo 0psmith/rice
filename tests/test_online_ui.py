@@ -20,7 +20,7 @@ from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.storage import save as store  # noqa: E402
 from ssalmeok.ui.controller import KINDS  # noqa: E402
 from ssalmeok.ui.windows.account import AccountWindow  # noqa: E402
-from ssalmeok.ui.windows.social import ClickRow  # noqa: E402
+from ssalmeok.ui.widgets.common import ClickCard  # noqa: E402
 from ssalmeok.ui.windows.sync_choice import ConflictDialog, HelperBlockedDialog  # noqa: E402
 from ssalmeok.view import online as V  # noqa: E402
 
@@ -486,7 +486,7 @@ class SocialWindowTest(OnlineUICase):
         self.assertIn("모르는사람", t)
         self.assertIn("쌀먹왕 (나)", t)
         self.assertIn("Lv. 12", t)
-        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
         self.assertEqual(len(rows), 3)
         self.assertEqual([r.property("me") for r in rows], [None, None, "true"])     # 내 줄 강조
         self.shot(sw, "social_ranks")
@@ -497,7 +497,7 @@ class SocialWindowTest(OnlineUICase):
         self.assertIn("Lv. 12", t)
         self.assertIn(V.skin_name("green"), t)
         self.shot(sw, "social_farm")
-        rows = [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
         rows[0].clicked.emit()                                     # 친구가 아니면 눌리지 않음 (연결 안 됨)
         self.idle()
         sw.select_tab(1)
@@ -666,7 +666,7 @@ class PeriodRanksTest(OnlineUICase):
 
     @staticmethod
     def rows(sw):
-        return [r for r in sw.findChildren(ClickRow) if r.isVisibleTo(sw)]
+        return [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
 
     def calls(self, name):
         return [r.json() for r in self.cloud.srv.find("POST", f"/rest/v1/rpc/{name}")]

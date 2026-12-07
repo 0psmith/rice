@@ -5,7 +5,7 @@
 바구니 알림(이슈 #56, ui/main/basket_fx.py): 담기면 그 카드에서 '+N 🧺' 이 떠오르고(Game.basket_count 가 늘어난 만큼),
 바구니가 꽉 차서 다 자란 채 멈춘 카드에는 '바구니 가득' 을 겹칩니다."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ssalmeok.core.balance.crops import CROP_BY_NAME
@@ -17,7 +17,7 @@ from ssalmeok.ui.main.basket_fx import BasketPop, FullOverlay
 from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import CardFx, CardOverlay
 from ssalmeok.ui.widgets.tips import hide_if_within
-from ssalmeok.ui.widgets.common import make_clickable, set_bar_value, set_tip
+from ssalmeok.ui.widgets.common import button, make_clickable, set_bar_value, set_tip
 from ssalmeok.view.basket import card_blocked, harvest_tip, stored_delta
 from ssalmeok.view.progress import crop_pct, crop_stage_text
 
@@ -79,11 +79,8 @@ class CropCard(QFrame):
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(6)
         pl.addWidget(self.bar, 0, Qt.AlignVCenter)
-        self.btn = QPushButton("수확")
-        self.btn.setObjectName("harvest")
-        self.btn.setCursor(Qt.PointingHandCursor)
-        self.btn.setFocusPolicy(Qt.NoFocus)   # 키보드 포커스를 받지 않음 (받으면 기본 창이 앞일 때 Space로 수확됨)
-        self.btn.clicked.connect(lambda: self.harvest_clicked.emit(self.crop_id))
+        # button()은 키보드 포커스를 받지 않음 (받으면 기본 창이 앞일 때 Space로 수확됨)
+        self.btn = button("수확", "harvest", lambda _=False: self.harvest_clicked.emit(self.crop_id))
         self.stack.addWidget(page)            # 0: 자라는 중(진행 바)
         self.stack.addWidget(self.btn)        # 1: 다 자람(수확 버튼)
         wl.addWidget(self.stack)

@@ -213,12 +213,12 @@ QPushButton {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {
 QPushButton:hover {{ border-color: {c['HOT']}; }}
 QPushButton:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; border-color: {c['HOT']}; }}
 QPushButton:disabled {{ color: {c['SUB']}; }}
-QPushButton#hot {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 0;
+QPushButton#hot {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 6px;
                    padding: 4px 14px; {F(10, 'bold')} }}
 QPushButton#hot:hover {{ background: {c['HOT_HOVER']}; }}
-QPushButton#plain {{ background: {c['LINE']}; color: {c['TEXT']}; border: none; border-radius: 0; padding: 4px 14px; }}
+QPushButton#plain {{ background: {c['LINE']}; color: {c['TEXT']}; border: none; border-radius: 6px; padding: 4px 14px; }}
 QPushButton#plain:hover {{ background: {c['PANEL']}; }}
-QPushButton#harvest {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 0; padding: 0;
+QPushButton#harvest {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: none; border-radius: 6px; padding: 0;
                        {F(10, 'bold')} }}
 QPushButton#harvest:hover {{ background: {c['HOT_HOVER']}; }}
 QProgressBar {{ background: {c['LINE']}; border: none; border-radius: 3px; max-height: 6px; }}
@@ -232,7 +232,7 @@ QLabel#price {{ color: {c['GOLD']}; {F(10)} }}
 QLabel#lack {{ color: {c['SUB']}; {F(9)} }}
 QFrame#shoprow {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; border-radius: 8px; }}
 QFrame#shoprow:hover {{ border-color: {c['HOT']}; }}
-QFrame#shoprow[flash="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
+QFrame#shoprow[flash="true"], QFrame#shoprow[pressed="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
 QLabel#ghead {{ color: {c['TEXT']}; {F(13, 'bold')} }}
 QLabel#gcoin {{ color: {c['GOLD']}; {F(13, 'bold')} }}
 QLabel#gemprice {{ color: {c['HOT']}; {F(10)} }}
@@ -244,6 +244,7 @@ QFrame#gbanner {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; }}
 QFrame#dexbox {{ background: {c['PANEL']}; border: 2px solid {c['LINE']}; border-radius: 8px; }}
 QFrame#dexbox[on="true"] {{ border-color: {c['HOT']}; }}
 QFrame#dexbox:hover {{ border-color: {c['HOT']}; }}
+QFrame#dexbox[pressed="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
 QLabel#ltext {{ color: {c['TEXT']}; {F(10)} }}
 QLabel#lsub {{ color: {c['SUB']}; {F(10)} }}
 QLabel#lhot {{ color: {c['HOT']}; {F(10, 'bold')} }}
@@ -269,6 +270,11 @@ QPushButton#tab:disabled {{ color: {c['LINE']}; }}
 QPushButton#tab:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; {F(10, 'bold')} }}
 QPushButton#xbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
 QPushButton#xbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
+QMessageBox QPushButton {{ background: {c['LINE']}; color: {c['TEXT']}; border: 1px solid transparent; border-radius: 6px;
+                           padding: 5px 14px; min-width: 56px; {F(10)} }}
+QMessageBox QPushButton:hover {{ border-color: {c['HOT']}; }}
+QMessageBox QPushButton:default {{ background: {c['HOT']}; color: {c['ON_HOT']}; border: 1px solid {c['HOT']}; {F(10, 'bold')} }}
+QMessageBox QPushButton:default:hover {{ background: {c['HOT_HOVER']}; border-color: {c['HOT_HOVER']}; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{ background: {c['LINE']}; border-radius: 4px; min-height: 24px; }}
 QScrollBar::handle:vertical:hover {{ background: {c['HOT']}; }}
