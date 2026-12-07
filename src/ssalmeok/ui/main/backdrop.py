@@ -11,15 +11,9 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID
 from ssalmeok.ui.theme.consts import BG_FPS, MINI_RADIUS, NORMAL_RADIUS
 from ssalmeok.ui.theme.fx import EffectOverlay
+from ssalmeok.ui.theme.shape import paint_frame
 from ssalmeok.ui.theme.skinart import ART, effect_folder, frame_key
 from ssalmeok.view.effects import frame_index, timer_ms
-
-
-def inner_path(w, h):
-    """기본 화면 테두리(1px) 안쪽의 둥근 모양 (창 좌표). 배경 그림·효과는 이 안에만 그림"""
-    path = QPainterPath()
-    path.addRoundedRect(QRectF(1, 1, max(0, w - 2), max(0, h - 2)), NORMAL_RADIUS - 1, NORMAL_RADIUS - 1)
-    return path
 
 
 class Backdrop(QObject):
@@ -88,6 +82,14 @@ class Backdrop(QObject):
             return frames[0]
         return frames[self.bg_i % len(frames)]
 
+    def radii(self):
+        """창 모서리 반지름 (왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래). 기본 화면에 별도 창이 붙으면 맞닿은 쪽은 0"""
+        win = self.win
+        if win.mini:
+            return (MINI_RADIUS,) * 4
+        dock = getattr(win, "dock", None)
+        return dock.main_radii() if dock is not None else (NORMAL_RADIUS,) * 4
+
     def paint(self):
         """창 바탕을 칠합니다. 기본 화면: 살짝 둥근 모서리 + 1px 테두리 / 미니: 테두리 없는 둥근 모서리. 모서리 바깥은 투명.
         스킨에 배경 그림이 있으면 바탕 색 위에 그림을 깝니다 (카드·버튼 같은 받침은 그 위에 단색으로)."""
@@ -107,16 +109,8 @@ class Backdrop(QObject):
                 if pix is not None:
                     p.setClipPath(path)
                     p.drawPixmap(0, 0, pix)
-            else:
-                p.setRenderHint(QPainter.Antialiasing)
-                p.setPen(Qt.NoPen)
-                outer = QPainterPath()
-                outer.addRoundedRect(QRectF(0, 0, w, h), NORMAL_RADIUS, NORMAL_RADIUS)
-                p.setBrush(QColor(win.line))
-                p.drawPath(outer)
-                inner = inner_path(w, h)
-                p.setBrush(QColor(win.bg))
-                p.drawPath(inner)
+            else:                                # 별도 창이 붙어 있으면 맞닿은 모서리는 각지게 (ui/main/dock.py)
+                inner = paint_frame(p, w, h, win.line, win.bg, self.radii())
                 if pix is not None:
                     p.setClipPath(inner)
                     p.drawPixmap(1, 1, pix)

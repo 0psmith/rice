@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPain
 from PySide6.QtWidgets import QWidget
 
 from ssalmeok.ui.theme.consts import MACRO_FX_MS, MACRO_ON_RED, MACRO_RED, MACRO_RED_HOT, MACRO_SWEAT, window_radius
+from ssalmeok.ui.theme.shape import rounded_path
 from ssalmeok.ui.theme.style import font_spec, qfont
 from ssalmeok.view.macro import (BAND_TEXT, CARD_TEXT, GLOW, MINI_BAND_TEXT, SLIDE_OUT, SURPRISE, SWEAT_DROP, band_frame,
                                  band_in_secs, band_out_y, card_frame, card_still)
@@ -164,10 +165,9 @@ class MacroBand(QWidget):
         try:
             p.setRenderHint(QPainter.Antialiasing)
             win = self.window()                  # 창이 둥근 모서리라 창 모양 안쪽만 (기본 화면도 살짝 둥긂, 이슈 #135)
-            r = window_radius(self.mini)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0, -self.y(), w, max(win.height(), h + self.y())), r, r)
-            p.setClipPath(path)
+            bd = getattr(win, "backdrop", None)  # 별도 창이 붙으면 맞닿은 모서리는 각짐 (ui/main/dock.py)
+            radii = bd.radii() if bd is not None else (window_radius(self.mini),) * 4
+            p.setClipPath(rounded_path(0, -self.y(), w, max(win.height(), h + self.y()), radii))
             flash = f["flash"]
             if flash > 0:                        # 번쩍일 때 띠 아래로 번지는 빛
                 glow = self.height() - h
