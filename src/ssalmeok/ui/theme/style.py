@@ -233,6 +233,8 @@ QLabel#lack {{ color: {c['SUB']}; {F(9)} }}
 QFrame#shoprow {{ background: {c['PANEL']}; border: 1px solid {c['LINE']}; border-radius: 8px; }}
 QFrame#shoprow:hover {{ border-color: {c['HOT']}; }}
 QFrame#shoprow[flash="true"], QFrame#shoprow[pressed="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
+QFrame#basketrow {{ background: {c['PANEL']}; border: 2px solid {c['LINE']}; border-radius: 8px; }}
+QFrame#basketrow[has="true"] {{ border-color: {c['HOT']}; }}
 QLabel#ghead {{ color: {c['TEXT']}; {F(13, 'bold')} }}
 QLabel#gcoin {{ color: {c['GOLD']}; {F(13, 'bold')} }}
 QLabel#gemprice {{ color: {c['HOT']}; {F(10)} }}

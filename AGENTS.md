@@ -180,7 +180,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          mail(운영 우편 물건 글자: '스킨: 벚꽃'·'동물: 핫도그 ×2', 받지 못한 까닭, 관리 창 고르기 목록),
                          nickname(닉네임 자동완성 규칙: 찾을 때(0.3초·1자), 여러 이름 칸에서 지금 치는 이름 자리·바꾸기·', ' 붙이기, 목록 글),
                          menu(대메뉴 목록: 상단 대메뉴 판·우클릭 '대메뉴 >'가 같이 씀, 항목마다 ready·online),
-                         basket(바구니 창 글자: 저장량·그림 단계·작물 줄·펼친 레벨별 개수, 카드 수확 말풍선, 상단 바 바구니 표시와 '+N 🧺'·'바구니 가득' 규칙),
+                         basket(바구니 창 글자: 저장량·그림 단계·작물 줄·레벨별 개수·머리 안내와 [판매] 말풍선, 카드 수확 말풍선, 상단 바 바구니 표시와 '+N 🧺'·'바구니 가득' 규칙),
                          gacha_history(뽑기 창 이력 탭 글자: 줄마다 때·1회/10연속·쓴 보석·결과·받은 합·다른 기기, 출처 줄),
                          tray(닫기(X)를 누르면 트레이로: 설정 close_to_tray, 닫을 때 할 일 close_action, 묻는 상자·스위치 글자)
 platform/                운영체제 API: keys, single_instance, log, autostart, elevation (Windows 기준, 아래 "운영체제 API")
@@ -207,7 +207,7 @@ ui/                      Qt 화면
                          pets/(펫 화면: 목록·편집기·미리보기, 저장할 곳은 PetStore로 받음. 콘텐츠 관리 창의 펫 탭·디버그 창이 씀),
                          content/(콘텐츠 관리: window 탭별 목록(펫 탭은 pets/ 를 넣음), editor 편집기, previews 작은 미리보기),
                          arcade/(오락실: window 목록·순위 펼침·결과, word_rain 단어 소나기 게임 화면, whack 두더지 잡기 게임 화면),
-                         basket(바구니: 저장량·그림, 작물 줄 펼침, [판매])
+                         basket(바구니: 저장량·그림·[판매](일괄), 작물 줄)
   debug/                 디버그 창 (디버그 모드 전용): window(펫·게임·정보 탭). 펫 탭은 ui/windows/pets 를 LocalPetStore 로 씀
 ```
 
@@ -242,7 +242,7 @@ ui/                      Qt 화면
   `season`(1부터, 예전 파일은 1)은 이 농장이 어느 시즌 기록인지입니다. `season_reset(farm, 새 번호)`는 시즌 초기화(성장만): 코인·작물·자동 수확·경험치는 처음으로, 보석·동물(칸·켜 둔 것)·스킨·글꼴·효과·`dev`·`counts`는 남김(`SEASON_KEEP`). 총 횟수는 부른 쪽이 0으로 합니다. 로그인해 동기화할 때만 쓰입니다(아래 `ui/online.py`).
   `counts` `{"keys": 정수, "clicks": 정수}`는 평생 센 키 입력·클릭입니다(통계·명예의 전당 준비, 주인 결정 2026-12-04). 시즌 초기화에도 남고 기록 초기화(`new_farm`)에서만 0이 됩니다. 정리 규칙: 없으면(예전 파일) 0, dict 가 아니면 0(`counts` 문제), 칸마다 0 이상 `COUNT_MAX`(10^12) 이하의 정수만(아니면 그 칸만 0, `counts.keys`/`counts.clicks` 문제), 모르는 칸은 조용히 뺌. 늘 `keys >= total`이도록 `fit_counts(farm, total)`가 맞춥니다(`Game` 만들 때·`replace`, 동기화 `normalize`). 그래서 이 항목이 생기기 전 기록은 지금 total부터, 클릭은 0부터 셉니다. 이 항목을 모르는 예전 앱은 읽을 때 빼 버립니다(알고 있는 빈틈). 동기화 해시(`net/sync.py`의 `record_hash`)는 counts가 `{keys: total, clicks: 0}`이면 빼고 계산해 예전 앱이 만든 해시와 같게 봅니다.
 - `core/game.py`: 게임 상태와 규칙을 가진 `Game` 클래스. 시계(`clock`)와 난수(`rng`)를 바꿔 넣을 수 있어서 화면 없이 돌릴 수 있습니다. 구매·뽑기 함수는 상태만 바꾸고 결과를 돌려줍니다. 화면 갱신과 저장은 화면 쪽이 하고, 끝난 부스트는 `pop_expired()`로 꺼내 확인합니다. 키 입력은 `press(n, now, times)`가 매크로 막기로 자른 '센 횟수'만 기록에 넣고(최근 1초에 `PRESS_CAP`까지, 빠른 초가 오래 이어지면 `suspect`가 켜져 0), 초당 횟수·최고 기록은 실제 누른 그대로입니다. 막기 없이 세는 것은 `count_presses`(디버그·테스트), 다른 기기 횟수는 `remote_input`(막기 없음). 의심 상태는 `replace`로 지워지지 않습니다.
-  바구니: `harvest(name)`은 다 자란 작물을 바구니에 담고(`_store`) 담긴 값을 돌려줍니다(코인은 그대로, 다 자라지 않았으면 None, 꽉 찼으면 `"full"`이고 작물은 다 자란 채 멈춤). 자동 수확(`grow`)과 같이 치는 기기 입력(`_grow_many`, 칸이 모자라면 (입력 번호, 작물 순서)로 앞의 것만 담아 `grow(1)` n번과 같은 결과)도 바구니로 가고 꽉 차면 멈춥니다. `sell(name)`은 그 작물을 한꺼번에 팔아 코인을 더합니다. `basket_used`/`basket_cap`/`basket_free`/`basket_value`, 칸 늘리기는 `price_for("basket")`/`buy("basket")`(코인, 최대면 None). 배율 소수점은 작물마다(`_coin_frac` dict) 모읍니다. 화면은 `Controller.harvest`(꽉 차면 `note` 시그널 → `MainWindow.show_note`가 말풍선 창으로 잠깐 안내, 상자 없음)·`Controller.sell`(같이 치는 기기는 `guard`로 막힘)이고, 창은 `ui/windows/basket.py`의 `BasketWindow`(대메뉴 > 바구니, `MainWindow.open_basket`, `basket_win`, 글자는 `view/basket.py`), 상점 > 기능 탭에 "바구니 확장" 줄, 작물 카드 버튼 글자는 `수확`. 디버그 창 게임 탭에 바구니 채우기(`dev: "debug"`)·비우기.
+  바구니: `harvest(name)`은 다 자란 작물을 바구니에 담고(`_store`) 담긴 값을 돌려줍니다(코인은 그대로, 다 자라지 않았으면 None, 꽉 찼으면 `"full"`이고 작물은 다 자란 채 멈춤). 자동 수확(`grow`)과 같이 치는 기기 입력(`_grow_many`, 칸이 모자라면 (입력 번호, 작물 순서)로 앞의 것만 담아 `grow(1)` n번과 같은 결과)도 바구니로 가고 꽉 차면 멈춥니다. `sell(name)`은 그 작물을 한꺼번에 팔아 코인을 더합니다(화면의 판매는 늘 일괄이라 `Controller.sell_all`이 작물마다 부름, 이슈 #166). `basket_used`/`basket_cap`/`basket_free`/`basket_value`, 칸 늘리기는 `price_for("basket")`/`buy("basket")`(코인, 최대면 None). 배율 소수점은 작물마다(`_coin_frac` dict) 모읍니다. 화면은 `Controller.harvest`(꽉 차면 `note` 시그널 → `MainWindow.show_note`가 말풍선 창으로 잠깐 안내, 상자 없음)·`Controller.sell_all`(바구니 창 머리의 [판매]: 담긴 작물을 모두 팔고 저장·알림은 한 번, 플레이 기록은 작물마다 `sell` 한 줄. 작물 줄에는 판매 버튼이 없고 레벨별 개수가 늘 보임. 같이 치는 기기는 `guard`로 막힘. 작물 하나만 파는 `Controller.sell`은 화면에서 쓰지 않음)이고, 창은 `ui/windows/basket.py`의 `BasketWindow`(대메뉴 > 바구니, `MainWindow.open_basket`, `basket_win`, 글자는 `view/basket.py`), 상점 > 기능 탭에 "바구니 확장" 줄, 작물 카드 버튼 글자는 `수확`. 디버그 창 게임 탭에 바구니 채우기(`dev: "debug"`)·비우기.
   자동 수확은 다 자란 순간 바로 수확해 화면이 수확 그림을 못 그리므로, 작물마다 자동 수확한 횟수(`auto_count`, 저장 안 함)를 세고 카드·미니 칸(`ui/main/flash.py`)이 늘어난 것을 보면 수확 그림을 잠깐(0.7초) 보여 줍니다.
   같은 방식으로 바구니에 담은 개수(`basket_count`, 손·자동·같이 치는 기기 모두 `_store`에서 셈, 저장 안 함, 팔아도 줄지 않음)를 세어 화면이 담김을 알립니다(이슈 #56, 아래 `ui/main/basket_fx.py`).
   평생 횟수(`keys`, `clicks`, 농장 `counts`): 센 키 입력은 `count_presses`(`press`가 센 것도 여기로)와 `remote_input`이 `total`과 같이 더하고, 클릭은 `click()`이 초당 `CLICK_CAP` 안에서 센 것(보석이 나왔는지와 상관없음)과 `remote_input`의 클릭을 더합니다. 같이 치는 기기의 클릭은 그 기기에서 세지 않고 주 기기가 `remote_input`으로 셉니다. 설정 창 기록 탭 맨 위에 "평생 타이핑 1,234,567 · 클릭 89,012"(`view/record.py`)로 보이고, 키 입력·클릭(`money`)에는 그 글자만 고칩니다. 서버는 `stats.keys_all`·`clicks_all`, `stats_daily.clicks`에 모읍니다(`supabase/migrations/20261215000000_counts.sql`, 아직 화면·순위 RPC 없음).

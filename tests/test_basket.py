@@ -370,6 +370,11 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(V.harvest_tip(915, True), V.FULL_NOTE)
         self.assertEqual(V.sold_text("딸기", 5989), "딸기를 팔아 5,989코인을 받았어요")
         self.assertEqual(V.sold_text("쌀", 20), "쌀을 팔아 20코인을 받았어요")
+        self.assertEqual(V.sold_all_text(6289), "모두 팔아 6,289코인을 받았어요")
+        self.assertEqual(V.head_note(100, 100, "x"), V.FULL_HEAD)
+        self.assertEqual((V.head_note(3, 100, "x"), V.head_note(3, 100), V.head_note(0, 100)), ("x", V.SELL_HINT, V.EMPTY_HEAD))
+        self.assertEqual(V.sell_all_tip(36, 6289), "담긴 작물 36개를 모두 팔아요 (6,289코인)")
+        self.assertEqual(V.sell_all_tip(0, 0), "바구니에 담긴 것이 없어요")
 
     def test_shop_feature_row(self):
         g = make(coins=1500)
@@ -412,6 +417,21 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.save.call_count, 1)
         self.assertEqual(self.game.farm["coins"], 5010)
         self.assertIsNone(self.ctl.sell("데이지"))
+
+    def test_sell_all(self):
+        farm = self.ctl.game.farm
+        farm["basket"]["crops"] = {"데이지": {"n": {"1": 2}, "coins": 20}, "블루베리": {"n": {"7": 3}, "coins": 999}}
+        coins0 = farm["coins"]
+        seen = []
+        self.ctl.changed.connect(seen.append)
+        self.assertEqual(self.ctl.sell_all(), 1019)
+        self.assertEqual((farm["coins"], farm["basket"]["crops"]), (coins0 + 1019, {}))
+        self.assertEqual(len(seen), 1)                                     # 알림은 한 번
+        self.assertIsNone(self.ctl.sell_all())                             # 팔 것이 없음
+        farm["basket"]["crops"] = {"데이지": {"n": {"1": 2}, "coins": 20}}
+        self.ctl.guard = lambda: "같이 치는 중"
+        self.assertIsNone(self.ctl.sell_all())
+        self.assertEqual(self.ctl.game.basket_used(), 2)
 
     def test_helper_cannot_sell(self):
         fill(self.game, 3)
@@ -476,31 +496,40 @@ class BasketWindowTest(WindowCase):
         self.assertEqual(list(w._rows), [c["name"] for c in content.items("crop")])
         row = w._rows["딸기"]
         self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  915코인", "판매 시 5,989"))
-        self.assertIsInstance(row.sell_btn, PixelButton)
-        self.assertFalse(row.sell_btn.dimmed)
-        self.assertTrue(w._rows["쌀"].sell_btn.dimmed)                  # 담긴 것 없음
-        self.assertTrue(w._rows["호두"].sell_btn.dimmed)                # 아직 없는 작물
         self.assertGreater(w.scroll.verticalScrollBar().maximum(), 0)   # 휠로 스크롤
-        # 줄을 누르면 레벨별 개수가 펼쳐지고, 다시 그려도 기억
-        self.assertFalse(row.detail.isVisible())
-        w.toggle("딸기")
-        APP.processEvents()
-        self.assertTrue(w._rows["딸기"].detail.isVisible())
-        self.assertEqual(w._rows["딸기"].detail.text(), "Lv5 1개, Lv4 4개, Lv3 2개 소지중")
+        # 줄에는 판매 버튼이 없고 (일괄 판매만, 이슈 #166), 레벨별 개수는 늘 보임
+        self.assertFalse(hasattr(row, "sell_btn"))
+        self.assertTrue(row.detail.isVisible() and row.sell_box.isVisible())
+        self.assertEqual(row.detail.text(), "Lv5 1개, Lv4 4개, Lv3 2개 소지중")
+        self.assertEqual(row.property("has"), "true")
+        empty = w._rows["쌀"]                                            # 담긴 것 없음: 위 줄만
+        self.assertFalse(empty.detail.isVisible() or empty.sell_box.isVisible())
+        self.assertEqual(empty.property("has"), "false")
+        self.assertIsInstance(w.sell_btn, PixelButton)
+        self.assertFalse(w.sell_btn.dimmed)
+        self.assertEqual(w.note_lbl.text(), V.SELL_HINT)
         self.write_shot(w)
-        # 꺼진 [판매]: 아무 일 없음
-        w._rows["쌀"].sell_btn.click()
+        # [판매]: 담긴 작물을 모두 팖
+        w.sell_btn.click()
         APP.processEvents()
-        self.assertEqual(win.game.farm["coins"], 1234)
-        # 판매
-        w._rows["딸기"].sell_btn.click()
+        self.assertEqual(win.game.farm["coins"], 1234 + 5989 + 300)
+        self.assertEqual(win.game.farm["basket"]["crops"], {})
+        self.assertEqual(w.count_lbl.text(), "0/100")
+        self.assertEqual(w.coin_box.label.text().replace(",", ""), str(1234 + 5989 + 300))
+        self.assertEqual(w.note_lbl.text(), "모두 팔아 6,289코인을 받았어요")
+        self.assertTrue(w.sell_btn.dimmed)
+        self.assertFalse(w._rows["딸기"].detail.isVisible())
+        # 비어 있을 때 [판매]: 아무 일 없음
+        w.sell_btn.click()
         APP.processEvents()
-        self.assertEqual(win.game.farm["coins"], 1234 + 5989)
-        self.assertEqual(w.count_lbl.text(), "29/100")
-        self.assertEqual(w.coin_box.label.text().replace(",", ""), str(1234 + 5989))
-        self.assertIn("딸기를 팔아 5,989코인을 받았어요", [lb.text() for lb in w.findChildren(QLabel)])
-        self.assertTrue(w._rows["딸기"].sell_btn.dimmed)
-        self.assertTrue(w._rows["딸기"].detail.isVisible())              # 펼친 줄 그대로
+        self.assertEqual(win.game.farm["coins"], 1234 + 5989 + 300)
+
+    def test_empty_basket(self):
+        win = self.window()
+        w = self.open(win)
+        self.assertTrue(w.sell_btn.dimmed)
+        self.assertEqual(w.note_lbl.text(), V.EMPTY_HEAD)
+        self.assertIsNone(w.sell_all())
 
     def write_shot(self, w):
         folder = os.environ.get("SSALMEOK_SHOTS")
@@ -514,7 +543,7 @@ class BasketWindowTest(WindowCase):
         seen = []
         win.ctl.guard = lambda: "같이 치는 중"
         win.ctl.blocked.connect(seen.append)
-        w._rows["데이지"].sell_btn.click()
+        w.sell_btn.click()
         APP.processEvents()
         self.assertEqual(seen, ["같이 치는 중"])
         self.assertEqual(win.game.basket_used(), 2)
