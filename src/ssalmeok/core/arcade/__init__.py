@@ -1,7 +1,8 @@
-"""쌀먹 - 미니게임 오락실 (Qt 없음). 게임 목록, 서버 설정 정리, 점수 -> 보석 계산이 여기 있습니다.
+"""쌀먹 - 미니게임 오락실 (Qt 없음). 게임 목록, 서버 설정 정리, 주간 보상 계산이 여기 있습니다.
 게임 하나의 규칙은 같은 폴더의 파일(word_rain.py, whack.py)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
 
-하루는 한국 시간(KST, UTC+9) 자정에, 주는 한국 시간 월요일 0시에 바뀝니다(kst_day, week_end). 하루 상한과 보너스 받기는 Game.arcade_* 가 맡습니다."""
+하루는 한국 시간(KST, UTC+9) 자정에, 주는 한국 시간 월요일 0시에 바뀝니다(kst_day, week_end).
+판마다 주던 보석과 하루 상한은 없앴습니다(이슈 #162: 일일 퀘스트 '오락실 3회 완료'가 대신함). 주간 1~3등 보상(우편)만 남았습니다."""
 import datetime
 import math
 
@@ -31,9 +32,9 @@ def _read_int(v, lo, hi, default):
 
 
 def clean_config(d):
-    """서버가 준 오락실 설정을 정리한 새 dict: {gem_score, daily_cap, weekly_bonus, min_seconds, games: {게임 id: {...}}}.
+    """서버가 준 오락실 설정을 정리한 새 dict: {weekly_bonus, weekly_bonus_2, weekly_bonus_3, min_seconds, games: {게임 id: {...}}}.
     이상한 값(범위 밖, 숫자가 아님)은 그 값만 기본값이 되고, 게임 항목이 없거나 이상하면 그 게임의 기본값을 씁니다.
-    모르는 게임 id 는 뺍니다. d 는 고치지 않습니다."""
+    모르는 칸(예전 서버의 판 보석 gem_score·daily_cap 등)과 모르는 게임 id 는 뺍니다. d 는 고치지 않습니다."""
     d = d if isinstance(d, dict) else {}
     out = {k: _read_int(d.get(k), *CONFIG_RANGES[k], DEFAULT_CONFIG[k]) for k in DEFAULT_CONFIG}
     raw_games = d.get("games")
@@ -66,11 +67,3 @@ def bonus_for(rank, cfg):
     key = BONUS_KEYS[rank - 1]
     return cfg.get(key, DEFAULT_CONFIG[key])
 
-
-def gems_for(score, seconds, cfg):
-    """한 판의 보석 수: seconds 가 cfg 의 min_seconds 보다 짧으면 0, 아니면 점수 // gem_score (음수 점수는 0).
-    cfg 는 clean_config 를 거친 설정. 하루 상한은 여기서 따지지 않습니다(Game.arcade_reward)."""
-    if seconds < cfg.get("min_seconds", DEFAULT_CONFIG["min_seconds"]):
-        return 0
-    per = cfg.get("gem_score", DEFAULT_CONFIG["gem_score"])
-    return max(0, int(score)) // per

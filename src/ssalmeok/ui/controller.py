@@ -845,22 +845,6 @@ class Controller(QObject):
         self._log("quest", data)
         return True, not self.unsaved
 
-    def _arcade_cfg(self):
-        if self.arcade is not None:
-            return self.arcade.cfg
-        from ssalmeok.core.arcade import clean_config
-        return clean_config(None)
-
-    def arcade_reward(self, n, game, cfg=None):
-        """오락실 보석 n개를 그 게임(game: 게임 id)의 하루 상한 안에서 더하고(Game.arcade_reward) 실제로 더한 수를 돌려줍니다.
-        더했으면 알리고 바로 저장. cfg 를 주지 않으면 ctl.arcade 가 마지막으로 받은 설정 (없으면 기본값)."""
-        gems0 = self.game.gems
-        added = self.game.arcade_reward(n, game, cfg if cfg is not None else self._arcade_cfg())
-        if added:
-            self.emit({"money"}, save_now=True)
-            self._log("arcade", {"run": game, "gems": added, "gems_bal": [gems0, self.game.gems]})
-        return added
-
     def arcade_bonus(self, reward_id, gems, coins=0):
         """우편 보상(오락실 주간 1~3등 보석, 운영 우편의 보석·코인)을 한 번만 더합니다(Game.arcade_bonus).
         더했으면 알리고 바로 저장하고 True, 이미 받은 번호면 False."""

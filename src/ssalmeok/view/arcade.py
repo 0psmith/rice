@@ -8,11 +8,11 @@ from ssalmeok.view.wrap import break_long
 
 PODIUM = 3                  # 명예의 전당에 보이는 등수 (주간 보상을 받는 등수)
 _MODE_MESSAGES = {
-    "local": "로그인하면 주간 순위에 올라가요",
-    "offline": "서버에 연결되지 않아 이번 판은 순위에 올라가지 않아요",
-    "helper": "주 기기에서 하면 보석을 받아요",
+    "local": "로그인하면 주간 순위와 일일 퀘스트에 들어가요",
+    "offline": "서버에 연결되지 않아 이번 판은 기록되지 않았어요",
     "rejected": "이번 판은 기록으로 인정되지 않았어요",
 }
+QUEST_TYPE = "arcade"       # 일일 퀘스트 '오락실 3회 완료'의 종류 (core/balance/quests.py)
 
 
 def _n(v):
@@ -24,11 +24,6 @@ def _score(n):
     return f"{_n(n)}점"
 
 
-def today_text(given, cap):
-    """오늘(그 게임으로) 받은 보석 / 하루 상한."""
-    return f"오늘 보석 {_n(given)} / {_n(cap)}"
-
-
 def card_lines(game, best):
     """게임 카드 글자: (이름, 설명, 이번 주 최고)."""
     best_text = f"이번 주 최고 {_score(best)}" if best else "이번 주 기록 없음"
@@ -36,24 +31,35 @@ def card_lines(game, best):
 
 
 def result_lines(res):
-    """판이 끝난 뒤 결과 글자 목록."""
-    gems = int(res.get("gems") or 0)
-    lines = [_score(res["score"]),
-             f"보석 {_n(gems)}개를 받았어요" if gems > 0 else "받은 보석이 없어요"]
+    """판이 끝난 뒤 결과 글자 목록: 점수, 그다음 순위·안내 줄 (판 보석은 없음, 이슈 #162)."""
+    lines = [_score(res["score"])]
     mode = res.get("mode")
-    if mode == "server":
+    if mode in ("server", "short"):
         best = _score(res.get("best") or res["score"])
         if res.get("rank"):
             lines.append(f"이번 주 {_n(res['rank'])}등 · 내 최고 {best}")
         else:                               # 순위 공개를 껐거나 순위에서 빠진 사람: 서버가 등수를 주지 않음
             lines.append(f"이번 주 내 최고 {best}")
-    elif mode == "short":
-        lines.append(f"{int(res.get('min_seconds', 10))}초보다 짧은 판은 보석이 없어요")
+        if mode == "short":
+            lines.append(f"{int(res.get('min_seconds', 10))}초보다 짧은 판은 일일 퀘스트에 들어가지 않아요")
     elif mode in _MODE_MESSAGES:
         lines.append(_MODE_MESSAGES[mode])
-    if res.get("capped"):
-        lines.append("오늘 받을 수 있는 보석을 다 받았어요")
     return lines
+
+
+def quest_target(cfg):
+    """일일 퀘스트 설정(core.quest.clean_config 모양)에서 '오락실 n회 완료'의 목표 판 수 (숨겼거나 없으면 0)"""
+    for line in (cfg or {}).get("daily") or []:
+        if line.get("type") == QUEST_TYPE and not line.get("hidden"):
+            return int(line.get("target") or 0)
+    return 0
+
+
+def quest_text(runs, target):
+    """결과 화면의 일일 퀘스트 한 줄: '오늘 오락실 2 / 3판 (일일 퀘스트)'. 서버가 판 수를 주지 않았거나(None) 퀘스트가 없으면 ''"""
+    if runs is None or target <= 0:
+        return ""
+    return f"오늘 오락실 {_n(min(int(runs), target))} / {_n(target)}판 (일일 퀘스트)"
 
 
 def board_rows(board, nickname=None):
@@ -205,11 +211,10 @@ def countdown_text(seconds):
 
 
 def rules_text(cfg):
-    """목록 안내 한 줄: 하루 보석 상한과 주간 1~3등 보상은 둘 다 게임마다 따로 (서버 설정 값)
-    '보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요'"""
-    cap = _n(cfg.get("daily_cap", DEFAULT_CONFIG["daily_cap"]))
+    """목록 안내 한 줄: 주간 1~3등 보상은 게임마다 따로 (서버 설정 값), 끝낸 판은 일일 퀘스트 판 수에 들어감
+    '주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요'"""
     prizes = "·".join(_n(cfg.get(k, DEFAULT_CONFIG[k])) for k in BONUS_KEYS)
-    return f"보석은 게임마다 하루 {cap}개까지 · 주간 1~3등 보상({prizes})도 게임마다 따로예요"
+    return f"주간 1~3등 보상(보석 {prizes})은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요"
 
 
 def podium_rows(board, nickname=None):

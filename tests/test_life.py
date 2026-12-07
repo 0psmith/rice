@@ -11,7 +11,6 @@ from test_farm import rich_farm
 from test_game import Clock, FakeRng
 
 from ssalmeok.core.animals import gacha_pool  # noqa: E402
-from ssalmeok.core.arcade import clean_config  # noqa: E402
 from ssalmeok.core.balance.gacha import DUP_GEMS, GACHA_GEMS  # noqa: E402
 from ssalmeok.core.farm import (COUNT_MAX, clean_farm, clean_farm_report, fit_life, new_farm,  # noqa: E402
                                 new_life, season_reset)
@@ -163,7 +162,7 @@ class GameLifeTest(unittest.TestCase):
         self.assertEqual(life(g), {"harvest": {}, "animals": {"ghost_pet": 2}, "coins": 500, "gems": 30})
         self.assertIsNone(g.mail_bonus(1, 30, 500))          # 같은 번호는 다시 더하지 않음
         self.assertEqual(life(g)["gems"], 30)
-        g.arcade_reward(5, "word_rain", clean_config({}))
+        g.arcade_bonus(2, 5)                                  # 오락실 주간 보상 (판 보석은 없음, 이슈 #162)
         self.assertEqual(life(g)["gems"], 35)
 
     def test_clicks_and_remote_gems(self):

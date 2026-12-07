@@ -5,8 +5,9 @@ from ssalmeok.view import arcade
 
 
 class ArcadeTextTest(unittest.TestCase):
-    def test_today(self):
-        self.assertEqual(arcade.today_text(12, 30), "오늘 보석 12 / 30")
+    def test_no_gem_texts(self):
+        """판 보석 글자는 없음 (이슈 #162)"""
+        self.assertFalse(hasattr(arcade, "today_text"))
 
     def test_card(self):
         g = {"id": "words", "name": "단어 소나기", "desc": "떨어지는 단어를 쳐요"}
@@ -16,35 +17,46 @@ class ArcadeTextTest(unittest.TestCase):
         self.assertEqual(arcade.card_lines(g, None)[2], "이번 주 기록 없음")
 
     def test_result_server(self):
-        res = {"score": 1500, "gems": 5, "rank": 3, "best": 2400, "mode": "server"}
-        self.assertEqual(arcade.result_lines(res), [
-            "1,500점", "보석 5개를 받았어요", "이번 주 3등 · 내 최고 2,400점"])
+        res = {"score": 1500, "rank": 3, "best": 2400, "mode": "server"}
+        self.assertEqual(arcade.result_lines(res), ["1,500점", "이번 주 3등 · 내 최고 2,400점"])
         # 순위 공개를 끈 사람: 등수 없음
-        res = {"score": 1500, "gems": 3, "rank": None, "best": None, "mode": "server"}
-        self.assertEqual(arcade.result_lines(res)[2], "이번 주 내 최고 1,500점")
+        res = {"score": 1500, "rank": None, "best": None, "mode": "server"}
+        self.assertEqual(arcade.result_lines(res), ["1,500점", "이번 주 내 최고 1,500점"])
 
-    def test_result_no_gems_and_capped(self):
-        res = {"score": 10, "gems": 0, "rank": 9, "best": 10, "mode": "server", "capped": True}
+    def test_result_has_no_gems(self):
+        """예전 모양(gems·capped)이 들어와도 보석 줄은 없음"""
+        res = {"score": 10, "gems": 5, "rank": 9, "best": 10, "mode": "server", "capped": True}
         lines = arcade.result_lines(res)
-        self.assertEqual(lines[1], "받은 보석이 없어요")
-        self.assertEqual(lines[-1], "오늘 받을 수 있는 보석을 다 받았어요")
+        self.assertEqual(lines, ["10점", "이번 주 9등 · 내 최고 10점"])
+        self.assertFalse(any("보석" in t for t in lines))
 
     def test_result_modes(self):
-        base = {"score": 100, "gems": 2, "rank": None, "best": 100}
+        base = {"score": 100, "rank": None, "best": 100}
         msgs = {
-            "local": "로그인하면 주간 순위에 올라가요",
-            "offline": "서버에 연결되지 않아 이번 판은 순위에 올라가지 않아요",
-            "helper": "주 기기에서 하면 보석을 받아요",
+            "local": "로그인하면 주간 순위와 일일 퀘스트에 들어가요",
+            "offline": "서버에 연결되지 않아 이번 판은 기록되지 않았어요",
             "rejected": "이번 판은 기록으로 인정되지 않았어요",
-            "short": "10초보다 짧은 판은 보석이 없어요",
+            "short": "10초보다 짧은 판은 일일 퀘스트에 들어가지 않아요",
         }
         for mode, msg in msgs.items():
             lines = arcade.result_lines({**base, "mode": mode})
             self.assertEqual(lines[0], "100점")
             self.assertEqual(lines[-1], msg)
-            self.assertEqual(len(lines), 3)
-        short = arcade.result_lines({**base, "mode": "short", "min_seconds": 20})
-        self.assertEqual(short[-1], "20초보다 짧은 판은 보석이 없어요")
+        self.assertEqual(len(arcade.result_lines({**base, "mode": "local"})), 2)
+        short = arcade.result_lines({**base, "rank": 4, "mode": "short", "min_seconds": 20})
+        self.assertEqual(short, ["100점", "이번 주 4등 · 내 최고 100점", "20초보다 짧은 판은 일일 퀘스트에 들어가지 않아요"])
+        self.assertEqual(arcade.result_lines({**base, "mode": "helper"}), ["100점"])    # 모르는 모드: 점수만
+
+    def test_quest_line(self):
+        cfg = {"daily": [{"id": "login", "type": "login", "target": 1},
+                         {"id": "arcade", "type": "arcade", "name": "오락실 3회 완료", "target": 3, "gems": 30}]}
+        self.assertEqual(arcade.quest_target(cfg), 3)
+        self.assertEqual(arcade.quest_target({"daily": [dict(cfg["daily"][1], hidden=True)]}), 0)
+        self.assertEqual(arcade.quest_target(None), 0)
+        self.assertEqual(arcade.quest_text(2, 3), "오늘 오락실 2 / 3판 (일일 퀘스트)")
+        self.assertEqual(arcade.quest_text(5, 3), "오늘 오락실 3 / 3판 (일일 퀘스트)")
+        self.assertEqual(arcade.quest_text(None, 3), "")       # 예전 서버: 판 수를 모름
+        self.assertEqual(arcade.quest_text(2, 0), "")          # 퀘스트를 숨김
 
     def test_board(self):
         board = {"week": "2026-W49",
@@ -67,10 +79,9 @@ class ArcadeTextTest(unittest.TestCase):
         self.assertEqual([r[3] for r in arcade.board_rows({**cleaned, "me": None}, "나")], [False, False, False])
 
     def test_full_digits(self):
-        res = {"score": 12345, "gems": 1234, "rank": 1, "best": 20000, "mode": "server"}
-        self.assertEqual(arcade.result_lines(res), [
-            "12,345점", "보석 1,234개를 받았어요", "이번 주 1등 · 내 최고 20,000점"])
-        self.assertEqual(arcade.today_text(12345, 30000), "오늘 보석 12,345 / 30,000")
+        res = {"score": 12345, "rank": 1, "best": 20000, "mode": "server"}
+        self.assertEqual(arcade.result_lines(res), ["12,345점", "이번 주 1등 · 내 최고 20,000점"])
+        self.assertEqual(arcade.quest_text(1234, 10000), "오늘 오락실 1,234 / 10,000판 (일일 퀘스트)")
 
     def test_bonus(self):
         self.assertEqual(arcade.bonus_text("단어 소나기", 50),
@@ -119,10 +130,11 @@ class FameTextTest(unittest.TestCase):
             self.assertEqual(arcade.countdown_text(s), "곧 정산돼요")
 
     def test_rules_text(self):
-        cfg = {"daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}
-        self.assertEqual(arcade.rules_text(cfg), "보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요")
-        self.assertEqual(arcade.rules_text({"daily_cap": 1000, "weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
-                         "보석은 게임마다 하루 1,000개까지 · 주간 1~3등 보상(1,000·0·0)도 게임마다 따로예요")
+        cfg = {"daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}     # 예전 칸이 있어도 하루 상한은 말하지 않음
+        self.assertEqual(arcade.rules_text(cfg), "주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요")
+        self.assertEqual(arcade.rules_text({"weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
+                         "주간 1~3등 보상(보석 1,000·0·0)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요")
+        self.assertEqual(arcade.rules_text({}), "주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요")
 
     def test_podium_rows(self):
         board = {"top": [{"rank": 1, "nickname": "가", "score": 500}, {"rank": 2, "nickname": "나", "score": 400},

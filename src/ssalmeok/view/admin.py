@@ -335,7 +335,7 @@ def cleared_text(nickname):
 
 # ----- 오락실 -----
 ARCADE_HEAD = "오락실"
-ARCADE_DESC = "미니게임으로 받는 보석의 숫자를 정해요. 바꾼 칸만 서버에 보내요."
+ARCADE_DESC = "미니게임의 주간 보상과 판 기준을 정해요. 바꾼 칸만 서버에 보내요."
 ARCADE_NOTE = "서버는 새 숫자를 다음에 끝나는 판부터 적용하고, 켜 있는 앱은 1분 안에 새 숫자를 받아요."
 ARCADE_SAME = "바뀐 값이 없어요."
 ARCADE_DONE = "적용했어요. 다음에 끝나는 판부터 새 숫자로 계산돼요."
@@ -344,36 +344,35 @@ ARCADE_ADV = "고급"
 ARCADE_ADV_DESC = "게임마다 판이 정상인지 가리는 숫자예요. 잘 모르면 그대로 두세요."
 ARCADE_TOP_HEAD = "이번 주 상위 10판"
 ARCADE_TOP_DESC = ("오락실 순위처럼 사람마다 최고 판만 보여요. 수상한 판은 [무효]로 순위에서 뺄 수 있고, "
-                   "그 사람의 다음 최고 판이 올라와요. 이미 준 보석은 되돌리지 않아요.")
-ARCADE_TOP_DESC_ALL = "같은 사람의 판도 모두 점수 순으로 보여요. 수상한 판은 [무효]로 순위에서 뺄 수 있어요. 이미 준 보석은 되돌리지 않아요."
+                   "그 사람의 다음 최고 판이 올라와요.")
+ARCADE_TOP_DESC_ALL = "같은 사람의 판도 모두 점수 순으로 보여요. 수상한 판은 [무효]로 순위에서 뺄 수 있어요."
 ARCADE_TOP_ALL = "모든 판 보기"                     # 켜면 같은 사람의 판도 모두 (점수 순 10판)
 ARCADE_TOP_EMPTY = "이번 주에 순위에 오른 판이 아직 없어요."
 ARCADE_TOP_FAILED = "상위 판을 불러오지 못했어요."
 VOID_TEXT = "무효"
-ARCADE_CONFIG_KEYS = ("gem_score", "daily_cap", "weekly_bonus", "weekly_bonus_2", "weekly_bonus_3", "min_seconds")
+# 판마다 주던 보석의 칸(점수당 보석 gem_score·하루 상한 daily_cap)은 없앴습니다(이슈 #162). 서버도 그 칸을 받으면 무시합니다.
+ARCADE_CONFIG_KEYS = ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3", "min_seconds")
 ARCADE_ORDER = "보상은 1등 ≥ 2등 ≥ 3등이어야 해요."
-ARCADE_RANGES = dict(CONFIG_RANGES, gem_score=(100, 100000))      # 점수당 보석은 관리 창에서 100 부터
+ARCADE_RANGES = dict(CONFIG_RANGES)
 # (키, 이름, 설명, 단위)
-ARCADE_ROWS = (("gem_score", "점수당 보석", "점수가 이만큼 쌓일 때마다 보석 1개를 줘요.", "점"),
-               ("daily_cap", "게임마다 하루 상한", "한 사람이 하루(한국 시간 자정부터)에 게임 하나로 벌 수 있는 보석이에요. 게임이 늘면 하루에 풀리는 보석도 늘어요. 0이면 못 벌어요.", "개"),
-               ("weekly_bonus", "1등 보상", "매주 1등에게 주는 보석이에요. 하루 상한과 따로 줘요.", "개"),
+ARCADE_ROWS = (("weekly_bonus", "1등 보상", "매주 게임마다 1등에게 주는 보석이에요.", "개"),
                ("weekly_bonus_2", "2등 보상", "매주 2등에게 주는 보석이에요. 1등보다 많을 수 없어요.", "개"),
                ("weekly_bonus_3", "3등 보상", "매주 3등에게 주는 보석이에요. 2등보다 많을 수 없어요.", "개"),
-               ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 보석을 주지 않아요.", "초"))
+               ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 일일 퀘스트 '오락실' 판 수에 넣지 않아요.", "초"))
 GAME_ROWS = {"word_rain": (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
                            ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개")),
              "whack": (("max_cps", "초당 최대 클릭", "이보다 빠르게 누른 판은 인정하지 않아요.", "번"),)}
 
 
 def arcade_range(key):
-    """칸의 (작은 값, 큰 값). key 는 'gem_score' 또는 'word_rain.max_lps'"""
+    """칸의 (작은 값, 큰 값). key 는 'weekly_bonus' 또는 'word_rain.max_lps'"""
     if "." in key:
         return GAME_RANGES[key.split(".", 1)[1]]
     return ARCADE_RANGES[key]
 
 
 def arcade_name(key):
-    """칸 이름: 'gem_score' -> '점수당 보석', 'word_rain.max_lps' -> '단어 소나기 초당 최대 글자'"""
+    """칸 이름: 'weekly_bonus' -> '1등 보상', 'word_rain.max_lps' -> '단어 소나기 초당 최대 글자'"""
     if "." in key:
         gid, field = key.split(".", 1)
         game = (GAME_BY_ID.get(gid) or {}).get("name", gid)
@@ -388,7 +387,7 @@ def arcade_unit(key):
 
 
 def arcade_range_line(key):
-    """입력 칸 아래 줄: '정할 수 있는 값: 100 ~ 100,000 (점)'"""
+    """입력 칸 아래 줄: '정할 수 있는 값: 0 ~ 1,000개'"""
     lo, hi = arcade_range(key)
     return f"정할 수 있는 값: {lo:,} ~ {hi:,}{arcade_unit(key)}"
 
@@ -500,7 +499,7 @@ def arcade_top_row(rank, r):
 def arcade_void_confirm(r):
     """[무효] 확인 상자 글"""
     return (f"{r.get('nickname') or NO_NICK}님의 {int(r.get('score') or 0):,}점 판을 무효로 할까요?\n"
-            "이번 주 순위에서 빠져요. 이미 받은 보석은 그대로예요.")
+            "이번 주 순위에서 빠져요. 이미 받은 보석(일일 퀘스트 등)은 그대로예요.")
 
 
 def arcade_voided_text(nickname):

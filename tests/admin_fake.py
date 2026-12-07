@@ -213,7 +213,8 @@ class AdminCloud(FakeCloud):
         return 204, None
 
     def _arcade_config(self, req):
-        """서버 admin_arcade_config: 준 칸만 바꿈 (games 는 게임·칸마다). 모르는 칸·범위 밖·소수는 arcade_config_invalid"""
+        """서버 admin_arcade_config: 준 칸만 바꿈 (games 는 게임·칸마다). 모르는 칸·범위 밖·소수는 arcade_config_invalid.
+        판 보석 칸(gem_score·daily_cap)은 무시하고 daily_cap 0 을 지킴 (20261231000001_arcade_no_gems.sql)"""
         bad = self._guard(req)
         if bad:
             return bad
@@ -222,6 +223,8 @@ class AdminCloud(FakeCloud):
             return err("arcade_config_invalid")
         cur = self.arcade_cfg()
         for ck, v in p.items():
+            if ck in ("gem_score", "daily_cap"):
+                continue
             if ck == "games":
                 if not isinstance(v, dict):
                     return err("arcade_config_invalid")
@@ -241,7 +244,7 @@ class AdminCloud(FakeCloud):
                 if n is None:
                     return err("arcade_config_invalid")
                 cur[ck] = n
-        cur = self.arcade_clean(cur)
+        cur = dict(self.arcade_clean(cur), daily_cap=0)
         if not cur["weekly_bonus"] >= cur["weekly_bonus_2"] >= cur["weekly_bonus_3"]:     # 1등 >= 2등 >= 3등
             return err("arcade_config_invalid")
         if len(json.dumps(cur, ensure_ascii=False)) > 4096:

@@ -1,5 +1,6 @@
-"""오락실 창(ui/windows/arcade)과 단어 소나기 화면 테스트 (offscreen): 우클릭 메뉴, 목록(카드·오늘 받은 보석·순위 펼치기),
-탭(게임 / 명예의 전당), 게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(받은 보석), 창을 닫으면 판 버리기, 우편함 창과 새 우편 안내, 명예의 전당.
+"""오락실 창(ui/windows/arcade)과 단어 소나기 화면 테스트 (offscreen): 우클릭 메뉴, 목록(카드·순위 펼치기, 판 보석 줄 없음),
+탭(게임 / 명예의 전당), 게임 화면(친 단어 맞히기, Space, 멈춤), 결과 화면(보석 없음, 일일 퀘스트 판 수), 창을 닫으면 판 버리기,
+우편함 창과 새 우편 안내, 명예의 전당.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다. 한글 조합(IME)은 offscreen 에서 흉내 낼 수 없어서
 영어 글자로 치고, 조합 중인 글자를 넣는 도우미(with_preedit)는 따로 확인합니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 목록·게임·멈춤·결과·순위·우편함 화면 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/arcade)."""
@@ -138,41 +139,32 @@ class MenuTest(ArcadeUICase):
 
 
 class ListTest(ArcadeUICase):
-    def test_cards_and_today(self):
+    def test_cards_without_gems(self):
         win = self.window()
         aw = self.open(win)
         self.assertEqual(aw.page_name(), "list")
         self.assertEqual(len(aw.cards), len(GAMES))
         self.assertEqual(len(aw.cards), 2)
         t = texts(aw)
-        self.assertIn("오늘 보석 0 / 30", t)
+        self.assertFalse([x for x in t if x.startswith("오늘 보석")], t)     # 판 보석·하루 상한 줄은 없음 (이슈 #162)
         self.assertIn(GAMES[0]["name"], t)
         self.assertIn("이번 주 기록 없음", t)
         self.assertTrue(buttons(aw, "시작"))
         self.shot(aw, "list")
 
-    def test_today_per_card(self):
+    def test_old_arcade_record_not_shown(self):
+        """예전 앱이 남긴 오늘 번 보석(농장 arcade)이 있어도 카드에 보이지 않음"""
         win = self.window()
         win.ctl.game.farm["arcade"] = {"day": kst_day(time.time()), "gems": 12, "claimed": [], "by_game": {"word_rain": 12}}
         aw = self.open(win)
-        self.assertEqual(list(aw.today_lbls), [g["id"] for g in GAMES])
-        lb = aw.today_lbls["word_rain"]
-        self.assertEqual(lb.text(), "오늘 보석 12 / 30")
-        self.assertTrue(aw.cards[0].isAncestorOf(lb))           # 목록 아래 한 줄이 아니라 카드 안
-        self.assertEqual(texts(aw).count("오늘 보석 12 / 30"), 1)
+        self.assertFalse([x for x in texts(aw) if "12 / 30" in x])
+        self.assertFalse(hasattr(aw, "today_lbls"))
 
     def test_open_refreshes_config(self):
         win = self.window()
         with mock.patch.object(win.ctl.start_arcade(), "refresh") as refresh:
             win.open_arcade()
             refresh.assert_called_once()
-
-    def test_today_follows_money(self):
-        win = self.window()
-        aw = self.open(win)
-        win.ctl.arcade_reward(7, "word_rain")
-        APP.processEvents()
-        self.assertIn("오늘 보석 7 / 30", texts(aw))
 
     def test_board_logged_out(self):
         win = self.window()
@@ -261,17 +253,15 @@ class ReviewFixTest(ArcadeUICase):
         APP.processEvents()
         self.assertEqual(aw.expanded, GAME)
 
-    def test_today_still_updates_without_rebuild(self):
+    def test_money_does_not_rebuild(self):
         win = self.window()
         aw = self.open(win)
         before = aw.scroll.widget()
         win.ctl.press(5)
         win.ctl.flush()
+        win.ctl.emit({"money"})
         APP.processEvents()
         self.assertIs(aw.scroll.widget(), before)
-        win.ctl.arcade_reward(3, "word_rain")
-        APP.processEvents()
-        self.assertIn("오늘 보석 3 / 30", texts(aw))
 
     def test_expanded_board_after_reopen_logged_out(self):
         win = self.window()
@@ -327,12 +317,12 @@ class ReviewFixTest(ArcadeUICase):
         self.assertIn("결과를 확인하는 중…", texts(aw))
         self.assertFalse(buttons(aw, "다시"))
         self.assertFalse(buttons(aw, "목록으로"))
-        stale = {"score": aw.last_score + 999, "gems": 4, "rank": None, "best": None, "mode": "local",
-                 "capped": False, "min_seconds": 10, "seconds": 12.0}
+        stale = {"score": aw.last_score + 999, "rank": None, "best": None, "mode": "local",
+                 "min_seconds": 10, "seconds": 12.0, "runs_today": None}
         aw.arcade.finished.emit(stale)                          # 닫은 뒤 늦게 온 지난 판의 답
         APP.processEvents()
         self.assertIn("결과를 확인하는 중…", texts(aw))
-        mine = dict(stale, score=aw.last_score, seconds=aw.last_seconds, gems=0)
+        mine = dict(stale, score=aw.last_score, seconds=aw.last_seconds)
         aw.arcade.finished.emit(mine)
         APP.processEvents()
         self.assertNotIn("결과를 확인하는 중…", texts(aw))
@@ -403,27 +393,27 @@ class GameTest(ArcadeUICase):
         view.advance(5.0)                                       # 오래 멈춘 프레임도 MAX_DT 만큼만
         self.assertAlmostEqual(view.model.elapsed, MAX_DT)
 
-    def test_end_shows_gems(self):
+    def test_end_shows_no_gems(self):
+        """로그인하지 않은 판: 점수와 안내만, 보석은 늘지 않음 (이슈 #162)"""
         win = self.window()
         aw = self.open(win)
         gems = win.ctl.game.gems
         view = self.play(aw)
         self.shot_game(aw, view)
-        view.model.score = 5000                                 # 앱 규칙(로그인 안 함): 5000 // 500 = 10개
+        view.model.score = 5000
         self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result"))
         self.idle()
         self.assertGreaterEqual(view.model.elapsed, 10)
         t = texts(aw)
         self.assertIn("5,000점", t)
-        self.assertIn("보석 10개를 받았어요", t)
-        self.assertIn("로그인하면 주간 순위에 올라가요", t)
-        self.assertIn("오늘 보석 10 / 30", t)
-        self.assertEqual(win.ctl.game.gems, gems + 10)
+        self.assertIn("로그인하면 주간 순위와 일일 퀘스트에 들어가요", t)
+        self.assertFalse([x for x in t if "보석" in x], t)
+        self.assertFalse([x for x in t if "일일 퀘스트)" in x], t)     # 서버 판 수가 없으면 퀘스트 줄 없음
+        self.assertEqual(win.ctl.game.gems, gems)
         self.assertTrue(buttons(aw, "다시"))
         self.shot(aw, "result")
         buttons(aw, "목록으로")[0].click()
         self.assertEqual(aw.page_name(), "list")
-        self.assertIn("오늘 보석 10 / 30", texts(aw))
 
     def shot_game(self, aw, view):
         self.run_until(view, lambda: len(view.model.drops) >= 4)
@@ -477,6 +467,9 @@ class GameTest(ArcadeUICase):
         t = texts(aw)
         self.assertIn("300점", t)
         self.assertTrue(any(x.startswith("이번 주 1등") for x in t), t)
+        self.assertIn("오늘 오락실 1 / 3판 (일일 퀘스트)", t)          # 서버가 센 오늘 판 수 (일일 퀘스트 '오락실 3회 완료')
+        self.assertFalse([x for x in t if "보석" in x], t)
+        self.shot(aw, "result_logged_in")
         buttons(aw, "목록으로")[0].click()
         self.idle()
         self.assertIn("이번 주 최고 300점", texts(aw))
@@ -668,7 +661,6 @@ class TabTest(ArcadeUICase):
         aw = self.open(win)
         t = texts(aw)
         self.assertEqual(len(aw.cards), len(GAMES))
-        self.assertIn("오늘 보석 0 / 30", t)
         self.assertIn(GAMES[0]["name"], t)
         self.assertIsNone(aw.fame_time)
         self.assertNotIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
@@ -682,11 +674,9 @@ class TabTest(ArcadeUICase):
         t = texts(aw)
         self.assertEqual([b.isChecked() for b in aw.tab_btns], [False, True])
         self.assertEqual(aw.cards, [])
-        self.assertEqual(aw.today_lbls, {})
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
-        self.assertIn("보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요", t)
+        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요", t)
         self.assertEqual(buttons(aw, "시작"), [])
-        self.assertNotIn("오늘 보석 0 / 30", t)
         self.shot(aw, "tab_hall")
 
     def test_switch_back_and_forth(self):
@@ -803,7 +793,7 @@ class FameTest(ArcadeUICase):
         t = self.fame_texts(aw)
         self.assertIn("명예의 전당", t)
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
-        self.assertIn("보석은 게임마다 하루 30개까지 · 주간 1~3등 보상(50·30·15)도 게임마다 따로예요", t)
+        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요", t)
         self.assertTrue(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
 
     def test_this_week_and_last_week(self):
@@ -923,9 +913,7 @@ class WhackTest(ArcadeUICase):
         card = aw.cards[1]
         names = [lb.text() for lb in card.findChildren(QLabel)]
         self.assertIn("두더지 잡기", names)
-        lb = aw.today_lbls["whack"]
-        self.assertEqual(lb.text(), "오늘 보석 0 / 30")
-        self.assertTrue(card.isAncestorOf(lb))
+        self.assertFalse([n for n in names if n.startswith("오늘 보석")])
         self.shot(aw, "whack_list")
 
     def test_page_size_stable(self):
@@ -1131,19 +1119,19 @@ class WhackTest(ArcadeUICase):
         self.assertAlmostEqual(seconds, GAME_SECONDS)
         self.assertFalse(view.running)
 
-    def test_result_shows_gems(self):
+    def test_result_without_gems(self):
         win = self.window()
         aw = self.open(win)
         gems = win.ctl.game.gems
         view = self.play_whack(aw)
-        view.model.score = 1500                                 # 앱 규칙(로그인 안 함): 1500 // 500 = 3개
+        view.model.score = 1500
         self.assertTrue(self.run_until(view, lambda: aw.page_name() == "result", limit=1000))
         self.idle()
         t = texts(aw)
         self.assertIn("두더지 잡기", t)
         self.assertIn("1,500점", t)
-        self.assertEqual(win.ctl.game.gems, gems + 3)
-        self.assertIn("오늘 보석 3 / 30", t)
+        self.assertEqual(win.ctl.game.gems, gems)
+        self.assertFalse([x for x in t if "보석" in x], t)
         self.shot(aw, "whack_result")
         buttons(aw, "다시")[0].click()
         self.assertEqual(aw.page_name(), "game")
