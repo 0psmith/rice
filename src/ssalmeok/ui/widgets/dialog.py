@@ -117,12 +117,19 @@ class AppDialog(QDialog):
         return self.choice
 
 
-def choose(parent, title, text, buttons, escape=None):
-    """기다리는 고르기 상자. buttons: [(글자, 값, 모양)] 왼쪽부터. 누른 버튼의 값, Esc 는 escape"""
+def choose_box(parent, title, text, buttons):
+    """고르기 상자를 만들기만 합니다 (띄우지 않음). buttons: [(글자, 값, 모양)] 또는 [(글자, 값, 모양, 누를 수 있는지)] 왼쪽부터"""
     box = AppDialog(parent, title, text)
-    for b_text, value, obj in buttons:
-        box.add_button(b_text, value, obj)
-    got = box.ask()
+    for b in buttons:
+        btn = box.add_button(b[0], b[1], b[2])
+        if len(b) > 3 and not b[3]:
+            btn.setEnabled(False)               # 예: 코인이 모자란 쪽 (상점 기간제/영구 고르기)
+    return box
+
+
+def choose(parent, title, text, buttons, escape=None):
+    """기다리는 고르기 상자. buttons: [(글자, 값, 모양)] 왼쪽부터 (네 번째 칸 False 면 그 버튼을 막음). 누른 버튼의 값, Esc 는 escape"""
+    got = choose_box(parent, title, text, buttons).ask()
     return escape if got is None else got
 
 

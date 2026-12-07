@@ -328,6 +328,14 @@ SHOP_CASES = [
     ("basket_1900", _farm(coins=10 ** 7, effects=["rain", "snow"], basket={"cap": 1900, "crops": {}}), 0, [], [], None),
     ("basket_max", _farm(coins=10, skins=["blue"], skin="blue", fonts=["galmuri"], font="galmuri",
                          basket={"cap": 2000, "crops": {}}), 0, [], ["galmuri"], None),
+    # 기간제 (이슈 #159): 빌려 쓰는 중인 스킨(고른 것·안 고른 배경)·효과는 '기간제 · N일 남음', 안 산 것은 가격 위에 기간제 값
+    ("rented", _farm(coins=31500), 0,
+     [{"op": "wait", "secs": 100.0}, {"op": "rent", "kind": "skin", "id": "pink"}, {"op": "skin", "id": "pink"},
+      {"op": "rent", "kind": "effect", "id": "snow"}, {"op": "rent", "kind": "skin", "id": "spring"},
+      {"op": "wait", "secs": 3 * 86400 + 7200.0}], [], None),
+    # 기간이 끝난 기록을 읽음: 칸은 남아도 안 가진 것, 고른 스킨은 화면에서 기본
+    ("rent_ended", _farm(coins=20000, skin="pink", rent={"skin": {"pink": 5}, "effect": {"rain": 5}}), 0,
+     [{"op": "wait", "secs": 60.0}], [], None),
 ]
 
 
@@ -351,10 +359,11 @@ def build_shop():
             for k, ok in keep.items():
                 FONT_BY_ID[k]["ok"] = ok
             f = game.farm
-            owned = {"skins": [x["id"] for x in cosmetics.owned_skins(f)],
-                     "skins_art": [x["id"] for x in cosmetics.owned_skins(f, _has_art, True)],
-                     "skins_plain": [x["id"] for x in cosmetics.owned_skins(f, _has_art, False)],
-                     "effects": [x["id"] for x in cosmetics.owned_effects(f)],
+            now = game.wall()                       # 기간 중인 기간제도 가진 것 (설정 창과 같음)
+            owned = {"skins": [x["id"] for x in cosmetics.owned_skins(f, now=now)],
+                     "skins_art": [x["id"] for x in cosmetics.owned_skins(f, _has_art, True, now)],
+                     "skins_plain": [x["id"] for x in cosmetics.owned_skins(f, _has_art, False, now)],
+                     "effects": [x["id"] for x in cosmetics.owned_effects(f, now)],
                      "fonts": [x["id"] for x in cosmetics.owned_fonts(f)]}
         cases.append({"name": name, "farm": start, "total": total, "pre": pre, "font_bad": bad, "preview": preview,
                       "has_art": [s["id"] for s in content.items("skin") if _has_art(s["id"])], "items": items,

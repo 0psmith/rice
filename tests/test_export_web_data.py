@@ -107,7 +107,8 @@ class ExportWebDataTest(unittest.TestCase):
 
     def test_cosmetics_have_relative_files_only(self):
         d = self.data
-        self.assertEqual(d["defaults"], {"DEFAULT_SKIN": "green", "DEFAULT_FONT": "default"})
+        self.assertEqual(d["defaults"], {"DEFAULT_SKIN": "green", "DEFAULT_FONT": "default", "RENT_PRICE": 10000,
+                                         "RENT_DAYS": 7, "RENT_SECS": 7 * 86400, "RENT_KINDS": ["skin", "effect"]})
         by_id = {s["id"]: s for s in d["skins"]}
         self.assertEqual(by_id["green"]["files"], {"normal": None, "mini": None})
         self.assertEqual(by_id["study"]["files"]["normal"], "skins/study_normal_sheet.png")

@@ -90,6 +90,10 @@ export interface FarmConsts {
   BOOST_UNTIL_MAX: number
   /** 농장 boosts 레벨 부스터 배수의 상한 (모양 확인용, 파이썬 farm.BOOST_MULT_MAX) */
   BOOST_MULT_MAX: number
+  /** 농장 rent 의 칸 (파이썬 farm.RENT_KINDS: 기간제 스킨·효과, 이슈 #159) */
+  RENT_KINDS: string[]
+  /** 농장 rent 끝나는 시각(epoch 초)의 상한 (파이썬 farm.RENT_UNTIL_MAX) */
+  RENT_UNTIL_MAX: number
   /** 코인 값의 상한 (바구니 작물마다의 coins, life.coins. 파이썬 farm.COIN_MAX) */
   COIN_MAX: number
   /** 농장 'table': 지금 레벨디자인 표의 판 번호 (파이썬 farm.TABLE_VERSION, 이슈 #153) */
@@ -159,4 +163,12 @@ export const GACHA: GachaConsts = raw.gacha
 /** 농장 arcade 를 정리할 때 쓰는 숫자 */
 export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade
 export const BASKET: BasketConsts = raw.basket as BasketConsts
-export const DEFAULTS: { DEFAULT_SKIN: string; DEFAULT_FONT: string } = raw.defaults
+/** 기본 스킨·글꼴과 기간제 숫자 (core/balance/cosmetics.py: RENT_PRICE 기본 기간제 값, RENT_DAYS·RENT_SECS 한 번에 늘어나는 기간, 이슈 #159) */
+export const DEFAULTS: {
+  DEFAULT_SKIN: string
+  DEFAULT_FONT: string
+  RENT_PRICE: number
+  RENT_DAYS: number
+  RENT_SECS: number
+  RENT_KINDS: string[]
+} = raw.defaults

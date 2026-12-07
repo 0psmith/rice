@@ -102,6 +102,10 @@ def _buy(d):
     name = ITEM_NAMES.get(item, str(item or "물건"))
     if d.get("id"):
         name = f"{name} {d['id']}"
+    if d.get("term") == "rent":                 # 스킨·효과 기간제/영구 (이슈 #159, 이 칸이 없으면 예전 기록: 영구)
+        name = f"{name} (기간제 {int(d.get('days') or 0)}일)" if d.get("days") else f"{name} (기간제)"
+    elif d.get("term") == "perm":
+        name = f"{name} (영구)"
     cur = "보석" if d.get("cur") == "gem" else "코인"
     return f"구매 · {name} · {cur} {_n(d.get('price', 0))} 씀", f"코인 {_pair(d.get('coins'))} · 보석 {_pair(d.get('gems'))}"
 

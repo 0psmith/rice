@@ -5,7 +5,7 @@
 // game 은 읽기만 합니다 (사기는 Game.buy / buyLevelBoost / buySlot 을 화면이 session.act 로 부름).
 import type { ContentTables, ItemOf } from '../core/content'
 import { BASKET, DEFAULTS, GACHA } from '../core/data'
-import type { Farm } from '../core/farm'
+import { type Farm, lookSkin, ownedLooks } from '../core/farm'
 import { BOOSTS, type Game, LEVEL_BOOSTS } from '../core/game'
 import { levelOf } from '../core/levels'
 import { commas } from '../ui/view'
@@ -42,6 +42,8 @@ export interface ShopRow {
   cur: Currency
   /** 살 수 있을 때 가격 위에 붙는 작은 글 */
   tag: string
+  /** 기간제 값 또는 null (스킨·효과 줄만, 이슈 #159). 있으면 [구매]가 기간제/영구 고르기, price 는 영구 값 */
+  rent: number | null
 }
 
 /** 탭에 보일 줄: 가격·살 수 있는지·열쇠·미리보기 중인지까지 (파이썬 tab_items 의 row) */
@@ -83,10 +85,12 @@ export function itemKey(act: string, arg: RowArg): [string, RowArg] {
 }
 
 // ---------- 꾸미기 상태 (view/cosmetics.py) ----------
-/** 'locked'(안 삼) / 'using'(사용 중) / 'owned'(산 것) */
-export function skinState(farm: Farm, sid: string): 'locked' | 'using' | 'owned' {
-  if (!farm.skins.includes(sid)) return 'locked'
-  return sid === farm.skin ? 'using' : 'owned'
+// 기간제 스킨·효과(농장 rent, 이슈 #159)는 now(서버 시각 추정값 epoch 초, 화면은 Game.wall())를 줄 때만 기간 중인 것을 가진 것으로 봅니다.
+// now 를 주지 않으면 영구로 가진 것만 봅니다.
+/** 'locked'(안 삼) / 'using'(사용 중: 화면에 입힌 스킨) / 'owned'(산 것) */
+export function skinState(farm: Farm, sid: string, now: number | null = null): 'locked' | 'using' | 'owned' {
+  if (!ownedLooks(farm, 'skin', now).includes(sid)) return 'locked'
+  return sid === lookSkin(farm, now) ? 'using' : 'owned'
 }
 
 /** 'missing'(글꼴 파일을 못 불러옴) / 'locked' / 'using' / 'owned' */
@@ -96,8 +100,31 @@ export function fontState(farm: Farm, tables: ContentTables, fid: string): 'miss
   return fid === farm.font ? 'using' : 'owned'
 }
 
-export function effectOwned(farm: Farm, eid: string): boolean {
-  return (farm.effects ?? []).includes(eid)
+/** 효과를 가졌는지 (now 를 주면 기간 중인 기간제도) */
+export function effectOwned(farm: Farm, eid: string, now: number | null = null): boolean {
+  return ownedLooks(farm, 'effect', now).includes(eid)
+}
+
+// ---------- 기간제 글자 (이슈 #159, 파이썬 view/cosmetics.py) ----------
+/** 기간제 줄 설명 앞에 붙는 글 */
+export const RENT_TAG = '기간제'
+
+/** 남은 기간 글: 하루 이상이면 'N일 남음', 한 시간 이상이면 'N시간 남음', 아니면 'N분 남음' (모두 올림. 끝났으면 '기간 끝남') */
+export function rentLeftText(secs: number): string {
+  if (secs <= 0) return '기간 끝남'
+  if (secs >= 86400) return `${Math.ceil(secs / 86400)}일 남음`
+  if (secs >= 3600) return `${Math.ceil(secs / 3600)}시간 남음`
+  return `${Math.max(1, Math.ceil(secs / 60))}분 남음`
+}
+
+/** 기간제 줄 설명: '기간제 · 3일 남음' (extra 가 있으면 ' · ' 로 이어 붙임) */
+export function rentDesc(secs: number, extra = ''): string {
+  return [RENT_TAG, rentLeftText(secs), extra].filter((s) => s).join(' · ')
+}
+
+/** 상점 줄 가격 위의 작은 글: '기간제 7일 10,000코인' (아래 가격은 영구 값) */
+export function rentTag(rentPrice: number): string {
+  return `${RENT_TAG} ${DEFAULTS.RENT_DAYS}일 ${commas(rentPrice)}코인`
 }
 
 /** 설정 화면 목록에 가진 것이 하나도 없을 때 보이는 안내 한 줄 */
@@ -110,16 +137,18 @@ export function ownedSkins(
   tables: ContentTables,
   hasArt: ((sid: string) => boolean) | null = null,
   withArt: boolean | null = null,
+  now: number | null = null,
 ): ItemOf<'skin'>[] {
-  const have = new Set([...farm.skins, DEFAULTS.DEFAULT_SKIN])
+  const have = new Set([...ownedLooks(farm, 'skin', now), DEFAULTS.DEFAULT_SKIN])
   return tables
     .listed('skin', have)
     .filter((s) => have.has(s.id) && (withArt === null || !!(hasArt as (sid: string) => boolean)(s.id) === withArt))
 }
 
-/** 설정 화면에 보일 효과: 가진 것만(지금 표 순서) */
-export function ownedEffects(farm: Farm, tables: ContentTables): ItemOf<'effect'>[] {
-  return tables.listed('effect', farm.effects ?? []).filter((e) => effectOwned(farm, e.id))
+/** 설정 화면에 보일 효과: 가진 것만(지금 표 순서). now 를 주면 기간 중인 기간제도 */
+export function ownedEffects(farm: Farm, tables: ContentTables, now: number | null = null): ItemOf<'effect'>[] {
+  const have = ownedLooks(farm, 'effect', now)
+  return tables.listed('effect', have).filter((e) => have.includes(e.id))
 }
 
 /** 설정 화면에 보일 글꼴: 가진 것만(지금 표 순서). 기본 글꼴은 늘 가진 것으로 봅니다.
@@ -148,7 +177,7 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   const lv = levelOf(game.exp)
   const out: ShopEntry[] = []
   const row = (name: string, desc: string, act: string, arg: RowArg = null, extra: Partial<ShopRow> = {}): void => {
-    out.push(['row', { name, desc, act, arg, note: '', btn: '', swatch: null, crop: null, sample: null, cur: 'coin', tag: '', ...extra }])
+    out.push(['row', { name, desc, act, arg, note: '', btn: '', swatch: null, crop: null, sample: null, cur: 'coin', tag: '', rent: null, ...extra }])
   }
 
   const newCrops = t.cropRows().filter((c) => !c.hidden && game.cropState(c.name) === null)
@@ -220,13 +249,26 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
     { note: price !== null ? '' : '최대', cur: 'gem' },
   )
 
+  const now = game.wall() // 기간제(이슈 #159)는 서버 시각 추정값으로 기간 중인지 봄
+  /** [기간제 값 또는 null, 기간제로 남은 초: 영구로 가졌거나 기간 중이 아니면 0] */
+  const rentOf = (kind: 'skin' | 'effect', iid: string): [number | null, number] => [
+    game.rentPrice(kind, iid),
+    game.rented(kind, iid) ? game.rentLeft(kind, iid) : 0,
+  ]
   const skinRows = (withArt: boolean): void => {
-    for (const s of t.listed('skin', farm.skins)) {
+    for (const s of t.listed('skin', game.ownedIds('skin'))) {
       if (!!hasArt(s.id) !== withArt) continue
       const swatch = skinSwatch(s)
-      const state = skinState(farm, s.id)
-      if (state === 'locked') {
-        row(s.data.name, withArt ? '화면 전체 색과 배경 그림이 바뀌어요' : '화면 전체 색이 바뀌어요', 'skin', s.id, { swatch })
+      const state = skinState(farm, s.id, now)
+      const [rp, left] = rentOf('skin', s.id)
+      const tag = rp ? rentTag(rp) : ''
+      if (left > 0) {
+        // 기간제로 기간 중: 또 사면 연장, 영구로 살 수도 있음
+        const using = state === 'using'
+        const note = using && game.priceFor('skin', s.id) === null ? '사용 중' : ''
+        row(s.data.name, rentDesc(left, using ? '지금 쓰고 있어요' : ''), 'skin', s.id, { note, swatch, tag, rent: rp })
+      } else if (state === 'locked') {
+        row(s.data.name, withArt ? '화면 전체 색과 배경 그림이 바뀌어요' : '화면 전체 색이 바뀌어요', 'skin', s.id, { swatch, tag, rent: rp })
       } else if (state === 'using') {
         row(s.data.name, '지금 쓰고 있어요', 'equip', s.id, { note: '사용 중', swatch })
       } else {
@@ -239,9 +281,12 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   out.push(['header', 'background', '배경']) // 배경 스킨만 (효과는 아래 '효과' 탭)
   skinRows(true)
   out.push(['header', 'effect', '효과'])
-  for (const e of t.listed('effect', farm.effects ?? [])) {
-    if (!effectOwned(farm, e.id)) row(e.data.name, '화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)', 'effect', e.id)
-    else row(e.data.name, '설정의 효과 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
+  for (const e of t.listed('effect', game.ownedIds('effect'))) {
+    const [rp, left] = rentOf('effect', e.id)
+    const tag = rp ? rentTag(rp) : ''
+    if (effectOwned(farm, e.id)) row(e.data.name, '설정의 효과 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
+    else if (left > 0) row(e.data.name, rentDesc(left, '설정의 효과 탭에서 켜고 끌 수 있어요'), 'effect', e.id, { tag, rent: rp })
+    else row(e.data.name, '화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)', 'effect', e.id, { tag, rent: rp })
   }
   out.push(['header', 'font', '글꼴'])
   for (const f of t.listed('font', farm.fonts)) {
@@ -278,13 +323,14 @@ export function tabItems(game: Game, tab: number, hasArt: (sid: string) => boole
     if (entry[0] === 'row') {
       const r = entry[1]
       const price = rowPrice(game, r.act, r.arg)
+      const need = r.rent === null || price === null ? price : Math.min(price, r.rent) // 기간제가 더 싸면 그것만 돼도 누름
       const act = r.act as keyof Preview
       items.push([
         'row',
         {
           ...r,
           price,
-          can_buy: price === null ? null : have[r.cur] >= price,
+          can_buy: price === null ? null : have[r.cur] >= (need as number),
           key: itemKey(r.act, r.arg),
           previewing: Object.hasOwn(pv, act) && pv[act] === r.arg,
         },

@@ -44,6 +44,10 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
                             (Game.basket_used / basket_cap / basket_free / basket_value / basket_price, 최대면 price null)
   table_moved            -> Game.table_moved                        결과: 바로 앞 load·season 이 레벨디자인 v1 기록을 v2 로 옮긴 결과
                             {"crops": [회수한 작물], "coins": 환불} / null (이미 옮긴 기록). 웹은 game.tableMoved
+  rent{kind, id}         -> Game.rent(kind, id)                     결과: 기간제로 샀으면 true (이슈 #159)
+  rent_end               -> Game.pop_ended_rent()                   결과: 끝나서 칸에서 뺀 [[종류, id]]
+  look{kind, id}         -> 기간제 상태                              결과: {"owns", "rented", "left", "price", "ids", "skin"}
+                            (Game.owns / rented / rent_left / rent_price / owned_ids / skin_id)
 
 [시계] 가짜 시계 하나가 Game 의 wall 시계와 단조 시계(mono), 퀘스트 하루 경계(day_clock)를 겸합니다. 0.0 에서 시작하고 wait 가 앞으로만 옮깁니다.
   퀘스트 날짜는 이 시계의 한국 시간 날짜입니다 (0.0 은 1970-01-01, 86400 초를 기다리면 다음 날).
@@ -739,6 +743,49 @@ def quest_counters():
     return scene(farm, steps, rng=rng)
 
 
+def RENT(kind, iid):
+    return {"op": "rent", "kind": kind, "id": iid}
+
+
+def LOOK(kind, iid):
+    """기간제 상태 한눈에: 가졌는지·기간제인지·남은 초·기간제 값, 지금 가진 id 목록, 화면에 입힐 스킨"""
+    return {"op": "look", "kind": kind, "id": iid}
+
+
+RENT_END = {"op": "rent_end"}
+
+
+def farm_rent():
+    """기간제 스킨·효과(rent, 이슈 #159): 정리 규칙(없음·망가짐·종류마다·줄마다 이상한 값·모르는 칸, 끝난 것·모르는 id 도 남김,
+    영구로 가진 id 는 뺌, 고른 스킨은 기간제 칸에 있으면 남김), 사기(코인, 7일, 정수 초)·연장(남은 기간에 더함)·영구로 사면 칸에서 뺌·
+    코인 부족·값 0 인 기본 스킨·글꼴은 기간제 없음, 기간 중에는 가진 것으로 보이고 끝나면 켜 있던 동안 본 것만 칸에서 빠지며 고른 스킨은 기본으로,
+    끝난 칸을 읽으면(다시 켬) 칸은 그대로 두고 화면 스킨만 기본, 시즌 초기화에도 남음"""
+    cases = [{}, {"rent": None}, {"rent": "x"}, {"rent": []}, {"rent": {}},
+             {"rent": {"skin": {"pink": 604800, "neon_x": 5}, "effect": {"snow": 100.9}, "junk": 1}},
+             {"rent": {"skin": "x", "effect": None}},
+             {"rent": {"skin": {"Bad!": 5, "blue": -1, "lemon": "5", "paper": True, "yellow": 10 ** 11 + 1}}},
+             {"skins": ["green"], "skin": "pink", "rent": {"skin": {"pink": 5}}},
+             {"skins": ["green"], "skin": "pink"},
+             {"skins": ["green", "pink"], "skin": "pink", "rent": {"skin": {"pink": 5}}},
+             {"effects": ["snow"], "rent": {"effect": {"snow": 5, "rain": 5}}}]
+    base = {"coins": 50000, "crops": [crop("데이지")]}
+    week = 7 * 86400
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        WAIT(100.5), RENT("skin", "pink"), LOOK("skin", "pink"), SKIN("pink"),       # 기간제로 사서 고름
+        WAIT(3600.0), RENT("skin", "pink"), LOOK("skin", "pink"),                     # 기간 중 또 사면 연장
+        RENT("effect", "snow"), LOOK("effect", "snow"),
+        RENT("skin", "green"), RENT("font", "dunggeun"), RENT("skin", "nope"),        # 기간제 없음
+        B("skin", "pink"), LOOK("skin", "pink"), RENT("skin", "pink"),                # 영구로 사면 칸에서 빠지고 더 못 빌림
+        RENT("skin", "blue"), SKIN("blue"), WAIT(week + 1.0), LOOK("skin", "blue"), RENT_END, LOOK("skin", "blue"),
+        RENT_END,
+        {"op": "load", "total": 0, "data": dict(base, coins=5, skins=["green"], skin="lemon",
+                                                rent={"skin": {"lemon": 10}, "effect": {"rain": 10 ** 7}})},
+        LOOK("skin", "lemon"), LOOK("effect", "rain"), RENT_END, RENT("skin", "paper"),   # 끝난 칸은 그대로, 코인 부족
+        {"op": "season", "n": 2}, LOOK("effect", "rain"),
+    ]
+    return scene(farm_with(**copy.deepcopy(base)), steps)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -760,6 +807,7 @@ SCENARIOS = {
     "farm_table": farm_table,
     "farm_quest": farm_quest,
     "quest_counters": quest_counters,
+    "farm_rent": farm_rent,
 }
 
 
@@ -826,6 +874,14 @@ def apply(game, clock, step):
                 "value": game.basket_value(), "price": game.basket_price()}
     if op == "table_moved":
         return game.table_moved
+    if op == "rent":
+        return game.rent(step["kind"], step["id"])
+    if op == "rent_end":
+        return [list(x) for x in game.pop_ended_rent()]
+    if op == "look":
+        k, i = step["kind"], step["id"]
+        return {"owns": game.owns(k, i), "rented": game.rented(k, i), "left": game.rent_left(k, i),
+                "price": game.rent_price(k, i), "ids": game.owned_ids(k), "skin": game.skin_id()}
     raise ValueError(f"모르는 단계: {op}")
 
 

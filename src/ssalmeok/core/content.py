@@ -117,6 +117,28 @@ def _price(v, errors):
     return n
 
 
+def _rent_price(v, errors):
+    n = _int(v)
+    if n is None or n < 0:
+        errors.append("기간제 가격은 0 이상의 정수로 적어 주세요 (0 이면 기간제로 팔지 않아요)")
+        return 0
+    if n > MAX_PRICE:
+        errors.append("기간제 가격이 너무 커요")
+    return n
+
+
+def rent_price_of(kind, id):
+    """기간제(RENT_DAYS 일) 값 (이슈 #159). 기간제로 팔지 않으면 None: 스킨·효과가 아님, 표에 없음, 숨김, 값(price)이 0(기본 스킨 등),
+    rent_price 가 0. rent_price 가 없는 항목은 RENT_PRICE."""
+    if kind not in _cos.RENT_KINDS or not sellable(kind, id):
+        return None
+    e = get(kind, id)
+    price, rent = _int(e.get("price")), _int(e.get("rent_price", _cos.RENT_PRICE))
+    if not price or price < 0 or not rent or rent < 0:
+        return None
+    return rent
+
+
 # ---------- 정보 검사 ----------
 def validate(kind, data, id=None):
     """종류별 정보(data)를 검사하고 정리합니다. (정리한 data, 문제 글 목록). 문제가 없으면 목록이 비어 있습니다.
@@ -130,6 +152,8 @@ def validate(kind, data, id=None):
         clean = _validate_crop(data, errors)
     else:
         clean = {"name": _name(data.get("name"), MAX_NAME, errors), "price": _price(data.get("price"), errors)}
+        if kind in _cos.RENT_KINDS:                 # 기간제 값 (이슈 #159): 없으면 기본값, 0 이면 기간제로 팔지 않음
+            clean["rent_price"] = _rent_price(data.get("rent_price", _cos.RENT_PRICE), errors)
         if kind == "skin":
             clean["colors"] = _colors(data.get("colors"), errors)
         elif kind == "effect":
@@ -424,6 +448,8 @@ def _entry_data(kind, e):
         return {"name": e["name"], "unlock": e["unlock"], "price": e["price"], "steps": list(e["steps"]),
                 "levels": [list(x) for x in e["levels"]]}
     out = {"name": e["name"], "price": e["price"]}
+    if kind in _cos.RENT_KINDS:
+        out["rent_price"] = e.get("rent_price", _cos.RENT_PRICE)
     if kind == "skin":
         out["colors"] = dict(e["colors"])
     elif kind == "effect":

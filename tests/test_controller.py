@@ -331,6 +331,7 @@ class RefreshTest(WindowCase):
         win = self.window(coins=10**6)
         win.open_shop()
         shop = win.shop_win
+        shop.ask_term = lambda act, arg: "perm"     # 기간제/영구 고르기 상자 대신 (이슈 #159)
         shop.select_tab(SHOP_TAB_SECTIONS.index("color"))
         shop.press_buy("skin", "pink")
         APP.processEvents()

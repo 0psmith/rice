@@ -244,10 +244,10 @@ export class App {
     if (screen !== this.screen) this.show(screen)
     if (screen === 'farm') {
       const g = this.game
-      const look = `${g.farm.skin}|${g.farm.font}|${this.tables.generation}`
+      const look = `${g.skinId()}|${g.farm.font}|${this.tables.generation}`
       if (all || kinds.has('look') || look !== this.look) {
         this.look = look
-        applySkinColors(this.root, this.tables, g.farm.skin)
+        applySkinColors(this.root, this.tables, g.skinId())
         applyFont(this.root, this.tables, g.farm.font)
       }
       const k: ReadonlySet<Refresh> = all ? new Set<Refresh>(['all']) : kinds

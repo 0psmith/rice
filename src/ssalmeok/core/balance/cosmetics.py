@@ -87,6 +87,15 @@ EFFECT_BY_ID = {e["id"]: e for e in EFFECTS}
 DEFAULT_SKIN = SKINS[0]["id"]
 SKIN_BY_ID = {s["id"]: s for s in SKINS}
 
+# ---------- 기간제 (이슈 #159) ----------
+# 스킨(색상·배경)과 효과는 RENT_DAYS 일 동안만 쓰는 기간제로도 삽니다 (글꼴은 영구만). 기간제 값은 항목마다 서버 콘텐츠의
+# rent_price 로 바꿀 수 있고(core/content.py, 0 이면 기간제로 팔지 않음), 없으면 RENT_PRICE. 값이 0 인 항목(기본 스킨)은 기간제가 없습니다.
+# 기간 중에 또 기간제로 사면 남은 기간에 RENT_DAYS 일을 더하고, 영구로 사면 영구 값 그대로이고 기간제 표시는 지웁니다.
+RENT_KINDS = ("skin", "effect")
+RENT_PRICE = 10000
+RENT_DAYS = 7
+RENT_SECS = RENT_DAYS * 24 * 3600
+
 # ---------- 글꼴 / 크기 ----------
 FONT_DIR = "fonts"             # 글꼴 파일 폴더 (.py 옆, 빌드 때 --add-data "fonts;fonts")
 # 글꼴 목록. file이 있으면 프로그램이 켜질 때 윈도우에 임시로 등록합니다 (설치 필요 없음).

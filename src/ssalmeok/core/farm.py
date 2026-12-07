@@ -63,7 +63,17 @@ sell 판매 동작 수)과 그날 처음 본 counts.keys(keys0, 타자 진행도
 basket_full 바구니를 꽉 채운 적 있음). 날짜가 바뀌면 Game.quest_roll 이 새로 셉니다. 받은 기록은 서버에 있으므로 이 칸이 되돌아가도
 다시 받지 못합니다. n 의 칸·seen 의 값은 모르는 것도 이름 모양([a-z][a-z0-9_]{0,31})이면 남깁니다(종류가 늘어도 지우지 않게).
 시즌 초기화에도 남고(SEASON_KEEP), 예전 저장 파일(항목 없음)은 빈 기본값(fit_quest 가 지금 농장에서 seen 을 채움).
-이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈: 잃는 것은 오늘 진행도뿐)."""
+이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈: 잃는 것은 오늘 진행도뿐).
+
+'rent' {"skin": {스킨 id: 끝나는 시각}, "effect": {효과 id: 끝나는 시각}}: 기간제로 가진 스킨·효과 (이슈 #159).
+끝나는 시각은 epoch 초(정수로 내림)이고 PC·웹 모두 서버 시각 추정값(Game.wall)으로 적고 비교합니다 (boosts 와 같음).
+기간제로 가진 것은 영구 목록(skins / effects)에 넣지 않고 이 칸에만 둡니다: 이 칸을 모르는 예전 앱이 칸을 버려도 기간제가 사라질 뿐
+영구로 남지 않게. 기간 중인지(rent_active, owned_looks, look_skin)는 늘 지금 시각으로 보고, 여기서는 모양만 봅니다(_read_rent):
+id 는 콘텐츠 id 모양, 끝나는 시각은 boost_until 과 같은 규칙. 이미 끝났거나 표에 없는 id 도 지우지 않습니다(켤 때 지우면 껐다 켠
+것만으로 기록이 바뀌어 동기화 충돌이 생김, boosts 와 같은 까닭). 영구로도 가진 id 는 조용히 뺍니다. 고른 스킨(skin)은 영구 목록이나
+이 칸에 있으면 그대로 둡니다(끝난 기간제면 화면만 기본 스킨, look_skin). 끝난 것은 그 순간을 본 Game 이 칸에서 빼고 고른 스킨을
+기본으로 돌립니다(Game.pop_ended_rent). 시즌 초기화에도 남습니다(SEASON_KEEP, 값을 내고 산 짧은 효과). 예전 저장 파일(항목 없음)은 빈 것.
+이 항목을 모르는 예전 앱은 읽을 때 버립니다 (boosts 와 같은 알고 있는 빈틈: 기간제로 산 것이 그 앱에서는 사라짐)."""
 import copy
 import math
 import re
@@ -71,7 +81,7 @@ import re
 from ssalmeok.core.balance import level_design as _design
 from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP
 from ssalmeok.core.balance.basket import BASKET_LEVEL_MAX, BASKET_MAX, BASKET_SANE_MAX, BASKET_START, BASKET_STEP
-from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, SKIN_BY_ID
+from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, RENT_KINDS, SKIN_BY_ID
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
 from ssalmeok.core.balance.legacy_v1 import LEGACY_BY_NAME, refund_of
@@ -97,6 +107,8 @@ LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코�
 BOOST_KINDS = ("crop", "level")     # 농장 'boosts' 의 칸 (작물 부스트, 레벨 부스터)
 BOOST_UNTIL_MAX = 10 ** 11          # 'boosts' 끝나는 시각(epoch 초)의 상한. 넘으면 이상한 값 (서기 5000년 무렵)
 BOOST_MULT_MAX = 100                # 'boosts' 레벨 부스터 배수의 상한 (모양 확인용. 켤지는 Game 이 규칙 표로 봄)
+RENT_UNTIL_MAX = BOOST_UNTIL_MAX    # 'rent' 끝나는 시각(epoch 초)의 상한 (boosts 와 같음)
+RENT_LIST = {"skin": "skins", "effect": "effects"}   # 'rent' 의 종류 -> 영구로 가진 목록 칸
 LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 상한은 coins 가 COIN_MAX, gems 가 COUNT_MAX
 LIFE_MAX = {"coins": COIN_MAX, "gems": COUNT_MAX}
 TABLE_VERSION = 2                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v2, 이슈 #153). 없거나 더 작으면 fit_table 이 옮김
@@ -148,11 +160,60 @@ def new_farm():
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
             "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "boosts": new_boosts(), "quest": new_quest(),
-            "table": TABLE_VERSION}
+            "table": TABLE_VERSION, "rent": new_rent()}
 
 
 def new_boosts():
     return {}
+
+
+def new_rent():
+    return {k: {} for k in RENT_KINDS}
+
+
+def fit_rent(farm):
+    """농장 'rent' 가 없거나 모양이 이상하면 빈 것으로 채웁니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게).
+    farm 을 그 자리에서 고치고 rent dict 를 돌려줍니다. 안의 값은 clean_farm 이 정리했다고 봅니다."""
+    r = farm.get("rent")
+    if not isinstance(r, dict):
+        r = farm["rent"] = new_rent()
+    for k in RENT_KINDS:
+        if not isinstance(r.get(k), dict):
+            r[k] = {}
+    return r
+
+
+def rent_until(farm, kind, id):
+    """기간제 id 의 끝나는 시각 (정수 초) 또는 None (기간제로 산 적이 없음, 모양이 이상함)"""
+    r = farm.get("rent") if isinstance(farm, dict) else None
+    m = r.get(kind) if isinstance(r, dict) else None
+    v = m.get(id) if isinstance(m, dict) and isinstance(id, str) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def rent_active(farm, kind, id, now):
+    """기간제 id 가 지금(now, 서버 시각 추정값 epoch 초) 기간 중인지. now 가 None 이면 False (영구만 볼 때)"""
+    until = rent_until(farm, kind, id)
+    return until is not None and now is not None and until > now
+
+
+def owned_looks(farm, kind, now=None):
+    """가진 스킨·효과 id 목록 (kind: 'skin' / 'effect'): 영구로 가진 것(목록 순서) 뒤에 지금 기간 중인 기간제(칸 순서).
+    now 가 None 이면 영구만 (보유 통계는 영구만 셈, 이슈 #159)."""
+    out = list(farm.get(RENT_LIST[kind]) or [])
+    r = farm.get("rent") if now is not None else None
+    for i in (r.get(kind) or {}) if isinstance(r, dict) and isinstance(r.get(kind), dict) else ():
+        if i not in out and rent_active(farm, kind, i, now):
+            out.append(i)
+    return out
+
+
+def look_skin(farm, now=None):
+    """화면에 입힐 스킨 id: 고른 스킨(skin)을 영구로 가졌거나 지금 기간 중이면 그것, 아니면(기간제가 끝남) 기본 스킨"""
+    s = farm.get("skin")
+    if s in (farm.get("skins") or ()) or rent_active(farm, "skin", s, now):
+        return s
+    return DEFAULT_SKIN
 
 
 def fit_boosts(farm):
@@ -323,10 +384,10 @@ def fit_counts(farm, total):
 
 # 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
 # 총 키 입력 횟수(Game.total, 농장 밖)는 0. 평생 횟수(counts)·평생 누적(life)·진행 중인 부스트(boosts, 값을 내고 산 짧은 효과)는 남깁니다.
-# 퀘스트 진행도(quest)도 남깁니다 (seen 은 평생 표시, 일일 카운터는 날짜로만 바뀜).
+# 퀘스트 진행도(quest)도 남깁니다 (seen 은 평생 표시, 일일 카운터는 날짜로만 바뀜). 기간제 스킨·효과(rent)도 스킨·효과처럼 남깁니다.
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
                "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life", "boosts",
-               "quest")
+               "quest", "rent")
 
 
 def season_of(farm):
@@ -711,6 +772,35 @@ def _read_boosts(d, problems):
     return out
 
 
+def _read_rent(d, problems):
+    """기간제 {"skin": {id: 끝나는 시각}, "effect": {...}}. 없으면(예전 저장 파일) 빈 것. dict 가 아니면 빈 것으로 하고 problems 에 'rent'.
+    종류 칸이 dict 가 아니면 그 칸만 빈 것('rent.<종류>', null 은 없는 것과 같음). id 는 콘텐츠 id 모양(ID_RE)의 글자, 끝나는 시각은
+    boost_until 규칙(0 이상 RENT_UNTIL_MAX 이하의 수, 아래로 내린 정수 초)이어야 하고 아니면 그 줄만 빼고 'rent.<종류>.<id>'.
+    이미 끝난 것·표에 없는 id 도 모양이 맞으면 남깁니다 (기간 중인지는 지금 시각으로 봄). 모르는 칸은 조용히 뺍니다.
+    영구로도 가진 id 는 clean_farm_report 가 뺍니다."""
+    raw = d.get("rent")
+    out = new_rent()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("rent")
+        return out
+    for kind in RENT_KINDS:
+        m = raw.get(kind)
+        if m is None:
+            continue
+        if not isinstance(m, dict):
+            problems.append(f"rent.{kind}")
+            continue
+        for i, v in m.items():
+            until = boost_until(v)                  # RENT_UNTIL_MAX 는 BOOST_UNTIL_MAX 와 같음
+            if not isinstance(i, str) or not ID_RE.match(i) or until is None:
+                problems.append(f"rent.{kind}.{i}")
+                continue
+            out[kind][i] = until
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -719,10 +809,15 @@ def clean_farm_report(d):
         return new_farm(), ["farm"]
     crops = _read_crops(d, problems)
     skins = _read_ids(d, "skins", SKIN_BY_ID, [DEFAULT_SKIN], problems)
-    skin = d.get("skin") if d.get("skin") in skins else DEFAULT_SKIN
     fonts = _read_ids(d, "fonts", FONT_BY_ID, [DEFAULT_FONT], problems)   # 예전 저장 파일에는 글꼴 항목이 없어도 됨
     font = d.get("font") if d.get("font") in fonts else DEFAULT_FONT
     effects = _read_ids(d, "effects", EFFECT_BY_ID, [], problems)        # 산 효과 (예전 저장 파일에는 없어도 됨)
+    rent = _read_rent(d, problems)                  # 기간제 스킨·효과 (예전 저장 파일에는 없음: 빈 것)
+    for kind, have in (("skin", skins), ("effect", effects)):
+        for i in [i for i in rent[kind] if i in have]:
+            del rent[kind][i]                       # 영구로도 가진 것은 기간제 표시가 뜻이 없음 (조용히 뺌)
+    want = d.get("skin")                            # 고른 스킨: 영구로 가졌거나 기간제 칸에 있으면 그대로 (끝났으면 화면만 기본)
+    skin = want if want in skins or (isinstance(want, str) and want in rent["skin"]) else DEFAULT_SKIN
     animals = _read_animals(d, problems)
     slots = max(SLOT_START, min(SLOT_MAX, read_count(d.get("animal_slots", SLOT_START), SLOT_START, problems, "animal_slots")))
     wslots = max(WALK_SLOT_START, min(WALK_SLOT_MAX,
@@ -748,6 +843,7 @@ def clean_farm_report(d):
     farm["life"] = _read_life(d, problems)          # 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fit_life 가 가진 수부터)
     farm["boosts"] = _read_boosts(d, problems)      # 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
     farm["quest"] = _read_quest(d, problems)        # 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fit_quest 가 채움)
+    farm["rent"] = rent                             # 기간제 스킨·효과 (이슈 #159)
     if "table" in d:                                # 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fit_table 이 옮김
         t = _whole(d["table"], 1, TABLE_MAX)
         if t is None:

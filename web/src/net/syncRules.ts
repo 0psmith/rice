@@ -225,6 +225,7 @@ async function sha256Hex(text: string): Promise<string> {
  * 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게). 평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은
  * 지금 가진 수 그대로)이면 넣지 않습니다. 진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다. 레벨디자인 표 판 번호(table)도 넣지 않습니다 (normalize 가 늘 지금 판으로 옮김).
  * 퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음, 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
+ * 기간제 스킨·효과(rent, 이슈 #159)도 비어 있으면 넣지 않습니다.
  * 파이썬 record_hash 와 같음. */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
   const [t, f] = normalize(total, farm, crops)
@@ -237,6 +238,7 @@ export async function recordHash(total: unknown, farm: unknown, crops?: readonly
   if (canonicalJson(f.life) === canonicalJson({ ...newLife(), animals: f.animals })) delete out.life // 평생 누적도 같은 까닭
   if (Object.keys(f.boosts).length === 0) delete out.boosts // 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
   if (canonicalJson(f.quest) === canonicalJson(freshQuest(f))) delete out.quest // 퀘스트 진행도도 같은 까닭 (아직 센 날이 없는 값)
+  if (Object.values(f.rent).every((m) => Object.keys(m).length === 0)) delete out.rent // 기간제도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
   delete out.table // 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
   return sha256Hex(canonicalJson({ total: t, farm: out }))
 }

@@ -182,7 +182,8 @@ def record_hash(total, farm):
     진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로).
     레벨디자인 표 판 번호(table)는 넣지 않습니다: normalize 가 예전 기록을 지금 표로 옮기고 번호를 적으므로 늘 같은 값이고,
     옮기며 회수·환불한 것이 없으면 예전 앱이 만든 해시와 같게 봅니다 (업데이트만 했는데 바뀐 것으로 보지 않게).
-    퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음 day "", 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다."""
+    퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음 day "", 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
+    기간제 스킨·효과(rent)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로)."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
@@ -197,6 +198,8 @@ def record_hash(total, farm):
         del farm["boosts"]
     if farm["quest"] == _fresh_quest(farm):     # 퀘스트 진행도도 같은 까닭
         del farm["quest"]
+    if not any(farm["rent"].values()):          # 기간제 스킨·효과도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["rent"]
     farm.pop("table", None)                     # 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

@@ -289,7 +289,7 @@ export class FarmTab implements TabDef {
       this.touch.title = `지금까지 ${commas(g.total)}회`
     }
     this.basket.update(kinds)
-    if (all || kinds.has('look')) this.backdrop.setSheet(app.tables.fileOf('skin', g.farm.skin, 'mini'))
+    if (all || kinds.has('look')) this.backdrop.setSheet(app.tables.fileOf('skin', g.skinId(), 'mini'))
     if (all || kinds.has('animals')) {
       const key = `${g.farm.animal_on.join(',')}|${g.animals.length}`
       if (kinds.has('animals')) this.art.clear()
