@@ -383,15 +383,15 @@ class PopupWindow(QWidget):
             QTimer.singleShot(0, self.flush_pending)
 
     # ----- 바탕 / 끌기 / 닫기 -----
-    def shape(self):
-        """(모서리 반지름, 지울 테두리) — 기본 창에 붙어 있으면 dock.popup_shape"""
+    def frame_shape(self):
+        """창 테두리 모양: (모서리 반지름, 지울 테두리) — 기본 창에 붙어 있으면 dock.popup_shape"""
         dock = getattr(self.win, "dock", None)
         if dock is not None and dock.is_docked(self):
             return dock.popup_shape()
         return (NORMAL_RADIUS,) * 4, None
 
     def corner_radii(self):
-        return self.shape()[0]
+        return self.frame_shape()[0]
 
     def place_corners(self):
         for c in self.corners:
@@ -406,7 +406,7 @@ class PopupWindow(QWidget):
 
     def paintEvent(self, e):
         """둥근 모서리 + 1px 테두리. 기본 창에 붙어 있으면 맞닿은 모서리는 각지게, 맞닿은 테두리는 기본 창 것 한 줄만."""
-        radii, seam = self.shape()
+        radii, seam = self.frame_shape()
         p = QPainter(self)
         try:
             paint_frame(p, self.width(), self.height(), self.win.line, self.win.bg, radii)

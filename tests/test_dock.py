@@ -61,6 +61,31 @@ class JoinedRadiiTest(unittest.TestCase):
         self.assertIsNone(joined_radii(self.MAIN, (600, 100, 500, 400), R))       # 겹쳐 놓임
 
 
+class FrameNamesTest(unittest.TestCase):
+    """별도 창들이 틀(PopupWindow)의 모양 메서드를 다른 뜻으로 덮어쓰지 않는지 (뽑기 창 shape() 와 겹친 적 있음)"""
+
+    def test_no_override(self):
+        import importlib
+        import pkgutil
+
+        import ssalmeok.ui.windows as windows
+        from ssalmeok.ui.widgets.popup import PopupWindow
+        for m in pkgutil.walk_packages(windows.__path__, windows.__name__ + "."):
+            if "permission" in m.name:
+                continue
+            importlib.import_module(m.name)
+
+        def subclasses(c):
+            for s in c.__subclasses__():
+                yield s
+                yield from subclasses(s)
+
+        names = ("frame_shape", "corner_radii", "place_corners", "docked", "sync_dock_button")
+        for cls in subclasses(PopupWindow):
+            for n in names:
+                self.assertNotIn(n, vars(cls), f"{cls.__name__}.{n}")
+
+
 class DockWindowTest(WindowCase):
     def setUp(self):
         super().setUp()
