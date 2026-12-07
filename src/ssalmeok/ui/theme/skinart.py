@@ -68,7 +68,7 @@ class SkinArt:
         self.max_bytes = max_bytes      # 이보다 커지면 오래 안 쓴 것부터 지움 (pin 한 것과 방금 만든 것은 빼고)
         self.pinned = {}                # 이름 -> 지금 그리는 그림의 열쇠들 (예: 'backdrop' -> 배경 + 효과)
         self.counts = {}     # (폴더, id, 종류) -> 프레임 수 (0이면 그림 없음)
-        self.thumbs = {}     # (스킨, 너비, 높이) -> QPixmap 또는 None
+        self.thumbs = {}     # (스킨, 너비, 높이) 또는 (폴더, id, 너비, 높이, 종류들) -> 첫 프레임 QPixmap 또는 None
 
     def clear(self):
         """모든 캐시를 비웁니다 (서버 콘텐츠로 그림이 바뀌었을 때, ui/content_sync.py). pin 은 그대로"""
@@ -148,13 +148,21 @@ class SkinArt:
 
     def thumb(self, skin_id, w, h):
         """상점 목록용 썸네일 (기본 화면 그림의 첫 프레임, 없으면 미니). 그림이 없으면 None."""
-        key = (skin_id, w, h)
+        return self.first_frame(skin_id, w, h)
+
+    def mini_thumb(self, item_id, size, folder=SKIN_DIR):
+        """도감 칸용 그림 (미니 화면 그림의 첫 프레임, 없으면 기본 화면 그림, size x size). 효과면 folder 에 effect_folder. 없으면 None"""
+        return self.first_frame(item_id, size, size, folder, ("mini", "normal"))
+
+    def first_frame(self, skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):
+        """시트의 첫 프레임만 읽어 w x h 로 맞춘 그림 (kinds 순서로 있는 시트). 그림이 없으면 None. 캐시는 clear() 가 비움"""
+        key = (skin_id, w, h) if folder == SKIN_DIR and kinds == KINDS else (folder, skin_id, w, h, tuple(kinds))
         if key in self.thumbs:
             return self.thumbs[key]
         pm = None
         try:
-            for kind in KINDS:
-                path = sheet_path(skin_id, kind)
+            for kind in kinds:
+                path = sheet_path(skin_id, kind, folder)
                 if not path:
                     continue
                 rd = QImageReader(path)

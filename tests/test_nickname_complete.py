@@ -16,7 +16,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget  # noqa: E402
 
 from ssalmeok.net.mail import parse_names  # noqa: E402
-from ssalmeok.ui.theme.consts import ADMIN_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import ADMIN_TABS, MYPAGE_TABS  # noqa: E402
 from ssalmeok.ui.widgets.nickname import NameCompleter, NicknameEdit, attach_names  # noqa: E402
 from ssalmeok.view import nickname as V  # noqa: E402
 
@@ -519,11 +519,11 @@ class SocialWindowCompleteTest(OnlineUICase):
         self.cloud.friend_rows = [{"id": 1, "user_id": "u2", "nickname": "쌀친구", "status": "accepted", "direction": "out"}]
         win = self.window()
         self.login_as("u1")
-        win.open_social()
-        sw = win.social_win
-        sw.select_tab(1)
+        win.open_mypage(MYPAGE_TABS.index("친구"))             # 친구 찾기는 마이페이지 친구 탭 (이슈 #158)
+        sw = win.mypage_win
+        ft = sw.friends_tab
         self.idle()
-        ed = sw.search_edit
+        ed = ft.search_edit
         ed.setFocus()
         pump(20)
         typekeys(ed, "쌀")
@@ -540,8 +540,8 @@ class SocialWindowCompleteTest(OnlineUICase):
         QTest.keyClick(ed, Qt.Key_Down)
         QTest.keyClick(ed, Qt.Key_Return)
         self.idle()
-        self.assertEqual(sw.search_text, first)                         # 고르면 바로 그 사람을 찾아 줄을 보임
-        self.assertIsNotNone(sw.results)
+        self.assertEqual(ft.search_text, first)                         # 고르면 바로 그 사람을 찾아 줄을 보임
+        self.assertIsNotNone(ft.results)
         self.assertIn(first, texts(sw))
 
 

@@ -1,5 +1,5 @@
 """온라인 화면 테스트 (offscreen): 계정 창의 상태별 모습(로그인 전 / 로그인 중 / 닉네임 정하기 / 로그인 뒤 로그인 방법 1개·2개),
-계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 친구·순위 창(누적·기간 순위), 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
+계정 합치기 화면, 같이 치기(주 기기·같이 치는 기기) 모습, 동기화 고르기 상자, 순위 창(누적·기간 순위)·마이페이지 친구 탭, 권한 창, 권한별 우클릭 메뉴, 상단 바 동기화 표시, 설정 창의 온라인 줄.
 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림을 그 폴더에 저장합니다 (검토용, 예: .ai/online_ui)."""
 import datetime
@@ -20,6 +20,7 @@ from ssalmeok.net import config  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.storage import save as store  # noqa: E402
 from ssalmeok.ui.controller import KINDS  # noqa: E402
+from ssalmeok.ui.theme.consts import MYPAGE_TABS  # noqa: E402
 from ssalmeok.ui.windows.account import AccountWindow  # noqa: E402
 from ssalmeok.ui.widgets.common import ClickCard  # noqa: E402
 from ssalmeok.ui.windows.sync_choice import ConflictDialog, HelperBlockedDialog  # noqa: E402
@@ -501,22 +502,32 @@ class SocialWindowTest(OnlineUICase):
         rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
         rows[0].clicked.emit()                                     # 친구가 아니면 눌리지 않음 (연결 안 됨)
         self.idle()
-        sw.select_tab(1)
+        self.assertEqual(sw.windowTitle(), "순위")                 # 친구 탭은 마이페이지로 (이슈 #158)
+        self.assertFalse(getattr(sw, "tab_btns", None))
+        self.assertFalse(buttons(sw, "친구 요청") or buttons(sw, "찾기"))
+        self.assertTrue(buttons(sw, "친구"))                       # 순위의 전체 / 친구 고르기는 그대로
+        # 친구 관리: 마이페이지 친구 탭
+        win.open_mypage(MYPAGE_TABS.index("친구"))
         self.idle()
-        t = texts(sw)
+        mp = win.mypage_win
+        ft = mp.friends_tab
+        t = texts(mp)
         for name in ("친구1", "요청온사람", "요청한사람"):
             self.assertIn(name, t)
-        self.assertTrue(buttons(sw, "수락"))
-        self.assertTrue(buttons(sw, "거절"))
-        self.assertTrue(buttons(sw, "취소"))
-        sw.search_edit.setText("모르")
-        buttons(sw, "찾기")[0].click()
+        self.assertTrue(buttons(mp, "수락"))
+        self.assertTrue(buttons(mp, "거절"))
+        self.assertTrue(buttons(mp, "취소"))
+        buttons(mp, "농장 보기")[0].click()                       # 친구 농장 요약 (순위 창과 같은 카드)
         self.idle()
-        self.assertTrue(buttons(sw, "친구 요청"))
-        self.shot(sw, "social_friends")
-        buttons(sw, "친구 요청")[0].click()
+        self.assertIn("친구1님의 농장", texts(mp))
+        ft.search_edit.setText("모르")
+        buttons(mp, "찾기")[0].click()
         self.idle()
-        self.assertIn("친구 요청을 보냈어요.", texts(sw))
+        self.assertTrue(buttons(mp, "친구 요청"))
+        self.shot(mp, "social_friends")
+        buttons(mp, "친구 요청")[0].click()
+        self.idle()
+        self.assertIn("친구 요청을 보냈어요.", texts(mp))
         self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/send_friend_request")[0].json(), {"target": "u3"})
 
     def test_logout_clears(self):

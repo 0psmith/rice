@@ -1,6 +1,7 @@
 """쌀먹 - 뽑기 창의 줄과 글자 계산 (화면 없이 계산만). Tk 버전 TA.py 의 toggle_animal 과 같은 글자입니다.
 game 은 core.game.Game 이고, 읽기만 합니다. 상태를 바꾸는 규칙(뽑기, 동물 켜기, 중복 교환)은 Game 에 있습니다.
-보석으로 사는 레벨 부스터·동물 칸 줄은 상점 > 기능 탭(view.shop)에 있습니다."""
+보석으로 사는 레벨 부스터·동물 칸 줄은 상점 > 기능 탭(view.shop)에 있습니다.
+도감 칸(dex_cells·dex_modes·exchange_*·toggle_message)은 마이페이지 '내동물' 탭(ui/windows/mypage_animals.py, 이슈 #158)과 웹이 씁니다."""
 from ssalmeok.core.animals import ANIMAL_BY_ID, visible_animals
 from ssalmeok.core.balance.gacha import MULTI_PULL
 
@@ -94,6 +95,8 @@ def dex_modes(farm):
 
 
 PICKUP_TITLE = "픽업 뽑기"
+MY_ANIMALS_BUTTON = "내 동물"                       # 뽑기 탭의 버튼: 마이페이지 '내동물' 탭을 엶 (이슈 #158)
+MY_ANIMALS_TIP = "마이페이지에서 가진 동물을 보고 화면에 나올 동물을 골라요"
 PICKUP_SOON = "이벤트 픽업 뽑기는 준비 중이에요."
 
 

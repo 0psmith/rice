@@ -1,6 +1,6 @@
 """마이페이지 테스트 (이슈 #156): 글자·고르기 규칙(view/mypage.py, Qt 없음), 대표 저장·읽기(net/showcase.py, 가짜 서버),
 마이페이지 창(내 농장 탭: 로그인 전/후, 만렙 작물 없음, 동물 5마리 제한, 저장), 대메뉴가 마이페이지 창을 여는지,
-친구 농장 보기의 대표 작물·동물(5마리). 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
+친구 농장 보기의 대표 작물·동물(5마리). 내동물·도감·친구 탭은 tests/test_mypage_tabs.py. 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림(156-mypage.png, 156-other.png 등)을 저장합니다 (예: .ai/shots)."""
 import os
 import unittest
@@ -208,9 +208,10 @@ class MyPageWindowTest(OnlineUICase):
         self.assertIn(M.LOGIN_NOTE, t)
         self.assertTrue(buttons(w, "계정 창 열기"))
         self.assertFalse(buttons(w, "저장"))
-        for i in range(1, len(MYPAGE_TABS)):                    # 나머지 탭은 준비 중
+        for i in range(1, len(MYPAGE_TABS)):                    # 다른 탭도 로그인 없이 열림 (친구 탭만 로그인 안내)
             w.select_tab(i)
-            self.assertIn(M.SOON_TEXT, texts(w))
+            self.assertEqual(M.FRIENDS_LOGIN[0] in texts(w), MYPAGE_TABS[i] == "친구")
+        w.select_tab(0)
         self.shot(w, "156-mypage-logged-out")
 
     def test_offline_build_opens(self):
