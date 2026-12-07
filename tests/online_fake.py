@@ -178,6 +178,12 @@ class FakeCloud:
         s.on("POST", "/rest/v1/rpc/my_periods", self._my_periods)
         s.on("POST", "/rest/v1/rpc/my_friends", lambda r: (200, self.friend_rows))
         s.on("POST", "/rest/v1/rpc/friend_farm", self._friend_farm)
+        # 마이페이지 대표 작물·동물 (supabase/migrations/20261230000000_showcase.sql)
+        self.showcases = {}         # uid -> {"crop", "animals"}
+        self.showcase_old = False   # 참이면 my_showcase / set_showcase 가 없고 friend_farm 이 예전 모양인 서버
+        self.showcase_calls = []    # 받은 set_showcase 인자
+        s.on("POST", "/rest/v1/rpc/my_showcase", self._my_showcase)
+        s.on("POST", "/rest/v1/rpc/set_showcase", self._set_showcase)
         s.on("POST", "/rest/v1/rpc/find_profiles", self._find)
         s.on("POST", "/rest/v1/rpc/set_role", self._set_role)
         s.on("POST", "/rest/v1/rpc/send_friend_request", (200, {"id": 9, "status": "pending"}))
@@ -1212,10 +1218,68 @@ class FakeCloud:
             return 200, n
 
     def _friend_farm(self, req):
+        """friend_farm: self.farms 에 넣은 사람만 (아니면 not_friend). showcase_old 가 아니면 20261230000000_showcase.sql 처럼
+        동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이)"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
-        return 200, self.farms[other]
+        data = self.farms[other]
+        if self.showcase_old or not isinstance(data, dict):
+            return 200, data
+        owned = [a for a in data.get("animals") or []]
+        out = dict(data)
+        sc = self.showcases.get(other)
+        pick = [a for a in sc["animals"] if a in owned] if sc else []
+        out["animals"] = pick or owned[:5]
+        if sc is None:
+            out["showcase"] = None
+        else:
+            farm = ((self.users.get(other) or {}).get("save") or {}).get("farm") or {}
+            st = next((c for c in farm.get("crops") or [] if isinstance(c, dict) and c.get("id") == sc["crop"]), None)
+            out["showcase"] = {"crop": sc["crop"] if st else None, "crop_level": st.get("level") if st else None,
+                               "animals": pick}
+        return 200, out
+
+    def _showcase_user(self, req):
+        if self.showcase_old:
+            return None, (404, {"code": "PGRST202", "message": "Could not find the function public.my_showcase"})
+        uid = self.uid_of(req)
+        if uid is None:
+            return None, err("not_logged_in")
+        if not (self.users.get(uid) or {}).get("profile"):
+            return None, err("no_profile")
+        return uid, None
+
+    def _my_showcase(self, req):
+        uid, bad = self._showcase_user(req)
+        if bad:
+            return bad
+        sc = self.showcases.get(uid)
+        return 200, {"crop": sc["crop"], "animals": list(sc["animals"])} if sc else {"crop": None, "animals": []}
+
+    def _set_showcase(self, req):
+        """set_showcase: 모양(5마리까지, 겹침 없음, id 모양, 작물 1~40자) -> 내 서버 기록(saves.farm)에 있는지 -> 저장. 둘 다 비면 지움"""
+        uid, bad = self._showcase_user(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        crop, animals = b.get("p_crop") or None, list(b.get("p_animals") or [])
+        self.showcase_calls.append({"crop": crop, "animals": animals})
+        if (len(animals) > 5 or len(set(animals)) != len(animals)
+                or any(not isinstance(a, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", a) for a in animals)
+                or (crop is not None and (len(crop) > 40 or not crop.strip()))):
+            return err("showcase_invalid")
+        if crop is None and not animals:
+            self.showcases.pop(uid, None)
+            return 200, {"crop": None, "animals": []}
+        farm = ((self.users.get(uid) or {}).get("save") or {}).get("farm") or {}
+        have = farm.get("animals") or {}
+        if any(not isinstance(have.get(a), int) or have.get(a) < 1 for a in animals):
+            return err("showcase_not_owned")
+        if crop is not None and not any(isinstance(c, dict) and c.get("id") == crop for c in farm.get("crops") or []):
+            return err("showcase_not_owned")
+        self.showcases[uid] = {"crop": crop, "animals": animals}
+        return 200, {"crop": crop, "animals": animals}
 
     def _find(self, req):
         q = (req.json() or {}).get("query", "").lower()

@@ -105,6 +105,8 @@ MESSAGES = {
     "refresh_token_not_found": "로그인이 풀렸어요. 다시 로그인해 주세요.",
     "refresh_token_already_used": "로그인이 풀렸어요. 다시 로그인해 주세요.",
     "session_not_found": "로그인이 풀렸어요. 다시 로그인해 주세요.",
+    "showcase_invalid": "대표로 고른 것이 올바르지 않아요.",
+    "showcase_not_owned": "서버 기록에 없는 작물·동물은 대표로 고를 수 없어요. 기록이 올라간 뒤 다시 해 주세요.",
 }
 
 
