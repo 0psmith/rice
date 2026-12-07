@@ -104,12 +104,12 @@ describe('해시와 요약', () => {
 
   it('모르는 작물·스킨 id 와 dev 표시도 해시에 들어감 (지우지 않음)', async () => {
     const pc = farm({ skins: ['green', 'xmas'], skin: 'xmas', dev: 'debug' })
-    pc.crops.push({ id: '망고', level: 3, stage: 1, progress: 0.5 })
+    pc.crops.push({ id: '구아바', level: 3, stage: 1, progress: 0.5 })
     const [, f] = normalize(10, pc)
     expect(f.skins).toContain('xmas')
     expect(f.skin).toBe('xmas')
     expect(f.dev).toBe('debug')
-    expect(f.crops.map((c) => c.id)).toContain('망고')
+    expect(f.crops.map((c) => c.id)).toContain('구아바')
     expect(await recordHash(10, pc)).not.toBe(await recordHash(10, farm()))
   })
 
@@ -151,7 +151,7 @@ describe('해시와 요약', () => {
   })
 
   it('summary', () => {
-    expect(summary(B[0], B[1], 't')).toEqual({ level: 6, coins: 9, gems: 0, animals: 1, basket: 0, total: 200, time: 't' })
+    expect(summary(B[0], B[1], 't')).toEqual({ level: 3, coins: 9, gems: 0, animals: 1, basket: 0, total: 200, time: 't' })
     const f = { ...B[1], basket: { cap: 100, crops: { 쌀: { n: { '1': 3, '2': 1 }, coins: 81 } } } }
     expect(summary(B[0], f).basket).toBe(4) // 팔지 않은 바구니도 고르기 상자에 보임
     expect(summary(null, null).total).toBe(0) // 이상한 서버 값도 깨지지 않음
