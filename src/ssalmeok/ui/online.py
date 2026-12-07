@@ -62,7 +62,9 @@ from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
 FAST_MS = 5 * 1000                  # 같이 치기 일(보내기·받아 맞추기·우편함 읽기·켜 있음)을 볼 간격. 각 일의 간격은 net.sync
-SOON_MS = 3 * 1000                  # 주 기기: 사기·팔기·뽑기·우편 받기·꾸미기처럼 사용자가 농장을 바꾸면 1분을 기다리지 않고 이만큼 뒤에 올림
+UPLOAD_WAIT_MS = 500                # upload_now: 다른 동기화가 돌고 있으면 이만큼 뒤 다시 봄
+UPLOAD_WAIT_TRIES = 20              # 그리고 이만큼까지 (약 10초)
+SOON_MS = 3 * 1000                 # 주 기기: 사기·팔기·뽑기·우편 받기·꾸미기처럼 사용자가 농장을 바꾸면 1분을 기다리지 않고 이만큼 뒤에 올림
 #                                     (연달아 하면 모아서 한 번). Controller.acted 로 앎: 바뀐 종류로 고르면 코인만 바뀌는 동작(판매·우편 코인·
 #                                     부스트)이 빠져, 그 1분 사이 주 기기를 넘기면 사라짐 (이슈 #173). 키 입력으로 바뀌는 것은 1분마다
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
@@ -953,6 +955,32 @@ class OnlineService(QObject):
         self.started = False
         # OTHER_DEVICE: 다른 기기가 이어 받음 -> 켤 때 판단이 같이 치기로 바꿈 / CONFLICT: 두 기록을 보여 주고 고르게 함
         self.begin_sync(ask=not self.dismissed)
+
+    def upload_now(self, done, tries=UPLOAD_WAIT_TRIES):
+        """주 기기: 바뀐 기록을 지금 한 번 올리고, 끝나면 화면 스레드에서 done(올렸거나 올릴 것이 없으면 True) (퀘스트 받기, ui/quest.py).
+        로그인·동기화 시작 전·같이 치는 기기·충돌·더 새 버전이면 올리지 않고 done(False). 다른 동기화가 돌고 있으면
+        UPLOAD_WAIT_MS 뒤 다시 보고 tries 번 넘게 기다렸으면 done(False). 올리기 결과 처리는 periodic 과 같음(_periodic_done)."""
+        if (self.closed or not self.logged_in or self.profile is None or self.helping or not self.started or self.asking
+                or self.status not in (SYNCED, OFFLINE)):
+            done(False)
+            return
+        if self.sync_busy:
+            if tries <= 0:
+                done(False)
+                return
+            QTimer.singleShot(UPLOAD_WAIT_MS, lambda: self.upload_now(done, tries - 1))
+            return
+        total, farm = self._snapshot()
+        counted = self.sync.unsent()
+        if not self.dirty(total, farm):
+            done(True)
+            return
+
+        def after(d, err):
+            self._periodic_done(d, err)
+            done(err is None and d is not None and d.action in (S.UPLOAD, S.NOTHING))
+
+        self._sync_job(lambda: self.sync.tick(total, farm, force=True, counted=counted), after)
 
     def sync_now(self):
         """계정 창의 [지금 동기화]: 막혀 있던 질문도 다시 합니다. 같이 치는 중이면 밀린 횟수를 보내고 서버 기록으로 맞춥니다."""

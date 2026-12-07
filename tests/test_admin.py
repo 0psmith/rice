@@ -910,7 +910,7 @@ class ViewArcadeTest(unittest.TestCase):
         self.assertIn("1분", A.ARCADE_NOTE)
         self.assertEqual(W.ARCADE, 4)
         self.assertEqual(W.ADMIN_TABS[W.ARCADE], "오락실")
-        self.assertEqual(len(W.ADMIN_TABS), 8)
+        self.assertEqual(len(W.ADMIN_TABS), 9)
 
 
 class AdminArcadeTest(AdminUICase):
@@ -1242,6 +1242,157 @@ class AdminArcadeTest(AdminUICase):
         win, aw = self.open_arcade()
         self.assertIn(A.ARCADE_FAILED, texts(aw))
         self.assertEqual(buttons(aw, "적용"), [])
+
+
+# ---------------------------------------------------------------------------
+# 퀘스트 탭 (이슈 #160·#161, 설계 8.9)
+# ---------------------------------------------------------------------------
+class ViewQuestAdminTest(unittest.TestCase):
+    def setUp(self):
+        from ssalmeok.core.balance.quests import DEFAULT_QUESTS
+        self.cfg = DEFAULT_QUESTS
+
+    def test_draft_payload_round_trip(self):
+        d = A.quest_draft(self.cfg)
+        self.assertTrue(all(r["hidden"] is False for r in d["daily"]))
+        self.assertEqual(d["achievements"][0]["max"], 0)                 # 끝없음
+        self.assertFalse(A.quest_changed(d, A.quest_draft(self.cfg)))
+        p = A.quest_payload(d)
+        self.assertEqual(p["daily"], self.cfg["daily"])                  # 숨김 거짓·최대 0 은 보내지 않음
+        self.assertEqual(p["achievements"], self.cfg["achievements"])
+        self.assertNotIn("weekly", p)                                    # 주간은 보내지 않아 서버가 그대로 둠
+        d["daily"][0]["name"] = "  접속하기 "
+        d["achievements"][0]["hidden"] = True
+        self.assertTrue(A.quest_changed(d, A.quest_draft(self.cfg)))
+        p = A.quest_payload(d)
+        self.assertEqual(p["daily"][0]["name"], "접속하기")
+        self.assertIs(p["achievements"][0]["hidden"], True)
+
+    def test_new_line_and_limit(self):
+        d = A.quest_draft(self.cfg)
+        line = A.quest_new_line("keys", d)
+        self.assertEqual((line["id"], line["type"], line["target"]), ("keys", "keys", 1000))     # 일일에 'keys' 는 아직 없음
+        d["daily"].append(line)
+        self.assertEqual(A.quest_new_line("keys", d)["id"], "keys4")              # keys2·keys3 은 이미 있음
+        self.assertEqual(A.quest_new_line("sell", d)["id"], "sell2")
+        d["daily"].pop()
+        self.assertEqual(A.quest_new_line("login", {"daily": []})["id"], "login")
+        while A.quest_can_add(d):
+            d["daily"].append(A.quest_new_line("gacha", d))
+        self.assertEqual(len(d["daily"]), 12)
+        self.assertEqual(A.quest_problems(d), [])
+        d["daily"].append(A.quest_new_line("gacha", d))
+        self.assertIn("일일 퀘스트는 12줄까지예요.", A.quest_problems(d))
+
+    def test_problems(self):
+        d = A.quest_draft(self.cfg)
+        self.assertEqual(A.quest_problems(d), [])
+        d["daily"][2]["target"] = 5                                     # 타자 목표는 1,000 부터
+        d["daily"][0]["name"] = " "
+        d["achievements"][0]["gems"] = 5000
+        d["achievements"][1]["max"] = 200000
+        probs = A.quest_problems(d)
+        self.assertIn("일일 3번째 줄(타자치기 (1)): 목표는 1,000~1,000,000이에요.", probs)
+        self.assertIn("일일 1번째 줄: 이름은 1~20자예요.", probs)
+        self.assertIn("도전과제 1번째 줄(동물 모음): 보석은 0~1,000이에요.", probs)
+        self.assertTrue(any("최대 단계" in p for p in probs))
+        self.assertIn("오늘 타자 수", A.quest_type_line("daily", d["daily"][2]))
+
+
+class AdminQuestTest(AdminUICase):
+    def open_quests(self, role="admin"):
+        win, aw = self.open_admin(role)
+        self.tab(aw, W.QUEST)
+        return win, aw
+
+    def name_edits(self, aw):
+        """이름 칸 (숫자 칸 안의 QLineEdit 은 뺌)"""
+        from PySide6.QtWidgets import QAbstractSpinBox
+        return [e for e in aw.findChildren(QLineEdit) if e.isVisibleTo(aw) and not isinstance(e.parent(), QAbstractSpinBox)]
+
+    def test_tab_shows_config(self):
+        win, aw = self.open_quests()
+        self.assertEqual(W.ADMIN_TABS[W.QUEST], "퀘스트")
+        t = texts(aw)
+        for s in (A.QUEST_DAILY_HEAD, A.QUEST_WEEKLY_SOON, A.QUEST_ACH_HEAD, A.QUEST_ADD, A.QUEST_REVERT, "적용"):
+            self.assertIn(s, t)
+        names = [e.text() for e in self.name_edits(aw)]
+        self.assertIn("로그인하기", names)
+        self.assertIn("동물 모음", names)
+        self.assertEqual(len(names), 8 + 10)
+        self.assertEqual(len(self.calls("quest_config")), 1)
+        self.assertEqual(buttons(aw, A.QUEST_REMOVE), [])                 # 서버에 있던 줄은 뺄 수 없음
+        self.shot(aw, "quest-admin")
+
+    def test_apply_edits_and_hidden(self):
+        win, aw = self.open_quests()
+        aw.confirm = lambda *a, **k: True
+        buttons(aw, "적용")[0].click()                                   # 바뀐 것이 없으면 보내지 않음
+        self.idle()
+        self.assertEqual(self.cloud.quest_sets, [])
+        self.assertIn(A.QUEST_SAME, texts(aw))
+        self.name_edits(aw)[0].setText("접속하기")
+        aw.q_draft["achievements"][0]["gems"] = 7
+        row = aw.q_draft["daily"][1]
+        aw.set_quest_hidden(row, W.Switch(aw.ctl, False, None), True)
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(len(self.cloud.quest_sets), 1)
+        sent = self.cloud.quest_sets[0]
+        self.assertEqual(sent["daily"][0]["name"], "접속하기")
+        self.assertIs(sent["daily"][1]["hidden"], True)
+        self.assertEqual(sent["achievements"][0]["gems"], 7)
+        self.assertEqual(self.cloud.quests["daily"][0]["name"], "접속하기")
+        self.assertIn(A.QUEST_DONE, texts(aw))
+        self.assertFalse(A.quest_changed(aw.q_draft, aw.q_base))         # 돌려받은 설정이 새 기준
+
+    def test_add_remove_line(self):
+        win, aw = self.open_quests()
+        aw.confirm = lambda *a, **k: True
+        aw.q_add_kind = "harvest"
+        buttons(aw, A.QUEST_ADD)[0].click()
+        self.idle()
+        self.assertEqual(aw.q_draft["daily"][-1]["id"], "harvest2")
+        self.assertEqual(len(buttons(aw, A.QUEST_REMOVE)), 1)            # 새 줄만 뺄 수 있음
+        buttons(aw, A.QUEST_REMOVE)[0].click()
+        self.idle()
+        self.assertEqual(len(aw.q_draft["daily"]), 8)
+        while A.quest_can_add(aw.q_draft):
+            buttons(aw, A.QUEST_ADD)[0].click()
+            self.idle()
+        self.assertFalse(buttons(aw, A.QUEST_ADD)[0].isEnabled())        # 12줄까지
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(len(self.cloud.quests["daily"]), 12)
+        self.assertEqual(buttons(aw, A.QUEST_REMOVE), [])                 # 적용한 줄은 이제 서버에 있던 줄
+
+    def test_problem_blocks_apply_and_revert(self):
+        win, aw = self.open_quests()
+        aw.confirm = lambda *a, **k: True
+        self.name_edits(aw)[0].setText("")
+        self.assertFalse(aw.q_apply.isEnabled())
+        self.assertTrue(aw.q_problem.isVisibleTo(aw))
+        self.assertIn("이름은 1~20자", aw.q_problem.text())
+        buttons(aw, A.QUEST_REVERT)[0].click()
+        self.idle()
+        self.assertEqual(self.name_edits(aw)[0].text(), "로그인하기")
+        self.assertTrue(aw.q_apply.isEnabled())
+        self.assertEqual(self.cloud.quest_sets, [])
+
+    def test_confirm_cancel_sends_nothing(self):
+        win, aw = self.open_quests()
+        aw.confirm = lambda *a, **k: False
+        self.name_edits(aw)[0].setText("접속")
+        buttons(aw, "적용")[0].click()
+        self.idle()
+        self.assertEqual(self.cloud.quest_sets, [])
+
+    def test_old_server(self):
+        self.cloud.drop_quests()
+        win, aw = self.open_quests()
+        t = texts(aw)
+        self.assertIn(A.QUEST_FAILED, t)
+        self.assertIn(N.ADMIN_MESSAGES["quest_missing"], t)
 
 
 if __name__ == "__main__":
