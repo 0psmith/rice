@@ -614,15 +614,15 @@ body {
 }
 .basket-row {
   background: var(--PANEL);
-  border: 1px solid var(--LINE);
+  border: 2px solid var(--LINE);
   border-radius: 12px;
   padding: 8px 10px;
-  cursor: pointer;
-}
-.basket-line {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.basket-row.has {
+  border-color: var(--HOT);
 }
 .basket-pic {
   width: 36px;
@@ -649,33 +649,15 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.basket-sell {
+.basket-detail {
   color: var(--SUB);
   font-size: 0.8em;
 }
-.basket-detail {
-  margin: 4px 0 0 46px;
-  color: var(--GOLD);
-  font-size: 0.82em;
-}
-.sell-btn {
+.basket-sell {
   flex: 0 0 auto;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  min-width: 75px;
-  min-height: 36px;
-  cursor: pointer;
-}
-.sell-btn img {
-  display: block;
-  width: 75px;
-  height: 36px;
-  image-rendering: pixelated;
-}
-.sell-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
+  color: var(--GOLD);
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 
 /* 터치 영역 (배경: 고른 스킨의 미니 시트) */
