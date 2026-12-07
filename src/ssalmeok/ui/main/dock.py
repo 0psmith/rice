@@ -4,8 +4,8 @@
 탭이 둘 이상이면 별도 창 틀(PopupWindow)이 제목줄 위에 탭 줄을 그립니다. 창을 닫으면 그 탭만 닫히고 이웃 탭이 보입니다.
 토글을 끄면 보이는 창은 그 자리에 남은 일반 창이 되고 숨어 있던 탭은 닫으며 모드도 꺼집니다.
 붙은 창의 제목줄을 끌면 기본 창이 같이 움직입니다.
-미니 화면에서는 독킹을 잠시 풉니다 (이슈 #149): 보이던 탭은 그 자리에 떠 있는 일반 창이 되고 새로 여는 창도 일반 창처럼 뜹니다.
-모드와 탭은 기억해 두었다가 기본 화면으로 돌아오면 모두 탭으로 다시 붙이고, 마지막에 연 창을 보입니다."""
+미니 화면에서는 붙이기만 잠시 풉니다 (이슈 #149): 보이던 탭은 그 자리에 떠 있는 창이 되어 자기만 끌리고, 탭은 그대로라
+새로 여는 창도 그 떠 있는 창의 탭으로 열립니다. 기본 화면으로 돌아오면 보이던 탭을 다시 기본 창 옆에 붙입니다."""
 from ssalmeok.ui.theme.consts import NORMAL_RADIUS
 from ssalmeok.ui.widgets.popup import PopupWindow, dock_pos, joined_radii, screen_area
 
@@ -15,8 +15,8 @@ DOCK_KEY = "dock_popups"
 class Dock:
     def __init__(self, win):
         self.win = win
-        self.tabs = []                  # 탭으로 붙은 별도 창들 (연 순서). 미니에서는 돌아가면 붙일 창들
-        self.current = None             # 그중 보이는 탭 (없으면 None, 모드는 그대로). 미니에서는 마지막에 연 창
+        self.tabs = []                  # 탭으로 묶인 별도 창들 (연 순서)
+        self.current = None             # 그중 보이는 탭 (없으면 None, 모드는 그대로)
         self._shape = None              # 마지막으로 그린 이어진 모양 (바뀔 때만 다시 그림)
 
     def on(self):
@@ -27,12 +27,12 @@ class Dock:
         return w is not None and w is self.current and not self.win.mini
 
     def marked(self, w):
-        """w 가 탭인지 (토글 모양. 미니에서는 기본 화면으로 돌아가면 붙음)"""
+        """w 가 탭인지 (토글 모양. 미니에서는 떠 있는 탭 창)"""
         return w is not None and w in self.tabs
 
     def shown_tabs(self, w):
-        """w 의 제목줄 위에 그릴 탭들: w 가 붙어 보이고 탭이 둘 이상일 때만"""
-        return list(self.tabs) if self.is_docked(w) and len(self.tabs) > 1 else []
+        """w 의 제목줄 위에 그릴 탭들: w 가 보이는 탭이고 탭이 둘 이상일 때만 (미니에서도)"""
+        return list(self.tabs) if w is not None and w is self.current and len(self.tabs) > 1 else []
 
     def show(self, w):
         """독킹 모드에서 별도 창 열기: w 를 탭으로 더하고 그 탭을 보입니다 (보이던 탭은 숨김)."""
@@ -40,12 +40,10 @@ class Dock:
         if w not in self.tabs:
             self.tabs.append(w)
         self.current = w
-        if self.win.mini:                   # 미니에서는 일반 창처럼 띄우고, 기본 화면으로 돌아가면 탭으로 붙임
-            self.sync_buttons()
-            if not w.isVisible():
-                w.show_near(self.win)
-            return
-        self.attach(w)
+        if self.win.mini:                   # 미니에서는 붙이지 않고 떠 있는 탭 창으로
+            self.float(w, old)
+        else:
+            self.attach(w)
         if old is not None and old is not w and old.isVisible():
             old.hide()
         self.sync_shape()
@@ -60,9 +58,23 @@ class Dock:
         w.show()
         self.place()                        # 보인 뒤 크기가 달라졌으면 다시 맞춤
 
+    def float(self, w, old):
+        """미니 화면: 탭 w 를 떠 있는 창으로 보입니다. 보이던 탭(old)이 있으면 그 자리에, 없으면 미니 창 옆에."""
+        w.ensurePolished()
+        self.sync_buttons()
+        if w.isVisible():                   # 이미 떠 있던 창이 탭이 됨: 그 자리 그대로
+            return
+        if old is not None and old is not w and old.isVisible():
+            w._placed = None
+            w.adjustSize()
+            w.move(old.x(), old.y())
+            w.show()
+        else:
+            w.show_near(self.win)
+
     def pick(self, w):
         """탭을 누름: 그 창으로 바꿉니다."""
-        if self.marked(w) and not self.win.mini:
+        if self.marked(w):
             self.show(w)
             w.raise_()
             w.activateWindow()
@@ -93,12 +105,12 @@ class Dock:
         self.tabs.remove(w)
         if self.current is w:
             self.current = None
-            if self.tabs and self.win.mini:             # 미니: 떠 있는 창 중 하나를 돌아가면 보일 탭으로
-                seen = [t for t in self.tabs if t.isVisible()]
-                self.current = seen[-1] if seen else self.tabs[-1]
-            elif self.tabs and self.win.isVisible():
+            if self.tabs and self.win.isVisible():
                 self.current = self.tabs[min(i, len(self.tabs) - 1)]
-                self.attach(self.current)
+                if self.win.mini:
+                    self.float(self.current, w)         # 닫히는 창 자리에
+                else:
+                    self.attach(self.current)
         self.sync_buttons()
 
     def place(self):
@@ -150,13 +162,10 @@ class Dock:
                 p.update()
 
     def set_mini(self, mini):
-        """미니 화면으로 가면 보이던 탭을 풀어 그 자리에 떠 있게 두고, 돌아오면 탭을 모두 다시 붙입니다 (미니인지는 win.mini)."""
+        """미니 화면으로 가면 보이던 탭을 풀어 그 자리에 떠 있게 두고, 돌아오면 다시 붙입니다 (미니인지는 win.mini)."""
         if not mini and self.tabs:
             if self.current is None:
                 self.current = self.tabs[-1]
-            for t in self.tabs:                         # 미니에서 떠 있던 다른 창들은 숨은 탭으로
-                if t is not self.current and t.isVisible():
-                    t.hide()
             self.attach(self.current)
         self.sync_buttons()
         self.place()
