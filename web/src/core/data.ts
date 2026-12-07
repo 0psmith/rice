@@ -84,6 +84,12 @@ export interface FarmConsts {
   LIFE_MAPS: string[]
   /** 농장 life 의 정수 칸 (파이썬 farm.LIFE_SUMS: 얻은 코인·보석 합) */
   LIFE_SUMS: string[]
+  /** 농장 boosts 의 칸 (파이썬 farm.BOOST_KINDS: 작물 부스트, 레벨 부스터) */
+  BOOST_KINDS: string[]
+  /** 농장 boosts 끝나는 시각(epoch 초)의 상한 (파이썬 farm.BOOST_UNTIL_MAX) */
+  BOOST_UNTIL_MAX: number
+  /** 농장 boosts 레벨 부스터 배수의 상한 (모양 확인용, 파이썬 farm.BOOST_MULT_MAX) */
+  BOOST_MULT_MAX: number
 }
 
 /** 바구니 숫자 (core/balance/basket.py). BASKET_PRICES[i]: (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 코인.

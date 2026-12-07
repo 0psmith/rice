@@ -39,7 +39,17 @@ n 은 수확할 때의 작물 레벨 -> 개수, coins 는 수확할 때 정해�
 작물 이름은 farm["crops"][].id 와 같은 저장 키이고, 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)도 지우지 않습니다(값이 있어 팔 수 있음).
 cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/basket.py, 상점에서 코인으로 늘림).
 시즌 초기화에서는 코인처럼 내용·칸 모두 처음으로 돌아갑니다 (SEASON_KEEP 에 없음, 주인 결정 D4).
-예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈)."""
+예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈).
+
+'boosts' {"crop": {"id": 부스트 id, "until": 끝나는 시각}, "level": {"mult": 배수, "until": 끝나는 시각}} (둘 다 선택, 기본 {}):
+진행 중인 작물 부스트·레벨 부스터 (이슈 #179). 산 부스트가 껐다 켜기·서버 기록 받기·주 기기 넘기기·같이 치는 기기 맞추기로
+사라지지 않게, 기기 사이로도 이어 줍니다. until 은 남은 시간이 아니라 끝나는 벽시계 시각(epoch 초, 정수로 내림)이라 저장할 때마다
+값이 바뀌지 않습니다. PC·웹 모두 서버 시각 추정값(net/policy.py 의 server_now, 웹 net/clock.ts)으로 정해, 기기 시계가 달라도
+같은 때 끝납니다. 사기·늘리기·이어 켜기 때만 적고, 켜 둔 것이 끝나면 Game 이 뺍니다 (Game.boost_active / lboost_active).
+Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)만큼 켜고, 배수·시간은 규칙 표로 확인합니다(모르는 id·배수는 켜지 않음,
+남은 시간은 그 부스트 시간까지만). 여기서는 모양만 보고(_read_boosts), 이미 끝났거나 이 앱이 모르는 부스트도 지우지 않습니다
+(시각을 모르고, 켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김). 시즌 초기화에도 남습니다(SEASON_KEEP, 값을 내고 산
+짧은 효과). 예전 저장 파일(항목 없음)은 빈 것. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·basket 과 같은 알고 있는 빈틈)."""
 import copy
 import math
 import re
@@ -62,6 +72,9 @@ BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 �
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
 LIFE_MAPS = ("harvest", "animals")  # 농장 'life' 의 {이름: 정수} 칸 (작물별 수확 수, 동물별 얻은 수)
 LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 칸마다 상한은 COUNT_MAX
+BOOST_KINDS = ("crop", "level")     # 농장 'boosts' 의 칸 (작물 부스트, 레벨 부스터)
+BOOST_UNTIL_MAX = 10 ** 11          # 'boosts' 끝나는 시각(epoch 초)의 상한. 넘으면 이상한 값 (서기 5000년 무렵)
+BOOST_MULT_MAX = 100                # 'boosts' 레벨 부스터 배수의 상한 (모양 확인용. 켤지는 Game 이 규칙 표로 봄)
 
 
 def mark_dev(farm, kind):
@@ -106,7 +119,20 @@ def new_farm():
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
-            "arcade": new_arcade(), "basket": new_basket(), "life": new_life()}
+            "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "boosts": new_boosts()}
+
+
+def new_boosts():
+    return {}
+
+
+def fit_boosts(farm):
+    """농장 'boosts' 가 없거나 dict 가 아니면 빈 것으로 채웁니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게).
+    farm 을 그 자리에서 고치고 boosts dict 를 돌려줍니다. 안의 값은 clean_farm 이 정리했다고 보고, 켤지는 Game 이 다시 확인합니다."""
+    b = farm.get("boosts")
+    if not isinstance(b, dict):
+        b = farm["boosts"] = new_boosts()
+    return b
 
 
 def new_life():
@@ -192,9 +218,9 @@ def fit_counts(farm, total):
 
 
 # 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
-# 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)·평생 누적(life)은 남깁니다.
+# 총 키 입력 횟수(Game.total, 농장 밖)는 0. 평생 횟수(counts)·평생 누적(life)·진행 중인 부스트(boosts, 값을 내고 산 짧은 효과)는 남깁니다.
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
-               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life")
+               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life", "boosts")
 
 
 def season_of(farm):
@@ -207,8 +233,8 @@ def season_of(farm):
 
 def season_reset(farm, season):
     """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
-    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)은 남깁니다.
-    총 횟수는 부른 쪽이 0으로 합니다."""
+    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)·
+    진행 중인 부스트(boosts)는 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
     out = new_farm()
     for k in SEASON_KEEP:
         if k in farm:
@@ -483,6 +509,50 @@ def _read_life(d, problems):
     return out
 
 
+def boost_until(v):
+    """'boosts' 의 끝나는 시각: 0 이상 BOOST_UNTIL_MAX 이하의 유한한 수면 아래로 내린 정수 초, 아니면 None (참/거짓, 글자, NaN·무한대는 None)"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= BOOST_UNTIL_MAX:
+        return None
+    return int(math.floor(v))
+
+
+def _boost_mult(v):
+    """'boosts' 레벨 부스터 배수: 0 보다 크고 BOOST_MULT_MAX 이하의 유한한 수면 그 값(정수 값이면 int), 아니면 None"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 < v <= BOOST_MULT_MAX:
+        return None
+    return int(v) if v == int(v) else float(v)
+
+
+def _read_boosts(d, problems):
+    """진행 중인 부스트 {"crop": {"id", "until"}, "level": {"mult", "until"}} (둘 다 선택). 없으면(예전 저장 파일) 빈 것.
+    dict 가 아니면 빈 것으로 하고 problems 에 'boosts'. 칸마다 모양만 봅니다: crop 은 id 가 콘텐츠 id 모양(ID_RE)의 글자, level 은
+    mult 가 0 보다 크고 BOOST_MULT_MAX 이하의 수, 둘 다 until 은 0 이상 BOOST_UNTIL_MAX 이하의 수(아래로 내린 정수 초로 적음).
+    아니면 그 칸만 빼고 'boosts.<칸>' (null 은 없는 것과 같음). 이 앱 규칙 표에 없는 부스트(다른 버전)·이미 끝난 부스트도 모양이 맞으면
+    남깁니다 (켤지는 Game 이 규칙 표와 시계로 봄). 모르는 칸은 조용히 뺍니다."""
+    raw = d.get("boosts")
+    out = new_boosts()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("boosts")
+        return out
+    for kind in BOOST_KINDS:
+        e = raw.get(kind)
+        if e is None:
+            continue
+        until = boost_until(e.get("until")) if isinstance(e, dict) else None
+        if kind == "crop":
+            v = e.get("id") if isinstance(e, dict) else None
+            v = v if isinstance(v, str) and ID_RE.match(v) else None
+        else:
+            v = _boost_mult(e.get("mult")) if isinstance(e, dict) else None
+        if until is None or v is None:
+            problems.append(f"boosts.{kind}")
+            continue
+        out[kind] = {"id" if kind == "crop" else "mult": v, "until": until}
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -518,6 +588,7 @@ def clean_farm_report(d):
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
     farm["basket"] = _read_basket(d, problems)      # 바구니 (예전 저장 파일에는 없음: 빈 바구니)
     farm["life"] = _read_life(d, problems)          # 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fit_life 가 가진 수부터)
+    farm["boosts"] = _read_boosts(d, problems)      # 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

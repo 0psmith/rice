@@ -606,6 +606,38 @@ def farm_life():
     return scene(new_farm(), steps, rng=rng)
 
 
+def farm_boosts():
+    """진행 중인 부스트(boosts, 이슈 #179): 정리 규칙(없음·망가짐·칸마다 이상한 값·모르는 칸, 모르는 id·끝난 것도 모양이 맞으면 남김),
+    사면 끝나는 시각(정수 초)이 적히고 레벨 부스터를 늘리면 그만큼 늘어남, 같은 칸으로 다시 읽으면(새로 고침·서버 기록 받기) 남은 시간만큼
+    이어 켜지고 끝나면 칸에서 빠짐, 없앤 부스트(b5·레벨 5배)도 남은 시간까지, 레벨 부스터 남은 시간은 하루까지, 모르는 id·배수는 켜지 않고
+    칸은 그대로, 다시 사면 덮어씀, 시즌 초기화에도 남음"""
+    cases = [{}, {"boosts": None}, {"boosts": "x"}, {"boosts": []}, {"boosts": {}},
+             {"boosts": {"crop": {"id": "b2", "until": 1800}, "level": {"mult": 2, "until": 300.7}, "junk": 1}},
+             {"boosts": {"crop": {"id": "B2!", "until": 1}, "level": {"mult": 0, "until": 1}}},
+             {"boosts": {"crop": {"id": "b2", "until": "1"}, "level": {"mult": True, "until": 1}}},
+             {"boosts": {"crop": {"id": "b2", "until": -1}, "level": {"mult": 2, "until": 10 ** 11 + 1}}},
+             {"boosts": {"crop": None, "level": "x"}},
+             {"boosts": {"crop": {"id": "nope", "until": 5}, "level": {"mult": 2.5, "until": 5}}}]
+    crops = [crop("데이지"), crop("쌀")]
+    base = {"coins": 10 ** 6, "gems": 50, "crops": crops}
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        B("boost", "b2"), LB(2), WAIT(100.0), LB(2), C(50),                # 작물 1800, 레벨 300 -> 600
+        {"op": "load", "total": 0, "data": dict(base, boosts={"crop": {"id": "b2", "until": 1800},
+                                                              "level": {"mult": 2, "until": 600}})},   # 다시 읽음: 그대로 이어짐
+        C(50), B("boost", "b2"), WAIT(1000.0), C(10),                       # 켜져 있으면 다시 못 삼 / 레벨 부스터 끝남(1100 > 600)
+        WAIT(800.0), C(10),                                                 # 작물 부스트 끝남 (1900 > 1800)
+        {"op": "load", "total": 0, "data": dict(base, boosts={"crop": {"id": "b5", "until": 2000},
+                                                              "level": {"mult": 5, "until": 1900 + 90000}})},
+        C(10), WAIT(150.0), C(10),                                          # 없앤 5배: 남은 100초만 / 레벨 5배는 하루까지
+        {"op": "load", "total": 0, "data": dict(base, boosts={"crop": {"id": "nope", "until": 9000},
+                                                              "level": {"mult": 3, "until": 9000}})},
+        C(10), B("boost", "b2"), LB(2), C(10),                              # 모르는 것은 켜지 않고 칸 그대로, 사면 덮어씀
+        {"op": "load", "total": 0, "data": dict(base, boosts={"crop": {"id": "b2", "until": 100}})},   # 이미 끝난 시각
+        C(10), {"op": "season", "n": 2}, C(10),
+    ]
+    return scene(farm_with(**copy.deepcopy(base)), steps)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -623,6 +655,7 @@ SCENARIOS = {
     "basket_rules": basket_rules,
     "farm_basket": farm_basket,
     "farm_life": farm_life,
+    "farm_boosts": farm_boosts,
 }
 
 

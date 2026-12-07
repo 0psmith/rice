@@ -17,7 +17,7 @@ import { cleanFarm, newFarm } from '../core/farm'
 import { Game, type PullResult } from '../core/game'
 import type { Api } from '../net/api'
 import type { Auth } from '../net/auth'
-import type { ServerClock } from '../net/clock'
+import { CLOCK, type ServerClock } from '../net/clock'
 import type { LiveTransport } from '../net/live'
 import { type StorageLike, SyncStore, browserStorage } from '../net/store'
 import { PlayLog, petTotal } from './gameLog'
@@ -55,7 +55,7 @@ export interface SessionDeps {
   /** 새로 읽은 뒤에도 남길 안내 (기본 sessionStorage) */
   notes?: StorageLike | null
   /** 게임 시계 (시험용) */
-  gameClock?: { clock?: () => number; mono?: () => number }
+  gameClock?: { clock?: () => number; mono?: () => number; wall?: () => number }
   deviceName?: string
   log?: (message: string) => void
   /** 실시간 초인종 통로 (net/live.ts supabaseLive, 없으면 주기 조회만) */
@@ -134,10 +134,14 @@ export class Session {
     this.recordText = this.rawRecord()
     const rec = this.store.loadRecord()
     const farm = rec !== null ? cleanFarm(rec.farm, false, this.tables.cropRows()) : newFarm(this.tables.cropRows())
+    // 부스트가 끝나는 시각(농장 boosts)은 서버 시각 추정값으로 적고 읽음: 기기 시계가 달라도 같은 때 끝나게 (이슈 #179).
+    // 받아 둔 서버 시각 차이는 위 applyCached 가 이미 넣음. 시험이 벽시계를 넣으면 그 시계 (파이썬 from_disk 와 같음)
+    const server = deps.clock ?? CLOCK
     this.game = new Game(farm, {
       total: rec?.total ?? 0,
       tables: this.tables,
       animals: this.policy.animals,
+      ...(deps.gameClock?.clock ? {} : { wall: () => server.now() / 1000 }),
       ...deps.gameClock,
     })
     this.game.setRates(this.policy.rates())

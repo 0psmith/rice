@@ -170,7 +170,8 @@ def record_hash(total, farm):
     오락실 셈(arcade)도 비어 있으면(기본값) 같은 까닭으로 넣지 않습니다. 게임별 셈(by_game)은 게임이 늘 때마다 모양이 달라지고
     (예전 기록은 word_rain 으로 채움) 하루 안에서만 뜻이 있으므로 해시에서 뺍니다.
     바구니(basket)도 빈 기본값(처음 칸, 담긴 것 없음)이면 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게).
-    평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은 지금 가진 수 그대로)이면 넣지 않습니다."""
+    평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은 지금 가진 수 그대로)이면 넣지 않습니다.
+    진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로)."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
@@ -181,6 +182,8 @@ def record_hash(total, farm):
         del farm["basket"]
     if farm["life"] == dict(new_life(), animals=dict(farm["animals"])):    # 평생 누적도 같은 까닭
         del farm["life"]
+    if not farm["boosts"]:                      # 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["boosts"]
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

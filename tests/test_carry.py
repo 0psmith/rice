@@ -214,17 +214,17 @@ class ControllerCarryTest(CarryBase):
         oc.t += 1800
         self.assertFalse(old.write_carry())
 
-    def test_save_format_unchanged(self):
-        """부스트는 저장 파일(data.json)에 들어가지 않음"""
+    def test_save_has_boost_end_time(self):
+        """부스트는 남은 시간이 아니라 끝나는 시각만 농장 'boosts' 칸에 들어감 (이슈 #179, carry.json 과 따로)"""
         old, _ = self.make_ctl()
         old.buy("boost", "b2")
-        text = json.dumps({"total": old.game.total, "settings": old.settings, "farm": old.game.farm})
-        self.assertNotIn("until", text)
-        self.assertNotIn("boost", text)
+        self.assertEqual(set(old.game.farm["boosts"]), {"crop"})
+        self.assertEqual(old.game.farm["boosts"]["crop"]["id"], "b2")
+        self.assertNotIn("left", json.dumps(old.game.farm))
 
 
 class NormalQuitTest(CarryBase):
-    """보통 끌 때는 지금처럼 부스트가 사라짐 (저장하지 않음)"""
+    """보통 끌 때는 carry.json 을 남기지 않음 (부스트는 농장 'boosts' 칸으로 이어짐, 이슈 #179)"""
 
     def test_quit_without_update_leaves_no_carry(self):
         ctl, _ = self.make_ctl()
@@ -240,6 +240,17 @@ class FromDiskTest(CarryBase):
             ctl, _ = Controller.from_disk(clock=lambda: time.time())
         self.addCleanup(ctl.deleteLater)
         self.assertIs(ctl.game.mono, time.monotonic)
+
+    def test_from_disk_restores_boost_by_server_time(self):
+        """다시 켜면 농장 'boosts' 칸의 끝나는 시각을 서버 시각 추정값으로 재어 남은 만큼 이어 켬 (이슈 #179)"""
+        farm = new_farm()
+        farm["boosts"] = {"crop": {"id": "b2", "until": int(NOW) + 500}}
+        with mock.patch("ssalmeok.ui.controller.load", return_value=(0, {}, farm)), \
+                mock.patch("ssalmeok.net.policy.server_now", return_value=NOW):
+            ctl, _ = Controller.from_disk()
+            self.addCleanup(ctl.deleteLater)
+            self.assertTrue(ctl.game.boost_active())
+            self.assertAlmostEqual(ctl.game.boost_left("crop"), 500, delta=2)
 
 
 if __name__ == "__main__":

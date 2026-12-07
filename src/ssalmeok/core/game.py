@@ -19,16 +19,17 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, sellable
-from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, fit_life, known_crops, new_crop, new_farm
+from ssalmeok.core.farm import (boost_until, fit_arcade, fit_basket, fit_boosts, fit_counts, fit_life, known_crops, new_crop,
+                                new_farm)
 from ssalmeok.core.fmt import round_price
 
 
-CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
+CARRY_LEVEL_MAX_SECS = 24 * 3600     # 넘겨받는(업데이트·농장 boosts 칸) 레벨 부스터 시간의 상한 (같은 걸 거듭 사면 시간이 쌓이므로 넉넉히)
 REMOTE_MAX_PRESSES = 1_000_000       # 같이 치는 기기에서 온 키 입력을 한 번에 반영하는 상한 (넘는 것은 다음 번에)
 REMOTE_MAX_CLICKS = 100_000          # 같이 치는 기기에서 온 클릭을 한 번에 반영하는 상한
 REMOTE_MAX_GEMS = 1000               # 같이 치는 기기에서 온 (흔들기) 보석을 한 번에 반영하는 상한
 BATCH_SPREAD_MAX = 10.0              # 시각 없이 한 번에 많이 온 키 입력을 나눠 놓는 가장 긴 시간(초). Game.press 참고
-# 업데이트로 넘겨받은 부스트를 확인하는 표: 지금 파는 것 + 없앤 것 (없앤 5배도 남은 시간까지는 이어 켬)
+# 넘겨받은 부스트(업데이트 carry.json, 농장 boosts 칸)를 확인하는 표: 지금 파는 것 + 없앤 것 (없앤 5배도 남은 시간까지는 이어 켬)
 _CARRY_BOOST_BY_ID = {**{b["id"]: b for b in RETIRED_BOOSTS}, **BOOST_BY_ID}
 _CARRY_LEVEL_BOOSTS = LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS
 
@@ -75,13 +76,18 @@ def _advance(st, amount, steps):
 
 class Game:
     """게임 상태와 규칙. 화면(Qt)을 전혀 모르므로 화면 없이 테스트할 수 있습니다.
-    - farm: 저장되는 농장 데이터(dict). boost / lboost: 진행 중인 부스트 (저장 안 함)
-    - 시계는 둘입니다 (테스트 때 가짜 시계를 넣을 수 있음).
+    - farm: 저장되는 농장 데이터(dict). boost / lboost: 진행 중인 부스트 (농장 'boosts' 칸에 끝나는 시각이 같이 적힘, 아래)
+    - 시계는 셋입니다 (테스트 때 가짜 시계를 넣을 수 있음).
       mono(): 단조 시계. 부스트가 끝나는 때, 초당 입력·클릭 제한처럼 "얼마나 지났나"를 재는 데만 씁니다.
-              사용자나 NTP가 벽시계를 돌려도 영향을 받지 않습니다. 나중에 읽을 값은 아니므로 저장하지 않고,
-              업데이트로 다시 켤 때는 시각이 아니라 남은 시간(carry_state)을 넘깁니다.
-      clock(): 벽시계. 화면에 보이는 시각 비교(마지막 키 입력 시각 last_press, boost_info 의 끝나는 시각)에만 씁니다.
-      시계를 하나만 넣으면 둘 다 그 시계를 씁니다 (테스트가 간단해짐).
+              사용자나 NTP가 벽시계를 돌려도 영향을 받지 않습니다. 나중에 읽을 값은 아니므로 저장하지 않습니다.
+      clock(): 벽시계. 화면에 보이는 시각 비교(마지막 키 입력 시각 last_press, boost_info 의 끝나는 시각, 오락실 날짜)에 씁니다.
+      wall(): 부스트가 끝나는 시각을 농장에 적는 벽시계 (생략하면 clock). PC 는 서버 시각 추정값(net/policy.py 의 server_now)을
+              넣어 기기 시계가 달라도 같은 끝 시각이 되고, 시계를 되돌려 부스트를 늘리는 것을 줄입니다 (core 는 net 을 모르므로 넣어 줌).
+      시계를 하나만 넣으면 모두 그 시계를 씁니다 (테스트가 간단해짐).
+    - 부스트 (농장 'boosts', core/farm.py, 이슈 #179): 진행 중에는 mono 기준(until)으로 재고, 끝나는 벽시계 시각(at, 정수 초)도 같이
+      들고 있다가 농장 칸에 적습니다. 끝나는 시각은 사기·늘리기·이어 켜기 때만 정하고 저장·해시 때 다시 계산하지 않습니다
+      (값이 매번 달라지면 기록이 늘 바뀐 것으로 보임). 만들 때와 replace 때 농장 칸에서 남은 시간(at - wall())만큼 다시 켜고
+      (_load_boosts, 배수·시간은 규칙 표로 확인), 시간이 다 돼 끝나면 칸에서 뺍니다.
     - 부스트가 시간이 다 돼서 끝나면 expired 에 'boost' / 'lboost' 를 적어 둡니다.
       화면 쪽(App)이 pop_expired()로 꺼내 봐서 화면을 고칩니다.
     - 구매·뽑기 등은 성공 여부(또는 결과)만 돌려줍니다. 화면 갱신·저장은 App이 합니다.
@@ -98,13 +104,16 @@ class Game:
       담기는 값은 수확할 때의 작물 레벨 값 x 수확 코인 배율로 정해져 저장되고(주인 결정 D3), sell 로 그 작물을 한꺼번에 팔 때 코인이 됩니다.
       칸(basket_cap)이 꽉 차면 수확하지 않고 다 자란 채 멈춥니다(D1·D2). 칸은 price_for/buy('basket') 로 코인을 내고 늘립니다."""
 
-    def __init__(self, farm, clock=None, rng=random, mono=None, total=0):
+    def __init__(self, farm, clock=None, rng=random, mono=None, total=0, wall=None):
         self.farm = farm
         self.clock = clock or time.time
         self.mono = mono or clock or time.monotonic
+        self.wall = wall or self.clock  # 부스트가 끝나는 시각을 농장에 적는 벽시계 (PC 는 서버 시각 추정값)
         self.rng = rng                  # 난수 (테스트 때 고정된 값을 넣을 수 있음)
-        self.boost = None               # 진행 중인 부스트 {"id","mult","until"} (until 은 mono() 기준)
-        self.lboost = None              # 레벨 부스터 {"mult","until"} (until 은 mono() 기준)
+        # 진행 중인 부스트 {"id","mult","until","at"} / 레벨 부스터 {"mult","until","at"}.
+        # until 은 mono() 기준(끝나는 때를 잼), at 은 wall() 기준 끝나는 시각(정수 초, 농장 'boosts' 칸에 적는 값)
+        self.boost = None
+        self.lboost = None
         self.expired = set()
         self.total = total              # 총 키 입력 횟수 (저장됨, 시즌 초기화 때 0)
         self.best = 0                   # 초당 최고 입력 횟수 (저장 안 함)
@@ -130,6 +139,8 @@ class Game:
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
         fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
         fit_life(self.farm)                 # 평생 누적: 없으면 0, 동물은 가진 수 이상 (core/farm.py)
+        fit_boosts(self.farm)               # 진행 중인 부스트: 없으면 빈 것
+        self._load_boosts()                 # 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -343,6 +354,7 @@ class Game:
         if self.mono() >= self.boost["until"]:
             self.boost = None
             self.expired.add("boost")
+            self._boost_field("crop", None)     # 끝난 부스트는 농장 칸에서도 뺌
             return False
         return True
 
@@ -356,6 +368,7 @@ class Game:
         if self.mono() >= self.lboost["until"]:
             self.lboost = None
             self.expired.add("lboost")
+            self._boost_field("level", None)
             return False
         return True
 
@@ -382,16 +395,66 @@ class Game:
 
     def start_boost(self, bid):
         b = BOOST_BY_ID[bid]
-        self.boost = {"id": bid, "mult": b["mult"], "until": self.mono() + b["secs"]}
+        self.boost = {"id": bid, "mult": b["mult"], "until": self.mono() + b["secs"], "at": self._ends(b["secs"])}
+        self._boost_field("crop", self.boost)
 
     def start_level_boost(self, lb):
         """레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 부스터의 시간을 더합니다."""
         if self.lboost_active():
-            self.lboost["until"] += lb["secs"]
+            self._extend(self.lboost, lb["secs"])
         else:
-            self.lboost = {"mult": lb["mult"], "until": self.mono() + lb["secs"]}
+            self.lboost = {"mult": lb["mult"], "until": self.mono() + lb["secs"], "at": self._ends(lb["secs"])}
+        self._boost_field("level", self.lboost)
 
-    # ----- 업데이트로 다시 켤 때 부스트 넘기기 (저장 파일에는 넣지 않음) -----
+    def extend_boost(self, secs):
+        """켜져 있는 작물 부스트를 secs 초 늘립니다 (우편으로 같은 부스트를 또 받음). 켜져 있지 않으면 아무것도 안 함."""
+        if self.boost_active():
+            self._extend(self.boost, secs)
+            self._boost_field("crop", self.boost)
+
+    # ----- 부스트를 농장 'boosts' 칸에 적기·읽기 (이슈 #179) -----
+    def _ends(self, secs):
+        """지금부터 secs 초 뒤의 끝나는 시각 (wall() 기준, 아래로 내린 정수 초: 웹·서버를 거쳐도 같은 글자로 적히게)"""
+        return math.floor(self.wall() + secs)
+
+    @staticmethod
+    def _extend(b, secs):
+        """진행 중인 부스트 b 를 secs 초 늘림 (단조 시계 끝과 농장에 적는 끝나는 시각을 같이)"""
+        b["until"] += secs
+        b["at"] += secs
+
+    def _boost_field(self, kind, b):
+        """농장 'boosts' 의 kind('crop' / 'level') 칸을 진행 중인 부스트 b 로 적습니다 (None 이면 뺌)"""
+        field = fit_boosts(self.farm)
+        if b is None:
+            field.pop(kind, None)
+        elif kind == "crop":
+            field["crop"] = {"id": b["id"], "until": b["at"]}
+        else:
+            field["level"] = {"mult": b["mult"], "until": b["at"]}
+
+    def _load_boosts(self):
+        """농장 'boosts' 칸에서 부스트를 켭니다 (만들 때·replace). 남은 시간 = 끝나는 시각 - wall() 이고, 0 이하면 켜지 않습니다.
+        id·배수는 restore_carry 처럼 규칙 표(없앤 부스트 포함)로 확인하고(모르는 것은 켜지 않음), 남은 시간은 작물 부스트는 그 부스트 시간,
+        레벨 부스터는 CARRY_LEVEL_MAX_SECS 까지만 씁니다. 농장 칸은 고치지 않습니다: 끝났거나 모르는 칸을 여기서 지우면 껐다 켠 것만으로
+        기록이 바뀌어 동기화가 이 기기에서 친 것으로 보고(다른 기기가 바꾼 서버 기록과 충돌), 시계가 틀린 기기가 남의 부스트를 지울 수 있어서입니다.
+        그런 칸은 그대로 두었다가 다음에 사면 덮어씁니다. 켠 것이 끝나면 boost_active / lboost_active 가 칸에서 뺍니다."""
+        self.boost = self.lboost = None
+        field = fit_boosts(self.farm)
+        now, mono = self.wall(), self.mono()
+        crop, level = field.get("crop"), field.get("level")
+        cid = crop.get("id") if isinstance(crop, dict) else None
+        b = _CARRY_BOOST_BY_ID.get(cid) if isinstance(cid, str) else None
+        at = boost_until(crop.get("until")) if b else None
+        if at is not None and at - now > 0:
+            self.boost = {"id": b["id"], "mult": b["mult"], "until": mono + min(at - now, b["secs"]), "at": at}
+        lmult = level.get("mult") if isinstance(level, dict) else None
+        lb = next((x for x in _CARRY_LEVEL_BOOSTS if not isinstance(lmult, bool) and x["mult"] == lmult), None)
+        at = boost_until(level.get("until")) if lb else None
+        if at is not None and at - now > 0:
+            self.lboost = {"mult": lb["mult"], "until": mono + min(at - now, CARRY_LEVEL_MAX_SECS), "at": at}
+
+    # ----- 업데이트로 다시 켤 때 부스트 넘기기 (carry.json. 농장 칸에 없던 것만 켬) -----
     def carry_state(self):
         """지금 진행 중인 부스트의 남은 시간. 다시 켜질 프로그램에 넘길 값입니다 (없으면 빈 dict).
         {"crop": {"id", "left"}, "level": {"mult", "left"}}  (left 는 남은 초)"""
@@ -407,20 +470,24 @@ class Game:
     def restore_carry(self, state, elapsed=0.0):
         """carry_state 로 넘어온 부스트를 이어서 켭니다. 그동안 흐른 시간(elapsed 초)은 뺍니다.
         배수와 시간은 파일 값을 믿지 않고 규칙 표에서 확인합니다 (모르는 부스트나 이상한 값은 건너뜀).
-        이어 붙인 종류('crop' / 'level')의 목록을 돌려줍니다."""
+        이미 켜져 있는 종류(농장 'boosts' 칸에서 이어 켠 것)는 건너뛰어 두 번 늘지 않습니다. 켠 것은 농장 칸에도 적습니다
+        (이 칸이 없던 예전 버전에서 업데이트한 경우). 이어 붙인 종류('crop' / 'level')의 목록을 돌려줍니다."""
         done = []
         if not isinstance(state, dict):
             return done
         crop, level = state.get("crop"), state.get("level")
-        b = _CARRY_BOOST_BY_ID.get(crop.get("id")) if isinstance(crop, dict) else None
+        cid = crop.get("id") if isinstance(crop, dict) else None
+        b = _CARRY_BOOST_BY_ID.get(cid) if isinstance(cid, str) else None
         left = _left_secs(crop.get("left"), elapsed, b["secs"]) if b else 0
         if left > 0 and not self.boost_active():
-            self.boost = {"id": b["id"], "mult": b["mult"], "until": self.mono() + left}
+            self.boost = {"id": b["id"], "mult": b["mult"], "until": self.mono() + left, "at": self._ends(left)}
+            self._boost_field("crop", self.boost)
             done.append("crop")
         lb = next((x for x in _CARRY_LEVEL_BOOSTS if isinstance(level, dict) and x["mult"] == level.get("mult")), None)
         left = _left_secs(level.get("left"), elapsed, CARRY_LEVEL_MAX_SECS) if lb else 0
         if left > 0 and not self.lboost_active():
-            self.lboost = {"mult": lb["mult"], "until": self.mono() + left}
+            self.lboost = {"mult": lb["mult"], "until": self.mono() + left, "at": self._ends(left)}
+            self._boost_field("level", self.lboost)
             done.append("level")
         return done
 
@@ -599,7 +666,7 @@ class Game:
         - 작물: 레벨 조건 없이 엶 (이미 가졌으면 'owned', 이 앱 표에 없는 작물이면 'unknown': 작물은 이름으로 저장하므로).
         - 레벨업·바구니·동물 칸: n 번까지 하나씩, 최대에 닿으면 남은 것은 'max'. 자동 수확: 한 번.
         - 작물 부스트: 꺼져 있으면 켜고, 같은 부스트가 켜져 있으면 그 시간만큼 늘림 (n 번), 다른 부스트가 켜져 있으면 'busy'.
-          레벨 부스터: 상점과 같이 같은 배수면 늘리고 다른 배수가 켜져 있으면 'busy'. 부스트는 저장하지 않음 (산 것과 같음).
+          레벨 부스터: 상점과 같이 같은 배수면 늘리고 다른 배수가 켜져 있으면 'busy'. 부스트는 산 것과 같이 농장 'boosts' 칸에 적힘.
         이상한 줄(모르는 종류, n 이 1~100 정수가 아님)은 got 0, why 'unknown'. 저장·알림은 하지 않음."""
         out = []
         for it in items or []:
@@ -628,7 +695,7 @@ class Game:
             self._give(kind, crop_name(id))
         elif kind == "boost":
             if self.boost_active():
-                self.boost["until"] += BOOST_BY_ID[id]["secs"]
+                self.extend_boost(BOOST_BY_ID[id]["secs"])
             else:
                 self.start_boost(id)
         elif kind == "lboost":
@@ -860,7 +927,8 @@ class Game:
 
     def replace(self, total, farm):
         """기록을 통째로 바꿉니다 (초기화와 불러오기가 같이 씀). 총 횟수와 농장을 넣고,
-        저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 부스터, 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로 돌립니다.
+        저장하지 않는 진행 상태(최고 기록, 최근 입력·클릭, 끝난 부스트 표시, 배율로 모은 소수점 아래)는 처음으로 돌립니다.
+        부스트는 새 농장의 'boosts' 칸에서 남은 시간만큼 다시 켭니다 (칸에 없으면 꺼짐, 이슈 #179).
         배율(rates)은 서버에서 받은 값이라 그대로 둡니다.
         (창 설정은 Game 밖이라 그대로. 매크로 막기 상태도 이 컴퓨터의 키 입력 상태라 그대로: 같이 치는 기기가 20초마다
         서버 기록으로 맞춰도 의심이 풀리지 않게)
@@ -871,12 +939,12 @@ class Game:
         fit_arcade(farm)
         fit_basket(farm)
         fit_life(farm)
+        fit_boosts(farm)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()
         self.click_recent.clear()
-        self.boost = None
-        self.lboost = None
+        self._load_boosts()
         self.expired = set()
         self._exp_frac = 0.0
         self._coin_frac = {}
