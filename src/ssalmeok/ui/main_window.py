@@ -3,7 +3,7 @@
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·바구니·오락실·설정·공지·표) 열기,
 대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
-상단 바의 동기화 표시, 대메뉴의 계정·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
+상단 바의 동기화 표시, 대메뉴의 마이페이지(계정 창)·순위(친구·순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
 매크로 의심(controller 의 suspect_changed)이 오면 기본 화면 맨 위 빨간 띠(self.band), 작물 카드 경고, 상단 🔒,
 미니 화면의 작은 띠·칸 덧칠을 켜고 끕니다 (sync_suspect, 그리는 것은 ui/main/macro.py).
@@ -775,7 +775,7 @@ class MainWindow(QWidget):
                 "account": self.open_account, "ranking": self.open_social, "notice": self.open_notice}
 
     def menu_entries(self):
-        """지금 그릴 대메뉴 항목 (계정·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
+        """지금 그릴 대메뉴 항목 (마이페이지·순위는 온라인 기능을 쓸 수 있을 때만 누를 수 있음. 로그인 전이면 그 창이 로그인을 안내)"""
         svc = self.online
         return menu_entries(online=bool(svc is not None and svc.enabled), actions=self.menu_actions())
 
