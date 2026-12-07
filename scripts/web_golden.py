@@ -574,6 +574,38 @@ def farm_basket():
     return scene(new_farm(), steps)
 
 
+def farm_life():
+    """평생 누적(life, 이슈 #152): 정리 규칙(없음·망가짐·칸마다 이상한 값·모르는 칸·표에 없는 이름은 남김·0 은 뺌), 예전 기록(항목 없음)을
+    읽으면 동물은 지금 가진 수부터(fit_life), 그 뒤 손·자동·같이 치는 기기 수확(바구니에 담은 것만, 꽉 차면 세지 않음), 판매 코인,
+    뽑기(동물·코인·보석), 중복 교환 보석, 같이 치는 기기 보석이 쌓이고, 쓴 것은 빼지 않으며 시즌 초기화에도 남음"""
+    long40 = "가" * 40
+    cases = [{}, {"life": None}, {"life": "x"}, {"life": [1]}, {"life": {}},
+             {"life": {"harvest": "x", "animals": [], "coins": -1, "gems": 1.5}},
+             {"life": {"harvest": None, "animals": None, "coins": None, "gems": True}},
+             {"life": {"coins": 10 ** 12, "gems": 10 ** 12 + 1}},
+             {"life": {"coins": 7.0, "gems": "3", "junk": 5}},
+             {"life": {"harvest": {"쌀": 3, "망고": 9, "": 1, "  ": 2, long40: 1, long40 + "가": 1, "__proto__": 4, "데이지": 0},
+                       "animals": {"cat": 2, "ghost": 5, "": 1, "dog": 0, "x": -1, "y": 2.5, "z": "3", "constructor": 1, "w": True}}},
+             {"life": {"harvest": {"쌀": 10 ** 12 + 1, "데이지": None}, "animals": {"cat": 10 ** 12}}},
+             {"animals": {"cat": 3}, "life": {"animals": {"cat": 1}}}]
+    old = {"coins": 10 ** 6, "gems": 200, "auto": False, "animals": {"cat": 3, "ghost_cat": 2},
+           "crops": [crop("데이지", 2), crop("쌀"), crop("호두")], "basket": {"cap": 100, "crops": _basket_of(98)}}
+    plan = [
+        (C(5000), []), (H("데이지"), []), (H("쌀"), []), (H("호두"), []),          # 98/100: 둘만 담기고 셋째는 꽉 참 (세지 않음)
+        (SELL("쌀"), []), (SELL("데이지"), []), (H("호두"), []),
+        (B("auto"), []), (C(3000), []), (REMOTE(presses=5000, clicks=20, gems=3), [0.5] * 20),
+        (PULLS(10), [0.05, 0.3, 0.1, 0.5, 0.95, 0.15, 0.0, 0.85, 0.99, 0.6, 0.12, 0.3, 0.97, 0.5]),  # 동물 4 (중복 포함)·보석 3·코인 3
+        (EXCHANGE, []), (EXCHANGE, []), (LB(2), []),                                 # 쓴 보석은 빼지 않음
+        ({"op": "season", "n": 2}, []), (C(10), []),
+        ({"op": "load", "total": 0, "data": {"gems": 10, "animals": {"cat": 4},
+                                             "life": {"animals": {"cat": 9, "dog": 2}, "coins": 5}}}, []),
+        (PULL, [0.1, 0.0]),
+    ]
+    steps = [{"op": "clean", "data": c} for c in cases] + [{"op": "load", "total": 500, "data": old}] + [st for st, _ in plan]
+    rng = [x for _, xs in plan for x in xs]
+    return scene(new_farm(), steps, rng=rng)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -590,6 +622,7 @@ SCENARIOS = {
     "farm_arcade": farm_arcade,
     "basket_rules": basket_rules,
     "farm_basket": farm_basket,
+    "farm_life": farm_life,
 }
 
 

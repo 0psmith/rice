@@ -811,8 +811,15 @@ class Controller(QObject):
         """코인·보석을 더하고, 키 입력 presses 번을 한 번에 넣습니다 (총 횟수·경험치·작물 성장. 초당 횟수에는 안 넣음)."""
         self._mark_debug("add", coins=int(coins), gems=int(gems), presses=int(presses))
         g = self.game
-        g.farm["coins"] = max(0, g.farm["coins"] + int(coins))
-        g.gems = max(0, g.gems + int(gems))
+        coins, gems = int(coins), int(gems)
+        if coins > 0:
+            g.earn_coins(coins)                 # 더하는 것은 평생 얻은 코인(life)에도 들어감
+        else:
+            g.farm["coins"] = max(0, g.farm["coins"] + coins)
+        if gems > 0:
+            g.earn_gems(gems)
+        else:
+            g.gems = max(0, g.gems + gems)
         kinds = {"money"}
         if presses > 0:
             g.count_presses(int(presses))       # 매크로 막기 없이 그대로 (레벨 부스터 중이면 경험치는 배로)
@@ -864,7 +871,7 @@ class Controller(QObject):
         given = 0
         for a in ANIMALS:
             if owned.get(a["id"], 0) <= 0:
-                owned[a["id"]] = 1
+                self.game.gain_animal(a["id"])  # 평생 얻은 수(life.animals)에도 +1
                 given += 1
         self.emit({"animals"}, save_now=True)
         return given

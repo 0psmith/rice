@@ -105,7 +105,8 @@ def build():
                  "DEV_MARKS": list(farm.DEV_MARKS), "COUNT_KEYS": list(farm.COUNT_KEYS),
                  "ARCADE_DAY_RE": farm.ARCADE_DAY_RE.pattern, "ARCADE_GAME_RE": farm.ARCADE_GAME_RE.pattern,
                  "LEGACY_ARCADE_GAME": farm.LEGACY_ARCADE_GAME,
-                 "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern},
+                 "BASKET_LEVEL_RE": farm.BASKET_LEVEL_RE.pattern,
+                 "LIFE_MAPS": list(farm.LIFE_MAPS), "LIFE_SUMS": list(farm.LIFE_SUMS)},
         # 농장 arcade 항목을 정리할 때 쓰는 숫자 (웹은 오락실을 열지 않지만 기록은 파이썬과 똑같이 정리해 남김).
         "arcade": _consts(arcade_balance, ("ARCADE_GEMS_MAX", "CLAIMED_KEEP")),
         # 바구니 (core/balance/basket.py): 칸 수·확장 가격·그림 단계, 농장 basket 정리에 쓰는 상한

@@ -20,6 +20,13 @@ fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 
 예전 저장 파일(항목 없음)은 0으로 읽습니다. 이 항목을 모르는 예전 앱은 읽을 때 조용히 빼므로, 예전 앱이 저장하거나
 올린 기록에는 이 항목이 없습니다 (알고 있는 빈틈: 그 뒤 새 앱에서 keys 는 total 부터, clicks 는 0부터 다시 셉니다).
 
+'life' {"harvest": {작물 이름: 정수}, "animals": {동물 id: 정수}, "coins": 정수, "gems": 정수}: 평생 누적 기록 (이슈 #152,
+도감·마이페이지용). harvest 는 작물별로 바구니에 담은 수(손·자동·같이 치는 기기, Game._store 기준, 꽉 차서 못 담은 것은 셈하지 않음),
+animals 는 동물별로 얻은 수(뽑기·우편·디버그, 중복 포함), coins·gems 는 얻은 코인·보석 합(쓴 것은 빼지 않음, Game.earn_coins/earn_gems).
+시즌 초기화에도 남고(SEASON_KEEP), 기록 초기화(new_farm)에서만 0이 됩니다. 예전 저장 파일(항목 없음)은 0부터 세고, 동물만은
+늘 animals[id] >= 지금 가진 수이도록 fit_life 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 가진 수부터).
+표에 없는 작물 이름·동물 id 도 지우지 않습니다. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈).
+
 'arcade' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "gems": 정수, "claimed": [정수, ...], "by_game": {게임 id: 정수}}: 미니게임 오락실의 보석 셈.
 day 날짜에 오락실로 번 보석 수(gems)와 이미 받은 주간 보너스 번호(claimed, 최근 CLAIMED_KEEP 개만, 같은 보너스를 두 번 받지 않게).
 하루 상한은 게임마다 따로 세므로 by_game {게임 id: 그 게임으로 day 에 번 보석 수}도 있습니다 (날짜가 오늘이 아니면 0으로 봄, 어느 칸이든
@@ -53,6 +60,8 @@ LEGACY_ARCADE_GAME = "word_rain"  # 2.9.0 전 유일한 게임: by_game 이 없�
 ARCADE_GAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # 농장 'arcade' by_game 의 게임 id 모양
 BASKET_LEVEL_RE = re.compile(r"[1-9]\d{0,2}")         # 농장 'basket' n 의 레벨 열쇠 모양 ("1" ~ "999")
 COUNT_MAX = 10 ** 12                # 'counts' 한 칸의 상한. 넘으면 이상한 값으로 보고 0 (사람이 100년 동안 쉬지 않고 쳐도 1천억 아래)
+LIFE_MAPS = ("harvest", "animals")  # 농장 'life' 의 {이름: 정수} 칸 (작물별 수확 수, 동물별 얻은 수)
+LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 칸마다 상한은 COUNT_MAX
 
 
 def mark_dev(farm, kind):
@@ -97,7 +106,35 @@ def new_farm():
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
-            "arcade": new_arcade(), "basket": new_basket()}
+            "arcade": new_arcade(), "basket": new_basket(), "life": new_life()}
+
+
+def new_life():
+    return {"harvest": {}, "animals": {}, "coins": 0, "gems": 0}
+
+
+def fit_life(farm):
+    """농장 'life' 를 맞춥니다: 없거나 모양이 이상하면 기본값으로 채우고, 동물은 늘 지금 가진 수 이상으로
+    (이 항목이 생기기 전 기록은 지금 가진 수부터 셉니다). farm 을 그 자리에서 고치고 life dict 를 돌려줍니다.
+    안의 값은 clean_farm 이 이미 정리했다고 보고, 모양만 봅니다 (손으로 만든 농장·예전 기록이 KeyError 를 내지 않게)."""
+    life = farm.get("life")
+    if not isinstance(life, dict):
+        life = farm["life"] = new_life()
+    for k in LIFE_MAPS:
+        if not isinstance(life.get(k), dict):
+            life[k] = {}
+    for k in LIFE_SUMS:
+        v = life.get(k)
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            life[k] = 0
+    got = life["animals"]
+    owned = farm.get("animals")
+    for aid, n in (owned.items() if isinstance(owned, dict) else ()):
+        if isinstance(aid, str) and not isinstance(n, bool) and isinstance(n, int) and n > 0:
+            have = got.get(aid)
+            if isinstance(have, bool) or not isinstance(have, int) or have < n:
+                got[aid] = n
+    return life
 
 
 def new_basket():
@@ -155,9 +192,9 @@ def fit_counts(farm, total):
 
 
 # 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
-# 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)는 남깁니다.
+# 총 키 입력 횟수(Game.total, 농장 밖)는 0, 부스트(저장 안 함)는 Game.replace 가 끕니다. 평생 횟수(counts)·평생 누적(life)은 남깁니다.
 SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
-               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade")
+               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life")
 
 
 def season_of(farm):
@@ -170,7 +207,8 @@ def season_of(farm):
 
 def season_reset(farm, season):
     """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
-    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)은 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다."""
+    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)은 남깁니다.
+    총 횟수는 부른 쪽이 0으로 합니다."""
     out = new_farm()
     for k in SEASON_KEEP:
         if k in farm:
@@ -411,6 +449,40 @@ def _read_basket(d, problems):
     return out
 
 
+def _read_life(d, problems):
+    """평생 누적 {"harvest", "animals", "coins", "gems"}. 없으면(예전 저장 파일) 기본값. dict 가 아니면 기본값으로 하고 problems 에 'life'.
+    harvest·animals: dict 가 아니면 빈 것('life.<칸>'). 열쇠는 harvest 면 작물 이름 모양(글자, 공백만이 아님, UNKNOWN_CROP_NAME 자 이하),
+    animals 면 글자(농장 animals 와 같음). 값은 0 이상 COUNT_MAX 이하의 정수 (이상한 열쇠·값은 그 칸만 빼고 'life.<칸>.<열쇠>',
+    0 은 조용히 뺌). 표에 없는 작물 이름·동물 id 도 남깁니다. coins·gems: 0 이상 COUNT_MAX 이하의 정수만 (아니면 0, 'life.<칸>').
+    모르는 칸은 조용히 뺍니다. 동물이 지금 가진 수 이상인지는 fit_life 가 맞춥니다."""
+    raw = d.get("life")
+    out = new_life()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        problems.append("life")
+        return out
+    for k in LIFE_MAPS:
+        m = raw.get(k, {})
+        if not isinstance(m, dict):
+            problems.append(f"life.{k}")
+            continue
+        for key, v in m.items():
+            n = _whole(v, 0, COUNT_MAX)
+            ok = isinstance(key, str) and (k == "animals" or (key.strip() and len(key) <= UNKNOWN_CROP_NAME))
+            if not ok or n is None:
+                problems.append(f"life.{k}.{key}")
+            elif n:
+                out[k][key] = n
+    for k in LIFE_SUMS:
+        n = _whole(raw.get(k, 0), 0, COUNT_MAX)
+        if n is None:
+            problems.append(f"life.{k}")
+        else:
+            out[k] = n
+    return out
+
+
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -445,6 +517,7 @@ def clean_farm_report(d):
     farm["counts"] = _read_counts(d, problems)      # 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
     farm["basket"] = _read_basket(d, problems)      # 바구니 (예전 저장 파일에는 없음: 빈 바구니)
+    farm["life"] = _read_life(d, problems)          # 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fit_life 가 가진 수부터)
     if d.get("dev") in DEV_MARKS:           # 디버그·파일 변경 표시. 모르는 값은 조용히 뺌 (문제 목록에 넣지 않음)
         farm["dev"] = d["dev"]
     return farm, problems

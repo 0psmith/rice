@@ -19,7 +19,7 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, sellable
-from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, known_crops, new_crop, new_farm
+from ssalmeok.core.farm import fit_arcade, fit_basket, fit_counts, fit_life, known_crops, new_crop, new_farm
 from ssalmeok.core.fmt import round_price
 
 
@@ -129,6 +129,7 @@ class Game:
         fit_counts(self.farm, self.total)   # 평생 횟수: 없으면 0, keys 는 total 이상 (core/farm.py)
         fit_arcade(self.farm)               # 오락실 보석 셈: 없으면 기본값
         fit_basket(self.farm)               # 바구니: 없으면 빈 바구니
+        fit_life(self.farm)                 # 평생 누적: 없으면 0, 동물은 가진 수 이상 (core/farm.py)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -161,6 +162,27 @@ class Game:
         c = self.farm["counts"]
         c["keys"] += keys
         c["clicks"] += clicks
+
+    # ----- 평생 누적 (농장 'life', core/farm.py). 코인·보석·동물이 늘어나는 길은 모두 여기를 거칩니다 -----
+    def earn_coins(self, n):
+        """코인 n개를 얻음: 코인과 평생 얻은 코인(life.coins)에 같이 더합니다 (0 이하는 아무것도 안 함)"""
+        if n > 0:
+            self.farm["coins"] += n
+            self.farm["life"]["coins"] += n
+
+    def earn_gems(self, n):
+        """보석 n개를 얻음: 보석과 평생 얻은 보석(life.gems)에 같이 더합니다 (0 이하는 아무것도 안 함)"""
+        if n > 0:
+            self.gems += n
+            self.farm["life"]["gems"] += n
+
+    def gain_animal(self, aid):
+        """동물 aid 를 한 마리 얻음 (뽑기·우편·디버그): 가진 수 +1, 평생 얻은 수(life.animals)도 +1 (늘 가진 수 이상). 새 가진 수"""
+        n = self.farm["animals"].get(aid, 0) + 1
+        self.farm["animals"][aid] = n
+        got = self.farm["life"]["animals"]
+        got[aid] = max(got.get(aid, 0) + 1, n)
+        return n
 
     def pop_expired(self):
         out, self.expired = self.expired, set()
@@ -269,6 +291,8 @@ class Game:
         value = self._coin_value(name, k * self.base_coins(st))
         e["coins"] += value
         self.basket_count[name] = self.basket_count.get(name, 0) + k
+        life = self.farm["life"]["harvest"]
+        life[name] = life.get(name, 0) + k             # 평생 수확 수 (담은 것만: 꽉 차서 못 담은 것은 여기까지 오지 않음)
         return value
 
     def sell(self, name):
@@ -277,7 +301,7 @@ class Game:
         e = self.farm["basket"]["crops"].pop(name, None)
         if e is None:
             return None
-        self.farm["coins"] += e["coins"]
+        self.earn_coins(e["coins"])
         return e["coins"]
 
     def basket_price(self):
@@ -599,7 +623,7 @@ class Game:
 
     def _grant_one(self, kind, id):
         if kind == "animal":
-            self.farm["animals"][id] = self.farm["animals"].get(id, 0) + 1
+            self.gain_animal(id)
         elif kind in ("crop", "level"):
             self._give(kind, crop_name(id))
         elif kind == "boost":
@@ -743,7 +767,7 @@ class Game:
             if self.rng.random() < chance:
                 gems += 1
         gems += sent_gems
-        self.gems += gems
+        self.earn_gems(gems)
         return {"presses": presses, "clicks": clicks, "gems": gems, "harvested": harvested}
 
     def _grow_many(self, n):
@@ -830,7 +854,7 @@ class Game:
         cc.append(now)
         self._add_counts(clicks=1)
         if self.rng.random() < self.gem_chance():
-            self.gems += 1
+            self.earn_gems(1)
             return True
         return False
 
@@ -846,6 +870,7 @@ class Game:
         fit_counts(farm, total)
         fit_arcade(farm)
         fit_basket(farm)
+        fit_life(farm)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()
@@ -881,7 +906,7 @@ class Game:
                 arcade["day"], arcade["gems"], arcade["by_game"] = today, 0, {}
             arcade["by_game"][game] = arcade["by_game"].get(game, 0) + add
             arcade["gems"] += add
-            self.gems += add
+            self.earn_gems(add)
         return add
 
     def arcade_bonus(self, reward_id, gems, coins=0):
@@ -902,8 +927,8 @@ class Game:
             return None
         claimed.append(reward_id)
         del claimed[:-CLAIMED_KEEP]
-        self.gems += gems
-        self.farm["coins"] += coins
+        self.earn_gems(gems)
+        self.earn_coins(coins)
         return self.grant(items)
 
     def select_skin(self, skin_id):
@@ -975,14 +1000,13 @@ class Game:
         pool = gacha_pool()                     # 숨긴 펫(서버에서 hidden)은 뽑기에서 빠짐
         if pool and r < self.animal_chance():
             aid = self.rng.choices(pool, weights=[a.get("weight", 1.0) for a in pool])[0]["id"]
-            n = self.farm["animals"].get(aid, 0) + 1
-            self.farm["animals"][aid] = n
+            n = self.gain_animal(aid)
             return {"kind": "animal", "id": aid, "count": n}
         if r >= 1.0 - self.gacha_gem_chance():
-            self.gems += GACHA_GEMS
+            self.earn_gems(GACHA_GEMS)
             return {"kind": "gem", "amount": GACHA_GEMS}
         amount = self.gacha_coins()
-        self.farm["coins"] += amount
+        self.earn_coins(amount)
         return {"kind": "coin", "amount": amount}
 
     def do_pull(self):
@@ -1008,8 +1032,8 @@ class Game:
             return 0
         reward = self.dup_reward()
         for k in list(self.farm["animals"]):
-            self.farm["animals"][k] = 1
-        self.gems += reward
+            self.farm["animals"][k] = 1         # 평생 얻은 수(life.animals)는 그대로
+        self.earn_gems(reward)
         return dup
 
     def toggle_animal(self, walk, aid):
