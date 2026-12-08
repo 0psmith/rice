@@ -29,6 +29,7 @@ from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui.windows.arcade import whack as W  # noqa: E402
 from ssalmeok.ui.windows.arcade.word_rain import MAX_DT, with_preedit  # noqa: E402
 from ssalmeok.view.admin import arcade_name  # noqa: E402
+from ssalmeok.view.arcade_map import SCALE, SOON_TEXT  # noqa: E402
 
 SHOTS = os.environ.get("SSALMEOK_SHOTS")
 if SHOTS:                                   # 그림으로 볼 때만: offscreen 에는 한글 글꼴이 없어 기본 글꼴(맑은 고딕)을 직접 등록
@@ -102,6 +103,14 @@ class ArcadeUICase(WindowCase):
             os.makedirs(SHOTS, exist_ok=True)
             widget.grab().save(os.path.join(SHOTS, f"{name}.png"))
 
+    @staticmethod
+    def cab_point(aw, slot):
+        """맵에서 칸 slot 게임기의 불투명 픽셀 하나(가운데에 가까운 것)의 위치"""
+        s = aw.map.spot(slot)
+        cx, cy = s.w // SCALE // 2, s.h // SCALE // 2
+        ox, oy = min(aw.map.opaque[s.gid], key=lambda p: abs(p[0] - cx) + abs(p[1] - cy))
+        return QPoint(s.x + ox * SCALE + 1, s.y + oy * SCALE + 1)
+
     def play(self, aw, words=WORDS, seed=1):
         aw.play(GAME, words=list(words), rng=random.Random(seed))
         APP.processEvents()
@@ -139,18 +148,60 @@ class MenuTest(ArcadeUICase):
 
 
 class ListTest(ArcadeUICase):
-    def test_cards_without_gems(self):
+    def test_map_without_gems(self):
+        """게임 탭은 맵: 5칸(게임 2 + 준비 중 3), 고르기 전에는 [시작] 없음. 고르면 말풍선에 이름·최고·[시작]"""
         win = self.window()
         aw = self.open(win)
         self.assertEqual(aw.page_name(), "list")
-        self.assertEqual(len(aw.cards), len(GAMES))
-        self.assertEqual(len(aw.cards), 2)
+        self.assertTrue(aw.map.isVisibleTo(aw))
+        self.assertEqual(len(aw.map.spots), 5)
+        self.assertEqual(sorted(s.gid for s in aw.map.spots), sorted([g["id"] for g in GAMES] + ["soon"] * 3))
+        self.assertEqual(buttons(aw, "시작"), [])
+        self.shot(aw, "list")
+        aw.pick(GAME)
+        APP.processEvents()
         t = texts(aw)
         self.assertFalse([x for x in t if x.startswith("오늘 보석")], t)     # 판 보석·하루 상한 줄은 없음 (이슈 #162)
         self.assertIn(GAMES[0]["name"], t)
         self.assertIn("이번 주 기록 없음", t)
+        self.assertIn("키보드", t)
         self.assertTrue(buttons(aw, "시작"))
-        self.shot(aw, "list")
+        self.shot(aw, "bubble")
+
+    def test_start_from_bubble(self):
+        win = self.window()
+        aw = self.open(win)
+        QTest.mouseClick(aw.map, Qt.LeftButton, pos=self.cab_point(aw, GAMES[0]["slot"]))
+        APP.processEvents()
+        buttons(aw, "시작")[0].click()
+        APP.processEvents()
+        self.assertEqual(aw.page_name(), "game")
+        self.assertEqual(aw.gid, GAME)
+
+    def test_enter_starts_picked_game(self):
+        win = self.window()
+        aw = self.open(win)
+        aw.pick(GAME)
+        QTest.keyClick(aw, Qt.Key_Return)
+        APP.processEvents()
+        self.assertEqual(aw.page_name(), "game")
+
+    def test_soon_slot_has_no_start(self):
+        win = self.window()
+        aw = self.open(win)
+        QTest.mouseClick(aw.map, Qt.LeftButton, pos=self.cab_point(aw, 0))
+        APP.processEvents()
+        self.assertIn(SOON_TEXT, texts(aw))
+        self.assertEqual(buttons(aw, "시작"), [])
+
+    def test_escape_closes_bubble_then_window(self):
+        win = self.window()
+        aw = self.open(win)
+        aw.pick(GAME)
+        QTest.keyClick(aw, Qt.Key_Escape)
+        APP.processEvents()
+        self.assertIsNone(aw.map.picked_slot)
+        self.assertTrue(aw.isVisible())                         # 첫 Esc 는 말풍선만 닫음
 
     def test_old_arcade_record_not_shown(self):
         """예전 앱이 남긴 오늘 번 보석(농장 arcade)이 있어도 카드에 보이지 않음"""
@@ -172,17 +223,28 @@ class ListTest(ArcadeUICase):
         aw.toggle_board(GAME)
         self.idle()
         self.assertIn("로그인하면 주간 순위를 볼 수 있어요", texts(aw))
-        aw.toggle_board(GAME)                                   # 다시 누르면 접힘
+        aw.toggle_board(GAME)                                   # 다시 누르면 순위 판을 닫고 말풍선으로
         self.assertNotIn("로그인하면 주간 순위를 볼 수 있어요", texts(aw))
+        self.assertTrue(aw.map.bubble.isVisible())
+        self.assertIsNone(aw.expanded)
 
-    def test_board_click_on_card(self):
+    def test_board_click_on_cabinet(self):
+        """게임기를 누르면 말풍선, 말풍선의 '이번 주 순위 ›'를 누르면 순위 판"""
         win = self.window()
         aw = self.open(win)
-        card = aw.cards[0]
-        QTest.mouseClick(card, Qt.LeftButton, pos=QPoint(20, 20))     # 카드 왼쪽 (시작 버튼이 아닌 곳)
+        QTest.mouseClick(aw.map, Qt.LeftButton, pos=self.cab_point(aw, GAMES[0]["slot"]))
+        APP.processEvents()
+        self.assertIsNone(aw.expanded)
+        buttons(aw, "이번 주 순위 ›")[0].click()
         self.idle()
         self.assertEqual(aw.expanded, GAME)
         self.assertEqual(aw.page_name(), "list")
+        self.assertTrue(aw.map.board.isVisible())
+        self.assertFalse(aw.map.bubble.isVisible())
+        buttons(aw, "‹ 뒤로")[0].click()
+        APP.processEvents()
+        self.assertIsNone(aw.expanded)
+        self.assertTrue(aw.map.bubble.isVisible())
 
     def test_board_loading_and_rows(self):
         win = self.window()
@@ -229,6 +291,7 @@ class ReviewFixTest(ArcadeUICase):
         """[시작]을 누른 채 키 입력·클릭(money)이 와도 목록을 다시 만들지 않아 클릭을 잃지 않음"""
         win = self.window()
         aw = self.open(win)
+        aw.pick(GAME)
         b = buttons(aw, "시작")[0]
         QTest.mousePress(b, Qt.LeftButton)
         win.ctl.click()                                         # 전역 폴러가 같은 클릭을 셈
@@ -240,30 +303,37 @@ class ReviewFixTest(ArcadeUICase):
         APP.processEvents()
         self.assertEqual(aw.page_name(), "game")
 
-    def test_card_click_survives_money(self):
+    def test_cabinet_click_survives_money(self):
         win = self.window()
         aw = self.open(win)
-        card = aw.cards[0]
-        QTest.mousePress(card, Qt.LeftButton, pos=QPoint(20, 20))
+        pos = self.cab_point(aw, GAMES[0]["slot"])
+        QTest.mousePress(aw.map, Qt.LeftButton, pos=pos)
         win.ctl.click()
         win.ctl.flush()
         APP.processEvents()
-        self.assertIs(aw.cards[0], card)
-        QTest.mouseRelease(card, Qt.LeftButton, pos=QPoint(20, 20))
+        QTest.mouseRelease(aw.map, Qt.LeftButton, pos=pos)
         APP.processEvents()
-        self.assertEqual(aw.expanded, GAME)
+        self.assertEqual(aw.map.picked_slot, GAMES[0]["slot"])
+        self.assertTrue(aw.map.bubble.isVisible())
 
     def test_money_does_not_rebuild(self):
+        """키 입력(money)은 말풍선·순위 판을 다시 만들지 않음"""
         win = self.window()
         aw = self.open(win)
-        before = aw.scroll.widget()
+        aw.toggle_board(GAME)
+        self.idle()
+        rows = aw.map.board.findChildren(QLabel)
+        aw.toggle_board(GAME)
+        before = buttons(aw, "시작")[0]
         win.ctl.press(5)
         win.ctl.flush()
         win.ctl.emit({"money"})
         APP.processEvents()
-        self.assertIs(aw.scroll.widget(), before)
+        self.assertIs(buttons(aw, "시작")[0], before)
+        self.assertEqual(aw.map.board.findChildren(QLabel), rows)
 
-    def test_expanded_board_after_reopen_logged_out(self):
+    def test_reopen_plain_map(self):
+        """순위 판을 연 채 닫았다 열면 맵만 (말풍선·순위 판 없음). 다시 열면 로그인 안내 그대로"""
         win = self.window()
         aw = self.open(win)
         aw.toggle_board(GAME)
@@ -271,6 +341,11 @@ class ReviewFixTest(ArcadeUICase):
         aw.close()
         APP.processEvents()
         self.open(win)
+        self.assertIsNone(aw.expanded)
+        self.assertIsNone(aw.map.picked_slot)
+        self.assertFalse(aw.map.bubble.isVisible())
+        self.assertFalse(aw.map.board.isVisible())
+        aw.toggle_board(GAME)
         t = texts(aw)
         self.assertIn(LOGIN, t)
         self.assertNotIn("불러오는 중…", t)
@@ -472,6 +547,7 @@ class GameTest(ArcadeUICase):
         self.shot(aw, "result_logged_in")
         buttons(aw, "목록으로")[0].click()
         self.idle()
+        aw.pick(GAME)
         self.assertIn("이번 주 최고 300점", texts(aw))
         aw.toggle_board(GAME)
         self.idle()
@@ -659,13 +735,14 @@ class TabTest(ArcadeUICase):
     def test_games_tab_has_cards_not_hall(self):
         win = self.window()
         aw = self.open(win)
+        self.assertTrue(aw.map.isVisibleTo(aw))
+        aw.pick(GAME)
         t = texts(aw)
-        self.assertEqual(len(aw.cards), len(GAMES))
         self.assertIn(GAMES[0]["name"], t)
         self.assertIsNone(aw.fame_time)
         self.assertNotIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
         self.assertFalse(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
-        self.assertIn("친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요.", t)
+        self.assertIn("친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요.", t)    # 말풍선 맨 아래
         self.shot(aw, "tab_games")
 
     def test_hall_tab_has_fame_not_cards(self):
@@ -673,7 +750,7 @@ class TabTest(ArcadeUICase):
         aw = self.open_hall(win)
         t = texts(aw)
         self.assertEqual([b.isChecked() for b in aw.tab_btns], [False, True])
-        self.assertEqual(aw.cards, [])
+        self.assertFalse(aw.map.isVisibleTo(aw))
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
         self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요", t)
         self.assertEqual(buttons(aw, "시작"), [])
@@ -685,11 +762,11 @@ class TabTest(ArcadeUICase):
         aw.tab_btns[1].click()
         APP.processEvents()
         self.assertEqual(aw.tab, 1)
-        self.assertEqual(aw.cards, [])
+        self.assertFalse(aw.map.isVisibleTo(aw))
         aw.tab_btns[0].click()
         APP.processEvents()
         self.assertEqual(aw.tab, 0)
-        self.assertEqual(len(aw.cards), len(GAMES))
+        self.assertTrue(aw.map.isVisibleTo(aw))
 
     def test_tabs_hidden_during_game_and_result_and_tab_kept(self):
         win = self.window()
@@ -704,7 +781,7 @@ class TabTest(ArcadeUICase):
         aw.show_list()
         self.assertTrue(aw.tabs_bar.isVisibleTo(aw))
         self.assertEqual(aw.tab, ARCADE_TABS.index("게임"))
-        self.assertEqual(len(aw.cards), len(GAMES))
+        self.assertTrue(aw.map.isVisibleTo(aw))
 
     def test_hall_tab_kept_after_game_page(self):
         win = self.window()
@@ -724,19 +801,22 @@ class TabTest(ArcadeUICase):
         aw = self.open(win)
         self.assertEqual(aw.tab, ARCADE_TABS.index("게임"))
         self.assertEqual([b.isChecked() for b in aw.tab_btns], [True, False])
-        self.assertEqual(len(aw.cards), len(GAMES))
+        self.assertTrue(aw.map.isVisibleTo(aw))
 
-    def test_expanded_board_survives_tab_switch(self):
+    def test_tab_switch_closes_bubble_and_board(self):
+        """다른 탭으로 가면 말풍선·순위 판을 닫음 (설계: 다른 탭으로 감 -> 말풍선 닫힘)"""
         win = self.window()
         self.login_as("u1")
         aw = self.open(win)
         aw.toggle_board(GAME)
         self.idle()
+        self.assertIn(f"{GAMES[0]['name']} · 이번 주 순위", texts(aw))
         aw.select_tab(1)
         aw.select_tab(0)
         self.idle()
-        self.assertEqual(aw.expanded, GAME)
-        self.assertIn("이번 주 순위", texts(aw))
+        self.assertIsNone(aw.expanded)
+        self.assertIsNone(aw.map.picked_slot)
+        self.assertFalse(aw.map.board.isVisible())
 
     def test_mail_notice_on_both_tabs(self):
         win = self.window()
@@ -910,9 +990,11 @@ class WhackTest(ArcadeUICase):
         win = self.window()
         aw = self.open(win)
         self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
-        card = aw.cards[1]
-        names = [lb.text() for lb in card.findChildren(QLabel)]
+        self.assertEqual(aw.map.spot([g for g in GAMES if g["id"] == "whack"][0]["slot"]).gid, "whack")
+        aw.pick("whack")
+        names = texts(aw.map.bubble)
         self.assertIn("두더지 잡기", names)
+        self.assertIn("마우스", names)
         self.assertFalse([n for n in names if n.startswith("오늘 보석")])
         self.shot(aw, "whack_list")
 

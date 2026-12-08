@@ -181,9 +181,15 @@ class FontFitTest(Case):
             aw.show_list()
             aw.notice = "지난 주 '단어 소나기' 1등! 보석 1,000개를 받았어요"
             aw.expanded = None
-            aw.toggle_board("word_rain")                                   # 로그인 전 안내
+            aw.toggle_board("word_rain")                                   # 로그인 전 안내 (맵 위 순위 판, 우편 띠)
             APP.processEvents()
-            self.check_fits(aw.scroll.widget(), fid, "list")
+            self.check_fits(aw.map, fid, "board")
+            aw.toggle_board("word_rain")                                   # 말풍선으로 돌아감
+            APP.processEvents()
+            self.check_fits(aw.map, fid, "bubble")
+            aw.pick("whack")                                               # 설명이 가장 긴 게임
+            APP.processEvents()
+            self.check_fits(aw.map, fid, "bubble whack")
             widths.add(aw.width())
             aw.play("word_rain", words=["모내기볍씨", "가을걷이논", "abcdef"], rng=random.Random(3))
             view = aw.view

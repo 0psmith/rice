@@ -255,7 +255,7 @@ class BoardPanel(PixelBox):
             r = _label(str(rank), "arcmap_gold" if rank <= 3 and not mine else obj)
             r.setFixedWidth(28)
             r.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            n = _label(shown + (" (나)" if mine else ""), obj)
+            n = _label(shown, obj)
             n.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             if shown != nick:
                 set_tip(n, nick)
