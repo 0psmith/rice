@@ -1,6 +1,7 @@
 """오락실 목록과 보석 규칙(core/arcade, core/balance/arcade.py), 농장 'arcade' 항목 테스트. 화면 없이 가짜 시계로 돌립니다."""
 import copy
 import json
+import struct
 import unittest
 
 from ssalmeok.core.arcade import GAME_BY_ID, GAMES, bonus_for, clean_config, kst_day, week_end
@@ -8,6 +9,7 @@ from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net import sync as S
+from ssalmeok.paths import resource_path
 
 DAY = 86400
 T0 = 1733324400 + 3600        # 2024-12-05 10:00 (KST)
@@ -19,6 +21,14 @@ class Clock:
 
     def __call__(self):
         return self.t
+
+
+def png_size(path):
+    """PNG 그림의 (가로, 세로): 8바이트 서명 뒤 IHDR 칸을 읽음 (Qt 없이)"""
+    with open(path, "rb") as f:
+        head = f.read(24)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack(">II", head[16:24])
 
 
 def make(clock=None):
@@ -62,6 +72,26 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(g["name"], "두더지 잡기")
         self.assertEqual(g["desc"], "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 안전모 두더지는 두 번 때려야 잡혀요. 병아리를 때리면 3초가 줄어요! 60초 동안 점점 빨라져요.")
         self.assertEqual(g["icon"], "arcade/whack/icon.png")
+
+    def test_slots_and_input(self):
+        """게임마다 오락실 맵의 자리(slot, 0~4, 겹치지 않음)와 조작(input)"""
+        from ssalmeok.view.arcade_map import SLOTS
+        slots = [g["slot"] for g in GAMES]
+        self.assertEqual(len(slots), len(set(slots)))
+        self.assertTrue(all(isinstance(s, int) and 0 <= s < len(SLOTS) for s in slots))
+        self.assertEqual(GAME_BY_ID["word_rain"]["slot"], 2)
+        self.assertEqual(GAME_BY_ID["whack"]["slot"], 3)
+        self.assertEqual(GAME_BY_ID["word_rain"]["input"], "keyboard")
+        self.assertEqual(GAME_BY_ID["whack"]["input"], "mouse")
+        self.assertTrue({g["input"] for g in GAMES} <= {"keyboard", "mouse"})
+
+    def test_cabinet_images(self):
+        """맵 배경은 240x224, '준비 중'과 게임마다의 게임기 그림은 72x80 이하"""
+        self.assertEqual(png_size(resource_path("arcade/room.png")), (240, 224))
+        for path in ["arcade/soon.png"] + [f"arcade/{g['id']}/cabinet.png" for g in GAMES]:
+            w, h = png_size(resource_path(path))
+            self.assertLessEqual(w, 72, path)
+            self.assertLessEqual(h, 80, path)
 
     def test_game_lists_agree(self):
         """게임 목록(GAMES)·보내는 횟수 칸(COUNT_KEYS)·관리 창 게임별 칸(GAME_ROWS)·게임별 설정 기본값(GAME_DEFAULTS)이 같은 게임들"""

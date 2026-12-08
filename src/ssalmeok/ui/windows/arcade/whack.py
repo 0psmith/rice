@@ -1,7 +1,7 @@
 """쌀먹 Qt - 오락실 '두더지 잡기' 게임 화면 (WhackView). 규칙은 core/arcade/whack.py 의 Whack 이고,
 여기서는 시간을 보내고(QTimer, 초당 ARCADE_FPS 번), 그리고, 마당을 누른 자리를 구멍 번호로 바꿔 넘기기만 합니다.
 
-- 맨 위: 점수 · 단계 · 콤보 줄. 가운데: 구멍 3x3 마당(WhackField, paintEvent 로 그림). 아래: 남은 시간 막대.
+- 맨 위: [‹ 나가기](quit_asked, 창이 묻고 판을 버림, pause.py) · 점수 · 단계 · 콤보 줄. 가운데: 구멍 3x3 마당(WhackField, paintEvent 로 그림). 아래: 남은 시간 막대.
 - 그림은 resources/arcade/whack/ 의 32px 픽셀아트 시트를 SCALE(3)배로 키워 최근접으로 그립니다(부드럽게 하지 않음).
   그리는 순서: 풀밭 → 구멍 뒤 → 대상(구멍 앞 테두리 선에서 잘림) → 구멍 앞 테두리 → 효과 → 멈춤 덮개.
 - 마당 안의 왼쪽 누름만 셉니다. 빠른 두 번째 클릭은 Qt 가 mouseDoubleClickEvent 로 보내므로 그것도 한 번의 누름입니다.
@@ -22,6 +22,7 @@ from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.consts import ARCADE_FPS, ARCADE_W, MACRO_RED
 from ssalmeok.ui.theme.style import font_spec, qfont, skin_colors
 from ssalmeok.ui.widgets.common import clear, label
+from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
 
 # 그림 시트: 이름 -> (프레임 너비, 높이, 프레임 수). 프레임은 가로로 이어 붙어 있음
 SHEETS = {"mole": (32, 32, 3), "mole_gold": (32, 32, 3), "mole_helmet": (32, 32, 3), "chick": (32, 32, 3),
@@ -352,6 +353,7 @@ class TimeBar(QWidget):
 class WhackView(QWidget):
     """두더지 잡기 한 판의 화면. start() 로 시작, 끝나면 ended(점수, 센 수, 게임 시간 초)."""
     ended = Signal(int, dict, float)
+    quit_asked = Signal()       # [‹ 나가기]·멈춤 화면의 [나가기] (창이 묻고 판을 버림)
 
     def __init__(self, ctl, rng, clock=time.monotonic):
         super().__init__()
@@ -376,11 +378,13 @@ class WhackView(QWidget):
         self.score_lbl = label("", "lhot")
         self.stage_lbl = label("", "ltext", Qt.AlignCenter)
         self.combo_lbl = label("", "ltext", Qt.AlignRight | Qt.AlignVCenter)
+        tl.addWidget(quit_button(self.quit_asked.emit))
         tl.addWidget(self.score_lbl, 1)
         tl.addWidget(self.stage_lbl, 1)
         tl.addWidget(self.combo_lbl, 1)
         lay.addWidget(top)
         self.field = WhackField(self)
+        self.pause_btns = PauseButtons(self.field, self.resume, self.quit_asked.emit, FIELD_H)
         self.field.pressed.connect(self.on_press)
         lay.addWidget(self.field)
         bottom = clear(QWidget())
@@ -439,6 +443,7 @@ class WhackView(QWidget):
         """판을 그만둠 (끝 알림 없이)"""
         self.running = False
         self.paused = False
+        self.pause_btns.hide()
         self.timer.stop()
 
     def tick(self):
@@ -492,12 +497,14 @@ class WhackView(QWidget):
             return
         self.paused = True
         self.timer.stop()
+        self.pause_btns.show_at_center()
         self.field.update()
 
     def resume(self):
         if not self.running or not self.paused:
             return
         self.paused = False
+        self.pause_btns.hide()
         self._last = self.clock()
         self.timer.start()
         self.focus_input()

@@ -11,11 +11,13 @@ from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, DEFAULT_CONF
 GAMES = [
     {"id": "word_rain", "name": "단어 소나기",
      "desc": "위에서 떨어지는 단어를 바닥에 닿기 전에 똑같이 쳐서 없애요. 오래 버틸수록 빨라져요.",
-     "icon": "arcade/word_rain/icon.png"},
+     "icon": "arcade/word_rain/icon.png", "slot": 2, "input": "keyboard"},
     {"id": "whack", "name": "두더지 잡기",
      "desc": "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 안전모 두더지는 두 번 때려야 잡혀요. 병아리를 때리면 3초가 줄어요! 60초 동안 점점 빨라져요.",
-     "icon": "arcade/whack/icon.png"},
+     "icon": "arcade/whack/icon.png", "slot": 3, "input": "mouse"},
 ]
+# slot: 오락실 맵의 게임기 자리 (view/arcade_map.py 의 SLOTS 번호, 겹치지 않음. 게임기 그림은 resources/arcade/<id>/cabinet.png)
+# input: 말풍선에 보일 조작 ("keyboard" / "mouse")
 GAME_BY_ID = {g["id"]: g for g in GAMES}
 
 KST = datetime.timezone(datetime.timedelta(hours=9))
