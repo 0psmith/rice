@@ -14,6 +14,7 @@ from ssalmeok.core.balance.cosmetics import SKIN_BY_ID
 from ssalmeok.core.fmt import fmt
 from ssalmeok.net import config
 from ssalmeok.net.account import NICK_MAX, NICK_MIN, clean_nickname, nickname_problem
+from ssalmeok.net.social import prestige_count
 from ssalmeok.net.sync import parse_time
 from ssalmeok.update.version import VERSION
 
@@ -301,6 +302,20 @@ def prestige_line(farm, season=None):
     if gems:
         got.append(f"보석 {gems:,}")
     return f"지난 시즌 Lv {level} → {' · '.join(got) or PRESTIGE_NONE} · {n}회차"
+
+
+def prestige_text(n):
+    """회차 표시 '3회차' (이슈 #192: 마이페이지 제목 옆·친구 농장 카드·순위 줄). 0·없음·이상한 값이면 '' (보이지 않음)"""
+    n = prestige_count(n)
+    return f"{n:,}회차" if n else ""
+
+
+def row_prestige(row):
+    """순위 줄·friend_farm 결과의 회차 글자 ('prestige' 칸이 없는 예전 서버면 '')"""
+    return prestige_text(row.get("prestige")) if isinstance(row, dict) else ""
+
+
+PRESTIGE_TIP = "새 시즌을 맞아 성장이 처음으로 돌아간 횟수예요"     # 회차 글자 말풍선
 
 
 # ----- 기간 순위 (이번 시즌·오늘·이번 주·이번 달) -----

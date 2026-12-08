@@ -46,6 +46,7 @@ import urllib.request
 
 from net_fake import FakeSupabase, token_response
 
+from ssalmeok.core.farm import prestige_n
 from ssalmeok.net.client import Client
 
 KEY = "sb_publishable_test"
@@ -185,6 +186,7 @@ class FakeCloud:
         self.showcases = {}         # uid -> {"crop", "animals"}
         self.showcase_old = False   # 참이면 my_showcase / set_showcase 가 없고 friend_farm 이 예전 모양인 서버
         self.showcase_calls = []    # 받은 set_showcase 인자
+        self.prestige_old = False   # 참이면 friend_farm 에 회차 prestige 칸이 없는 예전 서버 (20261231000002_prestige.sql 전)
         s.on("POST", "/rest/v1/rpc/my_showcase", self._my_showcase)
         s.on("POST", "/rest/v1/rpc/set_showcase", self._set_showcase)
         s.on("POST", "/rest/v1/rpc/find_profiles", self._find)
@@ -1386,7 +1388,8 @@ class FakeCloud:
 
     def _friend_farm(self, req):
         """friend_farm: self.farms 에 넣은 사람만 (아니면 not_friend). showcase_old 가 아니면 20261230000000_showcase.sql 처럼
-        동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이)"""
+        동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이),
+        prestige_old 가 아니면 회차 prestige 칸 (farms 에 넣은 값, 없으면 그 사람 서버 기록의 prestige.n)"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
@@ -1405,6 +1408,10 @@ class FakeCloud:
             st = next((c for c in farm.get("crops") or [] if isinstance(c, dict) and c.get("id") == sc["crop"]), None)
             out["showcase"] = {"crop": sc["crop"] if st else None, "crop_level": st.get("level") if st else None,
                                "animals": pick}
+        if self.prestige_old:
+            out.pop("prestige", None)
+        elif "prestige" not in out:         # 20261231000002_prestige.sql: 서버 기록(saves.farm)의 prestige.n (0~10,000 정수만)
+            out["prestige"] = prestige_n(((self.users.get(other) or {}).get("save") or {}).get("farm"))
         return 200, out
 
     def _showcase_user(self, req):
