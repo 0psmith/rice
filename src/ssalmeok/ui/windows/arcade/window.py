@@ -16,7 +16,7 @@ import random
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QFontMetrics, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade import GAME_BY_ID, GAMES, week_end
 from ssalmeok.core.arcade.word_rain import load_words
@@ -42,7 +42,8 @@ LOGIN_HINT = "로그인하면 주간 순위를 볼 수 있어요"
 FAME_LOGIN_HINT = "로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요"
 PRIVACY_HINT = "친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요."
 FAME_EVERY_MS = 60 * 1000       # 명예의 전당 남은 시간을 고치는 간격
-FAME_NICK_W = 120               # 명예의 전당 줄 닉네임 칸 너비 (두 칸으로 나란히)
+FAME_GAP = 16                   # 명예의 전당 두 칸(이번 주 | 지난 주) 사이
+FAME_COL_W = (ARCADE_W - 24 - 28 - 12 - FAME_GAP) // 2   # 한 칸 너비: 목록 여백 24, 카드 여백 28, 스크롤 막대 몫 12를 뺀 절반
 _WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
 
 
@@ -414,7 +415,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         row = clear(QWidget())
         cols = QHBoxLayout(row)
         cols.setContentsMargins(0, 2, 0, 0)
-        cols.setSpacing(16)
+        cols.setSpacing(FAME_GAP)
         for head, rows, empty in (("이번 주", [(r, n, sc, m, "") for r, n, sc, m in podium_rows(board, nick)],
                                    "이번 주 기록이 아직 없어요"),
                                   ("지난 주", [(r, n, sc, False, g) for r, n, sc, g in last_podium_rows(board)],
@@ -439,9 +440,11 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         hl.setSpacing(6)
         obj = "lhot" if mine else "ltext"
         hl.addWidget(label(f"{rank}", obj, Qt.AlignRight | Qt.AlignVCenter, 14))
-        fm = QFontMetrics(qfont(font_spec(self.ctl.look_ids()[1], 10, "bold" if mine else None)))
-        shown = fm.elidedText(nick, Qt.ElideRight, FAME_NICK_W)
+        fm = QFontMetrics(qfont(font_spec(self.ctl.look_ids()[1], 10, "bold")))      # 굵은 글자로 재서 넉넉하게
+        rest = 14 + fm.horizontalAdvance(score) + (fm.horizontalAdvance(gems) + 6 if gems else 0) + 6 * 2 + 4
+        shown = fm.elidedText(nick, Qt.ElideRight, max(30, FAME_COL_W - rest))     # 남는 너비에 맞춰 … 으로 줄임 (카드가 창 밖으로 넘지 않게)
         nl = label(shown, obj)
+        nl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)                # 닉네임 길이가 칸 너비를 밀어내지 않게
         if shown != nick:
             set_tip(nl, nick)
         hl.addWidget(nl, 1)
