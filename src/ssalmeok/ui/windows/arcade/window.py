@@ -480,7 +480,6 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         start = button("시작", "buy", lambda _=False, gid=g["id"]: self.play(gid))
         hl.addWidget(start, 0, Qt.AlignVCenter)
         card.clicked.connect(lambda gid=g["id"]: self.toggle_board(gid))
-        set_tip(card, "누르면 이번 주 순위를 펼쳐요" if self.expanded != g["id"] else "누르면 순위를 접어요")
         lay.addWidget(card)
         return card
 
