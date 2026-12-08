@@ -28,9 +28,11 @@ from ssalmeok.ui.online import message
 from ssalmeok.ui.theme.consts import ARCADE_TABS, ARCADE_W
 from ssalmeok.ui.theme.style import font_spec, qfont
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
-from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
+from ssalmeok.ui.widgets.dialog import confirm
+from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.map import ArcadeMap
+from ssalmeok.ui.windows.arcade.pause import QUIT_BODY, QUIT_NO, QUIT_TITLE, QUIT_YES
 from ssalmeok.ui.windows.arcade.whack import WhackView
 from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
 from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, quest_target,
@@ -173,6 +175,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                     "whack": lambda: WhackView(self.ctl, random.Random())}
             view = make[game_id]()
             view.ended.connect(self.on_ended)
+            view.quit_asked.connect(self.ask_quit)
             self.views[game_id] = view
             self.game_lay.addWidget(view)
         return view
@@ -195,6 +198,26 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         view.start()
         self.activateWindow()
         view.focus_input()
+
+    def ask_quit(self):
+        """판 도중 [‹ 나가기]·멈춤 화면의 [나가기] (이슈 #197): 멈추고 묻고, [그만두기] 면 판을 버리고 맵, 아니면 이어 함.
+        버린 판은 서버에 끝을 보내지 않아 점수·순위·일일 퀘스트에 들어가지 않음 (창을 닫을 때와 같음)"""
+        view = self.view
+        if view is None or not view.running:
+            return
+        view.pause()
+        with modal():
+            ok = self.confirm(QUIT_TITLE, QUIT_BODY, QUIT_YES, QUIT_NO, danger=True)
+        if self.view is not view or not view.running:          # 묻는 동안 창을 닫음 등
+            return
+        if ok:
+            self.show_list()
+        else:
+            view.resume()
+
+    def confirm(self, title, text, yes, no="취소", danger=False):
+        """확인 상자 (테스트가 바꿔 끼우는 자리)"""
+        return confirm(self, title, text, yes, no, danger=danger)
 
     def on_ended(self, score, counts, seconds):
         """판이 끝남: 결과는 ctl.arcade 가 finished 로 (바로 또는 서버 답이 온 뒤)"""

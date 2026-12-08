@@ -1,7 +1,7 @@
 """쌀먹 Qt - 오락실 '단어 소나기' 게임 화면 (WordRainView). 규칙은 core/arcade/word_rain.py 의 WordRain 이고,
 여기서는 시간을 보내고(QTimer, 초당 ARCADE_FPS 번), 그리고, 입력 칸의 글을 넘기기만 합니다.
 
-- 맨 위: 점수 · 단계 · 체력 줄. 가운데: 단어가 떨어지는 마당(WordRainField, paintEvent 로 그림, 맨 아래가 논). 아래: 입력 칸.
+- 맨 위: [‹ 나가기](quit_asked, 창이 묻고 판을 버림, pause.py) · 점수 · 단계 · 체력 줄. 가운데: 단어가 떨어지는 마당(WordRainField, paintEvent 로 그림, 맨 아래가 논). 아래: 입력 칸.
 - Enter 나 Space 를 누르면 한글 조합 중인 글자를 먼저 확정하고(QInputMethod.commit, 그래도 남으면 with_preedit) 비교합니다.
   입력 칸의 글자는 비교한 뒤 바로 지우고, 어디에도 적지 않습니다(로그·저장 없음).
 - 창이 포커스를 잃거나 최소화되면(창이 pause 를 부름) 멈춤 화면을 보이고, 마당을 누르거나 입력 칸에서 키를 치면 이어 합니다.
@@ -18,6 +18,7 @@ from ssalmeok.core.arcade.word_rain import HP, WordRain
 from ssalmeok.ui.theme.consts import ARCADE_FPS, ARCADE_W, MACRO_RED, MACRO_SWEAT
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont, skin_colors
 from ssalmeok.ui.widgets.common import clear, label
+from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
 
 FIELD_H = 400           # 단어가 떨어지는 마당 높이 (너비는 ARCADE_W)
 GROUND_H = 30           # 맨 아래 논 높이 (단어가 여기에 닿으면 체력이 줄어듦)
@@ -163,6 +164,7 @@ class WordRainField(QWidget):
 class WordRainView(QWidget):
     """단어 소나기 한 판의 화면. start() 로 시작, 끝나면 ended(점수, 센 수, 게임 시간 초)."""
     ended = Signal(int, dict, float)
+    quit_asked = Signal()       # [‹ 나가기]·멈춤 화면의 [나가기] (창이 묻고 판을 버림)
 
     def __init__(self, ctl, words, rng, clock=time.monotonic):
         super().__init__()
@@ -188,11 +190,13 @@ class WordRainView(QWidget):
         self.score_lbl = label("", "lhot")
         self.stage_lbl = label("", "ltext", Qt.AlignCenter)
         self.hp_lbl = label("", "ltext", Qt.AlignRight | Qt.AlignVCenter)
+        tl.addWidget(quit_button(self.quit_asked.emit))
         tl.addWidget(self.score_lbl, 1)
         tl.addWidget(self.stage_lbl, 1)
         tl.addWidget(self.hp_lbl, 1)
         lay.addWidget(top)
         self.field = WordRainField(self)
+        self.pause_btns = PauseButtons(self.field, self.resume, self.quit_asked.emit, self.field.floor_y())
         self.field.clicked.connect(self.on_field_click)
         lay.addWidget(self.field)
         bottom = clear(QWidget())
@@ -261,6 +265,7 @@ class WordRainView(QWidget):
         """판을 그만둠 (끝 알림 없이)"""
         self.running = False
         self.paused = False
+        self.pause_btns.hide()
         self.timer.stop()
         self.edit.clear()
         self._preedit = ""
@@ -306,12 +311,14 @@ class WordRainView(QWidget):
             return
         self.paused = True
         self.timer.stop()
+        self.pause_btns.show_at_center()
         self.field.update()
 
     def resume(self):
         if not self.running or not self.paused:
             return
         self.paused = False
+        self.pause_btns.hide()
         self._last = self.clock()
         self.timer.start()
         self.edit.setFocus()

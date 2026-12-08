@@ -1286,5 +1286,97 @@ class PreeditTest(unittest.TestCase):
         self.assertEqual(ARCADE_W, 480)
 
 
+class QuitTest(ArcadeUICase):
+    """판 도중 나가기 (이슈 #197): 윗줄 [‹ 나가기] -> 멈추고 확인 상자 -> [그만두기] 면 판을 버리고 맵, [계속하기] 면 이어 함.
+    멈춤 화면에도 [계속하기] / [나가기]. 나간 판은 서버로 끝을 보내지 않음 (순위·일일 퀘스트에 안 셈)"""
+
+    def start(self, aw, gid):
+        aw.play(gid, words=list(WORDS) if gid == "word_rain" else None, rng=random.Random(1))
+        APP.processEvents()
+        aw.view.advance(0.05)
+        return aw.view
+
+    def asked(self, aw, answer):
+        """aw.confirm 을 바꿔 끼움: 물을 때 판이 멈춰 있었는지 기록"""
+        seen = []
+
+        def fake(title, text, yes, no="취소", danger=False):
+            seen.append((aw.view.paused, title, yes, no))
+            return answer
+        aw.confirm = fake
+        return seen
+
+    def test_quit_leaves_and_discards(self):
+        for gid in ("word_rain", "whack"):
+            with self.subTest(gid):
+                win = self.window()
+                aw = self.open(win)
+                view = self.start(aw, gid)
+                ends = []
+                with mock.patch.object(aw.arcade, "end", side_effect=lambda *a: ends.append(a)), \
+                        mock.patch.object(aw.arcade, "cancel", wraps=aw.arcade.cancel) as cancel:
+                    seen = self.asked(aw, True)
+                    buttons(view, "‹ 나가기")[0].click()
+                    APP.processEvents()
+                self.assertEqual(seen, [(True, "이번 판을 그만둘까요?", "그만두기", "계속하기")])
+                self.assertEqual(aw.page_name(), "list")
+                self.assertFalse(view.running)
+                self.assertEqual(ends, [])                       # 끝을 보내지 않음
+                cancel.assert_called_once()
+                aw.close()
+                win.close()
+
+    def test_keep_playing_resumes(self):
+        for gid in ("word_rain", "whack"):
+            with self.subTest(gid):
+                win = self.window()
+                aw = self.open(win)
+                view = self.start(aw, gid)
+                self.asked(aw, False)
+                buttons(view, "‹ 나가기")[0].click()
+                APP.processEvents()
+                self.assertEqual(aw.page_name(), "game")
+                self.assertTrue(view.running)
+                self.assertFalse(view.paused)
+                aw.close()
+                win.close()
+
+    def test_pause_screen_buttons(self):
+        for gid in ("word_rain", "whack"):
+            with self.subTest(gid):
+                win = self.window()
+                aw = self.open(win)
+                view = self.start(aw, gid)
+                self.assertEqual(buttons(view, "계속하기"), [])     # 멈추기 전에는 없음
+                view.pause()
+                APP.processEvents()
+                buttons(view, "계속하기")[0].click()
+                self.assertFalse(view.paused)
+                self.assertEqual(buttons(view, "계속하기"), [])
+                view.pause()
+                APP.processEvents()
+                seen = self.asked(aw, True)
+                buttons(view, "나가기")[0].click()
+                APP.processEvents()
+                self.assertEqual(len(seen), 1)
+                self.assertEqual(aw.page_name(), "list")
+                self.shot(aw, f"quit_{gid}")
+                aw.close()
+                win.close()
+
+    def test_quit_button_does_not_take_keys(self):
+        """단어 소나기에서 Space·Enter 는 입력 칸의 단어 제출이지 [‹ 나가기] 가 아님"""
+        win = self.window()
+        aw = self.open(win)
+        view = self.start(aw, "word_rain")
+        b = buttons(view, "‹ 나가기")[0]
+        self.assertEqual(b.focusPolicy(), Qt.NoFocus)
+        seen = self.asked(aw, True)
+        QTest.keyClick(view.edit, Qt.Key_Space)
+        QTest.keyClick(view.edit, Qt.Key_Return)
+        self.assertEqual(seen, [])
+        self.assertEqual(aw.page_name(), "game")
+
+
 if __name__ == "__main__":
     unittest.main()
