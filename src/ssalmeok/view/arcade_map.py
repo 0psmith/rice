@@ -15,6 +15,8 @@ SOON_TEXT = "새 게임을 준비하고 있어요"
 INPUT_TEXT = {"keyboard": "키보드", "mouse": "마우스"}
 PLAQUE_GAP = 4                          # 게임기 아래와 이름표 사이
 BUBBLE_EDGE = 12                        # 말풍선 꼬리가 상자 모서리에서 떨어지는 최소 거리
+LIFT = 2                                # 마우스를 올린 게임기가 떠오르는 높이 (원본 도트)
+LIFT_MS = 120                           # 다 떠오르는 (또는 내려앉는) 데 걸리는 시간
 
 Spot = namedtuple("Spot", "slot gid x y w h")     # 게임기 하나의 자리 (화면 px 사각형, gid 는 게임 id 또는 SOON)
 
@@ -82,6 +84,22 @@ def bubble_place(spot, bw, bh, tail=8, margin=6, top=None):
     if below + bh <= MAP_H - margin:
         return x, below, tail_x, True
     return x, top, tail_x, False
+
+
+def outline(opaque):
+    """그림 실루엣 바로 바깥 한 도트 (원본 좌표 집합): 불투명 픽셀과 상하좌우로 맞닿은 투명 칸. 호버 테두리용"""
+    out = set()
+    for x, y in opaque:
+        for p in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if p not in opaque:
+                out.add(p)
+    return frozenset(out)
+
+
+def lift_step(cur, target, ms):
+    """떠오름 높이(도트, 실수)를 target 쪽으로 ms 만큼 옮긴 값. LIFT_MS 동안 LIFT 만큼 움직이고 넘치지 않음"""
+    d = LIFT * ms / LIFT_MS
+    return min(cur + d, target) if cur < target else max(cur - d, target)
 
 
 def step_slot(current, step):

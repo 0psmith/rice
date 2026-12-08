@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 from ssalmeok.core.arcade import GAMES  # noqa: E402
 from ssalmeok.ui.windows.arcade.map import ArcadeMap  # noqa: E402
-from ssalmeok.view.arcade_map import SCALE, SOON_TEXT  # noqa: E402
+from ssalmeok.view.arcade_map import LIFT, LIFT_MS, SCALE, SOON_TEXT  # noqa: E402
 
 
 def texts(w):
@@ -249,6 +249,59 @@ class ReviewFixTest(MapCase):
             self.assertEqual(self.map.board.y(), 20)                   # 띠가 없어지면 제자리
             self.map.show_board(False)
             self.map.pick(None)
+
+
+class HoverTest(MapCase):
+    """게임기에 마우스를 올리면 떠오르고(애니메이션), 떼면 내려앉음. 순위 판이 열려 있으면 떠오르지 않음"""
+
+    def move(self, pos):
+        QApplication.sendEvent(self.map, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(self.map.mapToGlobal(pos)),
+                                                     Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+
+    def test_hover_lifts_and_settles(self):
+        self.move(self.point(3))
+        self.assertEqual(self.map.hover, 3)
+        self.assertTrue(self.map.anim.isActive())
+        self.map.advance(LIFT_MS // 2)
+        self.assertEqual(self.map.lift_of(3), 1)                       # 가는 중
+        self.map.advance(LIFT_MS)
+        self.assertEqual(self.map.lift_of(3), LIFT)
+        self.assertFalse(self.map.anim.isActive())                     # 다 오르면 타이머 멈춤
+        self.move(QPoint(4, 4))                                        # 빈 벽
+        self.map.advance(LIFT_MS * 2)
+        self.assertEqual(self.map.lift_of(3), 0)
+        self.assertFalse(self.map.anim.isActive())
+
+    def test_soon_cabinet_lifts_too(self):
+        self.move(self.point(0))
+        self.map.advance(LIFT_MS)
+        self.assertEqual(self.map.lift_of(0), LIFT)
+
+    def test_leave_settles(self):
+        self.move(self.point(2))
+        self.map.advance(LIFT_MS)
+        QApplication.sendEvent(self.map, QEvent(QEvent.Leave))
+        self.map.advance(LIFT_MS)
+        self.assertEqual(self.map.lift_of(2), 0)
+
+    def test_no_lift_under_board(self):
+        self.map.pick(2)
+        self.map.show_board(True)
+        self.move(self.point(4))
+        self.map.advance(LIFT_MS)
+        self.assertEqual(self.map.lift_of(4), 0)
+
+    def test_lift_draws_cabinet_higher(self):
+        """떠오르면 게임기 그림이 LIFT 도트 위에 그려짐: 원래 맨 위 줄 바로 위 칸이 그림 색으로 바뀜"""
+        s = self.map.spot(3)
+        top_y = min(y for _, y in self.map.opaque[s.gid])
+        ox = next(x for x, y in self.map.opaque[s.gid] if y == top_y)
+        at = QPoint(s.x + ox * SCALE, s.y + (top_y - LIFT) * SCALE)
+        before = self.map.grab().toImage().pixelColor(at)
+        self.move(self.point(3))
+        self.map.advance(LIFT_MS)
+        after = self.map.grab().toImage().pixelColor(at)
+        self.assertNotEqual(before, after)
 
 
 if __name__ == "__main__":

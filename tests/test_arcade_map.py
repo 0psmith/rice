@@ -1,8 +1,8 @@
 """오락실 맵 배치·판정·말풍선 위치 규칙(view/arcade_map.py) 테스트. Qt 없이 가짜 게임 목록·그림 크기·불투명 픽셀로 확인합니다."""
 import unittest
 
-from ssalmeok.view.arcade_map import (MAP_H, MAP_W, SCALE, SLOTS, SOON, Spot, bubble_place, hit, layout, plaque_rect,
-                                      step_slot)
+from ssalmeok.view.arcade_map import (LIFT, LIFT_MS, MAP_H, MAP_W, SCALE, SLOTS, SOON, Spot, bubble_place, hit, layout,
+                                      lift_step, outline, plaque_rect, step_slot)
 
 GAMES2 = [{"id": "word_rain", "slot": 2}, {"id": "whack", "slot": 3}]
 SIZES = {"word_rain": (48, 80), "whack": (72, 64), SOON: (48, 80)}
@@ -149,6 +149,28 @@ class StepTest(unittest.TestCase):
         self.assertEqual(step_slot(None, -1), 4)
         self.assertEqual(step_slot(2, -1), 2)
         self.assertEqual(step_slot(1, -1), 3)
+
+
+class HoverTest(unittest.TestCase):
+    """호버: 게임기가 LIFT 도트 떠오르고(LIFT_MS 동안) 실루엣 바깥 한 도트 테두리"""
+
+    def test_constants(self):
+        self.assertEqual((LIFT, LIFT_MS), (2, 120))
+
+    def test_outline_of_block(self):
+        """2x2 블록의 테두리는 상하좌우로 맞닿은 바깥 8칸 (대각선 모서리는 뺌)"""
+        self.assertEqual(outline(full(2, 2)), {(-1, 0), (-1, 1), (2, 0), (2, 1), (0, -1), (1, -1), (0, 2), (1, 2)})
+
+    def test_outline_skips_inside(self):
+        self.assertTrue(outline(full(3, 3)).isdisjoint(full(3, 3)))
+        self.assertEqual(outline(frozenset()), frozenset())
+
+    def test_lift_step(self):
+        self.assertEqual(lift_step(0, LIFT, LIFT_MS // 2), 1)
+        self.assertEqual(lift_step(0, LIFT, 1000), LIFT)              # 넘치지 않음
+        self.assertEqual(lift_step(LIFT, 0, LIFT_MS // 2), 1)
+        self.assertEqual(lift_step(LIFT, 0, 1000), 0)
+        self.assertEqual(lift_step(1, 1, 16), 1)
 
 
 if __name__ == "__main__":

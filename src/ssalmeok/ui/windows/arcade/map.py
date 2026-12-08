@@ -4,7 +4,7 @@
 새 우편은 맵 맨 위 띠(MailStrip). 배치·판정·말풍선 위치 규칙은 view/arcade_map.py (Qt 없음).
 맵·말풍선·순위 판은 스킨과 상관없이 우편 말풍선(ui/main/mail_fx.py)과 같은 크림색·짙은 갈색 도트 모양이고, 글꼴만 설정을 따릅니다.
 이 파일은 그리기와 누름만 맡고, 말풍선·순위 판에 넣을 글과 판 시작은 오락실 창(window.py)이 정합니다."""
-from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -13,8 +13,8 @@ from ssalmeok.paths import resource_path
 from ssalmeok.ui.main.mail_fx import EDGE, PAPER, SUB
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.common import button, set_tip
-from ssalmeok.view.arcade_map import (INPUT_TEXT, MAP_H, MAP_W, SOON, SOON_TEXT, bubble_place, hit, layout,
-                                      plaque_rect, step_slot)
+from ssalmeok.view.arcade_map import (INPUT_TEXT, LIFT, MAP_H, MAP_W, SOON, SOON_TEXT, bubble_place, hit, layout,
+                                      lift_step, outline, plaque_rect, step_slot)
 
 UNIT = 2                        # 도트 한 칸 (화면 px, 그림과 같은 2배)
 TAIL = 4                        # 말풍선 꼬리 높이 (칸)
@@ -27,6 +27,8 @@ PICK = QColor("#ffe066")        # 고른 게임기 테두리
 PLAQUE_ON = QColor("#ffd966")   # 고른 게임기 이름표
 PLAQUE_HOVER = QColor("#fff4cf")
 SHADE = QColor(0, 0, 0, 120)    # 순위 판 뒤로 맵을 덮는 색
+HOVER_EDGE = QColor(255, 255, 255, 230)     # 마우스를 올린 게임기의 실루엣 테두리
+HOVER_SHADOW = QColor(0, 0, 0, 110)         # 떠오른 게임기 아래 바닥 그림자
 BUBBLE_W = 250
 BOARD_W, BOARD_H, BOARD_TOP = 400, 408, 20
 NICK_W = 220                    # 순위 판 닉네임 칸 (넘으면 … 으로 줄임)
@@ -317,6 +319,13 @@ class ArcadeMap(QWidget):
         self.picked_slot = None
         self.hover = None
         self.pressed = None             # 누른 칸 (빈 곳이면 -1, 누르지 않았으면 None)
+        self.outlines = {}              # gid -> 실루엣 바깥 한 도트 (호버 테두리)
+        self.bases = {}                 # gid -> 그림 맨 아래 줄의 (왼쪽 x, 오른쪽 x): 떠오를 때 바닥 그림자
+        self.lifts = {}                 # slot -> 떠오른 높이 (원본 도트, 실수)
+        self.anim = QTimer(self)        # 떠오름 애니메이션 (움직이는 동안만 돎)
+        self.anim.setInterval(16)
+        self.anim.timeout.connect(self._tick)
+        self.clock = QElapsedTimer()
         self.bubble = Bubble(self)
         self.board = BoardPanel(self)
         self.board.move((MAP_W - BOARD_W) // 2, BOARD_TOP)
@@ -333,6 +342,10 @@ class ArcadeMap(QWidget):
                 img = _image(rel)
                 self.images[gid] = img
                 self.opaque[gid] = _opaque(img)
+                self.outlines[gid] = outline(self.opaque[gid])
+                bottom = max((y for _, y in self.opaque[gid]), default=0)
+                xs = [x for x, y in self.opaque[gid] if y == bottom] or [0]
+                self.bases[gid] = (min(xs), max(xs))
             self.names[gid] = name
         sizes = {gid: (self.images[gid].width(), self.images[gid].height()) for gid in want}
         self.spots = layout(games, sizes)
@@ -417,24 +430,59 @@ class ArcadeMap(QWidget):
         elif self.picked_slot is not None:
             self.place_bubble()
         self.strip.raise_()
+        self.set_hover(None if on else self.hover)
         self.update()
 
     def slot_at(self, pos):
         return hit(self.spots, self.plaques, self.opaque, pos.x(), pos.y())
 
-    # ----- 마우스·키 -----
-    def mouseMoveEvent(self, e):
-        slot = self.slot_at(e.position().toPoint())
+    # ----- 호버: 떠오름 -----
+    def set_hover(self, slot):
+        """마우스가 올라간 칸 (None 이면 없음). 바뀌면 그 칸은 떠오르고 나머지는 내려앉기 시작"""
         if slot != self.hover:
             self.hover = slot
             self.setCursor(Qt.PointingHandCursor if slot is not None else Qt.ArrowCursor)
             self.update()
+        if any(self.lifts.get(s.slot, 0) != self._lift_target(s.slot) for s in self.spots) and not self.anim.isActive():
+            self.clock.start()
+            self.anim.start()
+
+    def _lift_target(self, slot):
+        return LIFT if slot == self.hover and not self.board.isVisible() else 0
+
+    def _tick(self):
+        self.advance(self.clock.restart())
+
+    def advance(self, ms):
+        """떠오름을 ms 만큼 진행 (타이머가 부름, 테스트는 직접). 모두 제자리면 타이머를 멈춤"""
+        done = True
+        for s in self.spots:
+            target = self._lift_target(s.slot)
+            cur = lift_step(self.lifts.get(s.slot, 0), target, ms)
+            self.lifts[s.slot] = cur
+            done = done and cur == target
+        if done:
+            self.anim.stop()
+        self.update()
+
+    def lift_of(self, slot):
+        """지금 그릴 떠오름 높이 (원본 도트, 정수: 도트 단위로만 움직여 흐려지지 않게)"""
+        return int(round(self.lifts.get(slot, 0)))
+
+    # ----- 마우스·키 -----
+    def mouseMoveEvent(self, e):
+        self.set_hover(None if self.board.isVisible() else self.slot_at(e.position().toPoint()))
 
     def leaveEvent(self, e):
-        if self.hover is not None:
-            self.hover = None
-            self.update()
+        self.set_hover(None)
         super().leaveEvent(e)
+
+    def hideEvent(self, e):
+        """숨으면 호버·떠오름을 처음으로 (다시 열면 모두 바닥에)"""
+        self.hover = None
+        self.lifts.clear()
+        self.anim.stop()
+        super().hideEvent(e)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and not self.board.isVisible():
@@ -477,6 +525,14 @@ class ArcadeMap(QWidget):
         super().keyPressEvent(e)
 
     # ----- 그리기 -----
+    def _paint_hover(self, p, s, dy):
+        """떠오른 게임기: 드러난 바닥에 그림자, 실루엣 바깥 한 도트 흰 테두리 (게임기 그림보다 먼저 그림)"""
+        left, right = self.bases.get(s.gid, (0, 0))
+        if dy:
+            p.fillRect(QRect(s.x + (left + 1) * UNIT, s.y + s.h - dy, max(right - left - 1, 1) * UNIT, dy), HOVER_SHADOW)
+        for ox, oy in self.outlines.get(s.gid, ()):
+            p.fillRect(QRect(s.x + ox * UNIT, s.y + oy * UNIT - dy, UNIT, UNIT), HOVER_EDGE)
+
     def paintEvent(self, e):
         p = QPainter(self)
         try:
@@ -485,14 +541,17 @@ class ArcadeMap(QWidget):
                 p.drawImage(QRect(0, 0, MAP_W, MAP_H), self.room)
             for s in self.spots:
                 img = self.images.get(s.gid)
+                dy = self.lift_of(s.slot) * UNIT
+                if self.lifts.get(s.slot, 0) > 0:
+                    self._paint_hover(p, s, dy)
                 if s.slot == self.picked_slot:
                     p.setPen(Qt.NoPen)
-                    r = QRect(s.x - 4, s.y - 4, s.w + 8, s.h + 8)
+                    r = QRect(s.x - 4, s.y - 4 - dy, s.w + 8, s.h + 8)
                     for edge in (QRect(r.left(), r.top(), r.width(), UNIT), QRect(r.left(), r.bottom() - UNIT + 1, r.width(), UNIT),
                                  QRect(r.left(), r.top(), UNIT, r.height()), QRect(r.right() - UNIT + 1, r.top(), UNIT, r.height())):
                         p.fillRect(edge, PICK)
                 if img is not None and not img.isNull():
-                    p.drawImage(QRect(s.x, s.y, s.w, s.h), img)
+                    p.drawImage(QRect(s.x, s.y - dy, s.w, s.h), img)
             p.setFont(self.plaque_font())
             for s in self.spots:
                 x, y, w, h = self.plaques[s.slot]
