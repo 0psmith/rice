@@ -3,9 +3,12 @@ respond_friend_request / remove_friend / leaderboard / period_leaderboard / my_p
 기간 순위(오늘·이번 주·이번 달)는 supabase/migrations/20261208000000_period_stats.sql: 날짜는 한국 시각, 주는 월요일 시작,
 기간은 [d_from, d_to) (d_to 는 그 기간 다음 날). 이번 시즌('season', 지금 시즌 시작일부터, back 은 0만)과
 지금 시즌(current_season)은 supabase/migrations/20261211000000_admin.sql.
+프레스티지 회차(prestige, 이슈 #192): leaderboard·period_leaderboard 줄과 friend_farm 결과의 'prestige' 칸
+(supabase/migrations/20261231000002_prestige.sql). 그 칸이 없는 예전 서버·이상한 값은 0 으로 읽습니다 (prestige_count).
 서버가 보낸 오류(not_friend, not_owner 등)는 client.ApiError 그대로 올라가고, err.matches("not_friend") 로 고릅니다."""
 import datetime
 
+from ssalmeok.core.farm import PRESTIGE_N_MAX
 from ssalmeok.net.client import AuthError, eq, in_
 
 SCOPES = ("all", "friends")                 # 순위표: 전체 / 친구
@@ -97,6 +100,26 @@ def clean_season(rows):
             "start_day": kst_day(rows.get("started_at"))}
 
 
+def prestige_count(value):
+    """서버 줄의 회차(prestige) 칸 (순수 함수): 0~PRESTIGE_N_MAX 정수면 그 값(서버가 글자로 줘도 받음), 없거나(예전 서버)
+    이상하면 0. 서버도 농장의 prestige.n 을 이 범위의 정수만 믿습니다"""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, str):
+        value = value.strip()
+        if not value.isascii() or not value.isdigit():
+            return 0
+        value = int(value)
+    elif isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if isinstance(value, int) and 0 <= value <= PRESTIGE_N_MAX else 0
+
+
+def with_prestige(row):
+    """순위 줄·친구 농장(dict)에 정리한 회차 칸을 넣은 새 dict. dict 가 아니면 그대로"""
+    return dict(row, prestige=prestige_count(row.get("prestige"))) if isinstance(row, dict) else row
+
+
 def _count(value):
     """횟수 칸: 0 이상 정수 (모르는 값이면 0). 서버 bigint 가 글자로 올 때도 받음"""
     try:
@@ -136,16 +159,17 @@ class Social:
             raise AuthError(401, "not_authenticated", "not_authenticated")
 
     def leaderboard(self, scope="all", limit=LEADERBOARD_LIMIT):
-        """순위표 [{rank, user_id, nickname, level, total, animal_count, skin}]"""
+        """순위표 [{rank, user_id, nickname, level, total, animal_count, skin, prestige}] (prestige: 회차, 예전 서버면 0)"""
         if scope not in SCOPES:
             raise ValueError(f"scope 는 {SCOPES} 중 하나예요")
         self._need_login()
         # 서버(leaderboard RPC)는 전체 순위를 'global' 로 받음
         rows = self.client.rpc("leaderboard", {"scope": "global" if scope == "all" else scope, "lim": int(limit)})
-        return [r for r in rows or [] if isinstance(r, dict)]
+        return [with_prestige(r) for r in rows or [] if isinstance(r, dict)]
 
     def period_leaderboard(self, scope="all", period="day", back=0, limit=LEADERBOARD_LIMIT):
-        """기간 순위표 [{rank, user_id, nickname, presses, level, animal_count, skin, d_from, d_to}] (clean_period_row 모양).
+        """기간 순위표 [{rank, user_id, nickname, presses, level, animal_count, skin, d_from, d_to, prestige}]
+        (clean_period_row 모양에 회차 prestige, 예전 서버면 0).
         period: 'day' / 'week' / 'month' / 'season'(이번 시즌), back: 0 = 이번, 1 = 지난번 (시즌은 0만).
         그 기간에 친 수(presses) 순이고 0 인 사람은 빠집니다."""
         if scope not in SCOPES:
@@ -159,7 +183,7 @@ class Social:
         self._need_login()
         rows = self.client.rpc("period_leaderboard", {"scope": "global" if scope == "all" else scope,
                                                       "period": period, "back": back, "lim": int(limit)})
-        return [c for c in (clean_period_row(r) for r in rows or []) if c is not None]
+        return [with_prestige(c) for c in (clean_period_row(r) for r in rows or []) if c is not None]
 
     def my_periods(self):
         """내 오늘·이번 주·이번 달 친 수 {"day"|"week"|"month": {"presses", "d_from", "d_to"}} (clean_my_periods 모양)"""
@@ -228,12 +252,13 @@ class Social:
         return out
 
     def friend_farm(self, user_id):
-        """친구의 농장 요약 (서버가 정한 모양 그대로, 친구가 아니면 ApiError not_friend)"""
+        """친구의 농장 요약 (서버가 정한 모양 그대로에 정리한 회차 prestige, 친구가 아니면 ApiError not_friend).
+        기록을 올린 적이 없으면 None"""
         self._need_login()
         d = self.client.rpc("friend_farm", {"other": user_id})
         if isinstance(d, list):
             d = d[0] if d else None
-        return d
+        return with_prestige(d)
 
     def set_role(self, user_id, role):
         """권한 바꾸기 (owner 만, 아니면 ApiError not_owner)"""

@@ -210,7 +210,8 @@ class FriendsSplitTest(unittest.TestCase):
 class SocialTest(Base):
     def test_leaderboard(self):
         self.srv.on("POST", "/rest/v1/rpc/leaderboard", (200, [{"rank": 1, "nickname": "a"}, "junk"]))
-        self.assertEqual(self.soc.leaderboard("friends", 10), [{"rank": 1, "nickname": "a"}])
+        # 회차 칸(prestige)이 없는 예전 서버 줄은 0 으로 채움 (이슈 #192)
+        self.assertEqual(self.soc.leaderboard("friends", 10), [{"rank": 1, "nickname": "a", "prestige": 0}])
         self.assertEqual(self.srv.requests[0].json(), {"scope": "friends", "lim": 10})
         self.soc.leaderboard("all", 5)          # 전체 순위는 서버 이름 'global' 로 보냄
         self.assertEqual(self.srv.requests[1].json(), {"scope": "global", "lim": 5})
@@ -311,9 +312,10 @@ class SocialTest(Base):
         self.assertTrue(cm.exception.matches("not_owner"))
 
     def test_friend_farm_shapes(self):
-        self.srv.on("POST", "/rest/v1/rpc/friend_farm", (200, [{"level": 3}]), (200, {"level": 4}))
-        self.assertEqual(self.soc.friend_farm("a"), {"level": 3})
-        self.assertEqual(self.soc.friend_farm("a"), {"level": 4})
+        self.srv.on("POST", "/rest/v1/rpc/friend_farm", (200, [{"level": 3}]), (200, {"level": 4, "prestige": 2}), (200, None))
+        self.assertEqual(self.soc.friend_farm("a"), {"level": 3, "prestige": 0})     # 회차 칸이 없는 예전 서버: 0
+        self.assertEqual(self.soc.friend_farm("a"), {"level": 4, "prestige": 2})
+        self.assertIsNone(self.soc.friend_farm("a"))                                # 서버 기록이 없음
 
     def test_friends(self):
         self.srv.on("GET", "/rest/v1/friendships", (200, [

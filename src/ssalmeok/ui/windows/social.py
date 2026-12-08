@@ -1,6 +1,7 @@
 """쌀먹 Qt - 순위 창 (대메뉴 > 순위). 친구 관리(찾기·요청·목록)는 마이페이지 '친구' 탭으로 옮겼습니다 (이슈 #158, ui/windows/friends.py).
 - 순위: 위에서 기간(누적 / 이번 시즌 / 오늘 / 이번 주 / 이번 달)과 전체 / 친구를 고름. 내 줄은 강조. 나·친구 줄을 누르면 그 사람의 농장 요약
   - 누적: 순위, 닉네임, 레벨, 총 입력, 동물 수 (서버 leaderboard)
+  - 닉네임 옆에 회차 '3회차'(순위 줄의 prestige, 0 이거나 예전 서버면 없음, 이슈 #192)
   - 오늘·이번 주·이번 달: 순위, 닉네임, 레벨(작게), 그 기간에 친 수 (서버 period_leaderboard). 위에 기간 날짜와
     내 오늘·이번 주·이번 달 친 수(my_periods), [◀ 지난주]로 바로 전 기간을 봄. 고른 기간은 앱이 켜 있는 동안만 기억합니다.
   - 이번 시즌: 지금 시즌 시작일부터 친 수 (period_leaderboard 'season'). 위에 '<시즌 이름> · 12월 1일부터'(current_season).
@@ -18,9 +19,9 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.account import warn_row
 from ssalmeok.ui.windows.friends import farm_card
-from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, SEASON, TOTAL, back_button_text, flag_texts, has_back,
-                                  kst_today, my_periods_text, period_cells, period_head, period_range, rank_cells,
-                                  season_head)
+from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, PRESTIGE_TIP, SEASON, TOTAL, back_button_text, flag_texts,
+                                  has_back, kst_today, my_periods_text, period_cells, period_head, period_range,
+                                  rank_cells, row_prestige, season_head)
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
 
@@ -330,7 +331,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         rank, nick, lv, total, animals = rank_cells(r)
         row, gl = self.row_frame(r, mine, friend)
         gl.addWidget(label(rank, "lhot", Qt.AlignRight | Qt.AlignVCenter, 28), 0, 0)
-        gl.addWidget(label(nick + (" (나)" if mine else ""), "tbold"), 0, 1)
+        gl.addWidget(self.name_cell(r, nick, mine), 0, 1)
         gl.addWidget(label(lv, "ltext", Qt.AlignRight | Qt.AlignVCenter, 56), 0, 2)
         gl.addWidget(label(total, "lgold", Qt.AlignRight | Qt.AlignVCenter, 90), 0, 3)
         gl.addWidget(label(animals, "lsub", Qt.AlignRight | Qt.AlignVCenter, 60), 0, 4)
@@ -342,11 +343,29 @@ class SocialWindow(RowsMixin, PopupWindow):
         rank, nick, lv, presses = period_cells(r)
         row, gl = self.row_frame(r, mine, friend)
         gl.addWidget(label(rank, "lhot", Qt.AlignRight | Qt.AlignVCenter, 28), 0, 0)
-        gl.addWidget(label(nick + (" (나)" if mine else ""), "tbold"), 0, 1)
+        gl.addWidget(self.name_cell(r, nick, mine), 0, 1)
         gl.addWidget(label(lv, "lsub", Qt.AlignRight | Qt.AlignVCenter, 56), 0, 2)
         gl.addWidget(label(presses, "lgold", Qt.AlignRight | Qt.AlignVCenter, 110), 0, 3)
         gl.setColumnStretch(1, 1)
         lay.addWidget(row)
+
+    @staticmethod
+    def name_cell(r, nick, mine):
+        """닉네임 칸: 닉네임 (내 줄이면 ' (나)') 옆에 작게 회차 (0·예전 서버면 닉네임만)"""
+        name = label(nick + (" (나)" if mine else ""), "tbold")
+        rank = row_prestige(r)
+        if not rank:
+            return name
+        box = clear(QWidget())
+        hl = QHBoxLayout(box)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(6)
+        hl.addWidget(name)
+        lb = label(rank, "lsub")
+        set_tip(lb, PRESTIGE_TIP)
+        hl.addWidget(lb)
+        hl.addStretch(1)
+        return box
 
     def row_frame(self, r, mine, friend):
         """순위 한 줄의 틀 (내 줄 강조, 나·친구면 눌러서 농장 보기)"""
