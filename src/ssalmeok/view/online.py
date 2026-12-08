@@ -279,6 +279,30 @@ def farm_lines(farm):
             ("동물", f"{int(farm.get('animal_count') or len(farm.get('animals') or []))}종")]
 
 
+# ----- 새 시즌 안내의 프레스티지 줄 (이슈 #191, docs/plans/2026-12-08-프레스티지.md) -----
+PRESTIGE_NONE = "보상 없음"     # 10레벨 미만이라 받은 것이 없음
+
+
+def prestige_line(farm, season=None):
+    """새 시즌 안내 뒤에 붙이는 지난 시즌 보상 한 줄 (농장 'prestige' 의 last 로 만듦):
+    '지난 시즌 Lv 412 → 코인 6,003,240 · 4회차' (보석은 받았을 때만 '· 보석 4', 받은 것이 없으면 '→ 보상 없음').
+    season 을 주면 last 가 그 시즌의 초기화일 때만. 보여 줄 것이 없으면(기록 없음·모양이 이상함) ''."""
+    p = farm.get("prestige") if isinstance(farm, dict) else None
+    last = p.get("last") if isinstance(p, dict) else None
+    if not isinstance(last, dict):
+        return ""
+    vals = [last.get(k) for k in ("season", "level", "coins", "gems")] + [p.get("n")]
+    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in vals):
+        return ""
+    s, level, coins, gems, n = vals
+    if season is not None and s != season:
+        return ""
+    got = [f"코인 {coins:,}"] if coins else []
+    if gems:
+        got.append(f"보석 {gems:,}")
+    return f"지난 시즌 Lv {level} → {' · '.join(got) or PRESTIGE_NONE} · {n}회차"
+
+
 # ----- 기간 순위 (이번 시즌·오늘·이번 주·이번 달) -----
 # 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 네 기간.
 # 이번 시즌은 지난번 보기가 없음 (서버 back 0만)

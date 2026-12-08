@@ -81,6 +81,7 @@ import pathlib
 
 from ssalmeok.core import animals, content
 from ssalmeok.core.balance.cosmetics import FONT_BY_ID
+from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_crop, new_farm, season_reset
 from ssalmeok.core.game import Game
 
@@ -755,6 +756,33 @@ def LOOK(kind, iid):
 RENT_END = {"op": "rent_end"}
 
 
+def farm_prestige():
+    """프레스티지(prestige, 이슈 #191): 정리 규칙(없음·null·망가짐·n 이 이상함·last 가 이상함·모르는 칸), 시즌 초기화 보상
+    (9·10·19·1000레벨 경계, 회차 +1, last, life.coins·life.gems 에도 더하고 상한까지, 보상 0 이어도 회차는 오름),
+    두 시즌을 건너뛰어도 초기화는 한 번, 초기화한 뒤 읽어도 그대로"""
+    last = {"season": 3, "level": 412, "coins": 6003240, "gems": 0}
+    cases = [{}, {"prestige": None}, {"prestige": "x"}, {"prestige": []}, {"prestige": {}},
+             {"prestige": {"n": 4, "last": last, "junk": 1}}, {"prestige": {"n": 4, "last": None}},
+             {"prestige": {"n": -1}}, {"prestige": {"n": 1.5}}, {"prestige": {"n": "3"}}, {"prestige": {"n": True}},
+             {"prestige": {"n": 10 ** 4 + 1}}, {"prestige": {"n": 10 ** 4}},
+             {"prestige": {"n": 2, "last": "x"}}, {"prestige": {"n": 2, "last": dict(last, season=0)}},
+             {"prestige": {"n": 2, "last": dict(last, coins=-5)}}, {"prestige": {"n": 2, "last": {"season": 3}}},
+             {"prestige": {"n": 2, "last": dict(last, gems=1.5, extra=9)}}, {"prestige": {"n": 2, "last": dict(last, junk=1)}}]
+    lv = LEVELS
+    steps = [{"op": "clean", "data": c} for c in cases] + [
+        {"op": "load", "total": 0, "data": farm_with(exp=lv[8], coins=99, season=1)}, {"op": "season", "n": 2},   # 9레벨: 보상 없음, 회차 1
+        {"op": "load", "total": 0, "data": farm_with(exp=lv[9], gems=5, season=2,
+                                                     prestige={"n": 1, "last": dict(last, season=2)})},
+        {"op": "season", "n": 3},                                                                                     # 10레벨: 15코인, 회차 2
+        {"op": "load", "total": 0, "data": farm_with(exp=lv[19] - 1, season=1)}, {"op": "season", "n": 3},     # 19레벨: 10레벨 보상, 두 시즌 건너뜀
+        {"op": "load", "total": 0, "data": farm_with(exp=lv[999] + 12345, season=7, prestige={"n": 9},
+                                                     life={"harvest": {}, "animals": {}, "coins": 10 ** 15 - 5, "gems": 3})},
+        {"op": "season", "n": 8},                                                                                     # 1000레벨: 최고 보상, life.coins 는 상한까지
+        C(50), {"op": "season", "n": 9},                                                                              # 처음부터 다시 친 기록: 보상 없이 회차만
+    ]
+    return scene(farm_with(), steps)
+
+
 def farm_rent():
     """기간제 스킨·효과(rent, 이슈 #159): 정리 규칙(없음·망가짐·종류마다·줄마다 이상한 값·모르는 칸, 끝난 것·모르는 id 도 남김,
     영구로 가진 id 는 뺌, 고른 스킨은 기간제 칸에 있으면 남김), 사기(코인, 7일, 정수 초)·연장(남은 기간에 더함)·영구로 사면 칸에서 뺌·
@@ -808,6 +836,7 @@ SCENARIOS = {
     "farm_quest": farm_quest,
     "quest_counters": quest_counters,
     "farm_rent": farm_rent,
+    "farm_prestige": farm_prestige,
 }
 
 

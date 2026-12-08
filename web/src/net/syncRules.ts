@@ -27,6 +27,7 @@ import {
   newArcade,
   newBasket,
   newLife,
+  newPrestige,
   seasonOf,
   seasonReset,
 } from '../core/farm'
@@ -225,7 +226,7 @@ async function sha256Hex(text: string): Promise<string> {
  * 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게). 평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은
  * 지금 가진 수 그대로)이면 넣지 않습니다. 진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다. 레벨디자인 표 판 번호(table)도 넣지 않습니다 (normalize 가 늘 지금 판으로 옮김).
  * 퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음, 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
- * 기간제 스킨·효과(rent, 이슈 #159)도 비어 있으면 넣지 않습니다.
+ * 기간제 스킨·효과(rent, 이슈 #159)도 비어 있으면 넣지 않습니다. 프레스티지(prestige, 이슈 #191)도 기본값(회차 0, 마지막 보상 없음)이면 넣지 않습니다.
  * 파이썬 record_hash 와 같음. */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
   const [t, f] = normalize(total, farm, crops)
@@ -239,6 +240,7 @@ export async function recordHash(total: unknown, farm: unknown, crops?: readonly
   if (Object.keys(f.boosts).length === 0) delete out.boosts // 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
   if (canonicalJson(f.quest) === canonicalJson(freshQuest(f))) delete out.quest // 퀘스트 진행도도 같은 까닭 (아직 센 날이 없는 값)
   if (Object.values(f.rent).every((m) => Object.keys(m).length === 0)) delete out.rent // 기간제도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
+  if (canonicalJson(f.prestige) === canonicalJson(newPrestige())) delete out.prestige // 프레스티지도 같은 까닭: 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
   delete out.table // 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
   return sha256Hex(canonicalJson({ total: t, farm: out }))
 }
@@ -328,21 +330,33 @@ export async function decideStart(
 }
 
 /** [total, farm] 을 시즌 season 의 기록으로: [total, farm, 초기화했는지].
- * 지난 시즌이면 성장만 초기화([0, seasonReset]), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고, 같으면 정리만 */
-export function toSeason(total: unknown, farm: unknown, season: number, crops?: readonly CropLike[]): [number, Farm, boolean] {
+ * 지난 시즌이면 성장만 초기화([0, seasonReset], 프레스티지 보상·회차 포함), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고, 같으면 정리만.
+ * 지난 시즌이어도 초기화해서 잃는 것이 없는 기록(새로 시작한 기록)은 초기화로 치지 않고 번호만 바꿉니다 (회차가 오르지 않게, 파이썬 to_season) */
+export async function toSeason(
+  total: unknown,
+  farm: unknown,
+  season: number,
+  crops?: readonly CropLike[],
+): Promise<[number, Farm, boolean]> {
   const [t, f] = normalize(total, farm, crops)
   const cur = seasonOf(f)
-  if (cur < season) return [0, seasonReset(f, season, crops), true]
+  if (cur < season) {
+    const moved = { ...f, season }
+    if ((await recordHash(0, seasonReset(f, season, crops, false), crops)) === (await recordHash(t, moved, crops))) {
+      return [t, moved, false]
+    }
+    return [0, seasonReset(f, season, crops), true]
+  }
   if (cur > season) return [t, { ...f, season }, false]
   return [t, f, false]
 }
 
 /** 서버 행을 시즌 season 의 것으로 바꾼 복사본 (번호가 달랐으면 STALE 표시). server 가 없으면 그대로 */
-export function serverInSeason(server: SyncRow | null, season: number, crops?: readonly CropLike[]): SyncRow | null {
+export async function serverInSeason(server: SyncRow | null, season: number, crops?: readonly CropLike[]): Promise<SyncRow | null> {
   if (!server) return server
   const farm = server.farm
   if (seasonOf(isDict(farm) ? farm : {}) === season) return server
-  const [total, f] = toSeason(server.total, farm, season, crops)
+  const [total, f] = await toSeason(server.total, farm, season, crops)
   return { ...server, total, farm: f, [STALE]: true }
 }
 
@@ -350,7 +364,7 @@ export function serverInSeason(server: SyncRow | null, season: number, crops?: r
  * - OUTDATED / OTHER_DEVICE 는 그대로 (시즌은 주 기기·새 버전이 바꿈). season 을 모르면(null·0) 그대로.
  * - 이 기기 기록과 서버 행을 지금 시즌 것으로 바꾸고, 무엇을 할지는 d 를 따릅니다. 서버 행이 지난 시즌인데 NOTHING 이면 UPLOAD.
  * - 새 계정 첫 올리기(이 기기에서 맞춘 적 없음, 서버 기록 없음)면 이 기기 기록은 초기화하지 않고 번호만 바꿉니다.
- * - localReset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 true (그때만 화면이 백업을 남김). */
+ * - localReset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 true (그때만 화면이 백업을 남김, 프레스티지 보상·회차도 그때만). */
 export async function seasonPlan(
   d: Decision,
   state: SyncStateLike,
@@ -371,14 +385,11 @@ export async function seasonPlan(
     rec = [total, { ...farm, season }]
     reset = false
   } else {
-    const [nt, nf, r] = toSeason(total, farm, season, crops)
+    const [nt, nf, r] = await toSeason(total, farm, season, crops) // 초기화해도 잃는 것이 없는 기록이면 번호만 (reset false)
     rec = [nt, nf]
     reset = r
-    if (reset && (await recordHash(rec[0], rec[1], crops)) === (await recordHash(total, { ...farm, season }, crops))) {
-      reset = false // 초기화해도 잃는 것이 없는 기록 (새로 시작한 기록): 백업·안내 없이 번호만
-    }
   }
-  const srv = serverInSeason(server, season, crops)
+  const srv = await serverInSeason(server, season, crops)
   const stale = Boolean(srv && srv[STALE])
   const action = d.action === NOTHING && stale ? UPLOAD : d.action
   const localSum = summary(rec[0], rec[1], d.local ? d.local.time : null, crops)

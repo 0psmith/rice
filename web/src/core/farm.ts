@@ -9,6 +9,7 @@
 // 웹은 농장에 'dev' 표시를 새로 붙이지 않습니다 (붙어 있는 표시는 지우지 않음).
 import { ARCADE, BASKET, CROPS, DEFAULTS, FARM, GACHA, LEGACY_CROPS } from './data'
 import { levelOf } from './levels'
+import { prestigeReward } from './prestige'
 
 /** 작물 표에서 이 모듈이 읽는 칸 (서버 작물과 합친 표도 이 모양이면 됨) */
 export interface CropLike {
@@ -84,6 +85,20 @@ export interface Rent {
 }
 export type RentKind = keyof Rent
 
+/** 프레스티지 마지막 보상 (이슈 #191): 새 시즌 번호, 초기화 직전 레벨, 받은 코인·보석 */
+export interface PrestigeLast {
+  season: number
+  level: number
+  coins: number
+  gems: number
+}
+
+/** 프레스티지 (이슈 #191, 파이썬 core/farm.py 'prestige'): n 실제로 시즌 초기화를 겪은 횟수, last 마지막 초기화 때 받은 것(선택). 시즌 초기화에도 남음 */
+export interface Prestige {
+  n: number
+  last?: PrestigeLast
+}
+
 export type DevMark = 'debug' | 'edited'
 
 /** 농장 기록 (파이썬 new_farm() 모양 그대로). animals 처럼 id 가 키인 것은 순서에 기대지 않음 */
@@ -114,6 +129,8 @@ export interface Farm {
   table?: number
   /** 기간제 스킨·효과 (이슈 #159) */
   rent: Rent
+  /** 프레스티지 회차·마지막 보상 (이슈 #191) */
+  prestige: Prestige
   dev?: DevMark
 }
 
@@ -314,7 +331,19 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     quest: newQuest(),
     table: TABLE_VERSION,
     rent: newRent(),
+    prestige: newPrestige(),
   }
+}
+
+export function newPrestige(): Prestige {
+  return { n: 0 }
+}
+
+/** 농장의 프레스티지 회차 (없거나 이상하면 0, 파이썬 prestige_n) */
+export function prestigeN(farm: unknown): number {
+  const p = isDict(farm) ? dget(farm, 'prestige') : undefined
+  const n = isDict(p) ? dget(p, 'n') : undefined
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= FARM.PRESTIGE_N_MAX ? n : 0
 }
 
 export function newBoosts(): Boosts {
@@ -576,13 +605,35 @@ export function seasonOf(farm: unknown): number {
 /** 새 시즌 season 의 농장 (새 객체, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
  * 동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)·
  * 퀘스트 진행도(quest)는 남깁니다.
- * 총 횟수는 부른 쪽이 0으로 합니다. */
-export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS): Farm {
+ * 총 횟수는 부른 쪽이 0으로 합니다.
+ * reward 면 프레스티지(이슈 #191): 초기화 직전 경험치로 센 보상(prestige.ts)을 새 농장의 코인·보석과 평생 누적(life.coins·life.gems, 상한까지)에
+ * 더하고, 회차(prestige.n)를 1 올리고 last 에 {새 시즌, 초기화 직전 레벨, 코인, 보석}을 적습니다. 보상이 0 이어도 회차는 오릅니다.
+ * reward=false 는 '초기화해도 잃는 것이 없는지' 비교할 때만 씁니다 (syncRules.ts). 파이썬 season_reset 과 같음. */
+export function seasonReset(farm: Farm, season: number, crops: readonly CropLike[] = CROPS, reward = true): Farm {
   if (!Number.isFinite(season)) throw new RangeError(`시즌 번호가 숫자가 아니에요: ${season}`)
   const out = newFarm(crops) as unknown as Dict
   const src = farm as unknown as Dict
   for (const k of SEASON_KEEP) if (Object.hasOwn(src, k)) out[k] = structuredClone(src[k])
   out.season = Math.max(1, Math.trunc(season))
+  if (reward) {
+    const e = dget(src, 'exp', 0)
+    const exp = typeof e === 'number' && Number.isFinite(e) && e >= 0 ? e : 0
+    const [, coins, gems] = prestigeReward(exp)
+    out.coins = Math.min(COIN_MAX, (out.coins as number) + coins)
+    const g = out.gems
+    out.gems = (typeof g === 'number' && Number.isInteger(g) && g > 0 ? g : 0) + gems
+    if (!isDict(out.life)) out.life = newLife()
+    const life = out.life as Dict
+    for (const [k, add] of [['coins', coins], ['gems', gems]] as [string, number][]) {
+      // 평생 얻은 코인·보석 (다른 칸은 그대로: 맞추는 것은 Game 의 fitLife)
+      const v = dget(life, k)
+      life[k] = Math.min(LIFE_MAX[k], (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0) + add)
+    }
+    out.prestige = {
+      n: Math.min(FARM.PRESTIGE_N_MAX, prestigeN(src) + 1),
+      last: { season: out.season as number, level: levelOf(exp), coins, gems },
+    }
+  }
   return out as unknown as Farm
 }
 
@@ -943,6 +994,36 @@ function readQuest(d: Dict, problems: string[]): Quest {
   return out
 }
 
+/** 프레스티지 {"n", "last"}. 없으면(예전 저장 파일) 기본값 {"n": 0}. 객체가 아니면 기본값으로 하고 'prestige'.
+ * n: 0 이상 PRESTIGE_N_MAX 이하의 정수 (아니면 0, 'prestige.n'). last(선택, null 은 없는 것과 같음): 객체이고 칸마다
+ * season 1 이상 PRESTIGE_SEASON_MAX, level 0 이상 PRESTIGE_LEVEL_MAX, coins 0 이상 COIN_MAX, gems 0 이상 COUNT_MAX 의 정수여야 하고
+ * 아니면 last 를 빼고 'prestige.last'. 모르는 칸은 조용히 뺍니다 (파이썬 _read_prestige 그대로) */
+function readPrestige(d: Dict, problems: string[]): Prestige {
+  const raw = dget(d, 'prestige')
+  const out = newPrestige()
+  if (raw === undefined || raw === null) return out
+  if (!isDict(raw)) {
+    problems.push('prestige')
+    return out
+  }
+  const n = whole(dget(raw, 'n', 0), 0, FARM.PRESTIGE_N_MAX)
+  if (n === null) problems.push('prestige.n')
+  else out.n = n
+  const last = dget(raw, 'last')
+  if (last !== undefined && last !== null) {
+    const limits: Record<string, [number, number]> = {
+      season: [1, FARM.PRESTIGE_SEASON_MAX],
+      level: [0, FARM.PRESTIGE_LEVEL_MAX],
+      coins: [0, COIN_MAX],
+      gems: [0, COUNT_MAX],
+    }
+    const got = isDict(last) ? FARM.PRESTIGE_LAST_KEYS.map((k) => whole(dget(last, k), ...limits[k])) : null
+    if (got === null || got.some((v) => v === null)) problems.push('prestige.last')
+    else out.last = { season: got[0] as number, level: got[1] as number, coins: got[2] as number, gems: got[3] as number }
+  }
+  return out
+}
+
 /** cleanFarm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
  * 항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다.
  * crops 는 지금 쓰는 작물 표 (서버 작물과 합친 것). 안 주면 앱에 들어 있는 기본 표. */
@@ -1008,6 +1089,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     boosts: newBoosts(),
     quest: newQuest(),
     rent,
+    prestige: newPrestige(),
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 시즌 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
@@ -1016,6 +1098,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
   farm.boosts = readBoosts(d, problems) // 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
   farm.quest = readQuest(d, problems) // 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fitQuest 가 채움)
+  farm.prestige = readPrestige(d, problems) // 프레스티지 회차·마지막 보상 (이슈 #191, 예전 저장 파일에는 없음: n 0)
   if (Object.hasOwn(d, 'table')) {
     // 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fitTable 이 옮김. 이상한 값은 없는 것으로
     const t = whole(d.table, 1, FARM.TABLE_MAX)

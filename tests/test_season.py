@@ -234,8 +234,10 @@ class SeasonFarmTest(unittest.TestCase):
         r = season_reset(f, 2)
         self.assertEqual(f, before)                             # 받은 농장은 그대로
         fresh = new_farm()
-        # 처음으로: 코인, 작물, 자동 수확, 경험치
-        self.assertEqual(r["coins"], 0)
+        # 처음으로: 코인(프레스티지 보상만: 경험치 5000 = 13레벨 -> 10레벨 보상 15), 작물, 자동 수확, 경험치
+        self.assertEqual(r["coins"], 15)
+        self.assertEqual(r["prestige"], {"n": 1, "last": {"season": 2, "level": 13, "coins": 15, "gems": 0}})
+        self.assertEqual(season_reset(f, 2, reward=False)["coins"], 0)
         self.assertEqual(r["crops"], fresh["crops"])
         self.assertFalse(r["auto"])
         self.assertEqual(r["exp"], 0)

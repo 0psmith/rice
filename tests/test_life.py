@@ -15,6 +15,7 @@ from ssalmeok.core.balance.gacha import DUP_GEMS, GACHA_GEMS  # noqa: E402
 from ssalmeok.core.farm import (COUNT_MAX, clean_farm, clean_farm_report, fit_life, new_farm,  # noqa: E402
                                 new_life, season_reset)
 from ssalmeok.core.game import Game  # noqa: E402
+from ssalmeok.core.prestige import prestige_reward  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
 
@@ -83,9 +84,11 @@ class FarmLifeTest(unittest.TestCase):
         f = rich_farm()
         f["life"] = {"harvest": {"쌀": 9}, "animals": {"cat": 4}, "coins": 100, "gems": 8}
         out = season_reset(f, 2)
-        self.assertEqual(out["life"], f["life"])
+        reward = prestige_reward(f["exp"])[1]                            # 프레스티지 보상은 얻은 코인으로 셈 (이슈 #191)
+        self.assertEqual(out["life"], dict(f["life"], coins=100 + reward))
         self.assertIsNot(out["life"], f["life"])
-        self.assertEqual(out["coins"], 0)
+        self.assertEqual(out["coins"], reward)
+        self.assertEqual(season_reset(f, 2, reward=False)["life"], f["life"])
 
     def test_fit_life(self):
         f = {"animals": {"cat": 3, "dog": 1}}
