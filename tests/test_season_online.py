@@ -56,6 +56,10 @@ def played_farm(season=1):
     return f
 
 
+PLAYED_REWARD = 15                          # played_farm 의 경험치 5000 = 13레벨 -> 10레벨 프레스티지 보상 (이슈 #191)
+PLAYED_NOTICE = SEASON_NOTICE + "\n지난 시즌 Lv 13 → 코인 15 · 1회차"
+
+
 class SeasonAsker:
     """FakeAsker + 새 시즌 알림"""
 
@@ -105,13 +109,15 @@ class SeasonSyncTest(OnlineCase):
 
     def assert_reset(self, season=2):
         g = self.ctl.game
-        self.assertEqual((g.total, g.exp, g.farm["coins"], g.farm["auto"]), (0, 0, 0, False))
+        self.assertEqual((g.total, g.exp, g.farm["coins"], g.farm["auto"]), (0, 0, PLAYED_REWARD, False))
         self.assertEqual(g.farm["crops"], new_farm()["crops"])
         self.assertEqual((g.gems, g.farm["animals"], g.farm["animal_on"], g.farm["skin"]), (42, {"cat": 2}, ["cat"], "pink"))
         self.assertEqual(g.farm["season"], season)
         row = self.cloud.users["u1"]["save"]
         self.assertEqual((row["season"], row["total"], row["farm"]["season"], row["farm"]["coins"], row["farm"]["gems"]),
-                         (season, 0, season, 0, 42))
+                         (season, 0, season, PLAYED_REWARD, 42))
+        self.assertEqual(g.farm["prestige"], row["farm"]["prestige"])
+        self.assertEqual(g.farm["prestige"]["n"], 1)                 # 한 번 초기화: 보상·회차도 한 번 (이슈 #191)
 
     def test_start_after_new_season_resets_backs_up_and_notices_once(self):
         self.start_synced()
@@ -125,7 +131,7 @@ class SeasonSyncTest(OnlineCase):
         self.assertEqual((total, farm["coins"], farm["season"]), (5000, 777, 1))
         self.assertTrue(svc.notice.startswith(SEASON_NOTICE))
         self.assertIn("data.json.season-1.bak", svc.notice)
-        self.assertEqual(self.asker.seasons, [SEASON_NOTICE])
+        self.assertEqual(self.asker.seasons, [PLAYED_NOTICE])
         self.assertEqual(self.cloud.season_refusals, [])     # 올리기 전에 알아서 바꿈 (거절당하지 않음)
         saved = self.read_save()                              # 이 컴퓨터 저장 파일도 새 시즌
         self.assertEqual((saved["total"], saved["farm"]["season"]), (0, 2))
@@ -146,7 +152,7 @@ class SeasonSyncTest(OnlineCase):
         self.assertEqual(svc.status, SYNCED)
         self.assert_reset()
         self.assertEqual(self.backups(), ["data.json.season-1.bak"])
-        self.assertEqual(self.asker.seasons, [SEASON_NOTICE])
+        self.assertEqual(self.asker.seasons, [PLAYED_NOTICE])
         self.assertEqual(svc._season_tries, 0)
 
     def test_refused_twice_stops(self):
@@ -187,7 +193,7 @@ class SeasonSyncTest(OnlineCase):
         self.assertEqual(svc.status, SYNCED)
         self.assert_reset()
         self.assertEqual(self.backups(), [])                    # 이 컴퓨터 기록은 비어 있었음: 남길 것 없음
-        self.assertEqual(self.asker.seasons, [SEASON_NOTICE])   # 받은 기록이 새 시즌으로 바뀜
+        self.assertEqual(self.asker.seasons, [PLAYED_NOTICE])   # 받은 기록이 새 시즌으로 바뀜
 
     def test_new_account_keeps_offline_progress(self):
         """로그인 전에 혼자 하던 새 사용자 (서버 기록 없음): 초기화하지 않고 번호만 지금 시즌으로"""

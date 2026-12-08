@@ -22,6 +22,7 @@ from ssalmeok.core.balance.macro import PRESS_CAP  # noqa: E402
 from ssalmeok.core.farm import (COUNT_MAX, clean_farm, clean_farm_report, fit_counts, new_farm,  # noqa: E402
                                 season_reset)
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, Game  # noqa: E402
+from ssalmeok.core.prestige import prestige_reward  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.storage import seal  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
@@ -89,7 +90,7 @@ class FarmCountsTest(unittest.TestCase):
         out = season_reset(f, 2)
         self.assertEqual(out["counts"], {"keys": 9_000, "clicks": 40})
         self.assertIsNot(out["counts"], f["counts"])                     # 따로 복사
-        self.assertEqual(out["coins"], 0)
+        self.assertEqual(out["coins"], prestige_reward(f["exp"])[1])     # 코인은 프레스티지 보상만 (이슈 #191)
 
     def test_fit_counts(self):
         f = new_farm()

@@ -57,7 +57,7 @@ from ssalmeok.net.social import Social
 from ssalmeok.ui import live
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
-                                  helper_block_text)
+                                  helper_block_text, prestige_line)
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
@@ -622,20 +622,23 @@ class OnlineService(QObject):
     def _season_notice(self, d, reset):
         """화면 기록의 성장이 새 시즌으로 초기화됐으면(reset) 안내를 한 번 보여 줍니다 (시즌마다 한 번, sync.json 에 적음).
         번호만 바뀐 것(새 계정 첫 올리기 등)은 알리지 않습니다. 계정 창의 '안내'(notice)에 남기고,
-        asker 가 season_started 를 가지면 상자 없는 알림도 띄웁니다."""
+        asker 가 season_started 를 가지면 상자 없는 알림도 띄웁니다.
+        화면 기록에 이번 초기화의 프레스티지 보상이 적혀 있으면 '지난 시즌 Lv … → 코인 … · N회차' 줄을 붙입니다 (이슈 #191)."""
         if not reset or not d.season or not self.sync.note_season(d.season):
             return
+        line = prestige_line(self.ctl.game.farm, d.season)
+        text = SEASON_NOTICE + ("\n" + line if line else "")
         back = ""
         if d.backup:
             import os
             back = (f" 지난 시즌 기록은 저장 폴더에 {os.path.basename(d.backup)} 로 남겨 두었어요. "
                     "설정 > 기록 > 불러오기로 볼 수 있어요.")
-        self.notice = SEASON_NOTICE + back
+        self.notice = text + back
         self.changed()
         show = getattr(self.asker, "season_started", None)
         if show is not None and not self.closed:
             try:
-                show(SEASON_NOTICE)
+                show(text)
             except Exception:
                 pass
 

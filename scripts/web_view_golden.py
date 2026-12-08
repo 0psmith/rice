@@ -732,12 +732,31 @@ def build_level_design():
     return {"cases": [{"moved": m, "text": level_design.moved_note(m)} for m in MOVED_CASES]}
 
 
+# ---------- 새 시즌 안내의 프레스티지 줄 (view/online.py 의 prestige_line, 웹 web/src/view/prestigeText.ts, 이슈 #191) ----------
+_LAST = {"season": 4, "level": 412, "coins": 6003240, "gems": 0}
+PRESTIGE_CASES = [
+    (None, None), ({}, None), ({"prestige": {"n": 0}}, None),
+    ({"prestige": {"n": 4, "last": _LAST}}, None), ({"prestige": {"n": 4, "last": _LAST}}, 4),
+    ({"prestige": {"n": 4, "last": _LAST}}, 5),
+    ({"prestige": {"n": 2, "last": dict(_LAST, level=1000, coins=817853240, gems=30)}}, None),
+    ({"prestige": {"n": 1, "last": dict(_LAST, level=7, coins=0, gems=0)}}, 4),
+    ({"prestige": {"n": 1, "last": dict(_LAST, coins=0, gems=3)}}, None),
+    ({"prestige": {"n": 1, "last": dict(_LAST, level="412")}}, None), ({"prestige": {"n": True, "last": _LAST}}, None),
+    ({"prestige": {"n": 3, "last": dict(_LAST, coins=-1)}}, None), ({"prestige": {"n": 3, "last": {"season": 4}}}, None),
+    ({"prestige": {"last": _LAST}}, None), ({"prestige": "x"}, None),
+]
+
+
+def build_prestige():
+    return {"cases": [{"farm": f, "season": sn, "text": online.prestige_line(f, sn)} for f, sn in PRESTIGE_CASES]}
+
+
 def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
                "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname(),
                "game_log": build_game_log(),
-               "basket": build_basket(), "level_design": build_level_design()}
+               "basket": build_basket(), "level_design": build_level_design(), "prestige": build_prestige()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out

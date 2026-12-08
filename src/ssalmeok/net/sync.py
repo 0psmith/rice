@@ -56,7 +56,7 @@ from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import (clean_farm_report, fit_counts, fit_life, fit_quest, fit_table, new_arcade, new_basket, new_counts,
-                                new_life, season_of, season_reset)
+                                new_life, new_prestige, season_of, season_reset)
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -183,7 +183,8 @@ def record_hash(total, farm):
     레벨디자인 표 판 번호(table)는 넣지 않습니다: normalize 가 예전 기록을 지금 표로 옮기고 번호를 적으므로 늘 같은 값이고,
     옮기며 회수·환불한 것이 없으면 예전 앱이 만든 해시와 같게 봅니다 (업데이트만 했는데 바뀐 것으로 보지 않게).
     퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음 day "", 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
-    기간제 스킨·효과(rent)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로)."""
+    기간제 스킨·효과(rent)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로).
+    프레스티지(prestige)도 기본값(회차 0, 마지막 보상 없음)이면 넣지 않습니다 (항목을 모르는 예전 앱과 같게)."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
@@ -200,6 +201,8 @@ def record_hash(total, farm):
         del farm["quest"]
     if not any(farm["rent"].values()):          # 기간제 스킨·효과도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["rent"]
+    if farm["prestige"] == new_prestige():      # 프레스티지도 같은 까닭: 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["prestige"]
     farm.pop("table", None)                     # 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -302,10 +305,15 @@ def decide_start(state, local_total, local_farm, server, device_id, user_id, now
 
 def to_season(total, farm, season):
     """(total, farm) 을 시즌 season 의 기록으로: (total, farm, 초기화했는지).
-    지난 시즌이면 성장만 초기화((0, season_reset)), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고, 같으면 정리만."""
+    지난 시즌이면 성장만 초기화((0, season_reset), 프레스티지 보상·회차 포함), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고,
+    같으면 정리만. 지난 시즌이어도 초기화해서 잃는 것이 없는 기록(새로 시작한 기록)은 초기화로 치지 않고 번호만 바꿉니다
+    (회차가 오르지 않게: 회차는 실제로 초기화를 겪은 횟수, docs/plans/2026-12-08-프레스티지.md)."""
     total, farm = normalize(total, farm)
     cur = season_of(farm)
     if cur < season:
+        moved = dict(farm, season=season)
+        if record_hash(0, season_reset(farm, season, reward=False)) == record_hash(total, moved):
+            return total, moved, False
         return 0, season_reset(farm, season), True
     if cur > season:
         farm = dict(farm, season=season)
@@ -330,7 +338,7 @@ def season_plan(d, state, local_total, local_farm, server, season, user_id):
     - 이 컴퓨터 기록과 서버 행을 지금 시즌 것으로 바꾸고(to_season / server_in_season), 무엇을 할지는 d 를 따릅니다.
       서버 행이 지난 시즌인데 할 일이 NOTHING 이면 UPLOAD (서버 기록도 새 시즌으로).
     - 새 계정 첫 올리기(이 기기에서 맞춘 적 없음, 서버 기록 없음)면 이 컴퓨터 기록은 초기화하지 않고 번호만 바꿉니다.
-    - local_reset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 True (그때만 화면이 백업을 남김)."""
+    - local_reset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 True (그때만 화면이 백업을 남김, 프레스티지 보상·회차도 그때만)."""
     if not season or d.action in (OUTDATED, OTHER_DEVICE):
         return d, server
     known = state.get("user_id") == user_id and state.get("last_synced_local_hash")
@@ -339,10 +347,8 @@ def season_plan(d, state, local_total, local_farm, server, season, user_id):
     if server is None and not known:
         rec, reset = (total, dict(farm, season=season)), False
     else:
-        n_total, n_farm, reset = to_season(total, farm, season)
+        n_total, n_farm, reset = to_season(total, farm, season)    # 초기화해도 잃는 것이 없는 기록이면 번호만 (reset False)
         rec = (n_total, n_farm)
-        if reset and record_hash(*rec) == record_hash(total, dict(farm, season=season)):
-            reset = False                           # 초기화해도 잃는 것이 없는 기록 (새로 시작한 기록): 백업·안내 없이 번호만
     srv = server_in_season(server, season)
     stale = bool(srv and srv.get(STALE))
     action = d.action

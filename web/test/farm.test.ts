@@ -18,6 +18,7 @@ import {
   seasonOf,
   seasonReset,
 } from '../src/core/farm'
+import { levelOf } from '../src/core/levels'
 
 const DAISY = '데이지'
 const RICE = '쌀'
@@ -77,7 +78,7 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
-      'quest', 'table', 'rent',
+      'quest', 'table', 'rent', 'prestige',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -104,6 +105,7 @@ describe('newFarm', () => {
       quest: { day: '', keys0: 0, n: {}, seen: [] },
       table: FARM.TABLE_VERSION,
       rent: { skin: {}, effect: {} },
+      prestige: { n: 0 },
     })
   })
 
@@ -647,9 +649,15 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     const out = seasonReset(f, 2)
     expect(f).toEqual(before) // 원래 농장은 그대로
     expect(out.season).toBe(2)
-    expect([out.coins, out.auto, out.exp]).toEqual([0, false, 0])
+    // 코인은 프레스티지 보상만 (경험치 2,000,000 = 250레벨대 -> 250레벨 누적 보상, 이슈 #191)
+    expect([out.coins, out.auto, out.exp]).toEqual([663_240, false, 0])
+    expect(seasonReset(f, 2, undefined, false).coins).toBe(0)
     expect(out.crops).toEqual(newFarm().crops)
-    for (const k of FARM.SEASON_KEEP) expect(loose(out)[k], k).toEqual(loose(f)[k])
+    for (const k of FARM.SEASON_KEEP) {
+      if (k !== 'prestige' && k !== 'life') expect(loose(out)[k], k).toEqual(loose(f)[k])
+    }
+    expect([out.life.coins, out.life.gems, out.life.harvest]).toEqual([f.life.coins + 663_240, f.life.gems, f.life.harvest]) // 얻은 것으로 셈
+    expect(out.prestige).toEqual({ n: 1, last: { season: 2, level: levelOf(2_000_000), coins: 663_240, gems: 0 } })
     expect(out.counts).toEqual({ keys: 9_000, clicks: 40 })
     expect(out.counts).not.toBe(f.counts) // 따로 복사
     expect(out.animals).not.toBe(f.animals)
@@ -676,7 +684,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     expect(FARM.SEASON_KEEP).toEqual([
       'skins', 'skin', 'effects', 'fonts', 'font', 'gems',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life', 'boosts', 'quest',
-      'rent',
+      'rent', 'prestige',
     ])
   })
 })

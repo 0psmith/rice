@@ -108,6 +108,21 @@ export interface FarmConsts {
   QUEST_COUNTERS: string[]
   /** 평생 표시 quest.seen 의 이름 (자동 수확을 가진 적 있음, 바구니를 꽉 채운 적 있음) */
   SEEN_KEYS: string[]
+  /** 농장 prestige 회차 n 의 상한 (파이썬 farm.PRESTIGE_N_MAX, 이슈 #191) */
+  PRESTIGE_N_MAX: number
+  /** prestige.last.season 의 상한 (모양 확인용) */
+  PRESTIGE_SEASON_MAX: number
+  /** prestige.last.level 의 상한 (모양 확인용) */
+  PRESTIGE_LEVEL_MAX: number
+  /** prestige.last 의 칸 (season, level, coins, gems) */
+  PRESTIGE_LAST_KEYS: string[]
+}
+
+/** 프레스티지 보상 표 (파이썬 core/balance/prestige.py, 이슈 #191). PRESTIGE_COINS: [도달 레벨(10 단위), 누적 보상 코인] */
+export interface PrestigeConsts {
+  PRESTIGE_COINS: [number, number][]
+  PRESTIGE_STEP: number
+  PRESTIGE_GEMS_PER_100: number
 }
 
 /** 레벨디자인 v1 작물 한 줄 (파이썬 core/balance/legacy_v1.py 의 CROPS_V1). levels[i] = [i+1 레벨 수확 코인, i+1 레벨로 올리는 비용] */
@@ -163,6 +178,8 @@ export const GACHA: GachaConsts = raw.gacha
 /** 농장 arcade 를 정리할 때 쓰는 숫자 */
 export const ARCADE: { ARCADE_GEMS_MAX: number; CLAIMED_KEEP: number } = raw.arcade
 export const BASKET: BasketConsts = raw.basket as BasketConsts
+/** 프레스티지(시즌 초기화 보상) 표 */
+export const PRESTIGE: PrestigeConsts = raw.prestige as PrestigeConsts
 /** 기본 스킨·글꼴과 기간제 숫자 (core/balance/cosmetics.py: RENT_PRICE 기본 기간제 값, RENT_DAYS·RENT_SECS 한 번에 늘어나는 기간, 이슈 #159) */
 export const DEFAULTS: {
   DEFAULT_SKIN: string

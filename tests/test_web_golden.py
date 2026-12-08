@@ -18,7 +18,8 @@ _spec.loader.exec_module(wg)
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent"]
+         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent",
+         "farm_prestige"]
 
 
 def load(name):
@@ -355,7 +356,10 @@ class ScenarioTest(unittest.TestCase):
         self.assertGreater(ops["exchange"]["gems"], ops["pulls"]["gems"])
         self.assertEqual(ops["level_boost"], ops["exchange"])              # 보석을 써도 줄지 않음
         seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
-        self.assertEqual(g["after"][seasons[0]]["farm"]["life"], g["after"][seasons[0] - 1]["farm"]["life"])
+        before, after = g["after"][seasons[0] - 1]["farm"], g["after"][seasons[0]]["farm"]
+        got = after["prestige"]["last"]                                  # 프레스티지 보상은 얻은 코인·보석으로 셈 (이슈 #191)
+        self.assertEqual(after["life"], dict(before["life"], coins=before["life"]["coins"] + got["coins"],
+                                             gems=before["life"]["gems"] + got["gems"]))
         self.assertEqual(g["after"][loads[1]]["farm"]["life"]["animals"], {"cat": 9, "dog": 2})
 
     def test_farm_boosts(self):

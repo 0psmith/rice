@@ -83,6 +83,7 @@ import {
   serverNewer,
 } from '../net/syncRules'
 import { VERSION } from '../net/version'
+import { prestigeLine } from '../view/prestigeText'
 import type { PlayLog } from './gameLog'
 import { Bell, Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
 
@@ -1379,12 +1380,14 @@ export class Online {
   private seasonNotice(d: Decision, reset: boolean): void {
     const engine = this.engine
     if (!reset || !d.season || engine === null || !engine.noteSeason(d.season)) return
-    this.notice = SEASON_NOTICE + (d.backup ? ' 지난 시즌 기록은 이 브라우저에 따로 남겨 두었어요.' : '')
+    const line = prestigeLine(this.game.farm, d.season) // 지난 시즌 프레스티지 보상 한 줄 (이슈 #191)
+    const text = SEASON_NOTICE + (line ? '\n' + line : '')
+    this.notice = text + (d.backup ? ' 지난 시즌 기록은 이 브라우저에 따로 남겨 두었어요.' : '')
     this.changed()
     if (this.asker !== null && !this.stopped && !this.asking) {
       // 다른 상자(충돌 고르기 등) 위에 겹쳐 띄우지 않음. 이 상자가 닫힐 때까지 다음 질문은 기다림 (openAsk)
       this.asking = true
-      const p = this.asker('season', { text: SEASON_NOTICE })
+      const p = this.asker('season', { text })
         .catch(() => null)
         .finally(() => {
           this.asking = false
