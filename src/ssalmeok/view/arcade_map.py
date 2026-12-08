@@ -67,19 +67,21 @@ def hit(spots, plaques, opaque, px, py):
     return None
 
 
-def bubble_place(spot, bw, bh, tail=8, margin=6):
+def bubble_place(spot, bw, bh, tail=8, margin=6, top=None):
     """말풍선 자리 (x, y, 꼬리 x, up). 게임기 위에 다 들어가면 위(up=False, 꼬리 아래로), 아니면 아래(up=True, 꼬리 위로),
-    둘 다 안 되면 맵 맨 위(게임기 윗부분을 조금 덮음, 꼬리 아래로). 가로는 맵 안으로 맞추고 꼬리는 게임기 가운데를 가리킴"""
+    둘 다 안 되면 맵 맨 위(게임기 윗부분을 조금 덮음, 꼬리 아래로). 가로는 맵 안으로 맞추고 꼬리는 게임기 가운데를 가리킴.
+    top: 말풍선이 올라갈 수 있는 맨 위 (맵 위에 우편 띠가 있으면 그 아래 끝, 없으면 margin)"""
+    top = margin if top is None else top
     cx = spot.x + spot.w // 2
     x = _clamp(cx - bw // 2, margin, MAP_W - margin - bw)
     tail_x = _clamp(cx, x + BUBBLE_EDGE, x + bw - BUBBLE_EDGE)
     above = spot.y - tail - bh
-    if above >= margin:
+    if above >= top:
         return x, above, tail_x, False
     below = spot.y + spot.h + tail
     if below + bh <= MAP_H - margin:
         return x, below, tail_x, True
-    return x, margin, tail_x, False
+    return x, top, tail_x, False
 
 
 def step_slot(current, step):

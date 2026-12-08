@@ -62,7 +62,8 @@ class PixelBox(QWidget):
     def __init__(self, parent=None, margins=(12, 10, 12, 10)):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, False)
-        self.tail = None                # (꼬리 x, up) 또는 None
+        self.setAttribute(Qt.WA_NoMousePropagation)     # 상자 안(글자·여백)을 누른 것이 뒤의 맵으로 새지 않게
+        self.tail = None               # (꼬리 x, up) 또는 None
         self.base = margins
         self.lay = QVBoxLayout(self)
         self.lay.setSpacing(6)
@@ -374,7 +375,8 @@ class ArcadeMap(QWidget):
         if self.picked_slot is None:
             return
         self.bubble.fit()
-        x, y, tail_x, up = bubble_place(self.spot(self.picked_slot), BUBBLE_W, self.bubble.height() + TAIL_H)
+        x, y, tail_x, up = bubble_place(self.spot(self.picked_slot), BUBBLE_W, self.bubble.height() + TAIL_H,
+                                        top=self.free_top(6))
         self.bubble.set_tail(tail_x - x, up)
         self.bubble.fit()
         self.bubble.move(x, y)
@@ -383,8 +385,31 @@ class ArcadeMap(QWidget):
             self.bubble.raise_()
             self.strip.raise_()
 
+    def free_top(self, gap):
+        """말풍선·순위 판이 올라갈 수 있는 맨 위: 우편 띠가 보이면 그 아래 (gap 만큼 띄움), 아니면 gap"""
+        s = self.strip
+        return s.y() + s.height() + gap if s.isVisibleTo(self) else gap
+
+    def set_notice(self, text):
+        """맵 맨 위 우편 띠 글 (빈 글이면 숨김). 띠가 순위 판·말풍선을 덮지 않게 둘을 띠 아래로 옮김"""
+        if text:
+            self.strip.set_text(text)
+            self.strip.show()
+            self.strip.raise_()
+        else:
+            self.strip.hide()
+        self._fit_board()
+        if self.bubble.isVisible():
+            self.place_bubble()
+
+    def _fit_board(self):
+        top = max(BOARD_TOP, self.free_top(6))
+        self.board.setFixedHeight(BOARD_TOP + BOARD_H - top)
+        self.board.move((MAP_W - BOARD_W) // 2, top)
+
     def show_board(self, on):
         """순위 판을 열거나 닫음 (열면 말풍선을 숨기고 맵을 어둡게, 닫으면 말풍선으로 돌아감)"""
+        self._fit_board()
         self.board.setVisible(on)
         if on:
             self.bubble.hide()
@@ -426,11 +451,19 @@ class ArcadeMap(QWidget):
             return
         self.pick(None if slot is None or slot == self.picked_slot else slot)
 
+    def mouseDoubleClickEvent(self, e):
+        """두 번째 누름은 새 클릭으로 치지 않음 (더블클릭이 열자마자 다시 닫지 않게)"""
+        self.pressed = None
+        e.accept()
+
     def keyPressEvent(self, e):
         key = e.key()
         if self.board.isVisible():
             if key == Qt.Key_Escape:
                 self.board.back.emit()
+                return
+            if key in (Qt.Key_Return, Qt.Key_Enter):
+                self.board.start.emit()
                 return
         elif key in (Qt.Key_Left, Qt.Key_Right):
             self.pick(step_slot(self.picked_slot, 1 if key == Qt.Key_Right else -1))

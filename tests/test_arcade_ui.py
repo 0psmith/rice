@@ -186,6 +186,16 @@ class ListTest(ArcadeUICase):
         APP.processEvents()
         self.assertEqual(aw.page_name(), "game")
 
+    def test_enter_on_board_starts_game(self):
+        """순위 판이 열려 있어도 Enter 는 [시작] (설계: Enter 는 시작)"""
+        win = self.window()
+        aw = self.open(win)
+        aw.toggle_board(GAME)
+        APP.processEvents()
+        QTest.keyClick(aw, Qt.Key_Return)
+        APP.processEvents()
+        self.assertEqual(aw.page_name(), "game")
+
     def test_soon_slot_has_no_start(self):
         win = self.window()
         aw = self.open(win)

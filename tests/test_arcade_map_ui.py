@@ -5,9 +5,10 @@ import unittest
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 from ssalmeok.core.arcade import GAMES  # noqa: E402
 from ssalmeok.ui.windows.arcade.map import ArcadeMap  # noqa: E402
@@ -174,6 +175,80 @@ class StripTest(MapCase):
         buttons(s, "우편함 열기")[0].click()
         buttons(s, "닫기")[0].click()
         self.assertEqual((opened, gone), ([1], [1]))
+
+
+class ReviewFixTest(MapCase):
+    """최종 리뷰에서 나온 것: 말풍선·띠 안 클릭이 맵으로 새지 않음, 더블클릭, 순위 판에서 Enter, 우편 띠와 겹치지 않음"""
+
+    def open_bubble(self, slot=2, game=GAMES[0]):
+        self.map.bubble.show_game(game, "이번 주 기록 없음")
+        self.map.pick(slot)
+        self.map.place_bubble()
+        APP.processEvents()
+
+    def test_click_inside_bubble_keeps_it(self):
+        self.open_bubble()
+        b = self.map.bubble
+        desc = next(x for x in b.findChildren(QLabel) if x.text() == GAMES[0]["desc"])
+        QTest.mouseClick(desc, Qt.LeftButton)
+        QTest.mouseClick(b, Qt.LeftButton, pos=QPoint(4, 4))
+        APP.processEvents()
+        self.assertEqual(self.map.picked_slot, 2)
+        self.assertTrue(b.isVisible())
+
+    def test_click_inside_strip_keeps_bubble(self):
+        self.open_bubble()
+        self.map.set_notice("단어 소나기 주간 1등 보상이 왔어요")
+        APP.processEvents()
+        QTest.mouseClick(self.map.strip.text, Qt.LeftButton)
+        APP.processEvents()
+        self.assertEqual(self.map.picked_slot, 2)
+
+    def test_double_click_cabinet_keeps_bubble(self):
+        """진짜 더블클릭 순서 (누름 -> 뗌 -> 더블클릭 -> 뗌): QTest.mouseDClick 은 더블클릭 이벤트 하나만 보내서 직접 보냄"""
+        pos = QPointF(self.point(2))
+        gpos = QPointF(self.map.mapToGlobal(self.point(2)))
+
+        def send(kind):
+            buttons = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
+            QApplication.sendEvent(self.map, QMouseEvent(kind, pos, gpos, Qt.LeftButton, buttons, Qt.NoModifier))
+
+        for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick,
+                     QEvent.MouseButtonRelease):
+            send(kind)
+        APP.processEvents()
+        self.assertEqual(self.map.picked_slot, 2)
+
+    def test_enter_on_board_starts(self):
+        starts = []
+        self.map.board.start.connect(lambda: starts.append(1))
+        self.map.pick(2)
+        self.map.show_board(True)
+        self.map.setFocus()
+        QTest.keyClick(self.map, Qt.Key_Return)
+        self.assertEqual(starts, [1])
+
+    def test_strip_does_not_cover_board_or_bubble(self):
+        def below_strip(w):
+            s = self.map.strip
+            return w.y() >= s.y() + s.height()
+
+        for gi, slot in ((0, 2), (1, 3)):
+            self.open_bubble(slot, GAMES[gi])
+            self.map.set_notice("단어 소나기 주간 1등 보상이 왔어요")
+            APP.processEvents()
+            self.assertTrue(self.map.strip.isVisible())
+            self.assertTrue(below_strip(self.map.bubble), slot)
+            self.map.show_board(True)
+            APP.processEvents()
+            self.assertTrue(below_strip(self.map.board))
+            self.assertLessEqual(self.map.board.y() + self.map.board.height(), self.map.height())
+            self.map.set_notice("")
+            APP.processEvents()
+            self.assertFalse(self.map.strip.isVisible())
+            self.assertEqual(self.map.board.y(), 20)                   # 띠가 없어지면 제자리
+            self.map.show_board(False)
+            self.map.pick(None)
 
 
 if __name__ == "__main__":

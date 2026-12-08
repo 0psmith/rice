@@ -131,6 +131,14 @@ class BubbleTest(unittest.TestCase):
         self.assertFalse(up)
         self.assertEqual(y, 6)
 
+    def test_bubble_respects_top(self):
+        """위에 우편 띠가 있으면(top) 그 아래로만: 위에 안 들어가면 아래, 그것도 안 되면 top"""
+        spot = self.spots[2]
+        x, y, tail_x, up = bubble_place(spot, 250, 150, top=100)
+        self.assertGreaterEqual(y, 100)
+        x, y, tail_x, up = bubble_place(spot, 250, 60, top=100)
+        self.assertEqual(y, spot.y - 8 - 60)                       # 띠 아래에 다 들어가면 그대로 위
+
 
 class StepTest(unittest.TestCase):
     def test_step_slot(self):

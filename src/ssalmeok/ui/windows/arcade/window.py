@@ -359,13 +359,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             return
         self._map_shape = shape
         self.map.set_font_id(self.ctl.look_ids()[1])
-        strip = self.map.strip
-        if self.notice:
-            strip.set_text(self.notice)
-            strip.show()
-            strip.raise_()
-        else:
-            strip.hide()
+        self.map.set_notice(self.notice)
         gid = self.picked_game()
         if gid is not None and self.map.bubble.has_game:
             self.map.bubble.set_best(self.best_text(gid))
@@ -627,8 +621,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             if key == Qt.Key_Escape and self.map.picked_slot is not None:
                 self.map.pick(None)
                 return
-            if key in (Qt.Key_Return, Qt.Key_Enter) and self.picked_game() is not None and self.expanded is None:
-                self.play(self.picked_game())
+            if key in (Qt.Key_Return, Qt.Key_Enter) and self.picked_game() is not None:
+                self.play(self.expanded or self.picked_game())     # 순위 판이 열려 있어도 Enter 는 [시작]
                 return
             if key in (Qt.Key_Left, Qt.Key_Right):
                 self.map.keyPressEvent(e)
