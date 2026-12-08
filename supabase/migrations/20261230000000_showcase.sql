@@ -70,8 +70,8 @@ begin
   select s.farm into v_farm from public.saves s where s.user_id = me;
   foreach a in array v_animals loop
     -- 숫자가 아닌 값은 바꾸지 않게 (case 로 순서를 정함)
-    if case when jsonb_typeof(v_farm -> 'animals' -> a) = 'number'
-            then (v_farm -> 'animals' ->> a)::numeric < 1 else true end then
+    if (case when jsonb_typeof(v_farm -> 'animals' -> a) = 'number'
+             then (v_farm -> 'animals' ->> a)::numeric < 1 else true end) then   -- 괄호: plpgsql IF 는 첫 THEN 에서 조건을 끊음
       raise exception 'showcase_not_owned' using errcode = 'P0001';
     end if;
   end loop;
