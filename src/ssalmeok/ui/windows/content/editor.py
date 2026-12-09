@@ -135,9 +135,9 @@ class SlotBox(QFrame):
         self.pick_btn = button("파일 고르기", "ghost", lambda _=False: editor.pick_file(slot))
         head.addWidget(self.pick_btn)
         self.clear_btn = button("비우기", "ghost", lambda _=False: editor.clear_slot(slot))
-        self.clear_btn.setVisible(A.can_clear(kind, slot))
         head.addWidget(self.clear_btn)
         vl.addLayout(head)
+        self.clear_btn.setVisible(A.can_clear(kind, slot))     # 칸에 붙인 뒤에 (부모 없을 때 보이면 잠깐 따로 창이 뜸, 이슈 #202)
         row = QHBoxLayout()
         row.setSpacing(10)
         if kind == "crop":
