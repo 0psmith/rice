@@ -211,8 +211,8 @@ ui/                      Qt 화면
   gc_guard.py            GuiGc: 자동 순환 GC 를 끄고 화면 스레드 타이머로 모음 (app.py·tests/test_window.py 가 켬, 이슈 #120)
   live.py                LiveLink (ctl.online.live): 실시간 초인종. 앱에 연결 하나, 'policy'·'user:<id>' 채널, 역할별 구독, Presence, 토큰 갱신, 빨리 닫기. Bell(알림 모으기)
   main_window.py         MainWindow (화면 틀, 기본/미니 전환, 창 열기)
-  theme/                 style, skinart, fx, images, consts
-  widgets/               common (button·ClickCard 누르는 카드), dialog (앱 모양 확인·고르기·안내 상자), tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기),
+  theme/                 style, skinart, fx, images, consts, thumbs (스킨·효과 썸네일: 저장 폴더 thumbs/ 디스크 캐시, 워커 쓰레드에서 만들고 화면 쓰레드 타이머로 받음, 이슈 #198)
+  widgets/               common (button·ClickCard 누르는 카드), spinner (불러오는 중 고리 Spinner, 썸네일 자리 ThumbSlot: 상점 배경 탭·도감), dialog (앱 모양 확인·고르기·안내 상자), tips, popup, rows (카드 줄·스위치), when (적용 시각 고르기: 관리 창 배율 탭·콘텐츠 편집기),
                          pixel_button (도트 그림 버튼: btn_<이름>.png / _pressed, 흐리지 않게 키움, 막힌 항목은 흐리게, 오른쪽 위 빨간 점 set_badge, 그림만 띄우기 set_lift),
                          nickname (닉네임 자동완성: NicknameEdit 한 줄 칸, attach_names 여러 이름 칸, 아래)
   main/                  topbar, cards, mini, animals, walkers, backdrop, flash (자동 수확 그림), basket_fx (바구니 알림), mail_fx (새 우편: 우편함 버튼 튀기·말풍선), menu_panel (대메뉴 펼침 판 3x3), tray (TrayKeeper: 트레이 아이콘·닫기 처리), dock (별도 창 독킹)
@@ -360,7 +360,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
   `mail_fx.py`는 새 우편 알림(이슈 #101, 시안 A, 글자는 `view/arcade.py`의 `mail_bubble`)입니다: 받을 우편이 새로 오면(켤 때 처음 우편함을 읽었을 때 포함) 우편함 버튼이 통통 두 번 튀고(`ButtonHop` → `PixelButton.set_lift`) 버튼 아래로 도트 말풍선(`MailBubble`: 버튼 그림과 같은 크림색 바탕·짙은 갈색 테두리라 스킨과 상관없이 같음, 위로 꼬리, 첫 줄 새 우편 안내·둘째 줄 '눌러서 우편함 열기')이 나옵니다. 누르면 우편함, `MAIL_BUBBLE_MS`(5초) 뒤 흐려지며 사라지고 마우스를 올려 두면 그대로, 그 뒤로는 받을 때까지 빨간 점만. 우편함·오락실 창이 보이거나 미니 화면이거나 로그인 전이면 말풍선 없음(미니에서 돌아오면 점만). 다 받거나 로그아웃하면 말풍선도 치웁니다. 테스트 `tests/test_mail_button.py`.
 - `ui/debug/`: 디버그 창. 소스로 실행하면 늘 우클릭 메뉴의 "디버그"와 `F12`로 엽니다(아래 "디버그 모드").
 - `ui/content_sync.py`: 서버 콘텐츠 반영. `Controller.from_disk`가 **농장을 읽기 전에** `apply_cached()`로 받아 둔 캐시(`<저장 폴더>/content/`)를 표에 넣습니다(서버 작물로 산 것이 바로 보이게). 서버 확인은 `PetSync`가 펫과 같은 때(켤 때·정책 번호가 바뀔 때·`check_now`) 같이 하고(`net/content.py`의 `ContentCache`, 로그인 없이). 행마다 `effective_at`·`prev`가 있어 서버 시각이 `effective_at` 전이면 `prev` 모습(없으면 아직 없음)을 쓰고(`items(now)`), `prev`의 파일도 받아 둡니다. 다음 바뀔 때는 `next_change(now)`. 관리자가 올리는 파일은 `<칸>_<sha8>.<ext>`처럼 내용마다 새 이름이고 덮어쓰지 않습니다(`file_name`, `x-upsert: false`), 바뀌면 `apply_items` → 그림 캐시 비우기(`ART.clear`, `images.clear`) → `register_fonts()`(새 파일만 등록, 파일 내용으로 등록해 파일을 잡지 않음) → `Controller.content_applied()`(작물 레벨 맞춤, 팔지 않는 미리보기 끄기, `changed(all)`). 관리자가 서버에 저장하는 곳은 `ServerContentStore`(검사 → 바뀐 파일만 올리기 → 행 쓰기, 지우기 없이 숨기기).
-- `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를, `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격, 서버 확인 간격(`POLICY_CHECK_MS` 1분, `POLICY_SEEN_MS` 5분, 예전 서버 `PET_SYNC_EVERY_MS` 5분, `DUE_MAX_MS`)이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
+- `ui/theme/style.py`는 `SKINS`/`FONTS`로 스타일시트를 만들고, `skinart.py`는 스킨 배경 시트를(목록의 작은 그림은 `thumb_async`/`mini_thumb_async`: `thumbs.py`가 백그라운드로 만들고 그동안 `ThumbSlot`의 스피너, 서버 콘텐츠가 바뀌면 `ART.forget(changed)`로 그 항목만 비움, 받아 둔 파일을 다시 받으면 `ART.clear()`), `fx.py`는 화면 위에 겹치는 효과(날씨, 빛)를 그립니다. `images.py`는 그림을 불러 캐시합니다. `consts.py`에는 창·카드 크기와 업데이트 확인 간격, 서버 확인 간격(`POLICY_CHECK_MS` 1분, `POLICY_SEEN_MS` 5분, 예전 서버 `PET_SYNC_EVERY_MS` 5분, `DUE_MAX_MS`)이 있습니다(기본 화면은 너비 1008px 고정으로 작물 카드가 정확히 6장 보이고, 미니 화면은 216×216).
 
 ## 새 게임을 더하는 법 (오락실)
 
@@ -397,7 +397,7 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 - 켜기: 소스 실행(`.\2_run.bat`, `uv run python -m ssalmeok`)은 늘 디버그 모드입니다(`app.debug_requested`). 사용자 화면 그대로 보려면 `.\2_run.bat nodebug`(`--no-debug`)로 켭니다. exe(`sys.frozen`)는 늘 디버그 모드가 아니고, `ui.debug`와 `devtools`는 `1_build.bat`의 `--exclude-module`로 빌드에서 뺍니다. `MainWindow.open_debug`만 `ui.debug`를 늦게 import하므로 보통 실행에서는 디버그 모듈을 읽지 않습니다.
 - 디버그 창 탭: **펫**(목록, 추가·수정·삭제), **게임**(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기, 가짜 업데이트 창, 지금 저장), **정보**(버전, 판, 저장 폴더, 경로). 게임 조작은 `Controller.debug_*`를 거칩니다. 숫자를 바꾸는 조작(코인·보석·키 입력 더하기, 작물 다 자라게, 부스트, 모든 동물 주기)은 농장에 `dev: "debug"` 표시를 남겨 그 기록은 전체 순위에서 빠집니다(매크로 경고 보기는 남기지 않음).
 - 디버그 창의 펫 탭은 `resources/animals`를 직접 고칩니다(`LocalPetStore`). GIF·zip을 편집기에 끌어다 놓고 걷기·멈춤·쉬기 칸에 넣으면 `<id>/<id>_<모션>_<가로>px.gif`로 복사하고, `animals.json`의 순서와 모양을 그대로 둔 채 항목을 넣거나 고칩니다. 삭제는 폴더를 휴지통으로 보냅니다. 파일 규칙은 `core/petfiles.py`, json 규칙은 `devtools/pets.py`에 있습니다.
-- **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 관리자·주인 계정은 우클릭 메뉴 "콘텐츠 관리" → **펫** 탭에서 같은 편집기를 쓰고(펫 담당 권한은 없앴고, 따로 있던 "펫 관리" 창은 이 탭으로 합침), 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 정책 번호가 바뀔 때(1분마다 확인) `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고, 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
+- **2.4부터 펫은 서버에서 관리합니다.** 배포 앱에서 관리자·주인 계정은 우클릭 메뉴 "콘텐츠 관리" → **펫** 탭에서 같은 편집기를 쓰고(펫 담당 권한은 없앴고, 따로 있던 "펫 관리" 창은 이 탭으로 합침), 저장하면 서버(`net/pet_store.py`의 `ServerPetStore`: 저장소 버킷 `pets`에 그림, `pets` 표에 정보)에 올라갑니다. 서버에서는 지우지 않고 숨깁니다(뽑기·도감에서 빠지고, 이미 가진 사람에게는 남음). 앱은 켤 때와 정책 번호가 바뀔 때(1분마다 확인) `ui/pet_sync.py`가 서버 펫을 확인해 `<저장 폴더>/pets/`에 받고(시트가 있는 펫은 시트만 받음: `net/pets.py`의 `wanted`, 예전에 받아 둔 GIF는 다시 받지 않고 치움, 이슈 #198), 내장 펫과 합쳐(같은 id면 서버가 이김) 바로 반영합니다. 내장 펫을 서버로 처음 올리는 방법은 `scripts/push_pets.py`(`docs/online-setup.md`).
 - 고친 뒤에는 `core/animals.reload()`가 `ANIMALS`/`ANIMAL_BY_ID`를 그 자리에서 다시 채우고, 그림 캐시(`AnimalAssets.clear`)를 비운 뒤 `changed(all)`을 보냅니다. 앱을 다시 켤 필요가 없습니다.
 - 계획: `docs/plans/2026-12-04-디버그-모드와-펫-관리.md`
 

@@ -8,7 +8,7 @@
 import os
 from collections import OrderedDict
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
 from ssalmeok.core import content
@@ -69,14 +69,42 @@ class SkinArt:
         self.pinned = {}                # 이름 -> 지금 그리는 그림의 열쇠들 (예: 'backdrop' -> 배경 + 효과)
         self.counts = {}     # (폴더, id, 종류) -> 프레임 수 (0이면 그림 없음)
         self.thumbs = {}     # (스킨, 너비, 높이) 또는 (폴더, id, 너비, 높이, 종류들) -> 첫 프레임 QPixmap 또는 None
+        self.gen = 0         # 캐시를 비울 때마다 올림 (그 전에 시작한 썸네일은 캐시에 넣지 않음)
+        self._loader = None  # 썸네일을 백그라운드로 만드는 thumbs.Loader (처음 쓸 때 만듦)
 
     def clear(self):
-        """모든 캐시를 비웁니다 (서버 콘텐츠로 그림이 바뀌었을 때, ui/content_sync.py). pin 은 그대로"""
+        """모든 캐시를 비웁니다 (받아 둔 파일을 다시 받았을 때, ui/content_sync.py). pin 은 그대로"""
         self.scaled.clear()
         self.sizes.clear()
         self.bytes = 0
         self.counts.clear()
         self.thumbs.clear()
+        self.gen += 1
+
+    def forget(self, changed):
+        """서버 콘텐츠로 바뀐 항목의 캐시만 비웁니다. changed: [(kind, id)] (core.content.apply_server 결과).
+        스킨은 skins 구역, 효과는 그 밖의 구역(effects\<묶음>)에서 같은 id 를 지웁니다. 지운 열쇠 수"""
+        skins = {i for k, i in changed if k == "skin"}
+        effects = {i for k, i in changed if k == "effect"}
+        if not skins and not effects:
+            return 0
+
+        def hit(folder, item_id):
+            return item_id in (skins if folder == SKIN_DIR else effects)
+
+        gone = 0
+        for k in [k for k in self.scaled if hit(k[0], k[1])]:
+            del self.scaled[k]
+            self.bytes -= self.sizes.pop(k, 0)
+            gone += 1
+        for k in [k for k in self.counts if hit(k[0], k[1])]:
+            del self.counts[k]
+            gone += 1
+        for k in [k for k in self.thumbs if (hit(SKIN_DIR, k[0]) if len(k) == 3 else hit(k[0], k[1]))]:
+            del self.thumbs[k]
+            gone += 1
+        self.gen += 1
+        return gone
 
     def count(self, skin_id, kind, folder=SKIN_DIR):
         """프레임 수. 그림이 없거나 못 읽으면 0. (그림 크기만 읽음)"""
@@ -146,41 +174,96 @@ class SkinArt:
             out = []
         return out
 
+    # ----- 썸네일 (첫 프레임, ui/theme/thumbs.py: 디스크 캐시와 백그라운드) -----
     def thumb(self, skin_id, w, h):
-        """상점 목록용 썸네일 (기본 화면 그림의 첫 프레임, 없으면 미니). 그림이 없으면 None."""
+        """상점 목록용 썸네일 (기본 화면 그림의 첫 프레임, 없으면 미니). 그림이 없으면 None. 기다려서 만듦"""
         return self.first_frame(skin_id, w, h)
 
     def mini_thumb(self, item_id, size, folder=SKIN_DIR):
         """도감 칸용 그림 (미니 화면 그림의 첫 프레임, 없으면 기본 화면 그림, size x size). 효과면 folder 에 effect_folder. 없으면 None"""
         return self.first_frame(item_id, size, size, folder, ("mini", "normal"))
 
+    def thumb_async(self, skin_id, w, h, callback):
+        """thumb 을 기다리지 않고: 캐시에 있으면 그림(또는 None), 없으면 thumbs.LOADING 을 돌려주고 다 되면 callback(그림 또는 None)"""
+        return self.first_frame_async(skin_id, w, h, callback)
+
+    def mini_thumb_async(self, item_id, size, callback, folder=SKIN_DIR):
+        """mini_thumb 을 기다리지 않고 (thumb_async 와 같은 약속)"""
+        return self.first_frame_async(item_id, size, size, callback, folder, ("mini", "normal"))
+
+    @staticmethod
+    def thumb_key(skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):
+        return (skin_id, w, h) if folder == SKIN_DIR and kinds == KINDS else (folder, skin_id, w, h, tuple(kinds))
+
+    @staticmethod
+    def sources(skin_id, folder=SKIN_DIR, kinds=KINDS):
+        """첫 프레임을 찾아볼 시트 [(경로, 프레임 비율)] (kinds 순서, 파일이 있는 것만). 화면 쓰레드에서 (표를 읽음)"""
+        out = []
+        for kind in kinds:
+            path = sheet_path(skin_id, kind, folder)
+            if path and os.path.isfile(path):
+                out.append((path, KIND_ASPECT[kind]))
+        return out
+
     def first_frame(self, skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):
         """시트의 첫 프레임만 읽어 w x h 로 맞춘 그림 (kinds 순서로 있는 시트). 그림이 없으면 None. 캐시는 clear() 가 비움"""
-        key = (skin_id, w, h) if folder == SKIN_DIR and kinds == KINDS else (folder, skin_id, w, h, tuple(kinds))
+        from ssalmeok.ui.theme import thumbs
+        key = self.thumb_key(skin_id, w, h, folder, kinds)
         if key in self.thumbs:
             return self.thumbs[key]
         pm = None
         try:
-            for kind in kinds:
-                path = sheet_path(skin_id, kind, folder)
-                if not path:
-                    continue
-                rd = QImageReader(path)
-                size = rd.size()
-                if not size.isValid():
-                    continue
-                n = frame_count(size.width(), size.height(), KIND_ASPECT[kind])
-                rd.setClipRect(QRect(0, 0, size.width() // n, size.height()))
-                img = rd.read()
-                if img.isNull():
-                    continue
-                x, y, cw, ch = cover_rect(img.width(), img.height(), w, h)
-                pm = QPixmap.fromImage(img.copy(x, y, cw, ch).scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-                break
+            img = thumbs.render(self.sources(skin_id, folder, kinds), w, h, thumb_dir())
+            pm = QPixmap.fromImage(img) if img is not None else None
         except Exception:
             pm = None
         self.thumbs[key] = pm
         return pm
+
+    def first_frame_async(self, skin_id, w, h, callback, folder=SKIN_DIR, kinds=KINDS):
+        """first_frame 을 워커 쓰레드에서. 캐시에 있으면 그림(또는 None), 그림이 없으면 None,
+        만드는 중이면 thumbs.LOADING 을 돌려주고 끝나면 화면 쓰레드에서 callback(그림 또는 None)"""
+        from ssalmeok.ui.theme import thumbs
+        key = self.thumb_key(skin_id, w, h, folder, kinds)
+        if key in self.thumbs:
+            return self.thumbs[key]
+        try:
+            sources = self.sources(skin_id, folder, kinds)
+        except Exception:
+            sources = []
+        if not sources or w <= 0 or h <= 0:
+            self.thumbs[key] = None
+            return None
+        if QCoreApplication.instance() is None:         # 화면이 없으면(일부 테스트) 기다려서 만듦
+            return self.first_frame(skin_id, w, h, folder, kinds)
+        self.loader.submit((self.gen, key), sources, w, h, thumb_dir(), callback)
+        return thumbs.LOADING
+
+    @property
+    def loader(self):
+        if self._loader is None:
+            from ssalmeok.ui.theme.thumbs import Loader
+            self._loader = Loader(self._thumb_done)
+        return self._loader
+
+    def _thumb_done(self, job, pm):
+        gen, key = job
+        if gen == self.gen:                 # 그새 캐시를 비웠으면(그림이 바뀜) 넣지 않음 (다음에 새로 만듦)
+            self.thumbs[key] = pm
+
+    def wait_thumbs(self, timeout=10.0):
+        """만드는 중인 썸네일이 다 될 때까지 기다립니다 (테스트·화면 그림 저장용)"""
+        return self._loader is None or self._loader.wait(timeout)
+
+
+def thumb_dir():
+    """썸네일 디스크 캐시 폴더 (저장 폴더 안). 저장 폴더를 모르면 None (캐시 없이 만듦)"""
+    try:
+        import ssalmeok.storage.save as store
+        from ssalmeok.ui.theme.thumbs import THUMB_DIR
+        return os.path.join(store.SAVE_DIR, THUMB_DIR)
+    except Exception:
+        return None
 
 
 ART = SkinArt()

@@ -1,6 +1,6 @@
 """쌀먹 - 서버 펫 목록 받기, 그림 캐시, 내장 펫과 합치기 (화면과 무관).
 - pets 표(익명도 읽기 가능)를 받아 rev 가 바뀐 펫의 그림만 공개 버킷 pets 에서 받아 <저장 폴더>/pets/<경로> 에 둡니다.
-  그림은 모션 GIF(walk/idle/rest)와 선택 시트 PNG(sheet)입니다. 받은 그림은 헤더(가로·세로, 프레임 수)와
+  그림은 모션 GIF(walk/idle/rest)와 선택 시트 PNG(sheet)입니다. 시트가 있는 펫은 시트만 받습니다(wanted, 이슈 #198). 받은 그림은 헤더(가로·세로, 프레임 수)와
   지문(motions 의 "sha", 있으면)을 확인하고, 펫 하나의 그림이 모두 받아졌을 때만 캐시 목록(pets/index.json)에 적습니다.
   같은 이름으로 다시 올린 그림을 예전 캐시(CDN) 대신 받도록 주소 뒤에 ?v=<지문 또는 rev> 를 붙입니다.
 - 서버에 닿지 않으면 캐시 목록 그대로 씁니다 (오프라인). 목록 대신 이상한 답이 오면 캐시를 건드리지 않고 PetCacheError.
@@ -167,30 +167,49 @@ def parse_row(row):
             "updated_at": row.get("updated_at"), "motions": motions}
 
 
+def wanted(p):
+    """받아 둘 그림 칸 {칸: motions 값}: 시트가 있으면 시트만, 없으면 모션 GIF (parse_row 결과 p).
+    시트가 있는 펫은 화면(ui/main/animals.py)도 펫 편집기도 시트만 쓰므로 GIF 는 받지 않습니다 (이슈 #198)."""
+    m = p["motions"]
+    return {SHEET: m[SHEET]} if SHEET in m else dict(m)
+
+
+def _paths(p):
+    return {m: it["path"] for m, it in wanted(p).items()}
+
+
+def _only(d, keys):
+    """d(dict 가 아니면 빈 것)에서 keys 칸만"""
+    d = d if isinstance(d, dict) else {}
+    return {k: d.get(k) for k in keys}
+
+
 def plan_sync(pets, index, exists=os.path.exists, root=""):
     """받아야 할 펫 id 목록 (순수 판단). 캐시에 없거나, rev 가 다르거나, 그림 경로가 바뀌었거나, 파일이 없어졌거나,
-    캐시 목록에 적힌 지문이 서버와 다른 펫 (목록을 손으로 고친 경우도 다시 받음).
+    캐시 목록에 적힌 지문이 서버와 다른 펫 (목록을 손으로 고친 경우도 다시 받음). 받아 둘 칸(wanted)만 봅니다:
+    예전에 GIF 까지 받아 둔 시트 펫은 다시 받지 않습니다 (남은 GIF 는 sync 가 치움).
     pets: parse_row 결과 목록, index: 캐시 목록의 "pets" dict"""
     need = []
     for p in pets:
         old = index.get(p["id"])
+        paths = _paths(p)
         if (not isinstance(old, dict)
-                or old.get("files") != {m: it["path"] for m, it in p["motions"].items()}
-                or not all(exists(os.path.join(root, *path.split("/"))) for path in old["files"].values())
-                or (any(_shas(p).values()) and old.get("shas") != _shas(p))
+                or _only(old.get("files"), paths) != paths
+                or not all(exists(os.path.join(root, *path.split("/"))) for path in paths.values())
+                or (any(_shas(p).values()) and _only(old.get("shas"), paths) != _shas(p))
                 or (old.get("rev") != p["rev"] and not _same_content(old, p))):
             need.append(p["id"])
     return need
 
 
 def _shas(p):
-    return {m: it.get("sha") for m, it in p["motions"].items()}
+    return {m: it.get("sha") for m, it in wanted(p).items()}
 
 
 def _same_content(old, p):
     """rev 만 오르고(이름·숨김 등을 고침) 그림 지문은 모두 같으면 True (다시 받지 않음). 지문이 없으면 False"""
     shas = _shas(p)
-    return all(shas.values()) and old.get("shas") == shas
+    return all(shas.values()) and _only(old.get("shas"), shas) == shas
 
 
 def _entry_files(aid, e):
@@ -291,7 +310,7 @@ class PetCache:
         checked: 캐시 목록의 "checked" (준 경우 쓴 파일의 크기·시각·지문을 적음).
         하나라도 실패하면 예외 (아무것도 안 바꿈)"""
         got = {}
-        for m, it in p["motions"].items():
+        for m, it in wanted(p).items():
             version = it.get("sha") or str(p["rev"])
             data = self._bundled_bytes(it["path"], it.get("sha"))
             if data is None:
@@ -350,10 +369,12 @@ class PetCache:
                     result["failed"][p["id"]] = str(e) or e.__class__.__name__
                     continue
                 entries[p["id"]] = {"id": p["id"], "rev": p["rev"], "shas": _shas(p),
-                                    "files": {m: it["path"] for m, it in p["motions"].items()},
+                                    "files": _paths(p),
                                     "frames": frames,
-                                    "sizes": {m: it["size"] for m, it in p["motions"].items() if m in MOTIONS}}
+                                    "sizes": {m: it["size"] for m, it in wanted(p).items() if m in MOTIONS}}
                 result["updated"].append(p["id"])
+            elif p["id"] in entries:
+                self._trim(p, entries[p["id"]])
             if p["id"] in entries:              # 이름·가중치·상태는 그림을 다시 받지 않아도 늘 최신으로
                 sheet = p["motions"].get(SHEET, {})
                 if p["id"] not in need:         # 그림은 그대로이고 rev 만 오름 (받다가 실패한 펫은 rev 를 두어 다음에 다시)
@@ -371,6 +392,23 @@ class PetCache:
         index["synced_at"] = time.time() if now is None else now
         self._save_index(index)
         return result
+
+    def _trim(self, p, entry):
+        """받아 둘 칸(wanted)이 아닌 칸을 캐시 목록에서 빼고 그 파일을 지웁니다 (예전에 시트 펫의 GIF 까지 받아 둔 캐시).
+        받아 둘 칸이 모두 맞을 때만 (아니면 다음 sync 가 다시 받음)"""
+        files = _entry_files(p["id"], entry)
+        paths = _paths(p)
+        extra = {m: path for m, path in files.items() if m not in paths}
+        if not extra or _only(files, paths) != paths:
+            return
+        for path in extra.values():
+            try:
+                os.remove(self.file_path(path))
+            except OSError:
+                pass
+        entry["files"] = {m: path for m, path in entry["files"].items() if m in paths}
+        if isinstance(entry.get("shas"), dict):
+            entry["shas"] = {m: v for m, v in entry["shas"].items() if m in paths}
 
     # ----- 바꿔치기 확인 (net/filecheck.py) -----
     @staticmethod
