@@ -4,6 +4,7 @@
 import json
 import os
 import tempfile
+import traceback
 import unittest
 from unittest import mock
 
@@ -12,8 +13,8 @@ _TMP = tempfile.TemporaryDirectory()
 os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는 곳이 여기여도 진짜 저장 폴더가 아니게
 os.environ["SSALMEOK_SUPABASE_URL"] = "http://127.0.0.1:9"     # 창이 만드는 온라인 기능이 진짜 서버에 닿지 않게 (닫힌 주소)
 
-from PySide6.QtCore import QEvent, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QWidget  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.update import updater  # noqa: E402
@@ -28,6 +29,30 @@ from test_farm import rich_farm  # noqa: E402
 APP = QApplication.instance() or QApplication([])
 gc_guard.install(APP)    # 앱처럼 순환 GC 는 화면 스레드에서만 (다른 스레드의 GC 가 지난 테스트의 Qt 객체를 지우면 죽음, 이슈 #120)
 _patches = []
+
+WINDOW_CLASSES = {"MainWindow", "WalkerWindow", "TipWindow"}     # 처음부터 따로 뜨게 만든 창 (QDialog·QMenu 도)
+SRC_MARK = os.sep + "ssalmeok" + os.sep
+
+
+class StrayWatch(QObject):
+    """앱 코드가 부모 없는 위젯을 보여서 이름 없는 작은 창이 잠깐 뜬 것을 적습니다 (이슈 #202).
+    예: label() 로 만든 것을 레이아웃에 붙이기 전에 setVisible(True). 테스트 코드가 일부러 따로 띄운 위젯은 셈하지 않음."""
+
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def eventFilter(self, o, e):
+        if (e.type() == QEvent.Show and isinstance(o, QWidget) and o.isWindow() and o.parentWidget() is None
+                and not isinstance(o, (QDialog, QMenu)) and type(o).__name__ not in WINDOW_CLASSES):
+            src = [f for f in traceback.extract_stack() if SRC_MARK in f.filename]
+            if src:
+                self.found.append(f"{type(o).__name__}#{o.objectName()} {src[-1].filename}:{src[-1].lineno}")
+        return False
+
+
+STRAY = StrayWatch()
+APP.installEventFilter(STRAY)
 
 
 def setUpModule():
@@ -77,6 +102,12 @@ class WindowCase(unittest.TestCase):
                   mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히
             p.start()
             self.addCleanup(p.stop)
+        STRAY.found.clear()
+        self.addCleanup(self.check_stray)        # 창을 닫은 뒤에 (addCleanup 은 거꾸로 돎)
+
+    def check_stray(self):
+        found, STRAY.found[:] = list(STRAY.found), []
+        self.assertEqual(found, [], "부모 없는 위젯이 따로 창으로 떴어요: 레이아웃에 붙인 뒤에 보이세요 (이슈 #202)")
 
     def write_save(self, total, settings, farm):
         os.makedirs(self.dir, exist_ok=True)
