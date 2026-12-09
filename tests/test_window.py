@@ -22,6 +22,7 @@ from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.ui.main_window import MainWindow  # noqa: E402
 from ssalmeok.ui import gc_guard  # noqa: E402
+from ssalmeok.ui.theme.skinart import ART  # noqa: E402
 from test_farm import rich_farm  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
@@ -99,6 +100,7 @@ class WindowCase(unittest.TestCase):
         win.poller.stop()
         win.close()
         APP.processEvents()                                         # 미뤄 둔 일(refit 등)을 창이 있을 때 끝냄
+        ART.wait_thumbs()                                           # 썸네일 워커가 임시 저장 폴더(thumbs/)에 다 쓴 뒤에 지우게 (이슈 #198)
         for sig in (APP.aboutToQuit, APP.commitDataRequest):       # 지난 테스트의 창이 나중 신호에 저장하지 않게
             try:
                 sig.disconnect(win.save_on_quit)
