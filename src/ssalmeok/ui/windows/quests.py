@@ -1,8 +1,9 @@
 """쌀먹 Qt - 퀘스트 창 (QuestWindow, 대메뉴 '도전과제'). 일일 퀘스트·도전과제의 진행도와 [수령] (이슈 #160·#161).
 - 탭: 일일 / 주간(준비 중) / 도전과제 (ui/theme/consts.py 의 QUEST_TABS, 번호는 QUEST_TABS.index(...)).
 - 줄: '로그인하기 (0/1)'  [수령] 보석 1개 / '동물 모음(2) (10/20)' [수령] 보석 5개. 받았으면 '받음', 도전과제를 끝까지 받았으면 '완료'.
-  다 하지 않은 줄의 [수령]은 흐리게 막힘. 받을 것이 있으면 맨 위에 [모두 받기] (그 탭의 것만).
-- 로그인하지 않았으면 진행도는 그대로 보이고 [수령] 대신 [로그인] (계정 창). 받은 결과·받지 못한 까닭은 맨 위 안내 줄.
+  다 하지 않은 줄의 [수령]은 흐리게 막힘. 맨 위 고정 줄에 상태 글('받는 중…'·받은 결과)과 [모두 받기](그 탭의 것만,
+  받을 것이 없거나 받는 중이면 흐리게)가 늘 같은 자리에 있어 받는 동안 줄이 흔들리지 않음 (이슈 #200).
+- 로그인하지 않았으면 진행도는 그대로 보이고 [수령] 대신 [로그인] (계정 창). 받은 결과·받지 못한 까닭은 맨 위 고정 줄(줄이 없는 탭은 맨 위 안내 줄).
 - 같이 치는 기기에서도 [수령]은 눌리고, 누르면 Controller.blocked_now 가 [여기를 주 기기로] 상자를 띄웁니다 (우편함과 같음).
 받은 기록 읽기·받기는 모두 ctl.quest (ui/quest.py 의 QuestService), 글자는 view/quests.py. 창을 열 때마다 받은 기록을 다시 읽습니다."""
 from PySide6.QtCore import Qt
@@ -89,6 +90,7 @@ class QuestWindow(RowsMixin, PopupWindow):
             return
         self._shown = view
         tab, note, notice, busy, login, rows, _gems = view
+        self._heights = self.heights()
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -99,7 +101,8 @@ class QuestWindow(RowsMixin, PopupWindow):
             lb.setWordWrap(True)
             lay.addWidget(lb)
 
-        if notice:
+        has_rows = tab != WEEKLY_TAB and bool(rows)
+        if notice and not has_rows:                 # 줄이 있는 탭은 아래 고정 줄(action_bar)에 보임
             text(notice, "lhot")
         if note:
             text(note)
@@ -110,15 +113,48 @@ class QuestWindow(RowsMixin, PopupWindow):
         elif not rows:
             text(V.EMPTY)
         else:
-            if busy:
-                text(V.BUSY)
-            elif V.total_ready(rows):
-                lay.addWidget(button(V.CLAIM_ALL, "buy", lambda _=False: self.claim_all()), 0, Qt.AlignRight)
+            self.action_bar(lay, notice, busy, V.total_ready(rows) > 0)
             for row in rows:
                 self.add_row(lay, row, busy)
             text(V.DAILY_HINT if tab == DAILY_TAB else V.ACH_HINT, "tiny")
         lay.addStretch(1)
         self.swap(self.scroll, content)
+
+    def action_bar(self, lay, notice, busy, ready):
+        """목록 맨 위 고정 줄: 왼쪽 상태 글('받는 중…' / 받은 결과·받지 못한 까닭), 오른쪽 [모두 받기].
+        받는 중·받은 뒤에도 위젯이 들고 나지 않고 높이가 그대로라 아래 줄과 버튼이 흔들리지 않습니다 (이슈 #200).
+        [모두 받기]는 늘 같은 자리에 있고, 받을 것이 없거나 받는 중이면 흐리게 막힘."""
+        bar = clear(QWidget())
+        bar.setObjectName("questbar")
+        hl = QHBoxLayout(bar)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(8)
+        status = label(V.BUSY if busy else notice, "lhot" if notice and not busy else "lsub")
+        status.setWordWrap(True)
+        status.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        hl.addWidget(status, 1)
+        b = button(V.CLAIM_ALL, "buy", lambda _=False: self.claim_all())
+        b.setEnabled(ready and not busy)
+        hl.addWidget(b, 0, Qt.AlignVCenter)
+        bar.setMinimumHeight(self._heights[0])
+        lay.addWidget(bar)
+
+    def heights(self):
+        """(고정 줄 높이, 버튼 높이). 고정 줄은 상태 글 두 줄과 [모두 받기] 중 큰 쪽 (스킨·글꼴 스타일시트를 물려받은 크기로 잼)"""
+        def measure(w, size):
+            w.hide()                                # 재기만 하고 보이지 않음
+            w.setParent(self)                       # 스타일시트를 물려받아 크기를 재려고 (make_tabs 와 같음)
+            w.ensurePolished()
+            h = size(w)
+            w.deleteLater()
+            return h
+
+        def two_lines(w):
+            return w.fontMetrics().lineSpacing() * 2 + 4
+
+        btn = measure(button(V.CLAIM, "buy", lambda _=False: None), lambda w: w.sizeHint().height())
+        lines = [measure(label("가", obj), two_lines) for obj in ("lsub", "lhot")]
+        return max(lines + [btn]), btn
 
     def add_row(self, lay, row, busy):
         qid, title, reward, state = row
@@ -128,6 +164,7 @@ class QuestWindow(RowsMixin, PopupWindow):
         hl = QHBoxLayout(box)
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(8)
+        box.setMinimumHeight(self._heights[1])      # '받음'·'완료' 글로 바뀌어도 [수령] 버튼 높이 그대로 (이슈 #200)
         if state == V.CLAIMED:
             hl.addWidget(label(V.CLAIMED_TEXT, "lsub"))
         elif state == V.DONE:

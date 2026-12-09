@@ -86,10 +86,37 @@ class QuestUITest(OnlineUICase):
         self.assertIn(V.CLAIMED_TEXT, t)                            # 받은 줄은 '받음'
         self.assertIn(V.bonus_text(1), t)
         self.assertNotIn("login", claim_buttons(qw))
-        self.assertEqual(buttons(qw, V.CLAIM_ALL), [])              # 받을 것이 없으면 [모두 받기] 없음
+        self.assertFalse(buttons(qw, V.CLAIM_ALL)[0].isEnabled())   # 받을 것이 없으면 [모두 받기]는 그 자리에서 흐리게
         win.sync_quests()
         self.assertIsNone(win.topbar.buttons["menu"].badge)         # 받을 것이 없으면 점도 없음
         self.assertEqual(win.menu_panel.badges, {})
+        qw.close()
+
+    def test_rows_do_not_shift_while_claiming(self):
+        """[수령]을 누르면 받는 중 → 받음으로 바뀌어도 [모두 받기]와 줄들의 자리가 그대로 (이슈 #200)"""
+        win, q = self.logged_in_window()
+        qw = self.open(win)
+        APP.processEvents()
+
+        def spots():
+            APP.processEvents()
+            ys = {qid: b.mapTo(qw, b.rect().topLeft()).y() for qid, b in claim_buttons(qw).items() if qid != "login"}
+            (all_btn,) = buttons(qw, V.CLAIM_ALL)
+            return all_btn.mapTo(qw, all_btn.rect().topLeft()).y(), ys
+
+        before = spots()
+        self.assertTrue(buttons(qw, V.CLAIM_ALL)[0].isEnabled())
+        claim_buttons(qw)["login"].click()
+        self.assertTrue(q.busy)
+        self.assertIn(V.BUSY, texts(qw))
+        self.assertFalse(buttons(qw, V.CLAIM_ALL)[0].isEnabled())      # 받는 중에는 그 자리에서 흐리게
+        self.assertEqual(spots(), before)
+        self.shot(qw, "quest-busy")
+        self.settle(q)
+        self.assertIn(V.bonus_text(1), texts(qw))
+        self.assertNotIn(V.BUSY, texts(qw))
+        self.assertEqual(spots(), before)
+        self.shot(qw, "quest-claimed")
         qw.close()
 
     def test_achievements_tab(self):
