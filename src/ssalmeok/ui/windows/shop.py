@@ -3,6 +3,7 @@
 무엇을 보여 줄지는 view.shop(계산만), 사고 파는 일은 controller(buy / preview / set_skin / set_font,
 기능 탭의 보석 줄은 buy_level_boost / buy_slot)가 맡고,
 이 창은 controller.changed 를 받아 다시 그립니다.
+배경 탭의 스킨 썸네일은 백그라운드에서 만들고(ui/theme/thumbs.py), 처음 만드는 동안은 그 자리에 스피너를 보입니다 (이슈 #198).
 스킨·효과 줄의 [구매]는 기간제로도 살 수 있으면(줄의 rent) 기간제(7일)/영구 고르기 상자(ask_term)를 먼저 띄웁니다 (이슈 #159)."""
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -15,6 +16,7 @@ from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, SKIN_BY_ID
 from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, swatch_row
 from ssalmeok.ui.widgets.dialog import choose
 from ssalmeok.ui.widgets.popup import PopupWindow
+from ssalmeok.ui.widgets.spinner import ThumbSlot
 from ssalmeok.view.cosmetics import can_preview, preview_names, rent_choice
 from ssalmeok.view.shop import item_key, tab_items, tab_sig
 
@@ -143,14 +145,15 @@ class ShopWindow(PopupWindow):
             if pm is not None:
                 pic.setPixmap(pm)
             hl.addWidget(pic)
-        art = ART.thumb(r["arg"], SKIN_THUMB_W, SKIN_THUMB_H) if r["swatch"] else None
-        if art is not None:                          # 배경 그림이 있는 스킨: 그림 썸네일 (첫 장)
-            pic = QLabel()
-            pic.setFixedSize(SKIN_THUMB_W + 2, SKIN_THUMB_H + 2)
-            pic.setPixmap(art)
-            pic.setAlignment(Qt.AlignCenter)
-            pic.setStyleSheet(f"border: 1px solid {colors['LINE']};")
-            hl.addWidget(pic)
+        if r["swatch"]:                              # 배경 그림이 있는 스킨: 그림 썸네일 (첫 장, 처음 만들 때는 스피너, 이슈 #198)
+            pic = ThumbSlot(SKIN_THUMB_W + 2, SKIN_THUMB_H + 2)
+            art = ART.thumb_async(r["arg"], SKIN_THUMB_W, SKIN_THUMB_H, pic.done)
+            if art is not None:
+                pic.setStyleSheet(f"border: 1px solid {colors['LINE']};")
+                pic.fill(art)
+                hl.addWidget(pic)
+            else:
+                pic.deleteLater()
         mid = clear(QWidget())
         ml = QVBoxLayout(mid)
         ml.setContentsMargins(0, 0, 0, 0)

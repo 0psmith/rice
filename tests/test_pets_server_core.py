@@ -210,6 +210,56 @@ class SheetCacheTest(unittest.TestCase):
         versions = {r.path.rsplit("/", 1)[1]: r.query.get("v") for r in self.downloads()}
         self.assertEqual(versions["fox_walk_32px.gif"], sha_of(self.files["fox/fox_walk_32px.gif"]))   # ?v=지문
 
+    def add_bear_gifs(self):
+        """곰에 시트와 모션 GIF 가 같이 있는 행 (예전에 올린 GIF 가 남은 펫)"""
+        for i, m in enumerate(P.MOTIONS):
+            key = f"bear/bear_{m}_32px.gif"
+            self.files[key] = make_gif(seed=10 + i)
+            self.srv.on("GET", f"/storage/v1/object/public/pets/{key}",
+                        lambda r, k=key: (200, self.files[k]))
+            self.rows[0]["motions"][m] = {"path": key, "size": 32, "frames": 3, "sha": sha_of(self.files[key])}
+
+    def test_sheet_pet_skips_gifs(self):
+        """시트가 있으면 GIF 는 받지 않음 (화면·편집기 모두 시트만 씀, 이슈 #198)"""
+        self.add_bear_gifs()
+        self.cache.sync()
+        got = sorted(r.path.rsplit("/", 1)[1] for r in self.downloads() if "/bear/" in r.path)
+        self.assertEqual(got, ["bear_sheet.png"])
+        bear = {a["id"]: a for a in self.cache.animals()}["bear"]
+        self.assertEqual(set(bear["files"]), {"sheet"})
+        self.assertEqual(bear["frames"], {"walk": 4})
+        self.assertEqual(P.plan_sync([P.parse_row(r) for r in self.rows], self.cache.load_index()["pets"],
+                                     root=self.cache.root), [])                          # 다음 확인에도 다시 받지 않음
+        self.assertEqual(self.cache.bad_files(), set())
+
+    def test_old_cache_gifs_trimmed_without_redownload(self):
+        """예전 앱이 시트 펫의 GIF 까지 받아 둔 캐시: 시트는 다시 받지 않고 GIF 칸과 파일만 치움"""
+        self.add_bear_gifs()
+        root = self.cache.root
+        for key, data in self.files.items():                 # 예전 캐시: 모든 칸을 받아 둠
+            dest = os.path.join(root, *key.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as f:
+                f.write(data)
+        bear = P.parse_row(self.rows[0])
+        fox = P.parse_row(self.rows[1])
+        index = {"version": P.INDEX_VERSION, "pets": {
+            p["id"]: {"id": p["id"], "rev": 1, "files": {m: it["path"] for m, it in p["motions"].items()},
+                      "shas": {m: it["sha"] for m, it in p["motions"].items()}, "frames": {}}
+            for p in (bear, fox)}}
+        self.cache._save_index(index)
+        res = self.cache.sync()
+        self.assertEqual(res["updated"], [])
+        self.assertEqual(self.downloads(), [])
+        entry = self.cache.load_index()["pets"]["bear"]
+        self.assertEqual(set(entry["files"]), {"sheet"})
+        self.assertEqual(set(entry["shas"]), {"sheet"})
+        for m in P.MOTIONS:
+            self.assertFalse(os.path.exists(os.path.join(root, "bear", f"bear_{m}_32px.gif")))
+            self.assertTrue(os.path.exists(os.path.join(root, "fox", f"fox_{m}_32px.gif")))    # 시트 없는 펫은 그대로
+        self.assertTrue(os.path.isfile(os.path.join(root, "bear", "bear_sheet.png")))
+        self.assertIn("bear", {a["id"] for a in self.cache.animals()})
+
     def test_bad_paths_for_sheet(self):
         for path in ("bear/sheet.png", "bear/other_sheet.png", "bear/bear_sheet.gif", "bear/Bear_sheet.png", "x/bear_sheet.png"):
             with self.subTest(path):

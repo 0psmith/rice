@@ -26,6 +26,7 @@ from ssalmeok.ui.theme.consts import (HERO_ANIMAL, HERO_BADGE, HERO_H, MYPAGE_LI
                                       PICK_IMG, PICK_TABS, PICK_W)
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.skinart import ART
+from ssalmeok.ui.theme.thumbs import LOADING
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.dialog import confirm
@@ -92,10 +93,18 @@ class FarmHero(QFrame):
         self.setFixedHeight(HERO_H)
 
     def background(self):
-        """지금 크기에 맞춘 배경 그림 (첫 프레임만, ART.thumb 이 캐시). 없으면 None"""
+        """지금 크기에 맞춘 배경 그림 (첫 프레임만, ART 가 캐시). 없거나 아직 만드는 중이면 None (바탕색으로 그리고,
+        다 되면 다시 그림: 처음 만들 때 화면을 멈추지 않게, 이슈 #198)"""
         if self.width() <= 0:
             return None
-        return ART.thumb(self.skin, self.width(), self.height())
+        pm = ART.thumb_async(self.skin, self.width(), self.height(), self._ready)
+        return None if pm is LOADING else pm
+
+    def _ready(self, _pm):
+        try:
+            self.update()
+        except RuntimeError:            # 그새 지워진 카드
+            pass
 
     def paintEvent(self, e):
         c = skin_colors(self.skin)

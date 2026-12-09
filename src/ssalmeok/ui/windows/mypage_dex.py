@@ -2,11 +2,11 @@
 맨 위 '동물 12 / 75'(모은 수 / 전체) 한 줄과 칸 격자: 가진 것은 그림, 없는 것은 '?'. 작물 칸 구석에 평생 수확 수,
 동물 칸 구석에 평생 얻은 수 (농장 life, 이슈 #152). 칸 목록·글자는 view/collection.py (Qt 없음).
 그림: 작물은 수확 그림(images.crop_pixmap), 동물은 멈춤 첫 장(AnimalStills), 배경(배경 그림이 있는 스킨)·효과는
-미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
+미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb_async: 백그라운드로 만들고 그동안 스피너, 이슈 #198). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
 칸이 많아도(작물 100종 넘게) 가볍게: 이 탭을 처음 열 때 칸을 만들고, 칸 모양(무엇이 있고 가졌는지)이 그대로면 다시 만들지 않고
 구석의 수와 맨 위 한 줄만 고칩니다. 콘텐츠·동물 표가 바뀌면(changed: all) 다시 만듭니다."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core import content
 from ssalmeok.ui.main.animals import AnimalStills
@@ -14,6 +14,7 @@ from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLL_IMG, COLLECTION_T
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.skinart import ART, effect_folder
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
+from ssalmeok.ui.widgets.spinner import ThumbSlot
 from ssalmeok.view.collection import (COLLECTION_KINDS, EMPTY_NOTE, UNKNOWN, badge_text, cell_name, cell_tip,
                                       collection_cells, count_text, shape)
 
@@ -86,7 +87,8 @@ class CollectionTab:
         self.page.refresh_tab(self.index, top=True)
 
     # ----- 그리기 -----
-    def picture(self, cell):
+    def picture(self, cell, callback=None):
+        """칸 그림: QPixmap / None. 배경·효과는 백그라운드로 만들어서 처음에는 thumbs.LOADING 이고 다 되면 callback(그림) (이슈 #198)"""
         kind, cid = self.kind, cell["id"]
         if kind == "crop":
             return crop_pixmap(cid, 3, COLL_IMG)
@@ -96,9 +98,9 @@ class CollectionTab:
                 pm = pm.scaled(COLL_IMG, COLL_IMG, Qt.KeepAspectRatio, Qt.FastTransformation)
             return pm
         if kind == "skin":
-            return ART.mini_thumb(cid, COLL_IMG)
+            return ART.mini_thumb_async(cid, COLL_IMG, callback)
         e = content.get("effect", cid)
-        return ART.mini_thumb(cid, COLL_IMG, effect_folder(e)) if e is not None else None
+        return ART.mini_thumb_async(cid, COLL_IMG, callback, effect_folder(e)) if e is not None else None
 
     def build(self):
         cells = self.cells()
@@ -148,10 +150,10 @@ class CollectionTab:
         box.setFixedSize(COLL_BOX, COLL_BOX)
         gl = QGridLayout(box)
         gl.setContentsMargins(2, 2, 4, 2)
-        pm = self.picture(cell) if cell["owned"] else None
+        pic = clear(ThumbSlot(COLL_IMG, COLL_IMG))
+        pm = self.picture(cell, pic.done) if cell["owned"] else None
         if pm is not None:
-            pic = clear(QLabel())
-            pic.setPixmap(pm)
+            pic.fill(pm)
             gl.addWidget(pic, 0, 0, Qt.AlignCenter)
         elif cell["owned"]:                                 # 가졌는데 그림이 없음 (못 받은 서버 그림): 이름
             name = label(cell["name"], "dexname", Qt.AlignCenter)
@@ -159,6 +161,8 @@ class CollectionTab:
             gl.addWidget(name, 0, 0, Qt.AlignCenter)
         else:
             gl.addWidget(label(UNKNOWN, "qmark", Qt.AlignCenter), 0, 0, Qt.AlignCenter)
+        if pm is None:
+            pic.deleteLater()
         t = badge_text(self.kind, cell)
         badge = label(t, "cnt")
         badge.setVisible(bool(t))

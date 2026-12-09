@@ -1,8 +1,8 @@
 """쌀먹 Qt - 서버 콘텐츠(스킨·효과·글꼴·작물)를 화면에 반영. 설계: docs/plans/2026-12-04-서버-콘텐츠.md
 - 받기·캐시는 net/content.py 의 ContentCache, 합치기 규칙은 core/content.py 입니다. 여기는 화면 쪽 뒷정리만 합니다.
 - apply_cached(): 켤 때 농장을 읽기 전에(Controller.from_disk) 받아 둔 캐시(<저장 폴더>/content/)를 네트워크 없이 바로 표에 반영.
-- apply_items(items, ctl): 표 반영(core.content.apply_server) → 그림 캐시 비우기(스킨·효과 시트 ui.theme.skinart.ART,
-  작물 그림 ui.theme.images) → 새 글꼴 등록(ui.theme.style.register_fonts) → ctl.content_applied()(작물 레벨 맞춤,
+- apply_items(items, ctl): 표 반영(core.content.apply_server) → 그림 캐시 비우기(스킨·효과 시트 ui.theme.skinart.ART 는
+  바뀐 항목만, 작물 그림 ui.theme.images 는 모두) → 새 글꼴 등록(ui.theme.style.register_fonts) → ctl.content_applied()(작물 레벨 맞춤,
   미리보기 정리, changed({"all"})). 전과 같으면 아무것도 하지 않습니다.
 - 서버 확인은 펫 확인(ui/pet_sync.py 의 PetSync)이 같은 때(켤 때, 1분마다 묻는 정책 번호가 바뀌었을 때, check_now)에 같이 합니다.
   관리 화면에서 저장한 뒤에는 pet_sync.ensure(ctl).check_now() 로 바로 받아 반영합니다.
@@ -33,14 +33,19 @@ def cache_for(save_dir=None, client=None):
     return ContentCache(save_dir or store.SAVE_DIR, client)
 
 
-def refresh_assets():
-    """표가 바뀐 뒤 그림 캐시를 비우고 새 글꼴을 등록합니다 (QApplication 이 있을 때만 글꼴 등록)"""
+def refresh_assets(changed=None):
+    """표가 바뀐 뒤 그림 캐시를 비우고 새 글꼴을 등록합니다 (QApplication 이 있을 때만 글꼴 등록).
+    changed([(kind, id)])를 주면 스킨·효과 그림은 그 항목만 비웁니다 (이슈 #198: 하나만 바뀌어도 지금 배경까지 다시 읽지 않게).
+    주지 않으면(받아 둔 파일을 다시 받음) 모두 비웁니다. 작물 그림은 작아서 늘 모두 비웁니다."""
     from PySide6.QtGui import QGuiApplication
 
     from ssalmeok.ui.theme import images
     from ssalmeok.ui.theme.skinart import ART
     from ssalmeok.ui.theme.style import register_fonts
-    ART.clear()
+    if changed is None:
+        ART.clear()
+    else:
+        ART.forget(changed)
     images.clear()
     if QGuiApplication.instance() is not None:
         register_fonts()
@@ -56,7 +61,7 @@ def apply_items(items, ctl=None):
     if not changed:
         return []
     try:
-        refresh_assets()
+        refresh_assets(changed)
     except Exception as e:
         _log(f"그림을 다시 읽지 못했어요: {e!r}")
     applied = getattr(ctl, "content_applied", None)
