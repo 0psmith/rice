@@ -122,7 +122,7 @@ class Game:
         self.boost = None
         self.lboost = None
         self.expired = set()
-        self.total = total              # 총 키 입력 횟수 (저장됨, 시즌 초기화 때 0)
+        self.total = total              # 총 키 입력 횟수 (저장됨, 관리자 전체 초기화 때 0)
         self.best = 0                   # 초당 최고 입력 횟수 (저장 안 함)
         self.recent = deque()           # 최근 1초 안의 키 입력 시각 (mono 기준)
         self.last_press = self.clock()  # 마지막으로 키를 누른 시각 (벽시계. 동물이 쉬는지 볼 때 화면이 clock() 과 비교함)
@@ -174,7 +174,7 @@ class Game:
 
     @property
     def keys(self):
-        """평생 센 키 입력 횟수 (농장 'counts', 시즌이 바뀌어도 줄지 않음)"""
+        """평생 센 키 입력 횟수 (농장 'counts', 관리자 전체 초기화·기록 초기화에서만 0)"""
         return self.farm["counts"]["keys"]
 
     @property
@@ -651,7 +651,7 @@ class Game:
             self.crop_state(arg)["level"] += 1
         elif act == "auto":
             self.farm["auto"] = True
-            self._quest_seen("auto")            # 도전과제 '자동 수확을 구매함' (시즌 초기화로 꺼져도 남음)
+            self._quest_seen("auto")            # 도전과제 '자동 수확을 구매함' (자동 수확을 잃어도 남음)
         elif act == "basket":
             self.farm["basket"]["cap"] += BASKET_STEP
         elif act == "skin":

@@ -1,7 +1,7 @@
 """쌀먹 Qt - 친구 (이슈 #158): 마이페이지 '친구' 탭(FriendsTab)과, 순위 창·친구 탭이 같이 쓰는 다른 사람 농장 요약(farm_card).
 친구 탭: 닉네임으로 찾아 친구 요청(자동완성), 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기).
 예전 친구·순위 창의 '친구' 탭을 옮긴 것이고, 순위 창(ui/windows/social.py)에는 순위만 남았습니다.
-농장 요약은 이름 옆 회차('3회차', 0 이거나 예전 서버면 없음, 이슈 #192), 레벨·총 입력·스킨과, 그 사람이 마이페이지에서 정한 대표 작물·대표 동물(최대 5, 이슈 #156) 그림입니다.
+농장 요약은 레벨·총 입력·스킨과, 그 사람이 마이페이지에서 정한 대표 작물·대표 동물(최대 5, 이슈 #156) 그림입니다.
 대표를 정하지 않았으면 가진 동물 앞 5마리 (view.mypage.other_farm).
 로그인 전·온라인 꺼짐·닉네임 전이면 안내와 [계정 창 열기]만. 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
 from PySide6.QtCore import Qt
@@ -13,7 +13,7 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.nickname import NicknameEdit
 from ssalmeok.view.mypage import (FRIENDS_LOGIN, FRIENDS_NEED_PROFILE, FRIENDS_OFF, crop_label, other_animal_head,
                                   other_farm)
-from ssalmeok.view.online import PRESTIGE_TIP, animal_name, farm_lines, row_prestige
+from ssalmeok.view.online import animal_name, farm_lines
 
 
 # ---------- 다른 사람 농장 요약 (순위 창·친구 탭) ----------
@@ -41,11 +41,6 @@ def farm_card(win, farm, on_close):
     hl.setContentsMargins(0, 0, 0, 0)
     hl.setSpacing(8)
     hl.addWidget(label(f"{farm['nickname'] or '?'}님의 농장", "rname"))
-    rank = row_prestige(farm["data"])          # 회차 (friend_farm 의 prestige, 0·예전 서버면 없음)
-    if rank:
-        lb = label(rank, "lgold")
-        set_tip(lb, PRESTIGE_TIP)
-        hl.addWidget(lb)
     hl.addStretch(1)
     hl.addWidget(button("닫기", "ghost", lambda _=False: on_close()))
     vl.addWidget(head)

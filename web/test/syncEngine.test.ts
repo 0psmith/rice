@@ -650,7 +650,23 @@ describe('엔진: 같이 치기', () => {
   })
 })
 
-describe('엔진: 시즌', () => {
+describe('엔진: 전체 초기화 (번호는 시즌 기계 그대로)', () => {
+  it('서버 전체 초기화 뒤(행이 {season} 농장, 주 기기 없음): 이 기기만 지난 번호면 받고, 받은 뒤 이 기기를 주 기기로 적음', async () => {
+    await c.eng.checkStart(...A)
+    await c.eng.upload(...A)
+    c.srv.startSeason()
+    // 20270101000000_full_reset.sql 처럼 행을 새 농장으로: farm {season}, 총 입력 0, device_id 없음
+    c.srv.users.get('u1')!.save = pcRow([0, { season: 2 } as unknown as Farm], 0, c, { season: 2, device_id: null, device_name: null })
+    const played: Rec = [150, farm({ coins: 6, exp: 150, gems: 3, animals: { cat: 1 } })]
+    const [d, server] = await c.eng.checkStart(...played)
+    expect([d.action, d.stale, d.localReset]).toEqual([DOWNLOAD, false, true])
+    const got = (await c.eng.download(server))!
+    expect([got[0], got[1].season, got[1].gems, got[1].animals]).toEqual([0, 2, 0, {}])
+    const s = c.save()!
+    expect([s.season, s.total, s.device_id]).toEqual([2, 0, c.eng.deviceId])
+    expect(c.srv.seasonRefusals).toEqual([])
+  })
+
   it('(e) season_changed -> SeasonChangedError, 한 번 다시 판단하면 초기화한 기록으로 올라감', async () => {
     await c.eng.checkStart(...A)
     await c.eng.upload(...A)
@@ -671,19 +687,19 @@ describe('엔진: 시즌', () => {
     c.eng.dropUnsent()
     await c.eng.upload(...d.record!)
     const s = c.save()!
-    expect([s.season, s.total, (s.farm as Farm).season, (s.farm as Farm).gems, (s.farm as Farm).coins]).toEqual([2, 0, 2, 3, 0])
+    expect([s.season, s.total, (s.farm as Farm).season, (s.farm as Farm).gems, (s.farm as Farm).coins]).toEqual([2, 0, 2, 0, 0]) // 보석도 처음으로
     expect(c.srv.seasonRefusals).toHaveLength(1)
     expect(c.eng.noteSeason(2)).toBe(true)
     expect(c.eng.noteSeason(2)).toBe(false)
   })
 
-  it('지난 시즌 서버 기록을 빈 기록으로 받으면 초기화해 받고 서버도 새 시즌으로 다시 올림', async () => {
+  it('지난 번호 서버 기록을 빈 기록으로 받으면 새 농장으로 받고 서버도 새 번호로 다시 올림', async () => {
     c.srv.users.get('u1')!.save = pcRow([5000, farm({ coins: 777, exp: 5000, gems: 42, animals: { cat: 2 } })], 86_400_000 * 30, c)
     c.srv.startSeason()
     const [d, server] = await c.eng.checkStart(0, newFarm())
     expect([d.action, d.stale, d.localReset]).toEqual([DOWNLOAD, true, false])
     const got = (await c.eng.download(server))!
-    expect([got[0], got[1].season, got[1].gems]).toEqual([0, 2, 42])
+    expect([got[0], got[1].season, got[1].gems, got[1].animals]).toEqual([0, 2, 0, {}]) // 통째로 새 농장
     const s = c.save()!
     expect([s.season, s.total, s.device_id]).toEqual([2, 0, c.eng.deviceId])
     expect(c.srv.seasonRefusals).toEqual([])

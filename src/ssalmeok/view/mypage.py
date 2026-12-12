@@ -1,18 +1,15 @@
 """쌀먹 - 마이페이지 창 글자와 고르기 규칙 (화면 없이 계산만, 이슈 #156). 창은 ui/windows/mypage.py.
-- 내 농장 탭: 위 카드의 'Lv.17'·'<닉네임>님의 농장'·회차 '3회차'(my_prestige), 통계 줄(my_stats),
-  대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지), 다음 시즌 보상 미리보기 한 줄(next_reward, 이슈 #192).
+- 내 농장 탭: 위 카드의 'Lv.17'·'<닉네임>님의 농장', 통계 줄(my_stats),
+  대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지). (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
 - 대표 선택은 서버에만 저장합니다 (net/showcase.py). 여기서는 고를 수 있는 것과 켜고 끄는 규칙만 정합니다.
 - 다른 사람 농장 보기(순위 창·마이페이지 친구 탭)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸).
 - 친구 탭(이슈 #158)의 로그인 안내 글. 도감 탭(이슈 #157)의 칸·글자는 view/collection.py."""
 from ssalmeok.core import animals as animal_list
 from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.balance.prestige import PRESTIGE_STEP
-from ssalmeok.core.farm import known_crops, prestige_n
+from ssalmeok.core.farm import known_crops
 from ssalmeok.core.fmt import fmt
-from ssalmeok.core.prestige import prestige_reward
 from ssalmeok.net.showcase import ANIMALS_MAX, clean_showcase
-from ssalmeok.view.online import prestige_text
 
 CROP_NONE = "만렙 작물이 생기면 고를 수 있어요"
 ANIMAL_NONE = "동물이 생기면 고를 수 있어요"
@@ -27,8 +24,6 @@ ZONE_EMPTY = "대표 동물을 고르면 여기에 보여요"
 FRIENDS_OFF = "온라인 기능을 쓸 수 없어요"
 FRIENDS_LOGIN = ("로그인이 필요해요", "로그인하면 친구를 맺고 친구 농장을 볼 수 있어요.")
 FRIENDS_NEED_PROFILE = ("닉네임을 먼저 정해 주세요", "계정 창에서 닉네임을 정하면 친구를 맺을 수 있어요.")
-REWARD_LOW = f"{PRESTIGE_STEP}레벨부터 다음 시즌 보상을 받아요"
-REWARD_TIP = "새 시즌이 시작되면 성장(코인·작물·경험치·바구니)이 처음으로 돌아가고, 그때 레벨에 맞는 보상을 받아요."
 
 
 def level_text(exp):
@@ -40,21 +35,6 @@ def farm_title(nickname):
     """위 카드의 제목: 로그인해 닉네임이 있으면 '<닉네임>님의 농장', 아니면 '내 농장'"""
     nickname = (nickname or "").strip()
     return f"{nickname}님의 농장" if nickname else "내 농장"
-
-
-def my_prestige(farm):
-    """위 카드 제목 옆의 회차 '3회차' (이슈 #192, 0 이면 '')"""
-    return prestige_text(prestige_n(farm))
-
-
-def next_reward(exp):
-    """다음 시즌 보상 미리보기 한 줄 (이슈 #192): (글자, 말풍선). 지금 경험치로 센 프레스티지 보상(core/prestige.py)이고
-    보석은 받을 때만 '· 보석 N'. 기준 레벨이 10 미만이면 REWARD_LOW"""
-    lv, coins, gems = prestige_reward(exp)
-    if lv < PRESTIGE_STEP:
-        return REWARD_LOW, REWARD_TIP
-    got = f"코인 {coins:,}" + (f" · 보석 {gems:,}" if gems else "")
-    return f"다음 시즌이 시작되면 받는 보상: {got}", f"지금 레벨을 {PRESTIGE_STEP} 단위로 내린 Lv {lv} 기준이에요. {REWARD_TIP}"
 
 
 def owned_animals(farm):
@@ -91,7 +71,7 @@ def stat_rows(farm, keys, clicks):
         return fmt(n) + unit, (f"{n:,}{unit}" if fmt(n) != f"{n:,}" else "")
 
     rows = []
-    for name, n, unit, tip in (("총 타자수", keys, "회", "평생 센 키 입력 (시즌이 바뀌어도 줄지 않아요)"),
+    for name, n, unit, tip in (("총 타자수", keys, "회", "평생 센 키 입력"),
                                ("총 마우스 입력", clicks, "회", "평생 센 클릭"),
                                ("총 코인", life.get("coins"), "", "여태까지 얻은 코인 (쓴 것도 셈해요)"),
                                ("총 보석", life.get("gems"), "", "여태까지 얻은 보석 (쓴 것도 셈해요)")):

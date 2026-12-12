@@ -1,4 +1,4 @@
-// 서버에서 받는 것들: 서버 콘텐츠 행(content), 서버 펫 행(pets), 지금 시즌 (파이썬 net/content.py select_rows, net/pets.py fetch_rows, net/game.py current_season).
+// 서버에서 받는 것들: 서버 콘텐츠 행(content), 서버 펫 행(pets), 지금 초기화 번호 (파이썬 net/content.py select_rows, net/pets.py fetch_rows, net/game.py current_season).
 // 모두 로그인 없이 읽힙니다 (표는 공개 읽기). 받은 행은 정리하지 않고 그대로 돌려줍니다:
 // 행 읽기·합치기는 core 가 합니다 (콘텐츠 itemsAt / nextChange / merge, 펫 buildAnimals). 서버 시각은 net/clock.ts 의 CLOCK.now() 로 구합니다.
 //
@@ -50,7 +50,7 @@ export interface Season {
   started_at: string
 }
 
-/** 시즌 줄 하나 -> {id: 1 이상의 정수, name: 글자, started_at: 글자} 또는 null (파이썬 clean_season) */
+/** 초기화 번호 줄 하나 (예전 이름 시즌) -> {id: 1 이상의 정수, name: 글자, started_at: 글자} 또는 null (파이썬 clean_season) */
 export function cleanSeason(row: unknown): Season | null {
   const r = Array.isArray(row) ? row[0] : row
   if (r === null || typeof r !== 'object' || Array.isArray(r)) return null
@@ -60,8 +60,8 @@ export function cleanSeason(row: unknown): Season | null {
   return { id, name: typeof d.name === 'string' ? d.name : '', started_at: typeof d.started_at === 'string' ? d.started_at : '' }
 }
 
-/** 지금 시즌 (RPC current_season). 답의 모양이 이상하면 null. 서버 오류는 그대로 던집니다
- * (함수가 없는 예전 서버는 missingFunction(err): 부르는 쪽이 시즌을 모르는 서버로 봄) */
+/** 지금 초기화 번호 (RPC current_season). 답의 모양이 이상하면 null. 서버 오류는 그대로 던집니다
+ * (함수가 없는 예전 서버는 missingFunction(err): 부르는 쪽이 번호를 모르는 서버로 봄) */
 export async function currentSeason(api: Api): Promise<Season | null> {
   return cleanSeason(await api.rpc('current_season'))
 }

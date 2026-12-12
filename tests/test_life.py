@@ -15,7 +15,6 @@ from ssalmeok.core.balance.gacha import DUP_GEMS, GACHA_GEMS  # noqa: E402
 from ssalmeok.core.farm import (COUNT_MAX, clean_farm, clean_farm_report, fit_life, new_farm,  # noqa: E402
                                 new_life, season_reset)
 from ssalmeok.core.game import Game  # noqa: E402
-from ssalmeok.core.prestige import prestige_reward  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
 
@@ -80,15 +79,13 @@ class FarmLifeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "life.coins"):
             clean_farm(f, strict=True)
 
-    def test_season_reset_keeps_life(self):
+    def test_full_reset_clears_life(self):
+        """관리자 전체 초기화(이슈 #219)는 평생 누적도 처음으로"""
         f = rich_farm()
         f["life"] = {"harvest": {"쌀": 9}, "animals": {"cat": 4}, "coins": 100, "gems": 8}
         out = season_reset(f, 2)
-        reward = prestige_reward(f["exp"])[1]                            # 프레스티지 보상은 얻은 코인으로 셈 (이슈 #191)
-        self.assertEqual(out["life"], dict(f["life"], coins=100 + reward))
-        self.assertIsNot(out["life"], f["life"])
-        self.assertEqual(out["coins"], reward)
-        self.assertEqual(season_reset(f, 2, reward=False)["life"], f["life"])
+        self.assertEqual(out["life"], new_life())
+        self.assertEqual(out["coins"], 0)
 
     def test_fit_life(self):
         f = {"animals": {"cat": 3, "dog": 1}}
@@ -180,9 +177,9 @@ class GameLifeTest(unittest.TestCase):
     def test_season_and_reset(self):
         g = make(crops=[grown("데이지")])
         g.harvest("데이지")
-        before = copy.deepcopy(life(g))
-        g.replace(0, season_reset(g.farm, 2))
-        self.assertEqual(life(g), before)
+        self.assertNotEqual(life(g), new_life())
+        g.replace(0, season_reset(g.farm, 2))                 # 관리자 전체 초기화: 평생 누적도 처음으로 (이슈 #219)
+        self.assertEqual(life(g), new_life())
         g.reset()
         self.assertEqual(life(g), new_life())
 

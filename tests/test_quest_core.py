@@ -81,13 +81,13 @@ class FarmQuestTest(unittest.TestCase):
         f["basket"] = {"cap": 200, "crops": {}}
         self.assertEqual(fit_quest(f), {"day": "2026-12-08", "keys0": 50, "n": {}, "seen": []})   # keys0 는 keys 로 내림
 
-    def test_season_keeps_quest(self):
+    def test_full_reset_clears_quest(self):
+        """관리자 전체 초기화(이슈 #219): 퀘스트 진행도도 처음으로 (서버 quest 받은 기록도 지움)"""
         f = new_farm()
         f["quest"] = {"day": "2026-12-08", "keys0": 5, "n": {"gacha": 1}, "seen": ["auto"]}
         f["auto"] = True
         out = season_reset(f, 2)
-        self.assertEqual(out["quest"], f["quest"])
-        self.assertIsNot(out["quest"], f["quest"])
+        self.assertEqual(out["quest"], new_farm()["quest"])
         self.assertFalse(out["auto"])
 
 
@@ -167,14 +167,14 @@ class GameCounterTest(unittest.TestCase):
         self.assertGreater(ctl.sell_all(), 0)
         self.assertEqual(quest(g)["n"]["sell"], 1)
 
-    def test_auto_seen_survives_season(self):
+    def test_auto_seen_cleared_by_full_reset(self):
         g, _ = make(coins=10 ** 6)
         g.buy("auto")
         self.assertEqual(quest(g)["seen"], ["auto"])
-        g.replace(0, season_reset(g.farm, 2))
+        g.replace(0, season_reset(g.farm, 2))                 # 관리자 전체 초기화: 처음부터 다시
         self.assertFalse(g.farm["auto"])
-        self.assertEqual(quest(g)["seen"], ["auto"])
-        self.assertEqual(Q.ach_progress("auto", g.farm), 1)
+        self.assertEqual(quest(g)["seen"], [])
+        self.assertEqual(Q.ach_progress("auto", g.farm), 0)
 
     def test_mail_auto_marks_seen(self):
         g, _ = make()

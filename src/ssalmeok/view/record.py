@@ -2,7 +2,7 @@
 설정 창(ui/windows/settings.py)이 이 글자를 그대로 씁니다."""
 
 LIFETIME_TITLE = "평생 기록"
-LIFETIME_DESC = "시즌이 바뀌어도 줄지 않아요 · 기록 초기화를 하면 0부터 다시 세요"
+LIFETIME_DESC = "이 농장에서 센 평생 수예요 · 기록 초기화를 하면 0부터 다시 세요"
 
 
 def lifetime_line(keys, clicks):

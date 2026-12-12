@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AuthError } from '../src/net/api'
-import { Social, cleanMyPeriods, cleanPeriodRow, cleanSeason, kstDay, kstToday } from '../src/net/social'
+import { Social, cleanMyPeriods, cleanPeriodRow, kstDay, kstToday } from '../src/net/social'
 import * as R from '../src/view/rankText'
 import { FakeServer } from './fakeServer'
 
@@ -30,18 +30,16 @@ describe('순위 글자 (ranking.json)', () => {
   it('periodRange (주는 월요일 시작, 달은 해를 넘김)', () => {
     for (const c of g.period_range) expect(R.periodRange(c.period, c.today, c.back), JSON.stringify(c)).toEqual(c.out)
   })
-  it('내 기록 줄·시즌 머리·지난번 버튼', () => {
+  it('내 기록 줄·지난번 버튼', () => {
     for (const c of g.my_periods_text) expect(R.myPeriodsText(c.mine)).toBe(c.text)
-    for (const c of g.season_head) expect(R.seasonHead(c.season, c.from), JSON.stringify(c)).toBe(c.text)
     for (const c of g.back) {
       expect(R.hasBack(c.period)).toBe(c.has)
       expect(R.backButtonText(c.period, c.back)).toBe(c.text)
     }
   })
-  it('정리 함수 cleanMyPeriods / cleanPeriodRow / cleanSeason', () => {
+  it('정리 함수 cleanMyPeriods / cleanPeriodRow', () => {
     for (const c of g.clean_my_periods) expect(cleanMyPeriods(c.rows), JSON.stringify(c.rows)).toEqual(c.out)
     for (const c of g.clean_period_row) expect(cleanPeriodRow(c.row), JSON.stringify(c.row)).toEqual(c.out)
-    for (const c of g.clean_season) expect(cleanSeason(c.rows), JSON.stringify(c.rows)).toEqual(c.out)
   })
   it('한국 시각 날짜', () => {
     expect(kstToday(Date.UTC(2026, 11, 4, 14, 59))).toBe('2026-12-04')
@@ -81,21 +79,18 @@ describe('순위 서버 (가짜 서버)', () => {
     expect(srv.requests.at(-1)?.args).toEqual({ scope: 'global', period: 'week', back: 0, lim: 50 })
     expect(rows).toEqual([{ rank: 1, user_id: 'u1', nickname: '쌀먹왕', level: 12, presses: 321, d_from: '2026-11-30', d_to: '2026-12-07' }])
     expect(await social.periodLeaderboard('friends', 'day', 1)).toEqual([])
-    const season = await social.periodLeaderboard('all', 'season', 0)
-    expect(season).toEqual([])
-    await expect(social.periodLeaderboard('all', 'season', 1)).rejects.toThrow('이번 시즌')
+    await expect(social.periodLeaderboard('all', 'season' as never, 0)).rejects.toThrow('period')
     await expect(social.periodLeaderboard('all', 'day', -1)).rejects.toThrow('back')
     await expect(social.periodLeaderboard('all', 'year' as never, 0)).rejects.toThrow('period')
   })
 
-  it('my_periods / current_season', async () => {
+  it('my_periods', async () => {
     const { social } = setup()
     expect(await social.myPeriods()).toEqual({
       day: { presses: 10, d_from: '2026-12-04', d_to: '2026-12-05' },
       week: { presses: 321, d_from: '2026-11-30', d_to: '2026-12-07' },
       month: { presses: 4000, d_from: '2026-12-01', d_to: '2027-01-01' },
     })
-    expect(await social.currentSeason()).toEqual({ id: 1, name: '시즌 1', started_at: '2026-10-31T15:00:00+00:00', start_day: '2026-11-01' })
   })
 
   it('로그인하지 않았으면 서버에 묻지 않고 AuthError', async () => {

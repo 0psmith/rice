@@ -1,5 +1,5 @@
 """쌀먹 - 관리 창(ui/windows/admin.py)에 보일 글자와 줄 계산 (Qt 없음).
-탭: 배율 / 시즌 / 매크로 의심 / 적용 현황 / 오락실 / 공지 / 우편 / 기록 / 퀘스트. 서버 일은 net/admin.py (오락실 net/arcade.py, 우편 net/mail.py), 설계는 docs/plans/2026-12-04-관리자-기능.md,
+탭: 배율 / 초기화 / 매크로 의심 / 적용 현황 / 오락실 / 공지 / 우편 / 기록 / 퀘스트. 서버 일은 net/admin.py (오락실 net/arcade.py, 우편 net/mail.py), 설계는 docs/plans/2026-12-04-관리자-기능.md,
 docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고, 남은 시간은 서버 시각 추정값(net/policy.py)으로 셉니다.
 매크로 기준 숫자(초당·하루 몇 번)는 여기에도 쓰지 않습니다 (표시된 까닭의 이름만)."""
 import datetime
@@ -12,8 +12,8 @@ from ssalmeok.core.balance.quests import MAX_RANGE as QUEST_MAX, NAME_MAX as QUE
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
 from ssalmeok.core.quest import config_problems
-from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN,
-                                SEASON_NAME_MAX, SOON_SECONDS)
+from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE_KEYS, RATE_MAX, RATE_MIN, RESET_PHRASE,
+                                SOON_SECONDS)
 from ssalmeok.net.mail import send_problems
 from ssalmeok.view.online import TAMPER_REASONS, day_text, when_text
 from ssalmeok.view.mail import items_text
@@ -251,19 +251,19 @@ def user_row(u, version):
             f"마지막으로 알린 때: {when_text(u.get('seen_at'))}")
 
 
-# ----- 시즌 -----
-SEASON_HEAD = "지금 시즌"
-SEASON_UNKNOWN = "지금 시즌을 불러오지 못했어요."
-SEASON_START = "새 시즌 시작"
-SEASON_NEW = "새 시즌"
-SEASON_NEW_TITLE = "순위를 처음부터 다시"
-SEASON_DIALOG_TITLE = "새 시즌 시작"
-SEASON_NAME_LABEL = "새 시즌 이름"
-SEASON_NAME_HINT = "예: 겨울 시즌"
-SEASON_CONFIRM_LABEL = "확인을 위해 시즌 이름을 한 번 더 입력해 주세요"
-SEASON_WARN = ("모든 사람의 레벨·코인·작물·총 타자 수가 처음으로 돌아가요. 동물·스킨·글꼴·효과·보석은 그대로예요. "
-               "지난 시즌 기록은 서버에 보관돼요. 되돌릴 수 없어요.")
-SEASON_DESC = "새 시즌을 시작하면 순위가 처음부터 다시 시작돼요. 로그인하지 않은 사람과 인터넷이 없는 곳의 앱은 바뀌지 않아요."
+# ----- 전체 초기화 (이슈 #219, docs/adr/0007-전체-초기화.md) -----
+RESET_HEAD = "지금 초기화 번호"
+RESET_UNKNOWN = "지금 초기화 번호를 불러오지 못했어요."
+RESET_START = "전체 초기화"
+RESET_NEW = "전체 초기화"
+RESET_NEW_TITLE = "모든 사람의 기록을 새 계정처럼"
+RESET_DIALOG_TITLE = "전체 초기화"
+RESET_PHRASE_LABEL = f"확인을 위해 '{RESET_PHRASE}'를 그대로 입력해 주세요"
+RESET_WARN = ("모든 사람의 농장이 새 농장으로 돌아가요: 레벨·코인·작물·보석·동물·스킨·효과·글꼴·평생 기록까지 모두 사라져요. "
+              "순위·오락실 기록·퀘스트 받은 기록·대표·우편도 모두 지워지고, 환영 우편만 다시 보내요. "
+              "계정·닉네임·권한·친구와 플레이 기록(관리용)은 남아요. 되돌릴 수 없어요.")
+RESET_DESC = ("정식 출시처럼 모두가 처음부터 시작할 때 한 번 쓰는 기능이에요. 로그인한 앱은 다음 동기화 때 새 농장이 되고 "
+              "안내를 한 번 보여 줘요. 로그인하지 않은 앱의 기록은 바뀌지 않아요.")
 
 
 def version_line(version):
@@ -271,26 +271,26 @@ def version_line(version):
     return f"이 버전보다 낮은 앱은 기록을 올리지 못하게 돼요: v{version}"
 
 
-def season_ready(name, confirm):
-    """[새 시즌 시작] 버튼을 켤지: 이름이 비어 있지 않고 40자 이하이며 두 칸이 같음 (앞뒤 빈칸은 뺌)"""
-    nm = (name or "").strip()
-    return 1 <= len(nm) <= SEASON_NAME_MAX and (confirm or "").strip() == nm
+def reset_ready(confirm):
+    """[전체 초기화] 버튼을 켤지: 확인 문구를 그대로 입력함 (앞뒤 빈칸은 뺌)"""
+    return (confirm or "").strip() == RESET_PHRASE
 
 
-def season_lines(season):
-    """지금 시즌 카드 (제목, 설명): ('시즌 1', '11월 1일 시작 · 시즌 번호 1'). 모르면 (SEASON_UNKNOWN, '')"""
+def reset_lines(season):
+    """지금 초기화 번호 카드 (제목, 설명): ('초기화 번호 1', '11월 1일부터'). 모르면 (RESET_UNKNOWN, '')"""
     if not season:
-        return SEASON_UNKNOWN, ""
+        return RESET_UNKNOWN, ""
     start = season.get("start_day")
-    when = f"{day_text(start)} 시작 · " if start else ""
-    return season.get("name") or f"시즌 {season.get('id')}", f"{when}시즌 번호 {season.get('id')}"
+    return f"초기화 번호 {season.get('id')}", (f"{day_text(start)}부터" if start else "")
 
 
-def season_done(result):
-    """새 시즌 시작 결과 글"""
+def reset_done(result):
+    """전체 초기화 결과 글"""
     result = result or {}
-    return (f"'{result.get('name') or ''}' 시즌을 시작했어요. "
-            f"지난 시즌 기록 {int(result.get('archived') or 0):,}개를 서버에 보관했어요.")
+    return (f"전체 초기화를 했어요 (초기화 번호 {result.get('season') or '?'}). "
+            f"서버 기록 {int(result.get('saves') or 0):,}개를 새 농장으로 바꾸고, "
+            f"초기화 전 기록 {int(result.get('archived') or 0):,}개를 서버에 보관했어요. "
+            f"환영 우편을 {int(result.get('welcome') or 0):,}명에게 다시 보냈어요.")
 
 
 # ----- 매크로 의심 -----
@@ -559,7 +559,7 @@ MAIL_BODY_HINT = "우편함에 보일 글 (비워도 돼요)"
 MAIL_GEMS = "보석"
 MAIL_COINS = "코인"
 MAIL_REWARD_HEAD = "보상"
-MAIL_REWARD_DESC = "보석·코인이 0이고 물건도 없으면 글만 있는 우편이에요. 코인은 시즌이 바뀌면 처음으로 돌아가요."
+MAIL_REWARD_DESC = "보석·코인이 0이고 물건도 없으면 글만 있는 우편이에요."
 MAIL_ITEMS_HEAD = "물건"
 MAIL_ITEMS_DESC = ("상점에서 파는 것과 동물을 보낼 수 있어요 (20줄까지). 이미 가진 스킨·작물이나 최대인 칸은 받을 때 건너뛰고, "
                    "작물은 레벨 조건 없이 열려요. 부스트는 받는 순간 켜져요 (다른 부스트가 켜져 있으면 못 받음).")

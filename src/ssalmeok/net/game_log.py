@@ -49,7 +49,7 @@ ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 CID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 RESULT_KINDS = ("animal", "coin", "gem")        # gacha 결과 칸의 종류
 # 기록 종류: gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상),
-# sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작
+# sync 서버 기록으로 바뀜, season 전체 초기화(예전 이름 그대로), import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작
 KINDS = ("gacha", "buy", "sell", "exchange", "mail", "arcade", "sync", "season", "import", "reset", "revert", "debug")
 # PC 앱만 남기는 종류 (웹이 읽는 KINDS·정답 파일은 그대로 두려고 따로 둠): quest 퀘스트 보상 받기
 # ({"grant", "gems", "daily": [...], "ach": {id: [이전 upto, 새 upto]}}, 서버 supabase/migrations/20261231000000_quests.sql)

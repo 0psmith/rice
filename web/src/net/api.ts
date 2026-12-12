@@ -30,7 +30,7 @@ export class NetError extends OnlineError {
 
 /** 서버가 요청을 거절함. status = HTTP 상태, code = 오류 코드(PostgREST 의 SQLSTATE 등),
  * message = 서버가 보낸 글 (raise exception 으로 낸 'nickname_taken' 같은 값, 파이썬 ApiError.message 와 같음),
- * details = 서버가 덧붙인 글 (예: season_changed 의 지금 시즌 번호). 화면에 보일 한국어는 text (파이썬의 str(err)) */
+ * details = 서버가 덧붙인 글 (예: season_changed 의 지금 초기화 번호). 화면에 보일 한국어는 text (파이썬의 str(err)) */
 export class ApiError extends OnlineError {
   readonly text: string
   constructor(

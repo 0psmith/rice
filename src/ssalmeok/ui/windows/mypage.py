@@ -8,11 +8,10 @@
 
 내 농장 탭 (기획 시안 배치):
 - 위 카드(FarmHero): 지금 스킨의 배경 그림 첫 프레임만(재생하지 않음, 그림이 없는 스킨이면 스킨 바탕색) 위에
-  첫 줄 '<닉네임>님의 농장'(로그인 전이면 '내 농장') 옆에 'Lv.17'과 회차 '3회차'(0 이면 없음, 이슈 #192), 그 아래 통계 두 열
+  첫 줄 '<닉네임>님의 농장'(로그인 전이면 '내 농장') 옆에 'Lv.17', 그 아래 통계 두 열
   (총 타자수 | 총 마우스 입력, 작물 | 동물, 보유 스킨 | 보유 효과, 총 코인 | 총 보석, 글자는 view.mypage.my_stats),
   아래 왼쪽 대표동물존(대표 동물 5마리까지 한 줄), 아래 오른쪽 뱃지존(대표 작물 그림을 크게). 글자는 테두리 글자(OutlineLabel).
-  카드 아래 한 줄에 다음 시즌 보상 미리보기 (view.mypage.next_reward, 지금 경험치로 셈).
-  키를 칠 때(money)는 통계·레벨·보상 미리보기 글자만 고칩니다.
+  키를 칠 때(money)는 통계·레벨 글자만 고칩니다. (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
 - 대표선택: 작은 탭 작물 / 동물 아래 고를 수 있는 것(그림 + 이름) 격자. 작물은 최고 레벨인 것 중 1개, 동물은 가진 것 중 5마리까지
   (칸을 눌러 켜고 끔) -> [저장]. 서버에만 저장합니다 (net/showcase.py, 농장 기록을 바꾸지 않으므로 같이 치는 기기에서도 고름).
   로그인 전·온라인 꺼짐·예전 서버면 안내만.
@@ -38,9 +37,9 @@ from ssalmeok.ui.windows.mypage_animals import MyAnimalsTab
 from ssalmeok.ui.windows.mypage_dex import CollectionTab
 from ssalmeok.view.mypage import (ANIMAL_NONE, CROP_NONE, LOAD_FAIL_NOTE, LOGIN_NOTE, NEED_PROFILE_NOTE, OFFLINE_NOTE,
                                   OLD_SERVER_NOTE, SAVED_NOTE, ZONE_EMPTY, animal_head, crop_label, crop_tip,
-                                  empty_pick, farm_title, fit_pick, level_text, max_crops, my_prestige, my_stats,
-                                  next_reward, owned_animals, same_pick, toggle_animal, toggle_crop)
-from ssalmeok.view.online import PRESTIGE_TIP, animal_name
+                                  empty_pick, farm_title, fit_pick, level_text, max_crops, my_stats,
+                                  owned_animals, same_pick, toggle_animal, toggle_crop)
+from ssalmeok.view.online import animal_name
 
 FARM_TAB, ANIMALS_TAB, DEX_TAB, FRIENDS_TAB = (MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "도감", "친구"))
 FARM_KINDS = frozenset({"online", "money", "crops", "animals", "cosmetics"})     # 내 농장 탭을 다시 그릴 바뀜
@@ -170,7 +169,6 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.msg = ""                   # 고르기·저장 안내 (가득 참, 저장함, 오류)
         self.stat_lbls = {}             # 통계 이름 -> 글자 (키를 칠 때 글자만 고침)
         self.lv_lbl = None
-        self.reward_lbl = None          # 다음 시즌 보상 미리보기 (키를 칠 때 글자만 고침)
         self.save_btn = None
         self.add_head_widget(button("계정", "ghost", lambda _=False: self.win.open_account()))
         self.tab_btns = self.make_tabs(MYPAGE_TABS, self.select_tab)
@@ -379,11 +377,6 @@ class MyPageWindow(RowsMixin, PopupWindow):
             text = level_text(self.game.exp)
             if self.lv_lbl.text() != text:
                 self.lv_lbl.setText(text)
-        if self.reward_lbl is not None:
-            text, tip = next_reward(self.game.exp)
-            if self.reward_lbl.text() != text:
-                self.reward_lbl.setText(text)
-                set_tip(self.reward_lbl, tip)
 
     def refresh(self, top=False):
         """지금 탭을 다시 만듭니다 (확인 상자가 떠 있으면 닫힌 뒤에). 적어 둔 바뀜은 다른 탭에 표시만 남김"""
@@ -402,7 +395,7 @@ class MyPageWindow(RowsMixin, PopupWindow):
             if hasattr(page, "after_swap"):
                 page.after_swap()
             return
-        self.stat_lbls, self.lv_lbl, self.reward_lbl, self.save_btn = {}, None, None, None
+        self.stat_lbls, self.lv_lbl, self.save_btn = {}, None, None
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
@@ -414,10 +407,6 @@ class MyPageWindow(RowsMixin, PopupWindow):
     def fill_farm(self, lay):
         pick = self.pick() if self.can_pick() else None
         lay.addWidget(self.hero(pick))
-        text, tip = next_reward(self.game.exp)         # 다음 시즌 보상 미리보기 (이슈 #192)
-        self.reward_lbl = label(text, "ltext")
-        set_tip(self.reward_lbl, tip)
-        lay.addWidget(self.reward_lbl)
         self.fill_pick(lay, pick)
 
     def hero(self, pick):
@@ -436,12 +425,6 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.lv_lbl = OutlineLabel(level_text(self.game.exp))
         self.lv_lbl.setObjectName("lvl")
         tl.addWidget(self.lv_lbl)
-        rank = my_prestige(self.game.farm)          # 회차 (0 이면 없음, 이슈 #192)
-        if rank:
-            badge = OutlineLabel(rank)
-            badge.setObjectName("lvl")
-            set_tip(badge, PRESTIGE_TIP)
-            tl.addWidget(badge)
         tl.addStretch(1)
         vl.addWidget(top)
         stats = clear(QWidget())
