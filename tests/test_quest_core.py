@@ -31,6 +31,8 @@ def grown(name, level=1):
 def make(t=DAY0 + 3600, rng=None, total=0, day_clock=None, **farm):
     f = new_farm()
     f.update(farm)
+    if "crops" in farm and "field" not in farm:
+        f["field"] = [st["id"] for st in f["crops"]][:6]           # 가진 작물을 모두 밭에 (이슈 #217)
     clock = Clock(t)
     g = Game(f, clock=clock, rng=rng or FakeRng(0.5), total=total, day_clock=day_clock)
     return g, clock

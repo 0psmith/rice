@@ -65,6 +65,8 @@ class Case(WindowCase):
     def window(self, settings=None, **farm_items):
         f = rich_farm()
         f.update(farm_items)
+        if "crops" in farm_items and "field" not in farm_items:
+            f["field"] = [st["id"] for st in f["crops"]][:6]           # 가진 작물을 밭에 (이슈 #217)
         s = {"auto_update": False, "walk_normal": False, "walk_mini": False}
         s.update(settings or {})
         self.write_save(1000, s, f)
@@ -87,13 +89,13 @@ class CardsFitTest(Case):
         self.assertEqual(len(strip.cards), 6)
         self.assertLessEqual(strip.inner.width(), strip.viewport().width())
         self.assertEqual(strip.horizontalScrollBar().maximum(), 0)     # 휠로 움직일 거리가 없음
-        strip.scroll_units(1)
-        self.assertEqual(strip.horizontalScrollBar().value(), 0)
-        self.assertGreater(inner_width(7), strip.viewport().width())   # 7장부터는 넘김
+        self.assertGreater(inner_width(7), strip.viewport().width())   # 7장이면 넘치지만 밭이 6칸이라 7장은 없음 (이슈 #217)
 
-    def test_seven_cards_scroll(self):
+    def test_seven_crops_show_six_cards(self):
+        """작물이 7개여도 카드는 밭 6장 (휠·가로 막대 없음, 이슈 #217)"""
         win = self.window(crops=crops(7))
-        self.assertGreater(win.strip.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(len(win.strip.cards), 6)
+        self.assertEqual(win.strip.horizontalScrollBar().maximum(), 0)
 
 
 # ---------- 글꼴마다 상단 바가 넘치거나 창 높이가 달라지지 않음 ----------
@@ -248,7 +250,8 @@ class FocusTest(Case):
         win = self.window(crops=crops(3, stage=3))                      # 다 자라서 수확 버튼이 보임
         for page in (win.normal_page, win.mini_page):
             controls = page.findChildren(QAbstractButton) + page.findChildren(QAbstractScrollArea)
-            self.assertTrue(controls)
+            if page is win.normal_page:
+                self.assertTrue(controls)                               # (미니는 스크롤이 없어져 컨트롤이 없을 수 있음, 이슈 #217)
             for w in controls:
                 self.assertEqual(w.focusPolicy(), w.focusPolicy().NoFocus, f"{type(w).__name__} {w.objectName()}")
         card = win.strip.cards[0]

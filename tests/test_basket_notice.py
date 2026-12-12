@@ -73,6 +73,8 @@ class NoticeWindowTest(WindowCase):
     def window(self, mini=False, **farm_over):
         farm = new_farm()
         farm.update(farm_over)
+        if "crops" in farm_over and "field" not in farm_over:
+            farm["field"] = [st["id"] for st in farm["crops"]][:6]     # 가진 작물을 밭에 (이슈 #217)
         self.write_save(0, dict(SETTINGS, mini=mini), farm)
         win = self.make_window()
         win.show()

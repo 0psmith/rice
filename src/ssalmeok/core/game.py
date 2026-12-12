@@ -19,8 +19,9 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUSPECT_SECONDS, SUSPECT_WINDOW
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, rent_price_of, sellable
-from ssalmeok.core.farm import (RENT_LIST, RENT_UNTIL_MAX, boost_until, fit_arcade, fit_basket, fit_boosts, fit_counts,
-                                fit_life, fit_quest, fit_rent, fit_table, known_crops, look_skin, new_crop, new_farm,
+from ssalmeok.core.farm import (FIELD_MAX, RENT_LIST, RENT_UNTIL_MAX, boost_until, fit_arcade, fit_basket, fit_boosts,
+                                fit_counts, fit_field, fit_life, fit_quest, fit_rent, fit_table, known_crops, look_skin,
+                                new_crop, new_farm,
                                 owned_looks, rent_active, rent_until)
 from ssalmeok.core.fmt import round_price
 
@@ -154,6 +155,7 @@ class Game:
         self._load_boosts()                 # 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
         # 레벨디자인 v1·v2 기록이면 지금 표(v3)로 한 번 옮김 (이슈 #153·#216, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
         self.table_moved = fit_table(self.farm)
+        fit_field(self.farm)                # 밭: 없으면 가진 작물 중 표 순서로 앞의 6개 (회수한 작물은 뺌, 이슈 #217)
 
     # ----- 자주 쓰는 값 -----
     @property
@@ -249,6 +251,31 @@ class Game:
         기록에만 남고 자라지 않습니다 (core/farm.py)."""
         return known_crops(self.farm)
 
+    def field_crops(self):
+        """밭 작물 (이슈 #217): 밭(농장 'field')에 심은 작물 중 지금 표에 있는 것, 밭 순서. 키 입력·자동 수확·같이 치는 기기 입력은
+        이 작물만 키우고, 기본·미니 화면 칸도 이것만 보입니다. 밭에서 뺀 작물은 레벨·진행도·바구니가 그대로이고 자라지만 않습니다."""
+        by = {st["id"]: st for st in self.crops()}
+        return [by[n] for n in self.farm["field"] if n in by]
+
+    def in_field(self, name):
+        return name in self.farm["field"]
+
+    def toggle_field(self, name):
+        """밭에 작물 name 을 넣거나 뺍니다 (바구니 창의 체크 칸). 'on'(넣음) / 'off'(뺌) / 'full'(밭이 가득 참) /
+        'last'(마지막 한 칸은 뺄 수 없음) / None(가지지 않았거나 표에 없는 작물)."""
+        if self.crop_state(name) is None:
+            return None
+        field = self.farm["field"]
+        if name in field:
+            if len(field) <= 1:
+                return "last"
+            field.remove(name)
+            return "off"
+        if len(field) >= FIELD_MAX:
+            return "full"
+        field.append(name)
+        return "on"
+
     def crop_state(self, name):
         """가진 작물 name 의 상태 (표에 없는 작물은 None)"""
         for st in self.crops():
@@ -270,9 +297,9 @@ class Game:
         return base if r == 1 else int(math.floor(base * r + 0.5))
 
     def income_per_1000(self):
-        """가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (모든 작물 합계, 배율 없이 - 가격이 배율로 흔들리지 않게)."""
+        """밭 작물이 타자 1,000번 동안 평균으로 버는 코인 (밭 6칸 합계, 이슈 #217. 배율 없이 - 가격이 배율로 흔들리지 않게)."""
         total = 0.0
-        for st in self.crops():
+        for st in self.field_crops():
             total += self.base_coins(st) / sum(CROP_BY_NAME[st["id"]]["steps"]) * 1000
         return total
 
@@ -564,11 +591,12 @@ class Game:
 
     # ----- 성장 / 수확 -----
     def grow(self, presses):
-        """키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (부스트 중이면 성장만 배로, 작물 자람 배율도 곱함).
-        자동 수확이 켜져 있으면 다 자란 작물을 작물 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
+        """키를 누른 횟수만큼 밭 작물을 키웁니다 (field_crops, 이슈 #217. 부스트 중이면 성장만 배로, 작물 자람 배율도 곱함).
+        자동 수확이 켜져 있으면 다 자란 밭 작물을 밭 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
         바구니가 꽉 차면 담지 못한 작물은 다 자란 채 멈춥니다 (자라지 않음, 팔고 나면 다음 키 입력에서 담김)."""
         presses = presses * self.grow_mult()
-        for st in self.crops():
+        field = self.field_crops()
+        for st in field:
             if st["stage"] >= 3:
                 continue
             steps = CROP_BY_NAME[st["id"]]["steps"]
@@ -580,7 +608,7 @@ class Game:
                 st["progress"] = 0.0
         harvested = 0
         if self.farm["auto"]:
-            for st in self.crops():
+            for st in field:
                 if st["stage"] >= 3 and isinstance(self.harvest(st["id"]), int):
                     self.auto_count[st["id"]] = self.auto_count.get(st["id"], 0) + 1
                     harvested += 1
@@ -647,6 +675,8 @@ class Game:
         """산 것(또는 우편으로 받은 것)을 농장에 넣음. 값 확인과 차감은 부른 쪽이 함 (buy, grant)."""
         if act == "crop":
             self.farm["crops"].append(new_crop(arg))
+            if len(self.farm["field"]) < FIELD_MAX and arg not in self.farm["field"]:
+                self.farm["field"].append(arg)  # 밭이 6칸보다 적으면 새 작물은 자동으로 밭에 (이슈 #217)
         elif act == "level":
             self.crop_state(arg)["level"] += 1
         elif act == "auto":
@@ -974,13 +1004,14 @@ class Game:
     def _grow_many(self, n):
         """키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확(바구니에 담은) 개수.
         작물마다 수확이 일어나는 입력 번호(첫 수확, 그 뒤 한 바퀴마다)를 셉니다. 바구니 남은 칸이 그 수보다 적으면
-        (입력 번호, 작물 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙)."""
+        (입력 번호, 밭 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙).
+        밭 작물만 키웁니다 (field_crops, 이슈 #217)."""
         if not self.farm["auto"]:
             self.grow(n)                        # 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
             return 0
         m = self.grow_mult()
         plans = []                              # 작물마다 (st, steps, 첫 수확 입력 번호, 한 바퀴 입력 수, 수확 횟수)
-        for st in self.crops():
+        for st in self.field_crops():
             steps = CROP_BY_NAME[st["id"]]["steps"]
             cycle = math.ceil(sum(steps) / m)   # 빈 밭 -> 수확 한 바퀴에 드는 입력 수
             if st["stage"] >= 3:                # 다 자란 채 남아 있던 작물: 첫 입력에서 (자라지 않고) 수확
@@ -1079,6 +1110,7 @@ class Game:
         fit_rent(farm)
         self._watch_rent()                      # 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
         self.table_moved = fit_table(farm)      # 레벨디자인 v1·v2 기록이면 v3 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
+        fit_field(farm)                         # 밭: 회수한 작물은 빼고, 없으면 기본값 (이슈 #217)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()

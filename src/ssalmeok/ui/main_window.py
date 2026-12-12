@@ -35,10 +35,11 @@ from ssalmeok.ui.main.mini import MiniPage
 from ssalmeok.ui.main.topbar import TopBar, pad
 from ssalmeok.ui.main.tray import TrayKeeper
 from ssalmeok.ui.main.walkers import WalkerManager
-from ssalmeok.ui.theme.consts import BASKET_FULL_RED, BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, QUEST_DOT_MS, SCALE_HINT_MS
+from ssalmeok.ui.theme.consts import (BASKET_FULL_RED, BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, QUEST_DOT_MS, SCALE_HINT_MS,
+                                      STRIP_GAP_H)
 from ssalmeok.ui.theme.images import get_movie
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
-from ssalmeok.ui.widgets.common import HBar, WindowDrag
+from ssalmeok.ui.widgets.common import WindowDrag
 from ssalmeok.ui.widgets.dialog import notice
 from ssalmeok.ui.widgets.popup import PopupWindow, set_topmost
 from ssalmeok.view.pet_preview import strip_ids
@@ -191,10 +192,11 @@ class MainWindow(QWidget):
         nl.addWidget(self.topbar)
         self.mail_fx = MailFx(self.normal_page, self.topbar.buttons["mail"], self.open_mailbox)    # 새 우편: 버튼 튀기 + 말풍선
         self.menu_panel = MenuPanel(self, self.run_menu)     # 대메뉴 펼침 판 (대메뉴 버튼을 누르면 버튼 아래에 뜸)
-        self.strip = CardStrip()                    # 작물 카드 영역 (휠 / 아래 막대로 좌우로 넘김)
+        self.strip = CardStrip()                    # 작물 카드 영역 (밭 작물 6칸까지, 넘기지 않음: 이슈 #217)
         self.crop_parts = [pad(self.strip, 12, 10, 12, 0)]
-        self.hbar = HBar(self.strip.horizontalScrollBar())
-        self.crop_parts.append(pad(self.hbar, 12, 2, 34, 10))
+        self.strip_gap = QWidget()                  # 예전 가로 막대 자리 (창 높이가 그대로이게 빈 자리만 남김)
+        self.strip_gap.setFixedHeight(STRIP_GAP_H)
+        self.crop_parts.append(pad(self.strip_gap, 12, 2, 34, 10))
         for part in self.crop_parts:                # 작물 칸을 숨겨도 그 자리는 그대로 남김 (창 크기가 안 변함, view/hide.py)
             sp = part.sizePolicy()
             sp.setRetainSizeWhenHidden(True)
@@ -232,7 +234,6 @@ class MainWindow(QWidget):
         self.bg, self.line = c["BG"], c["LINE"]
         self.backdrop.bg_i = 0
         self.backdrop.sync()
-        self.hbar.set_colors(c["LINE"], c["HOT"])
         self.topbar.sync_dot.set_colors(c)
         self.menu_panel.set_colors(c["BG"], c["LINE"])
         self.mini_page.set_look(c, font)
@@ -280,7 +281,7 @@ class MainWindow(QWidget):
     def refresh_all(self):
         """보이는 화면(기본/미니)만 전부 새로 그립니다. 작물이 늘거나 초기화됐을 때만 칸을 새로 만듭니다."""
         g = self.game
-        crops = g.crops()                           # 표에 있는 작물만 (서버 작물을 아직 못 받았으면 기록에만 남음)
+        crops = g.field_crops()                     # 밭 작물만, 밭 순서 (이슈 #217. 표에 없는 작물은 기록에만 남음)
         ids = [st["id"] for st in crops]
         gen = content.generation()
         if gen != self._crops_gen:                  # 서버 콘텐츠가 바뀜: 작물 그림·이름을 처음부터
@@ -852,14 +853,6 @@ class MainWindow(QWidget):
                     break
                 w = w.parentWidget()
         super().mouseReleaseEvent(e)
-
-    def wheelEvent(self, e):
-        direction = -1 if e.angleDelta().y() > 0 else 1
-        if self.mini:                       # 미니: 작물 칸을 한 줄씩 위아래로
-            self.mini_page.scroll(direction)
-        else:
-            self.strip.scroll_units(direction)
-        e.accept()
 
     # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >'가 같은 목록: view/menu.py) -----
     def menu_actions(self):

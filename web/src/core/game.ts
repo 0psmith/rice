@@ -37,12 +37,14 @@ import {
   type Farm,
   type RentKind,
   RENT_KINDS,
+  FIELD_MAX,
   RENT_LIST,
   type TableMoved,
   fitArcade,
   fitBasket,
   fitCounts,
   fitBoosts,
+  fitField,
   fitLife,
   boostUntil,
   fitQuest,
@@ -225,6 +227,7 @@ export class Game {
     this.watchRent()
     this.loadBoosts() // 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
     this.tableMoved = fitTable(this.farm) // 레벨디자인 v1·v2 기록이면 v3 로 옮김 (이슈 #153·#216)
+    fitField(this.farm, this.tables.cropRows()) // 밭: 없으면 가진 작물 중 표 순서로 앞의 6개 (회수한 작물은 뺌, 이슈 #217)
   }
 
   // ----- 자주 쓰는 값 -----
@@ -304,6 +307,33 @@ export class Game {
     return knownCrops(this.farm, this.tables.cropRows())
   }
 
+  /** 밭 작물 (이슈 #217): 밭(farm.field)에 심은 작물 중 지금 표에 있는 것, 밭 순서. 키 입력·자동 수확·같이 치는 기기 입력은
+   * 이 작물만 키웁니다. 밭에서 뺀 작물은 레벨·진행도·바구니가 그대로이고 자라지만 않습니다 (파이썬 field_crops) */
+  fieldCrops(): CropState[] {
+    const by = new Map(this.crops().map((st) => [st.id, st]))
+    return this.farm.field.filter((n) => by.has(n)).map((n) => by.get(n) as CropState)
+  }
+
+  inField(name: string): boolean {
+    return this.farm.field.includes(name)
+  }
+
+  /** 밭에 작물 name 을 넣거나 뺍니다. 'on' / 'off' / 'full'(밭이 가득 참) / 'last'(마지막 한 칸은 뺄 수 없음) /
+   * null(가지지 않았거나 표에 없는 작물). 파이썬 toggle_field */
+  toggleField(name: string): 'on' | 'off' | 'full' | 'last' | null {
+    if (this.cropState(name) === null) return null
+    const field = this.farm.field
+    const i = field.indexOf(name)
+    if (i >= 0) {
+      if (field.length <= 1) return 'last'
+      field.splice(i, 1)
+      return 'off'
+    }
+    if (field.length >= FIELD_MAX) return 'full'
+    field.push(name)
+    return 'on'
+  }
+
   /** 가진 작물 name 의 상태 (표에 없는 작물은 null) */
   cropState(name: string): CropState | null {
     return this.crops().find((st) => st.id === name) ?? null
@@ -322,10 +352,10 @@ export class Game {
     return r === 1 ? base : Math.floor(base * r + 0.5)
   }
 
-  /** 가진 작물이 타자 1,000번 동안 평균으로 버는 코인 (배율 없이 - 가격이 배율로 흔들리지 않게) */
+  /** 밭 작물이 타자 1,000번 동안 평균으로 버는 코인 (밭 6칸 합계, 이슈 #217. 배율 없이 - 가격이 배율로 흔들리지 않게) */
   incomePer1000(): number {
     let total = 0.0
-    for (const st of this.crops()) {
+    for (const st of this.fieldCrops()) {
       total += (this.baseCoins(st) / sum((this.cropRow(st.id) as CropData).steps)) * 1000
     }
     return total
@@ -630,15 +660,16 @@ export class Game {
   }
 
   // ----- 성장 / 수확 -----
-  /** 키를 누른 횟수만큼 가진 모든 작물을 키웁니다 (작물 부스트·자람 배율을 곱함).
-   * 자동 수확이 켜져 있으면 다 자란 작물을 작물 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
+  /** 키를 누른 횟수만큼 밭 작물을 키웁니다 (fieldCrops, 이슈 #217. 작물 부스트·자람 배율을 곱함).
+   * 자동 수확이 켜져 있으면 다 자란 밭 작물을 밭 순서대로 바구니에 담고, 담은 개수를 돌려줍니다.
    * 바구니가 꽉 차면 담지 못한 작물은 다 자란 채 멈춥니다 (자라지 않음, 팔고 나면 다음 키 입력에서 담김). */
   grow(presses: number): number {
     const amount = presses * this.growMult()
-    for (const st of this.crops()) advance(st, amount, (this.cropRow(st.id) as CropData).steps)
+    const field = this.fieldCrops()
+    for (const st of field) advance(st, amount, (this.cropRow(st.id) as CropData).steps)
     let harvested = 0
     if (this.farm.auto) {
-      for (const st of this.crops()) {
+      for (const st of field) {
         if (st.stage >= 3 && typeof this.harvest(st.id) === 'number') {
           this.bumpAuto(st.id, 1)
           harvested += 1
@@ -712,7 +743,11 @@ export class Game {
     const id = arg as string
     if (act === 'crop' && this.level() < (this.cropRow(id) as CropData).unlock) return false
     this.farm.coins -= price
-    if (act === 'crop') this.farm.crops.push(newCrop(id))
+    if (act === 'crop') {
+      this.farm.crops.push(newCrop(id))
+      // 밭이 6칸보다 적으면 새 작물은 자동으로 밭에 (이슈 #217)
+      if (this.farm.field.length < FIELD_MAX && !this.farm.field.includes(id)) this.farm.field.push(id)
+    }
     else if (act === 'level') (this.cropState(id) as CropState).level += 1
     else if (act === 'auto') {
       this.farm.auto = true
@@ -882,7 +917,8 @@ export class Game {
 
   /** 키 n번을 한 번씩 grow(1) 한 것과 같은 결과를 계산으로 냅니다 (n 이 커도 빠름). 자동 수확(바구니에 담은) 개수.
    * 작물마다 수확이 일어나는 입력 번호(첫 수확, 그 뒤 한 바퀴마다)를 셉니다. 바구니 남은 칸이 그 수보다 적으면
-   * (입력 번호, 작물 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙). */
+   * (입력 번호, 밭 순서) 차례로 앞의 것만 담고, 담지 못한 작물은 처음 막힌 때부터 다 자란 채 멈춥니다 (grow 와 같은 규칙).
+   * 밭 작물만 키웁니다 (fieldCrops, 이슈 #217). */
   private growMany(n: number): number {
     if (!this.farm.auto) {
       this.grow(n) // 자동 수확이 없으면 다 자란 뒤 멈추므로 한 번에 키워도 같음
@@ -891,7 +927,7 @@ export class Game {
     const m = this.growMult()
     // 작물마다 (st, steps, 첫 수확 입력 번호, 한 바퀴 입력 수, 수확 횟수)
     const plans: { st: CropState; steps: readonly number[]; first: number; cycle: number; count: number }[] = []
-    for (const st of this.crops()) {
+    for (const st of this.fieldCrops()) {
       const steps = (this.cropRow(st.id) as CropData).steps
       const cycle = Math.ceil(sum(steps) / m) // 빈 밭 -> 수확 한 바퀴에 드는 입력 수
       let first: number
@@ -1002,6 +1038,7 @@ export class Game {
     fitRent(farm)
     this.watchRent() // 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
     this.tableMoved = fitTable(farm) // 레벨디자인 v1·v2 기록이면 v3 로 옮김 (불러오기·서버 기록 받기)
+    fitField(farm, this.tables.cropRows()) // 밭: 회수한 작물은 빼고, 없으면 기본값 (이슈 #217)
     this.best = 0
     this.curCps = 0
     this.recent = []

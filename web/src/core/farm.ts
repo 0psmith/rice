@@ -114,6 +114,8 @@ export interface Farm {
   table?: number
   /** 기간제 스킨·효과 (이슈 #159) */
   rent: Rent
+  /** 밭에 심은 작물 이름 (이슈 #217, 최대 FIELD_MAX 개, 순서 = 밭 순서). 밭 작물만 자람 */
+  field: string[]
   dev?: DevMark
 }
 
@@ -130,6 +132,7 @@ const COUNT_MAX = FARM.COUNT_MAX
 const COIN_MAX = FARM.COIN_MAX // 코인 값 상한 (바구니 작물마다의 coins, life.coins)
 const LIFE_MAX: Record<string, number> = { coins: COIN_MAX, gems: COUNT_MAX }
 export const TABLE_VERSION = FARM.TABLE_VERSION
+export const FIELD_MAX = FARM.FIELD_MAX // 밭 칸 수 (이슈 #217)
 // 옮길 때 보는 새 표 (앱에 든 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
 const TABLE_CROPS = new Map(CROPS.map((c) => [c.name, c]))
 const LEGACY_BY_NAME = new Map(LEGACY_CROPS.map((c) => [c.name, c]))
@@ -313,6 +316,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     quest: newQuest(),
     table: TABLE_VERSION,
     rent: newRent(),
+    field: starterNames(crops).slice(0, FIELD_MAX),
   }
 }
 
@@ -405,6 +409,46 @@ export function fitCrops(farm: { crops: CropState[] }, crops: readonly CropLike[
     }
   }
   return changed
+}
+
+// ---------- 밭 (이슈 #217) ----------
+
+function ownedNames(farm: { crops?: unknown }): Set<unknown> {
+  const list = Array.isArray(farm.crops) ? farm.crops : []
+  return new Set(list.filter(isDict).map((st) => st.id))
+}
+
+/** 밭 칸이 없거나 빈 기록의 밭: 가진 작물 중 지금 표 순서로 앞의 FIELD_MAX 개 (표에 없는 작물은 넣지 않음, 파이썬 default_field) */
+export function defaultField(farm: { crops?: unknown }, crops: readonly CropLike[] = CROPS): string[] {
+  const owned = ownedNames(farm)
+  return crops.filter((c) => owned.has(c.name)).map((c) => c.name).slice(0, FIELD_MAX)
+}
+
+/** 농장 'field'(밭)를 지금 작물에 맞춥니다: 가진 작물 이름만, 겹친 것은 빼고, FIELD_MAX 개까지. 비었거나 없으면 defaultField.
+ * farm 을 그 자리에서 고치고 밭 목록을 돌려줍니다 (파이썬 fit_field) */
+export function fitField(farm: { crops?: unknown; field?: unknown }, crops: readonly CropLike[] = CROPS): string[] {
+  const owned = ownedNames(farm)
+  let out: string[] = []
+  for (const name of Array.isArray(farm.field) ? farm.field : []) {
+    if (typeof name === 'string' && owned.has(name) && !out.includes(name)) out.push(name)
+  }
+  out = out.slice(0, FIELD_MAX)
+  if (!out.length) out = defaultField(farm, crops)
+  farm.field = out
+  return out
+}
+
+/** 밭 (파이썬 _read_field). 목록이 아니면 문제 'field' 로 빈 것, 글자가 아닌 칸이 있거나 FIELD_MAX 개를 넘으면 문제 'field' (글자만 남김) */
+function readField(d: Dict, problems: string[]): string[] {
+  if (!Object.hasOwn(d, 'field')) return []
+  const v = d.field
+  if (!Array.isArray(v)) {
+    problems.push('field')
+    return []
+  }
+  const names = v.filter((x): x is string => typeof x === 'string')
+  if (names.length !== v.length || names.length > FIELD_MAX) problems.push('field')
+  return names
 }
 
 // ---------- 레벨디자인 표 (이슈 #153) ----------
@@ -1007,6 +1051,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     boosts: newBoosts(),
     quest: newQuest(),
     rent,
+    field: [],
   }
   farm.season = Math.max(1, readCount(dget(d, 'season', 1), 1, problems, 'season')) // 초기화 번호 (예전 저장 파일에는 없음: 1)
   farm.counts = readCounts(d, problems) // 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
@@ -1015,6 +1060,8 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   farm.life = readLife(d, problems) // 평생 누적 (예전 저장 파일에는 없음: 0. 동물은 fitLife 가 가진 수부터)
   farm.boosts = readBoosts(d, problems) // 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
   farm.quest = readQuest(d, problems) // 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fitQuest 가 채움)
+  farm.field = readField(d, problems) // 밭 (이슈 #217, 예전 저장 파일에는 없음: 가진 작물 중 표 순서로 앞의 6개)
+  fitField(farm, crops)
   if (Object.hasOwn(d, 'table')) {
     // 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fitTable 이 옮김. 이상한 값은 없는 것으로
     const t = whole(d.table, 1, FARM.TABLE_MAX)

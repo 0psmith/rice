@@ -668,6 +668,10 @@ BASKET_FARMS = [
      {"coin": 1.5}, []),
     ("full", _farm(crops=[_crop("데이지", 20), _crop("쌀", 7)], basket={"cap": 100, "crops": {"쌀": _entry({"7": 100}, 9000)}}),
      None, []),
+    # 밭 (이슈 #217): 가득 찬 밭(밭 순서가 표 순서와 다름, 밖의 작물은 누를 수 없음) / 한 칸만 남은 밭
+    ("field_full", _farm(crops=[_crop(n) for n in ("데이지", "쌀", "보리", "감자", "고구마", "옥수수", "콩")],
+                         field=["콩", "데이지", "감자", "쌀", "옥수수", "보리"]), None, []),
+    ("field_one", _farm(crops=[_crop("데이지"), _crop("쌀"), _crop("보리")], field=["보리"]), None, []),
     ("hidden", _farm(crops=[_crop("데이지"), _crop("쌀"), _crop("밤", 2)],
                      basket={"cap": 200, "crops": {"딸기": _entry({"2": 3}, 2298)}}),
      None, ["strawberry", "chestnut", "pepper"]),
@@ -694,11 +698,14 @@ def build_basket():
             farms.append({"name": name, "farm": copy.deepcopy(game.farm), "rates": rates_, "hidden": hidden,
                           "header": basket.basket_header(game),
                           "stage": basket.basket_stage(game.basket_used(), game.basket_cap()),
-                          "rows": rows, "sig": _jsonable(basket.rows_sig(rows))})
+                          "rows": rows, "sig": _jsonable(basket.rows_sig(rows)),
+                          "field_head": basket.field_head(game),
+                          "field_rows": [r["name"] for r in basket.field_rows(game, rows)],
+                          "checks": {r["name"]: _jsonable(basket.check_state(game, r["name"])) for r in rows}})
         finally:
             content.apply_server(keep)
     return {
-        "consts": {"FULL_NOTE": basket.FULL_NOTE, "EMPTY_DETAIL": basket.EMPTY_DETAIL},
+        "consts": {"FULL_NOTE": basket.FULL_NOTE, "EMPTY_DETAIL": basket.EMPTY_DETAIL, "FIELD_EMPTY": basket.FIELD_EMPTY},
         "stages": [{"used": u, "cap": c, "stage": basket.basket_stage(u, c),
                     "image": basket.basket_image(basket.basket_stage(u, c))} for u, c in BASKET_STAGES],
         "levels": [{"n": n, "text": basket.level_text(n)} for n in BASKET_LEVELS],

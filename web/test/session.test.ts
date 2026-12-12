@@ -179,6 +179,7 @@ describe('입력을 받는 때', () => {
     t.s.press()
     expect(n).toBe(0)
     g.farm.crops.push({ id: '쌀', level: 1, stage: 0, progress: 0.0 }) // 레벨디자인 v2: 처음 작물은 데이지뿐이라 쌀을 더함
+    g.farm.field.push('쌀') // 밭에도 심음 (이슈 #217: 밭 작물만 자라고 자동 수확됨)
     const [a, b] = g.crops()
     a.stage = 3
     t.s.harvest(a.id)

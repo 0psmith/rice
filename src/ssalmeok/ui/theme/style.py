@@ -187,7 +187,6 @@ QWidget#minipage, QWidget#minipage QWidget {{ background: transparent; }}
 QLabel#mtotal {{ color: {c['HOT']}; {F(30, 'bold')} }}
 QLabel#mclock {{ color: {c['SUB']}; {F(14)} }}
 QLabel#mlvl {{ color: {c['TEXT']}; {F(14, 'bold')} }}
-QLabel#marrow {{ color: {c['SUB']}; {F(6)} }}
 QWidget#clear {{ background: transparent; }}
 QToolTip {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 3px; {F(9)} }}
 QLabel {{ background: transparent; }}
@@ -235,6 +234,12 @@ QFrame#shoprow:hover {{ border-color: {c['HOT']}; }}
 QFrame#shoprow[flash="true"], QFrame#shoprow[pressed="true"] {{ background: {c['LINE']}; border-color: {c['HOT']}; }}
 QFrame#basketrow {{ background: {c['PANEL']}; border: 2px solid {c['LINE']}; border-radius: 8px; }}
 QFrame#basketrow[has="true"] {{ border-color: {c['HOT']}; }}
+QPushButton#fieldcheck {{ background: {c['BG']}; color: {c['ON_HOT']}; border: 2px solid {c['LINE']}; border-radius: 4px;
+    padding: 0; min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px; {F(10, 'bold')} }}
+QPushButton#fieldcheck:hover {{ border-color: {c['HOT']}; }}
+QPushButton#fieldcheck:checked {{ background: {c['HOT']}; border-color: {c['HOT']}; }}
+QPushButton#fieldcheck:disabled {{ border-color: {c['LINE']}; color: {c['SUB']}; }}
+QPushButton#fieldcheck:checked:disabled {{ background: {c['LINE']}; }}
 QLabel#ghead {{ color: {c['TEXT']}; {F(13, 'bold')} }}
 QLabel#gcoin {{ color: {c['GOLD']}; {F(13, 'bold')} }}
 QLabel#gemprice {{ color: {c['HOT']}; {F(10)} }}

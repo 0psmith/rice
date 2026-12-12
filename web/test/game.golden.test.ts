@@ -112,6 +112,10 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return game.rent(s.kind as RentKind, s.id as string)
     case 'rent_end':
       return game.popEndedRent()
+    case 'field':
+      return game.toggleField(s.name as string)
+    case 'income':
+      return game.incomePer1000()
     case 'look': {
       const k = s.kind as RentKind
       const i = s.id as string
