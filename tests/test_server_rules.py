@@ -14,7 +14,7 @@ import re
 import unittest
 
 from ssalmeok.core.balance import level_design
-from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX, MAX_RANGE,
                                           NAME_MAX)
@@ -81,7 +81,7 @@ class ServerRulesTest(unittest.TestCase):
     def test_level_boost_within_server_cap(self):
         cap = server_exp_cap()
         self.assertIsNotNone(cap, "supabase/migrations 에서 exp_cap_mult 기본값을 찾지 못했어요")
-        top = max(b["mult"] for b in LEVEL_BOOSTS)
+        top = max(b["mult"] for b in LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS)      # 없앤 것도 켜 둔 것은 끝날 때까지 이어 켬
         self.assertLessEqual(top, cap,
                              f"레벨 부스터의 가장 큰 배수({top})가 서버의 exp_cap_mult({cap:g})보다 커요. "
                              "먼저 서버 app_config 의 exp_cap_mult 를 올리고(새 마이그레이션), 그 값을 여기 맞춰 주세요. "

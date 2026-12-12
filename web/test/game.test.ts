@@ -4,7 +4,7 @@ import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
 import { DATA } from '../src/core/data'
 import { newFarm } from '../src/core/farm'
-import { Game } from '../src/core/game'
+import { Game, RETIRED_LEVEL_BOOSTS } from '../src/core/game'
 import { levelOf, nextLevelInfo } from '../src/core/levels'
 import { DEFAULT_RATES, cleanRates } from '../src/core/rates'
 import { defaultRng } from '../src/core/rng'
@@ -138,9 +138,8 @@ describe('읽기', () => {
     farm.gems = 10
     const { game, clock } = makeGame(farm)
     expect(game.buy('boost', 'b5')).toBe(false) // 없앤 부스트(3분 5배)는 못 삼
-    expect(game.buyLevelBoost(5)).toBeNull()
     expect(game.buy('boost', 'b2')).toBe(true)
-    expect(game.buyLevelBoost(2)).toBe('ok')
+    game.startLevelBoost(RETIRED_LEVEL_BOOSTS[0]) // 레벨 부스터는 팔지 않음: 켜 둔 것만 이어 켬 (이슈 #215)
     expect(game.boostInfo('crop')).toEqual([2, 100 + 1800])
     expect(game.boostInfo('level')).toEqual([2, 100 + 300])
     clock.t += 400
