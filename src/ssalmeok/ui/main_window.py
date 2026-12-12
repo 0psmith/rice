@@ -121,7 +121,7 @@ class MainWindow(QWidget):
         self.restore_pos()
         self.refresh_all()
         self.topbar_off = self.ctl.topbar_hidden()
-        self.topbar.setVisible(not self.topbar_off)  # 상단 바를 숨기는 설정이면 높이를 재기 전에 숨김
+        self.topbar.setVisible(not self.topbar_off)  # 상단 바를 숨기는 설정이면 숨김 (자리는 그대로)
         self.normal_h, self.mini_h = self.measure_heights()
         self.sync_mini_crops()
         self.sync_crops()
@@ -185,6 +185,9 @@ class MainWindow(QWidget):
         nl.setContentsMargins(0, 0, 0, 0)
         nl.setSpacing(0)
         self.topbar = TopBar(actions)
+        sp = self.topbar.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)            # 상단 바를 숨겨도 그 자리는 그대로 남김 (창 높이가 안 변함, view/hide.py)
+        self.topbar.setSizePolicy(sp)
         nl.addWidget(self.topbar)
         self.mail_fx = MailFx(self.normal_page, self.topbar.buttons["mail"], self.open_mailbox)    # 새 우편: 버튼 튀기 + 말풍선
         self.menu_panel = MenuPanel(self, self.run_menu)     # 대메뉴 펼침 판 (대메뉴 버튼을 누르면 버튼 아래에 뜸)
@@ -363,8 +366,8 @@ class MainWindow(QWidget):
             part.setVisible(not hide)
 
     def sync_topbar(self):
-        """기본 화면 상단 바 숨기기 (설정 hide_topbar): 바가 빠진 만큼 창 높이가 줄어듦. 메뉴는 우클릭 메뉴(build_menu)로 엶.
-        높이는 글꼴마다 가장 큰 값으로 고정하므로 다시 잼."""
+        """기본 화면 상단 바 숨기기 (설정 hide_topbar): 바의 내용만 감추고 자리와 창 높이는 그대로 (작물 칸 숨기기와 같음).
+        메뉴는 우클릭 메뉴(build_menu)로 엶."""
         off = self.ctl.topbar_hidden()
         if off == self.topbar_off:
             return
@@ -373,12 +376,6 @@ class MainWindow(QWidget):
         self.mail_fx.dismiss()                   # 새 우편 말풍선은 우편함 버튼 아래에 붙으므로
         hide_all()
         self.topbar.setVisible(not off)
-        self.normal_h, self.mini_h = self.measure_heights()
-        if not self.mini:
-            self.setMinimumSize(0, 0)
-            self.setMaximumSize(16777215, 16777215)
-        self.refit()
-        self.backdrop.place()
 
     def note_anchor(self):
         """짧은 안내 말풍선을 붙일 곳: 작물 칸 (숨겼으면 기본 화면 전체, 미니는 미니 화면)"""

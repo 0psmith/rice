@@ -1,7 +1,7 @@
 """기본 화면 숨기기와 효과 그리는 순서 테스트 (이슈 #223).
 - view/hide.py (Qt 없음): 작물 칸은 자동 수확을 산 뒤에만 숨김, 상단 바 숨김
 - 컨트롤러: 자동 수확이 없으면 켜지지 않음, 초기화하면 작물 숨기기는 풀림, 상단 바 숨기기는 컴퓨터마다(내보내지 않음)
-- 창 (offscreen): 작물 칸을 숨겨도 창 크기 그대로, 상단 바를 숨기면 창이 줄고 우클릭 메뉴에 레벨 표·닫기가 생김,
+- 창 (offscreen): 작물 칸을 숨겨도 창 크기 그대로, 상단 바를 숨겨도 창 높이 그대로이고 우클릭 메뉴에 레벨 표·닫기가 생김,
   효과는 배경 위·위젯 아래(기본·미니 모두)
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 세 가지 모양 그림을 저장합니다.
 실행:  uv run python -m unittest discover tests -p test_hide.py"""
@@ -87,9 +87,10 @@ class HideWindowTest(Case):
         self.assertNotIn("hide_crops", win.settings)
         self.assertTrue(win.strip.isVisible())
 
-    def test_topbar_hide_shrinks_and_menu(self):
+    def test_topbar_hide_keeps_height_and_menu(self):
         win = self.window()
-        h = win.height()
+        h, normal_h = win.height(), win.normal_h
+        strip_y = win.strip.mapTo(win, win.strip.rect().topLeft()).y()
         names = [a.text() for a in win.build_menu().actions()]
         self.assertNotIn("레벨 표", names)
         self.assertNotIn("닫기", names)
@@ -97,8 +98,9 @@ class HideWindowTest(Case):
         win.ctl.set_switch("hide_topbar", True)
         APP.processEvents()
         self.assertFalse(win.topbar.isVisible())
-        self.assertLess(win.height(), h)
-        self.assertEqual(win.height(), win.normal_h)
+        self.assertEqual(win.height(), h)                  # 창 높이는 그대로
+        self.assertEqual(win.normal_h, normal_h)
+        self.assertEqual(win.strip.mapTo(win, win.strip.rect().topLeft()).y(), strip_y)   # 아래 것이 안 올라옴
         self.shot(win, "topbar_hidden")
         acts = {a.text(): a for a in win.build_menu().actions()}
         for need in ("대메뉴", "설정", "레벨 표", "최소화", "닫기", "종료"):
@@ -115,8 +117,22 @@ class HideWindowTest(Case):
         win = self.window({"hide_topbar": True})
         self.assertFalse(win.topbar.isVisible())
         shown = self.window({"hide_topbar": False})
-        self.assertLess(win.height(), shown.height())
-        self.assertEqual(win.height(), win.normal_h)
+        self.assertEqual(win.height(), shown.height())     # 숨기고 켜도 창 높이는 같음
+        self.assertEqual(win.normal_h, shown.normal_h)
+        self.assertEqual(win.strip.mapTo(win, win.strip.rect().topLeft()).y(),
+                         shown.strip.mapTo(shown, shown.strip.rect().topLeft()).y())
+
+    def test_topbar_hide_keeps_height_mini(self):
+        win = self.window({"mini": True})
+        h, mini_h = win.height(), win.mini_h
+        win.ctl.set_switch("hide_topbar", True)           # 미니에는 상단 바가 없어 아무 변화 없음
+        APP.processEvents()
+        self.assertEqual((win.height(), win.mini_h), (h, mini_h))
+        win.set_mode(False)                                # 기본 화면으로 돌아와도 높이는 같음
+        APP.processEvents()
+        self.assertFalse(win.topbar.isVisible())
+        normal = self.window({"hide_topbar": False})
+        self.assertEqual(win.height(), normal.height())
 
     def test_topbar_hidden_menu_in_mini_has_no_extra(self):
         win = self.window({"hide_topbar": True, "mini": True})
