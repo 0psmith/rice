@@ -4,7 +4,7 @@
 -- 단계 수만큼 곱하고 합치고 100마리씩 나눔), 관리 설정의 items 검사, 권한. 실행: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(56);
 delete from public.app_config where key = 'min_app_version';
 update public.app_config set value = '5' where key = 'exp_cap_mult';
 
@@ -190,6 +190,14 @@ reset role;
 select ok(not has_function_privilege('authenticated', 'private.quest_server_progress(uuid, text)', 'execute'),
           '서버 진행도 함수는 직접 못 부름');
 select ok(not has_table_privilege('authenticated', 'public.quest_marks', 'select'), 'quest_marks 는 직접 못 읽음');
+
+-- ---------- 관리자 전체 초기화는 quest_marks 도 지움 (주인 결정: 새 계정처럼) ----------
+select ok((select count(*) from public.quest_marks) > 0, '초기화 전에는 친구 농장 본 표시가 있음');
+select set_config('request.jwt.claims', '{"sub":"a3400000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
+set local role authenticated;
+select lives_ok($$ select public.admin_full_reset('전체 초기화', '2.14.0') $$, '관리자 전체 초기화');
+reset role;
+select is((select count(*) from public.quest_marks), 0::bigint, '전체 초기화 뒤 quest_marks 는 비어 있음');
 
 select * from finish();
 rollback;

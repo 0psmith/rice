@@ -14,14 +14,16 @@
 --      accepted 인 friendships, quest_marks 의 'friend_visit'.
 -- 3. quest_marks(user_id, mark): 서버가 남기는 평생 표시. 지금은 friend_farm(other) 이 남이 아닌 친구 농장을 보여 줄 때 'friend_visit'.
 --    그래서 friend_farm 은 stable 이 아니라 volatile 로 다시 만듭니다 (앞 정의 20270101000030_frame.sql 그대로, 표시 한 줄만 더함).
---    관리자 전체 초기화(admin_full_reset)는 이 표를 지우지 않습니다: 친구(friendships)를 남기는 것과 같은 생각이라, 초기화 뒤에는
---    '처음으로 친구 등록하기'와 같이 '친구농장 구경해보기'도 바로 다시 받을 수 있습니다 (퀘스트 받은 기록 quest_ach 는 지워짐).
+--    관리자 전체 초기화(admin_full_reset)는 퀘스트 기록과 같이 이 표도 지웁니다 (주인 결정: '새 계정처럼 느껴지게').
+--    그래서 아래 7 에서 admin_full_reset 을 20270101000000_full_reset.sql 그대로 다시 만들고 delete 한 줄만 더합니다.
+--    친구(friendships)는 남으므로 초기화 뒤 '처음으로 친구 등록하기'는 바로 다시 받을 수 있고, '친구농장 구경해보기'는 다시 구경해야 함.
 -- 4. quest_grants.items (jsonb, 기본 []): 그 grant 로 받은 물건. quest_claim 의 grant 와 quest_state 의 pending 줄에 물건이 있을 때만
 --    "items" 칸을 붙입니다 (예전 앱은 모르는 칸이라 보석만 넣음, 아래 빈틈). 같은 (종류, id) 는 한 줄로 합치고 동물은 100마리씩 나눔.
 --    grant 는 보석이 0 이어도 물건이 있으면 만듭니다 (날다람쥐 과제는 보석 0).
 -- 5. quest_state 에 "progress": {대표·친구 종류: 0 또는 1} (앱이 진행도를 보임).
 -- 6. 기본 설정(private.quest_default)에 8줄을 더하고, 이미 저장된 설정(app_config 'quests')에 없는 종류·id 의 줄을 도전과제 끝에 더합니다
 --    (20261231000010_quest_stage.sql 의 crop_max 와 같은 방식, 8192자를 넘으면 더하지 않음). 정책 번호가 올라 켜 있는 앱이 받습니다.
+-- 7. admin_full_reset 이 quest_marks 도 지움 (3 참고).
 --
 -- 알고 있는 빈틈:
 -- - 예전 앱(이 종류를 모름)은 1회성 줄을 설정에서 빼고 보이지 않으므로 받지 못합니다. 관리자가 보통 과제에 물건을 붙이면 예전 앱은
@@ -639,6 +641,110 @@ begin
   update public.app_config c set value = v::text, updated_at = now() where c.key = 'quests';
 end
 $$;
+
+-- ---------------------------------------------------------------------------
+-- 7. 관리자 전체 초기화: 20270101000000_full_reset.sql 그대로 + quest_marks 지우기
+-- ---------------------------------------------------------------------------
+create or replace function public.admin_full_reset(p_confirm text, p_min_version text)
+returns jsonb
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  old_id   int;
+  new_id   int;
+  cur_v    text;
+  n_arch   int;
+  n_saves  int;
+  n_wel    int;
+  w_title  text := '달팽이 선물';
+  w_body   text := E'쌀먹에 오신 것을 환영해요!\n새 기본 동물 달팽이를 한 마리 보내 드려요.';
+  w_items  jsonb := '[{"kind": "animal", "id": "snail", "n": 1}]'::jsonb;
+  mid      bigint;
+begin
+  if not private.is_admin() then
+    raise exception 'not_admin' using errcode = 'P0001';
+  end if;
+  if btrim(coalesce(p_confirm, '')) <> '전체 초기화' then
+    raise exception 'reset_confirm_mismatch' using errcode = 'P0001';
+  end if;
+  if private.version_parts(p_min_version) is null then
+    raise exception 'version_invalid' using errcode = 'P0001';
+  end if;
+  lock table public.seasons in exclusive mode;
+  old_id := private.season_now();
+  new_id := old_id + 1;
+
+  -- 지난 기록 보관 (전체 순위 자리 포함, 예전 admin_start_season 과 같음)
+  insert into public.season_archive (season, user_id, nickname, total, level, animal_count, flagged, rank, farm)
+  select old_id, s.user_id, st.nickname, s.total, s.level, st.animal_count, st.flagged,
+         rank() over (order by coalesce(st.flagged, false), s.level desc, s.total desc),
+         s.farm
+    from public.saves s left join public.stats st using (user_id)
+  on conflict (season, user_id) do nothing;
+  get diagnostics n_arch = row_count;
+
+  insert into public.seasons (id, name, started_by) values (new_id, '초기화 ' || new_id, auth.uid());
+
+  -- 서버 기록을 모두 새 농장으로 (트리거는 이 동안만 끔)
+  alter table public.saves disable trigger user;
+  update public.saves
+     set farm = jsonb_build_object('season', new_id), total = 0, level = 1, season = new_id,
+         absorbed = '{}'::jsonb, absorbed_gems = '{}'::jsonb, device_id = null, device_name = null, updated_at = now();
+  get diagnostics n_saves = row_count;
+  alter table public.saves enable trigger user;
+
+  -- 같이 치기 우편함, 순위 요약·기간 순위, 퀘스트(서버 표시 quest_marks 포함), 대표, 오락실
+  delete from public.press_inbox;
+  delete from public.stats_daily;
+  delete from public.stats;
+  delete from public.quest_daily_claims;
+  delete from public.quest_ach;
+  delete from public.quest_grants;
+  delete from public.quest_marks;                            -- 서버가 센 1회성 과제 표시 (이슈 #224)
+  delete from public.showcase;
+  delete from public.arcade_inbox;
+  delete from public.arcade_weeks;
+  delete from public.arcade_daily;
+  delete from public.arcade_runs;
+
+  -- 우편 전부 (mail_box·mail_welcome 은 cascade). 지울 환영 우편의 모양은 먼저 읽어 둠
+  select m.title, m.body, m.items into w_title, w_body, w_items
+    from private.mail_welcome x join public.mail m on m.id = x.mail_id
+   order by m.id desc limit 1;
+  if not found then
+    w_title := '달팽이 선물';
+    w_body := E'쌀먹에 오신 것을 환영해요!\n새 기본 동물 달팽이를 한 마리 보내 드려요.';
+    w_items := '[{"kind": "animal", "id": "snail", "n": 1}]'::jsonb;
+  end if;
+  delete from public.mail;
+
+  -- 환영 우편 새로 한 통 + 지금 프로필이 있는 모든 계정에게 (관리자 전체 우편과 같은 fan-out)
+  insert into public.mail (title, body, items, to_all, created_by)
+    values (w_title, w_body, w_items, true, null)
+    returning id into mid;
+  insert into private.mail_welcome (mail_id) values (mid);
+  insert into public.mail_box (mail_id, user_id)
+    select mid, p.user_id from public.profiles p
+    on conflict do nothing;
+  get diagnostics n_wel = row_count;
+  update public.mail set recipients = n_wel where id = mid;
+
+  -- 최소 버전: 예전 앱이 지난 농장을 다시 올리지 못하게 (낮추지는 않음)
+  select c.value into cur_v from public.app_config c where c.key = 'min_app_version';
+  if cur_v is null or private.version_parts(cur_v) is null
+     or private.version_parts(p_min_version) > private.version_parts(cur_v) then
+    insert into public.app_config (key, value, updated_at) values ('min_app_version', btrim(p_min_version), now())
+      on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at;
+  end if;
+
+  perform private.admin_note('full_reset', jsonb_build_object('season', new_id, 'archived', n_arch, 'saves', n_saves,
+                                                              'welcome', n_wel, 'min_version', btrim(p_min_version)));
+  return jsonb_build_object('season', new_id, 'archived', n_arch, 'saves', n_saves, 'welcome', n_wel);
+end
+$$;
+
+revoke all on function public.admin_full_reset(text, text) from public, anon, authenticated;
+grant execute on function public.admin_full_reset(text, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 실행 권한 (create or replace 한 함수는 권한이 그대로 남음)

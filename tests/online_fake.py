@@ -398,6 +398,7 @@ class FakeCloud:
             self.quest_daily.clear()
             self.quest_ach.clear()
             self.quest_grants.clear()
+            self.quest_marks.clear()
             self.arcade_runs.clear()
             self.arcade_daily.clear()
             self.arcade_weeks.clear()
