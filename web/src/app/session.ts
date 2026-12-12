@@ -320,14 +320,12 @@ export class Session {
     return got
   }
 
-  /** 상점에서 사기 (파이썬 Controller.buy / buy_level_boost / buy_slot): act 는 상점 줄의 act (lboost 는 arg 가 배수,
-   * slot·walk_slot 은 arg 없음). 스킨·글꼴은 사면 바로 적용. 샀으면 플레이 기록(buy: 값, 재화, 앞뒤 코인·보석)을 남기고 true */
+  /** 상점에서 사기 (파이썬 Controller.buy / buy_slot): act 는 상점 줄의 act (slot·walk_slot 은 arg 없음). 스킨·글꼴은 사면 바로 적용. 샀으면 플레이 기록(buy: 값, 재화, 앞뒤 코인·보석)을 남기고 true */
   buy(act: string, arg: string | number | null): boolean {
     const g = this.game
     const coins0 = g.farm.coins
     const gems0 = g.gems
     const ok = this.act(`buy_${act}`, () => {
-      if (act === 'lboost') return g.buyLevelBoost(Number(arg)) === 'ok'
       if (act === 'slot') return g.buySlot()
       if (act === 'walk_slot') return g.buyWalkSlot()
       const id = arg === null ? null : String(arg)

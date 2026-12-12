@@ -4,7 +4,7 @@
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.arcade import MAIL_ITEM_KINDS, MAIL_ITEM_N_MAX, MAIL_ITEM_NO_ID, MAIL_ITEM_ONE
 from ssalmeok.core.balance.basket import BASKET_STEP
-from ssalmeok.core.balance.boosts import BOOST_BY_ID, BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import BOOST_BY_ID, BOOSTS, LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, EFFECTS, FONT_BY_ID, FONTS, SKIN_BY_ID, SKINS
 from ssalmeok.core.balance.crops import CROPS
 
@@ -14,10 +14,12 @@ KIND_NAMES = {"animal": "동물", "skin": "스킨", "effect": "효과", "font": 
               "slot": "화면 안 동물 칸", "walk_slot": "작업표시줄 동물 칸"}
 KIND_ORDER = ["animal", "skin", "effect", "font", "crop", "level", "boost", "lboost", "auto", "basket", "slot", "walk_slot"]
 assert sorted(KIND_ORDER) == sorted(MAIL_ITEM_KINDS)
+# 관리 창에서 새로 고를 수 있는 종류: 없앤 레벨 부스터(이슈 #215)는 뺌. 이미 보낸 우편의 글자·받기 결과에만 남음
+PICK_KINDS = [k for k in KIND_ORDER if k != "lboost"]
 
 # 받지 못한 까닭 (Game.grant_block)
 WHY = {"owned": "이미 가짐", "max": "최대", "busy": "다른 부스트 사용 중", "no_crop": "그 작물이 없음",
-       "unknown": "이 앱에 없음"}
+       "unknown": "이 앱에 없음", "retired": "받을 수 없음"}
 
 
 def _n(v):
@@ -43,7 +45,7 @@ def item_name(kind, id):
     elif kind == "boost":
         a = BOOST_BY_ID.get(id)
     elif kind == "lboost":
-        a = next((lb for lb in LEVEL_BOOSTS if str(lb["mult"]) == id), None)
+        a = next((lb for lb in LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS if str(lb["mult"]) == id), None)
     else:
         return ""
     return (a or {}).get("name") or id
@@ -112,8 +114,6 @@ def item_choices(kind):
         return named(CROPS)
     if kind == "boost":
         return named(BOOSTS)
-    if kind == "lboost":
-        return [(str(lb["mult"]), lb["name"]) for lb in LEVEL_BOOSTS]
     return []
 
 

@@ -19,7 +19,8 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   count{n}               -> Game.count_presses(n)                   결과: 자동 수확한 개수
   harvest{name}          -> Game.harvest(name)                      결과: 바구니에 담긴 값 / "full"(바구니가 꽉 참) / null
   buy{act, arg}          -> Game.buy(act, arg)                      결과: true/false (auto 는 arg 가 null)
-  level_boost{mult}      -> Game.buy_level_boost(mult)              결과: "ok" / "blocked" / null
+  level_boost{mult}      -> 없앤 레벨 부스터를 값 없이 켬 (Game.start_level_boost, 표는 RETIRED_LEVEL_BOOSTS, 이슈 #215)
+                            결과: "ok" / "blocked"(다른 배수가 켜져 있음) / null(그런 배수 없음)
   skin{id} / font{id}    -> Game.select_skin / select_font          결과: true(바뀜) / false(이미 그 스킨·글꼴) / null(가지지 않았거나 표에 없어 못 고름)
   slot / walk_slot       -> Game.buy_slot / buy_walk_slot           결과: true/false
   pull                   -> Game.do_pull()                          결과: {"kind":"animal","id","count"} / {"kind":"coin","amount"} /
@@ -80,6 +81,7 @@ import math
 import pathlib
 
 from ssalmeok.core import animals, content
+from ssalmeok.core.balance.boosts import RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import FONT_BY_ID
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_crop, new_farm, season_reset
@@ -289,7 +291,7 @@ def rates_fraction():
 
 
 def shop_all():
-    """작물·레벨업·자동·부스트·레벨 부스터·스킨·글꼴·효과 사기. 레벨이 모자라서 / 코인이 모자라서 / 이미 가져서 / 없어서 못 사는 경우"""
+    """작물·레벨업·자동·부스트·스킨·글꼴·효과 사기 (레벨 부스터는 팔지 않아 level_boost 단계로 값 없이 켬). 레벨이 모자라서 / 코인이 모자라서 / 이미 가져서 / 없어서 못 사는 경우"""
     farm = farm_with(coins=710000, gems=10, exp=667400, crops=[crop("데이지"), crop("쌀")])     # 레벨 150
     steps = [
         B("crop", "고추"),                                                        # 코인은 넉넉하지만 레벨 모자람 (해금 190)
@@ -828,7 +830,13 @@ def apply(game, clock, step):
     if op == "buy":
         return game.buy(step["act"], step["arg"])
     if op == "level_boost":
-        return game.buy_level_boost(step["mult"])
+        lb = next((b for b in RETIRED_LEVEL_BOOSTS if b["mult"] == step["mult"]), None)
+        if lb is None:
+            return None
+        if game.lboost_active() and game.lboost["mult"] != lb["mult"]:
+            return "blocked"
+        game.start_level_boost(lb)
+        return "ok"
     if op == "skin":
         return game.select_skin(step["id"])
     if op == "font":

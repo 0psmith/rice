@@ -30,7 +30,6 @@ function setup(cs: Case): { game: Game; tables: ContentTables } {
   const game = new Game(structuredClone(cs.farm) as never, { total: cs.total, clock: () => clock.t, tables, animals: builtinAnimals() })
   for (const s of cs.pre) {
     if (s.op === 'buy') expect(game.buy(s.act as string, s.arg ?? null)).toBe(true)
-    else if (s.op === 'level_boost') expect(game.buyLevelBoost(s.mult as number)).toBe('ok')
     else if (s.op === 'wait') clock.t += s.secs as number
     else if (s.op === 'rent') expect(game.rent(s.kind as RentKind, s.id as string)).toBe(true)
     else if (s.op === 'skin') expect(game.selectSkin(s.id as string)).toBe(true)
@@ -72,6 +71,5 @@ describe('상점 줄 (shop.json)', () => {
     for (const n of ['최고 레벨', '구매 완료', '사용 중', '최대', '사용 불가', 'Lv. 10에 열려요']) expect(notes, n).toContain(n)
     expect(rows.some((r) => r[0] === 'row' && r[1].can_buy === false)).toBe(true)
     expect(rows.some((r) => r[0] === 'row' && r[1].previewing === true)).toBe(true)
-    expect(rows.some((r) => r[0] === 'row' && String(r[1].tag).startsWith('사용 중 (사면'))).toBe(true)
   })
 })

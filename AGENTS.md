@@ -236,7 +236,7 @@ ui/                      Qt 화면
   - `legacy_v1.py`: 예전(v1) 작물 12종 표. 게임은 쓰지 않고 v1 기록을 옮길 때 환불(`refund_of`)에만 씁니다(아래 농장 `table`).
   - `levels.py`: 레벨표(`LEVELS`, `level_design`에서)와 `level_of`, `next_level_info`
   - `crops.py`: 작물 표(`CROPS`, `CROP_BY_NAME`, `level_design`에서), `STAGE_NAMES`, `AUTO_PRICE`
-  - `boosts.py`: 작물 부스트(`BOOSTS`), 레벨 부스터(`LEVEL_BOOSTS`), 없앤 5배(`RETIRED_BOOSTS`·`RETIRED_LEVEL_BOOSTS`: 업데이트로 넘어오거나 농장 `boosts` 칸에 남은 것만 남은 시간까지 이어 켬), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
+  - `boosts.py`: 작물 부스트(`BOOSTS`), 없앤 부스트(`RETIRED_BOOSTS`·`RETIRED_LEVEL_BOOSTS`: 작물 3분 5배, 레벨 부스터 2배·5배. 업데이트로 넘어오거나 농장 `boosts` 칸에 남은 것만 남은 시간까지 이어 켬. 레벨 부스터는 상점·운영 우편에서 모두 없앴고(이슈 #215) `LEVEL_BOOSTS`는 빈 목록, 우편 물건 `lboost`는 받으면 '받을 수 없음'(`grant_block` `retired`), 관리 창 물건 고르기는 `view/mail.py`의 `PICK_KINDS`로 뺌), 보석 확률(`GEM_CHANCE`), `CLICK_CAP`
   - `gacha.py`: 뽑기 가격·확률, 동물 칸 수와 가격
   - `cosmetics.py`: 스킨(`SKINS`), 효과(`EFFECTS`), 글꼴(`FONTS`)과 가격, 기본값(`DEFAULT_SKIN`, `DEFAULT_FONT`), 스킨·효과 기간제(`RENT_KINDS`, 기본 값 `RENT_PRICE` 10,000코인, `RENT_DAYS` 7일. 이슈 #159)
   - `macro.py`: 매크로 막기 숫자(`PRESS_CAP`, `FAST_RATE`, `SUSPECT_WINDOW`, `SUSPECT_SECONDS`, `CLEAR_SECONDS`). **이 숫자는 화면 글 어디에도 쓰지 않습니다.**

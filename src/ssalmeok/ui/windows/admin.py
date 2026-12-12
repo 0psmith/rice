@@ -177,7 +177,7 @@ class ResetDialog(AppDialog):
 
 
 MAIL_EMPTY = {"to": "", "all": False, "title": "", "body": "", "gems": 0, "coins": 0, "items": [],   # 우편 탭 처음 값
-              "pick_kind": M.KIND_ORDER[0], "pick_id": None, "pick_n": 1}                       # 물건 고르기 칸
+              "pick_kind": M.PICK_KINDS[0], "pick_id": None, "pick_n": 1}                       # 물건 고르기 칸
 
 
 class AdminWindow(RowsMixin, PopupWindow):
@@ -1241,9 +1241,9 @@ class AdminWindow(RowsMixin, PopupWindow):
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(4)
         kinds = PickBox()
-        for k in M.KIND_ORDER:
+        for k in M.PICK_KINDS:
             kinds.addItem(M.KIND_NAMES[k], k)
-        kinds.setCurrentIndex(M.KIND_ORDER.index(d["pick_kind"]))
+        kinds.setCurrentIndex(M.PICK_KINDS.index(d["pick_kind"]))
         kinds.currentIndexChanged.connect(lambda i, c=kinds: self.pick_kind(c.itemData(i)))
         hl.addWidget(kinds)
         choices = M.item_choices(d["pick_kind"])

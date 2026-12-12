@@ -6,7 +6,7 @@
 import type { ContentTables, ItemOf } from '../core/content'
 import { BASKET, DEFAULTS, GACHA } from '../core/data'
 import { type Farm, lookSkin, ownedLooks } from '../core/farm'
-import { BOOSTS, type Game, LEVEL_BOOSTS } from '../core/game'
+import { BOOSTS, type Game } from '../core/game'
 import { levelOf } from '../core/levels'
 import { commas } from '../ui/view'
 
@@ -25,7 +25,7 @@ export type RowArg = string | number | null
 export interface ShopRow {
   name: string
   desc: string
-  /** 동작: crop / level / auto / basket / boost / lboost / slot / walk_slot / skin / equip / font / equip_font / font_missing / effect / effect_have */
+  /** 동작: crop / level / auto / basket / boost / slot / walk_slot / skin / equip / font / equip_font / font_missing / effect / effect_have */
   act: string
   arg: RowArg
   /** 있으면 버튼 대신 보이는 글 (구매 완료, 사용 중, Lv. 10에 열려요 ...) */
@@ -67,7 +67,6 @@ const ITEM_OF_ACT: Record<string, string> = {
   auto: 'auto',
   basket: 'basket',
   boost: 'boost',
-  lboost: 'lboost',
   slot: 'slot',
   walk_slot: 'walk_slot',
   skin: 'skin',
@@ -217,18 +216,6 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
     if (game.boostActive()) note = game.boost?.id === b.id ? '사용 중' : '다른 부스트 사용 중'
     row(b.name, `${Math.floor(b.secs / 60)}분 동안 작물이 ${b.mult}배 빨리 자라요`, 'boost', b.id, { note })
   }
-  out.push(['sub', '레벨 부스터'])
-  const onMult = game.lboostActive() ? (game.lboost?.mult ?? 0) : 0
-  for (const lb of LEVEL_BOOSTS) {
-    const mins = Math.floor(lb.secs / 60)
-    const sec = lb.secs % 60
-    const span = `${mins}분` + (sec ? ` ${sec}초` : '')
-    let note = ''
-    let tag = ''
-    if (onMult === lb.mult) tag = `사용 중 (사면 ${span} 추가)`
-    else if (onMult) note = '다른 부스터 사용 중'
-    row(lb.name, `${span} 동안 레벨이 ${lb.mult}배로 올라요`, 'lboost', lb.mult, { note, cur: 'gem', tag })
-  }
   out.push(['sub', '동물 칸'])
   let n = farm.animal_slots
   let price = game.slotPrice()
@@ -299,9 +286,8 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   return out
 }
 
-/** 줄의 값 (살 수 없으면 null). 보석 줄(lboost / slot / walk_slot)은 보석 수, 나머지는 Game.priceFor 의 코인 */
+/** 줄의 값 (살 수 없으면 null). 보석 줄(slot / walk_slot)은 보석 수, 나머지는 Game.priceFor 의 코인 */
 export function rowPrice(game: Game, act: string, arg: RowArg): number | null {
-  if (act === 'lboost') return LEVEL_BOOSTS.find((lb) => lb.mult === arg)?.gems ?? null
   if (act === 'slot') return game.slotPrice()
   if (act === 'walk_slot') return game.walkSlotPrice()
   return game.priceFor(act, arg === null ? null : String(arg))

@@ -17,7 +17,7 @@ from test_game import Clock, FakeRng
 from test_store import TempSave
 
 import ssalmeok.storage.save as store  # noqa: E402
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS  # noqa: E402
+from ssalmeok.core.balance.boosts import BOOSTS, RETIRED_LEVEL_BOOSTS  # noqa: E402
 from ssalmeok.core.farm import DEV_MARKS, clean_farm, clean_farm_report, mark_dev, new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.storage import seal  # noqa: E402
@@ -481,7 +481,7 @@ class ControllerMarkTest(unittest.TestCase):
     def test_debug_functions_mark(self):
         calls = (lambda c: c.debug_add(coins=5), lambda c: c.debug_grow_all(),
                  lambda c: c.debug_boost("crop", BOOSTS[0]["id"]),
-                 lambda c: c.debug_boost("level", LEVEL_BOOSTS[0]["mult"]),
+                 lambda c: c.debug_boost("level", RETIRED_LEVEL_BOOSTS[0]["mult"]),
                  lambda c: c.debug_grant_animals())
         for call in calls:
             self.ctl.game.farm.pop("dev", None)

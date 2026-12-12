@@ -45,7 +45,7 @@ class AdminMailTest(AdminUICase):
     def pick(self, aw, kind, id=None, n=1):
         """물건 고르기: 종류 -> (물건) -> 개수 -> [더하기]"""
         kinds = aw.findChildren(QComboBox)[0]
-        kinds.setCurrentIndex(M.KIND_ORDER.index(kind))
+        kinds.setCurrentIndex(M.PICK_KINDS.index(kind))
         APP.processEvents()
         what = aw.findChildren(QComboBox)[1]
         if id is not None:
@@ -80,6 +80,8 @@ class AdminMailTest(AdminUICase):
         t = texts(aw)
         self.assertIn(M.item_text({"kind": "animal", "id": aid, "n": 3}), t)
         self.assertIn("바구니 확장 +300칸", t)
+        self.assertNotIn("lboost", M.PICK_KINDS)                            # 레벨 부스터는 더 보내지 않음 (이슈 #215)
+        self.assertEqual(M.item_choices("lboost"), [])
         self.assertEqual(len(buttons(aw, A.MAIL_ITEM_REMOVE)), 3)
         buttons(aw, A.MAIL_ITEM_REMOVE)[2].click()
         APP.processEvents()

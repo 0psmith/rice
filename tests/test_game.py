@@ -4,6 +4,7 @@ import random
 import unittest
 
 from ssalmeok.core.animals import ANIMALS
+from ssalmeok.core.balance.boosts import RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import LEVELS, level_of
 from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.core.game import Game
@@ -210,28 +211,26 @@ class BoostTest(unittest.TestCase):
     def test_level_boost(self):
         clk = Clock(1000.0)
         g = make(clock=clk, gems=4)
-        self.assertIsNone(g.buy_level_boost(3))          # 없는 배수
-        self.assertIsNone(g.buy_level_boost(5))          # 없앤 레벨 5배 (3분)
-        self.assertEqual(g.buy_level_boost(2), "ok")
-        self.assertEqual(g.gems, 3)
+        self.assertFalse(hasattr(g, "buy_level_boost"))  # 레벨 부스터는 팔지 않음 (이슈 #215): 켜 둔 것만 이어 켬
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
+        self.assertEqual(g.gems, 4)
         self.assertEqual(g.boost_info("level"), (2, 1300.0))
         g.press(10, clk.t)
         self.assertEqual((g.total, g.exp), (10, 20))
-        self.assertEqual(g.buy_level_boost(2), "ok")        # 같은 배수는 시간 추가
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])        # 같은 배수는 시간 추가
         self.assertEqual(g.boost_info("level"), (2, 1600.0))
-        g.gems = 0
-        self.assertIsNone(g.buy_level_boost(2))
         clk.t = 1600.0
         self.assertEqual(g.lvl_mult(), 1)
         self.assertEqual(g.pop_expired(), {"lboost"})
 
     def test_five_x_removed_from_tables(self):
-        """#24: 작물 '3분 5배'와 레벨 '5배 (3분)'은 팔지 않음 (업데이트로 넘어온 것만 이어 켬: CarryStateTest)"""
+        """#24: 작물 '3분 5배'와 레벨 '5배 (3분)'은 팔지 않음 (업데이트로 넘어온 것만 이어 켬: CarryStateTest).
+        이슈 #215: 레벨 부스터는 2배도 없앰 (파는 목록은 비고, 켜 둔 것은 없앤 목록으로 이어 켬)"""
         from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS, RETIRED_BOOSTS, RETIRED_LEVEL_BOOSTS
         self.assertEqual([b["id"] for b in BOOSTS], ["b2"])
-        self.assertEqual([b["mult"] for b in LEVEL_BOOSTS], [2])
+        self.assertEqual(LEVEL_BOOSTS, [])
         self.assertEqual([b["id"] for b in RETIRED_BOOSTS], ["b5"])
-        self.assertEqual([b["mult"] for b in RETIRED_LEVEL_BOOSTS], [5])
+        self.assertEqual([b["mult"] for b in RETIRED_LEVEL_BOOSTS], [2, 5])
 
 
 class InputTest(unittest.TestCase):
@@ -260,7 +259,7 @@ class RemoteInputTest(unittest.TestCase):
 
     def test_same_as_pressing_one_by_one(self):
         import copy
-        from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+        from ssalmeok.core.balance.boosts import BOOSTS
         from ssalmeok.core.balance.crops import CROPS
         from ssalmeok.core.farm import new_crop
         clk = Clock(1000.0)
@@ -279,7 +278,7 @@ class RemoteInputTest(unittest.TestCase):
                 a.start_boost(bid)
                 b.start_boost(bid)
             if r.random() < 0.5:
-                lb = r.choice(LEVEL_BOOSTS)
+                lb = r.choice(RETIRED_LEVEL_BOOSTS)
                 a.start_level_boost(lb)
                 b.start_level_boost(lb)
             n = r.randint(1, 2000)
@@ -380,7 +379,7 @@ class ResetTest(unittest.TestCase):
         g.press(500, 0.0)
         g.update_cps(0.0)
         g.buy("boost", "b2")
-        g.buy_level_boost(2)
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         g.reset()
         self.assertEqual((g.total, g.best), (0, 0))
         self.assertEqual(g.farm, new_farm())
@@ -394,7 +393,7 @@ class ResetTest(unittest.TestCase):
         g.press(30, 0.0)
         g.update_cps(0.0)
         g.click(0.0)
-        g.buy_level_boost(2)
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         g.expired.add("boost")
         farm = new_farm()
         farm["coins"] = 77
@@ -485,7 +484,7 @@ class MonotonicTest(unittest.TestCase):
 
     def test_wall_clock_forward_does_not_end_boost(self):
         g = self.g
-        g.buy_level_boost(2)                             # 300초
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])                             # 300초
         self.wall.t += 3600
         self.mono.t += 10
         self.assertTrue(g.lboost_active())
@@ -538,7 +537,7 @@ class CarryStateTest(unittest.TestCase):
     def test_round_trip_both_boosts(self):
         a, ac, b, bc = self.pair()
         a.buy("boost", "b2")
-        a.buy_level_boost(2)
+        a.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         ac.t += 30
         state = a.carry_state()
         self.assertEqual(state["crop"]["id"], "b2")
@@ -593,15 +592,11 @@ class CarryStateTest(unittest.TestCase):
         b.press(10, bc.t)
         self.assertEqual((b.exp, b.crop_state("데이지")["progress"]), (50, 50))
         self.assertEqual(b.carry_state()["crop"]["id"], "b5")              # 또 업데이트해도 남은 시간 그대로 넘김
-        b.farm["gems"] = 10
-        self.assertEqual(b.buy_level_boost(2), "blocked")                  # 레벨 부스터는 겹치지 않음
         self.assertIsNone(b.price_for("boost", "b2"))                      # 작물 부스트도 사용 중
         bc.t += 110
         self.assertEqual((b.boost_mult(), b.lvl_mult()), (1, 1))
         self.assertEqual(b.pop_expired(), {"boost", "lboost"})
         self.assertIsNone(b.price_for("boost", "b5"))
-        self.assertIsNone(b.buy_level_boost(5))
-        self.assertEqual(b.buy_level_boost(2), "ok")
 
 
 class MacroTest(unittest.TestCase):

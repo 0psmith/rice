@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 
-from ssalmeok.core.balance.boosts import GEM_CHANCE, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import GEM_CHANCE, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates, is_default
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_of, season_reset
 from ssalmeok.core.game import Game
@@ -97,7 +97,7 @@ class GameRatesTest(unittest.TestCase):
         g.count_presses(10)
         self.assertEqual((g.total, g.exp), (10, 20))             # 총 횟수는 그대로, 경험치만 배로
         g.gems = 10
-        self.assertEqual(g.buy_level_boost(LEVEL_BOOSTS[0]["mult"]), "ok")
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         g.count_presses(10)                                     # 레벨 부스터 2배 x 경험치 배율 2
         self.assertEqual((g.total, g.exp), (20, 60))
 
