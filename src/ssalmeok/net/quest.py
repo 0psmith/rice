@@ -4,9 +4,11 @@
   받은 설정은 저장 폴더의 quests.json 에 둡니다 (load_cache / save_cache, 공지 notice.json 과 같은 방식). 받은 적이 없으면 앱 기본값.
 - Quests(client, auth) (로그인한 사람만):
   - state(): {"now", "day", "daily": {퀘스트 id: 받은 때 글자}, "ach": {과제 id: 받은 데까지의 진행도}, "arcade_today": 오늘 판 수,
-    "pending": [{"id", "gems"}] (보석을 아직 농장에 넣었다고 알리지 않은 grant)}. 서버 시각도 맞춥니다.
+    "pending": [{"id", "gems"[, "items"]}] (보석·물건을 아직 농장에 넣었다고 알리지 않은 grant),
+    "progress": {대표·친구 과제 종류: 0 또는 1} (서버가 센 진행도, 이슈 #224. 예전 서버면 빈 dict)}. 서버 시각도 맞춥니다.
     서버에 퀘스트 기능이 없으면(예전 서버) None (조용히 없음).
-  - claim(daily, ach, progress, whole): 받기 -> {"grant": {"id", "gems"} 또는 None, "done": [id], "refused": [{"id", "why"}]}.
+  - claim(daily, ach, progress, whole): 받기 -> {"grant": {"id", "gems"[, "items"]} 또는 None, "done": [id], "refused": [{"id", "why"}]}.
+    items 는 받은 단계의 보상 물건 [{"kind", "id", "n"}] (없으면 칸이 없음, supabase/migrations/20270101000040_quest_items.sql).
     보석 수는 서버가 서버 설정으로 정합니다. progress 는 {과제 id: 앱이 센 진행도} (배경 모음·만렙 찍은 작물 개수만 서버가 씀).
     도전과제는 과제마다 한 단계만 받고, whole 이면([모두 받기]) 쌓인 단계를 모두 받습니다 (p_all, 이슈 #207,
     supabase/migrations/20261231000010_quest_stage.sql).
@@ -16,7 +18,8 @@ import json
 import os
 import time
 
-from ssalmeok.core.balance.quests import QUEST_KEY_BASE
+from ssalmeok.core.balance.arcade import MAIL_ITEM_KINDS, MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
+from ssalmeok.core.balance.quests import QUEST_KEY_BASE, SERVER_KINDS
 from ssalmeok.core.quest import clean_config
 from ssalmeok.net import policy as P
 from ssalmeok.net.client import ApiError, AuthError, OnlineError
@@ -24,6 +27,7 @@ from ssalmeok.net.client import ApiError, AuthError, OnlineError
 CACHE_NAME = "quests.json"
 REFUSED = ("unknown", "hidden", "claimed", "not_done")     # quest_claim 의 refused.why
 IDS_MAX = 64                                               # 한 번에 받을 id 수 (서버와 같음)
+ITEMS_KEEP = 1000                                          # grant 한 줄의 물건 줄 수 상한 (넘는 것은 이상한 답)
 
 
 class QuestError(OnlineError):
@@ -49,6 +53,28 @@ def _whole(v, lo=0):
     if isinstance(v, float) and v.is_integer():
         v = int(v)
     return v if isinstance(v, int) and v >= lo else None
+
+
+def clean_grant_items(v):
+    """grant 의 물건 목록 정리: 규칙에 맞는 줄만 [{"kind", "id", "n"}] (모르는 종류·이상한 줄은 뺌, 받기는 Game.grant).
+    서버가 같은 물건을 합치고 동물은 한 줄에 100마리까지 나누므로 줄 수는 우편보다 많을 수 있음"""
+    out = []
+    for it in v if isinstance(v, list) else []:
+        if not isinstance(it, dict):
+            continue
+        kind, iid, n = it.get("kind"), it.get("id"), _whole(it.get("n"), 1)
+        if kind not in MAIL_ITEM_KINDS or not isinstance(iid, str) or not iid or n is None or n > MAIL_ITEM_N_MAX:
+            continue
+        out.append({"kind": kind, "id": iid, "n": 1 if kind in MAIL_ITEM_ONE else n})
+    return out[:ITEMS_KEEP]
+
+
+def _with_items(grant, raw):
+    """grant dict 에 물건이 있으면 "items" 칸을 붙임 (없으면 예전 모양 그대로 {"id", "gems"})"""
+    items = clean_grant_items(raw)
+    if items:
+        grant["items"] = items
+    return grant
 
 
 def key_of(grant_id):
@@ -113,11 +139,16 @@ def clean_state(d):
         if isinstance(g, dict):
             gid, gems = _whole(g.get("id"), 1), _whole(g.get("gems"))
             if gid is not None and gems is not None:
-                pending.append({"id": gid, "gems": gems})
+                pending.append(_with_items({"id": gid, "gems": gems}, g.get("items")))
+    progress = {}
+    for k, v in (d.get("progress") if isinstance(d.get("progress"), dict) else {}).items():
+        n = _whole(v)
+        if k in SERVER_KINDS and n is not None:
+            progress[k] = n
     day = d.get("day")
     return {"now": P.parse_time(d.get("now")), "day": day if isinstance(day, str) else "",
             "daily": {k: v for k, v in daily.items() if isinstance(k, str)},
-            "ach": ach, "arcade_today": _whole(d.get("arcade_today")) or 0, "pending": pending}
+            "ach": ach, "arcade_today": _whole(d.get("arcade_today")) or 0, "pending": pending, "progress": progress}
 
 
 def clean_claim(d):
@@ -131,7 +162,7 @@ def clean_claim(d):
         gid, gems = _whole(g.get("id"), 1), _whole(g.get("gems"))
         if gid is None or gems is None:
             raise QuestError()
-        grant = {"id": gid, "gems": gems}
+        grant = _with_items({"id": gid, "gems": gems}, g.get("items"))
     done = [x for x in d.get("done") or [] if isinstance(x, str)]
     refused = []
     for r in d.get("refused") or []:

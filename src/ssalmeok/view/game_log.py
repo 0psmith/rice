@@ -145,12 +145,15 @@ def _arcade(d):
 
 
 def _quest(d):
-    """퀘스트 보상 받기 {"grant", "gems", "daily": [id], "ach": {id: [이전 upto, 새 upto]}, "gems_bal": [이전, 이후]}"""
+    """퀘스트 보상 받기 {"grant", "gems", "daily": [id], "ach": {id: [이전 upto, 새 upto]}, "gems_bal": [이전, 이후]
+    [, "items": [{"kind", "id", "n", "got", "why"}]]} (물건은 도전과제 물건 보상, 이슈 #224)"""
     daily = [str(x) for x in d.get("daily") or []]
     ach = d.get("ach") if isinstance(d.get("ach"), dict) else {}
     bits = ([f"일일 {', '.join(daily)}"] if daily else []) +         [f"도전과제 {k} {v[0]:,}→{v[1]:,}" if isinstance(v, list) and len(v) == 2 else f"도전과제 {k}" for k, v in ach.items()]
-    detail = " · ".join(bits + [f"보석 {_pair(d.get('gems_bal'))}"])
-    return f"퀘스트 보상 #{d.get('grant', '?')} · 보석 +{_n(d.get('gems', 0))}", break_long(detail)
+    items = _items_text(d.get("items"))
+    detail = " · ".join(bits + ([items] if items else []) + [f"보석 {_pair(d.get('gems_bal'))}"])
+    head = f"퀘스트 보상 #{d.get('grant', '?')} · 보석 +{_n(d.get('gems', 0))}" + (" · 물건" if items else "")
+    return head, break_long(detail)
 
 
 def _change(d, label):

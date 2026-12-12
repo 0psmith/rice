@@ -1193,6 +1193,7 @@ export class Game {
     }
     if (on.length >= slots) return 'full'
     on.push(aid)
+    this.questSeen(walk ? 'animal_taskbar' : 'animal_screen') // 1회성 도전과제 '… 동물 등록해보기' (이슈 #224)
     return 'on'
   }
 }

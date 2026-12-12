@@ -843,15 +843,20 @@ class Controller(QObject):
             self.quest = quest.QuestService(self, save_dir)
         return self.quest
 
-    def quest_bonus(self, grant_id, gems, detail=None):
-        """퀘스트 보상(grant: 서버가 정한 보석 수)을 한 번만 더함: 농장 arcade.claimed 에 QUEST_KEY_BASE + grant 번호를 적고
-        (Game.mail_bonus, 우편과 같은 칸) 알리고 바로 저장. (더했는지, 저장했는지). 이미 넣은 번호면 (False, 저장했는지 그대로)"""
+    def quest_bonus(self, grant_id, gems, detail=None, items=()):
+        """퀘스트 보상(grant: 서버가 정한 보석 수와 물건 items, 이슈 #224)을 한 번만 더함: 농장 arcade.claimed 에 QUEST_KEY_BASE + grant
+        번호를 적고 (Game.mail_bonus, 우편과 같은 칸·같은 물건 규칙 Game.grant) 알리고 바로 저장. (더했는지, 저장했는지).
+        이미 넣은 번호면 (False, 저장했는지 그대로)"""
         from ssalmeok.net.quest import key_of
         gems0 = self.game.gems
-        if self.game.mail_bonus(key_of(grant_id), gems) is None:
+        res = self.game.mail_bonus(key_of(grant_id), gems, 0, items or ())
+        if res is None:
             return False, not self.unsaved
-        self.emit({"money"}, save_now=True)
+        self.emit({"money"} | {self.GRANT_KINDS[r["kind"]] for r in res if r["got"] and r["kind"] in self.GRANT_KINDS},
+                  save_now=True)
         data = {"grant": grant_id, "gems": gems, "gems_bal": [gems0, self.game.gems]}
+        if res:                                     # 물건마다 실제로 넣은 수와 못 넣은 까닭 (운영 우편 기록과 같은 모양)
+            data["items"] = [{"kind": r["kind"], "id": r["id"], "n": r["n"], "got": r["got"], "why": r["why"]} for r in res]
         detail = detail if isinstance(detail, dict) else {}
         if detail.get("daily"):
             data["daily"] = list(detail["daily"])

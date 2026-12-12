@@ -21,6 +21,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.net.showcase import Showcase
+from ssalmeok.ui.quest import poke as poke_quest
 from ssalmeok.ui.theme.consts import (MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_FRAME_H, PICK_FRAME_W, PICK_H, PICK_IMG,
                                       PICK_TABS, PICK_W)
 from ssalmeok.ui.theme.images import crop_pixmap, frame_pixmap
@@ -222,6 +223,7 @@ class MyPageWindow(RowsMixin, PopupWindow):
                 self.saved = {"crop": res["crop"], "animals": list(res["animals"]), "frame": res.get("frame")}
                 self.draft = fit_pick(self.saved, self.game.farm)
                 self.msg = SAVED_NOTE
+                poke_quest(self.ctl)                # 1회성 도전과제 '대표동물·대표작물 등록, 테두리 적용' (서버가 셈)
             self.refresh_tab(FARM_TAB)
         frames_ok = self.frames_ok
         self.svc.call(lambda: sc.save(pick["crop"], pick["animals"], pick["frame"], frames_ok), done)

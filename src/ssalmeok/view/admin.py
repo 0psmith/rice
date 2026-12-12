@@ -10,6 +10,7 @@ from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, GAME_RANGES
 from ssalmeok.core.balance.gacha import GACHA_COIN_RATIO
 from ssalmeok.core.balance.quests import ACH_STEPS, DAILY_TARGETS, GEMS_RANGE as QUEST_GEMS, LINES_MAX
 from ssalmeok.core.balance.quests import MAX_RANGE as QUEST_MAX, NAME_MAX as QUEST_NAME_MAX
+from ssalmeok.core.balance.quests import ONE_TIME_KINDS, QUEST_ITEM_KINDS, QUEST_ITEMS_MAX
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_RANGES
 from ssalmeok.core.content import KIND_NAMES
 from ssalmeok.core.quest import config_problems
@@ -17,6 +18,7 @@ from ssalmeok.net.admin import (ADMIN_MESSAGES, LATE_SECONDS, RATE_DEFAULT, RATE
                                 SOON_SECONDS)
 from ssalmeok.net.mail import send_problems
 from ssalmeok.view.online import TAMPER_REASONS, day_text, when_text
+from ssalmeok.view import mail as M
 from ssalmeok.view.mail import items_text
 from ssalmeok.view.wrap import break_long
 
@@ -652,7 +654,13 @@ QUEST_DAILY_DESC = "매일 0시(한국 시간)에 새로 시작해요. 정해진
 QUEST_WEEKLY_HEAD = "주간 퀘스트"
 QUEST_WEEKLY_SOON = "주간 퀘스트는 준비 중이에요."
 QUEST_ACH_HEAD = "도전과제"
-QUEST_ACH_DESC = "종류는 정해져 있어요. 단계(간격)마다 보석을 한 번씩 줘요. 최대 0이면 끝없이 이어져요."
+QUEST_ACH_DESC = ("종류는 정해져 있어요. 단계(간격)마다 보석과 보상 물건을 한 번씩 줘요. 최대 0이면 끝없이 이어져요. "
+                  "1회성 과제는 한 번만 받고 도전과제 탭 맨 위에 보여요.")
+QUEST_ONE_TIME = "1회성"
+QUEST_ITEMS_EMPTY = "보상 물건 없음"
+QUEST_ITEM_PICK = "물건 고르기"
+QUEST_ITEM_DONE = "닫기"
+QUEST_ITEM_ADD = "더하기"
 QUEST_ADD = "줄 더하기"
 QUEST_REMOVE = "빼기"
 QUEST_REVERT = "되돌리기"
@@ -671,7 +679,12 @@ QUEST_ACH_NAMES = {         # 도전과제 종류 (ACH_STEPS)
     "animals": "가진 동물 종류", "backgrounds": "가진 배경", "effects": "가진 효과", "crops": "가진 작물",
     "keys": "기능을 켠 뒤 타자 수", "level": "레벨", "auto": "자동 수확 가진 작물", "basket": "바구니 확장 횟수",
     "basket_full": "바구니를 꽉 채움", "crop_levels": "작물 레벨업 합", "crop_max": "만렙 작물 수",
+    "keys_reach": "평생 타자 수 (목표)", "showcase_animal": "대표 동물을 정함", "showcase_crop": "대표 작물을 정함",
+    "frame_set": "테두리를 정함", "animal_screen": "화면 안 동물을 켬", "animal_taskbar": "작업표시줄 동물을 켬",
+    "friend_first": "친구가 생김", "friend_visit": "친구 농장을 봄",
 }
+# 도전과제 보상 물건으로 고를 수 있는 종류 (우편 물건 고르기와 같은 순서)
+QUEST_PICK_KINDS = [k for k in M.PICK_KINDS if k in QUEST_ITEM_KINDS]
 QUEST_TABLE_MAX = {"crop_max": "최대 0이면 작물 표의 작물 수까지"}    # 최대 0(적지 않음)이 끝없음이 아닌 종류 (core/quest.py 의 ach_rows)
 QUEST_SECTION_NAMES = {"daily": "일일", "achievements": "도전과제"}
 
@@ -694,9 +707,48 @@ def quest_type_line(section, line):
     """줄 카드의 설명: '종류 오늘 타자 수 · id keys1 · 목표 1,000~1,000,000' (만렙 작물 수는 뒤에 '최대 0이면 작물 표의 작물 수까지')"""
     lo, hi = quest_range(section, line.get("type"))
     what = "단계" if section == "achievements" else "목표"
+    if section == "achievements" and line.get("type") in ONE_TIME_KINDS:
+        out = f"종류 {quest_type_name(section, line.get('type'))} · id {line.get('id')} · {QUEST_ONE_TIME}"
+        return out + (f" · 목표 {lo:,}~{hi:,}" if lo != hi else "")
     out = f"종류 {quest_type_name(section, line.get('type'))} · id {line.get('id')} · {what} {lo:,}~{hi:,}"
     note = QUEST_TABLE_MAX.get(line.get("type")) if section == "achievements" else None
     return out + (f" · {note}" if note else "")
+
+
+def quest_one_time(row):
+    """1회성 과제 줄인지 (최대 1 고정: 관리 창은 최대 칸 대신 '1회성')"""
+    return row.get("type") in ONE_TIME_KINDS
+
+
+def quest_fixed_step(sec, row):
+    """단계(목표) 칸을 고칠 수 없는 줄 (범위가 한 값: 튜토리얼 1회성 과제)"""
+    lo, hi = quest_range(sec, row.get("type"))
+    return lo == hi
+
+
+def quest_item_line(row):
+    """도전과제 줄의 보상 물건 글 ('동물: 날다람쥐 · 테두리: 무지개', 없으면 '보상 물건 없음')"""
+    return items_text(row.get("items")) or QUEST_ITEMS_EMPTY
+
+
+def quest_can_add_item(row):
+    return len(row.get("items") or []) < QUEST_ITEMS_MAX
+
+
+def quest_add_item(row, kind, id, n):
+    """도전과제 줄에 보상 물건 하나 더함 (같은 것이면 개수를 더함, 우편 물건 고르기와 같은 규칙, QUEST_ITEMS_MAX 줄까지)"""
+    if kind not in QUEST_ITEM_KINDS or not id:
+        return
+    items = M.add_item(row.get("items") or [], kind, id, n)
+    if len(items) <= QUEST_ITEMS_MAX:
+        row["items"] = items
+
+
+def quest_remove_item(row, i):
+    items = list(row.get("items") or [])
+    if 0 <= i < len(items):
+        del items[i]
+        row["items"] = items
 
 
 def quest_draft(cfg):
@@ -710,18 +762,21 @@ def quest_draft(cfg):
             row["hidden"] = bool(row.get("hidden"))
             if sec == "achievements":
                 row["max"] = int(row.get("max") or 0)
+                row["items"] = [dict(it) for it in row.get("items") or []]
             rows.append(row)
         out[sec] = rows
     return out
 
 
 def quest_payload(draft):
-    """초안 -> admin_set_quests 로 보낼 칸 (이름 앞뒤 공백 뺌, 숨김은 참일 때만, 도전과제 최대 0 은 뺌)"""
+    """초안 -> admin_set_quests 로 보낼 칸 (이름 앞뒤 공백 뺌, 숨김은 참일 때만, 도전과제 최대 0·빈 보상 물건은 뺌)"""
     out = {}
     for sec in ("daily", "achievements"):
         rows = []
         for row in draft.get(sec) or []:
-            line = {k: v for k, v in row.items() if k not in ("hidden", "max")}
+            line = {k: v for k, v in row.items() if k not in ("hidden", "max", "items")}
+            if sec == "achievements" and row.get("items"):
+                line["items"] = [dict(it) for it in row["items"]]
             line["name"] = str(row.get("name") or "").strip()
             if sec == "achievements" and int(row.get("max") or 0) > 0:
                 line["max"] = int(row["max"])
@@ -773,6 +828,8 @@ def quest_problems(draft):
             top = int(row.get("max") or 0)
             if sec == "achievements" and top and not QUEST_MAX[0] <= top <= QUEST_MAX[1]:
                 out.append(f"{where}: 최대 단계는 0(끝없음) 또는 {QUEST_MAX[0]:,}~{QUEST_MAX[1]:,}이에요.")
+            if sec == "achievements" and len(row.get("items") or []) > QUEST_ITEMS_MAX:
+                out.append(f"{where}: 보상 물건은 {QUEST_ITEMS_MAX}개까지예요.")
     if not out:
         out = config_problems(quest_payload(draft))
     return out

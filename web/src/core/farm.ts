@@ -68,7 +68,7 @@ export interface Boosts {
 }
 
 /** 퀘스트 진행도 (이슈 #160·#161, 파이썬 core/farm.py 'quest'). day 날짜(한국 시간)에 센 수 n (gacha 뽑은 횟수, harvest 바구니에 담은 수,
- * sell 판매 동작 수), 그날 처음 본 counts.keys (keys0), 평생 표시 seen (auto, basket_full) */
+ * sell 판매 동작 수), 그날 처음 본 counts.keys (keys0), 평생 표시 seen (auto, basket_full, animal_screen, animal_taskbar) */
 export interface Quest {
   day: string
   keys0: number

@@ -8,7 +8,10 @@
 - 받은 기록(오늘 받은 일일 id, 도전과제마다 받은 데까지의 진행도 upto)과 보석 수는 서버가 정합니다(quest_state·quest_claim).
   여기서는 화면에 보일 진행도·받을 단계와 빨간 점만 계산합니다. 서버 확인은 같은 규칙을 SQL 로 합니다(private.ach_progress).
 - 도전과제 [수령]은 한 번에 한 단계, [모두 받기]는 과제마다 쌓인 단계를 모두 한 번에 받습니다(이슈 #207). ach_steps 의 gems·upto 가
-  한 단계, gems_all·upto_all 이 쌓인 단계 전부이고, 서버 quest_claim 의 p_all 이 같은 차이입니다."""
+  한 단계, gems_all·upto_all 이 쌓인 단계 전부이고, 서버 quest_claim 의 p_all 이 같은 차이입니다.
+- 도전과제 줄의 보상 물건 items (이슈 #224, 운영 우편 물건과 같은 모양)는 단계마다 보석과 같이 받습니다(받기는 Game.grant).
+  1회성 과제(ONE_TIME_KINDS)는 최대 1단계이고 ach_rows 가 맨 위에 둡니다. 대표·친구 과제(SERVER_KINDS)의 진행도는
+  서버가 세어 quest_state 의 progress 로 알려 주므로 부르는 쪽이 server 로 넘깁니다."""
 import copy
 import re
 
@@ -16,10 +19,13 @@ from ssalmeok.core.balance.basket import BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
+from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX,
-                                          MAX_RANGE, NAME_MAX)
+                                          MAX_RANGE, NAME_MAX, ONE_TIME_KINDS, QUEST_ITEM_KINDS, QUEST_ITEMS_MAX,
+                                          SERVER_KINDS)
 
 ID_RE = re.compile(ID_PATTERN)
+ITEM_ID_RE = re.compile(r"[a-z0-9_]{1,32}")         # 보상 물건 id (운영 우편 물건 id 와 같은 모양, 빈 글자는 안 됨)
 SECTIONS = ("daily", "weekly", "achievements")      # 설정의 칸. weekly 는 아직 쓰지 않음(창에 '준비 중'), 일일과 같은 규칙으로 정리
 
 
@@ -32,10 +38,31 @@ def _int_in(v, lo, hi):
     return int(v)
 
 
+def clean_items(items):
+    """도전과제 보상 물건 목록을 정리한 새 목록 (이상하면 None, 빈 목록이면 []). 서버 private.quest_items_ok 와 같은 규칙:
+    목록이고 QUEST_ITEMS_MAX 줄까지, 줄마다 칸이 정확히 kind·id·n, kind 는 QUEST_ITEM_KINDS, id 는 1~32자의 [a-z0-9_],
+    n 은 1~MAIL_ITEM_N_MAX 정수이고 한 번만 의미가 있는 종류(스킨·효과·테두리)는 1."""
+    if not isinstance(items, list) or len(items) > QUEST_ITEMS_MAX:
+        return None
+    out = []
+    for it in items:
+        if not isinstance(it, dict) or set(it) != {"kind", "id", "n"}:
+            return None
+        kind, iid = it["kind"], it["id"]
+        if kind not in QUEST_ITEM_KINDS or not isinstance(iid, str) or not ITEM_ID_RE.fullmatch(iid):
+            return None
+        n = _int_in(it["n"], 1, 1 if kind in MAIL_ITEM_ONE else MAIL_ITEM_N_MAX)
+        if n is None:
+            return None
+        out.append({"kind": kind, "id": iid, "n": n})
+    return out
+
+
 def clean_line(section, line):
     """설정 한 줄을 정리한 새 dict (이상하면 None). section: 'daily' / 'weekly' / 'achievements'.
     모든 칸이 있어야 하고(id, type, name, 그리고 일일은 target, 도전과제는 step, gems), hidden 은 참/거짓(선택, 참일 때만 남김),
-    도전과제의 max 는 선택(MAX_RANGE). 모르는 칸은 조용히 뺍니다. 서버 private.quest_line 과 같은 규칙."""
+    도전과제의 max 는 선택(MAX_RANGE, 1회성 종류는 늘 1), 도전과제의 items 는 선택(clean_items, 빈 목록이면 뺌).
+    모르는 칸은 조용히 뺍니다. 서버 private.quest_line 과 같은 규칙."""
     if not isinstance(line, dict):
         return None
     lid, kind, name = line.get("id"), line.get("type"), line.get("name")
@@ -58,6 +85,14 @@ def clean_line(section, line):
         if top is None:
             return None
         out["max"] = top
+    if ach and kind in ONE_TIME_KINDS:
+        out["max"] = 1                      # 1회성: 한 번만 받음
+    if ach and "items" in line and line["items"] is not None:
+        items = clean_items(line["items"])
+        if items is None:
+            return None
+        if items:
+            out["items"] = items
     hidden = line.get("hidden", False)
     if not isinstance(hidden, bool):
         return None
@@ -191,8 +226,9 @@ def crop_count(farm):
     return sum(1 for c in CROPS if not c.get("hidden") or c["name"] in owned)
 
 
-def ach_progress(kind, farm, has_art=None):
+def ach_progress(kind, farm, has_art=None, server=None):
     """도전과제 종류의 진행도 (농장 값에서). 서버 private.ach_progress 와 같은 계산이고, 다른 곳은:
+    대표·친구 과제(SERVER_KINDS)는 server(서버 quest_state 의 progress: 종류 -> 수, 로그인 전이면 없음)의 값 (없으면 0).
     backgrounds 는 has_art(스킨 id -> 배경 그림이 있는지, 화면이 줌)가 있으면 가진 스킨 중 배경이 있는 것만 셉니다(설정 창 배경 탭과 같은 기준).
     없으면 기본 스킨을 뺀 가진 스킨 수(서버가 보는 상한과 같음).
     crop_max 는 지금 작물 표의 만렙(레벨표 길이)에 닿은 작물 수 (서버는 앱이 보낸 수와 서버가 센 수 중 작은 쪽). 모르는 종류는 0."""
@@ -221,6 +257,16 @@ def ach_progress(kind, farm, has_art=None):
     if kind in ("auto", "basket_full"):
         seen = quest_of(farm).get("seen", [])
         return 1 if kind in seen or (kind == "auto" and farm.get("auto")) else 0
+    if kind == "keys_reach":
+        c = farm.get("counts")
+        return c.get("keys", 0) if isinstance(c, dict) else 0
+    if kind in ("animal_screen", "animal_taskbar"):     # 켠 적 있음 (Game.toggle_animal 이 남김) 또는 지금 켜 둔 동물이 있음
+        seen = quest_of(farm).get("seen", [])
+        on = farm.get("animal_on" if kind == "animal_screen" else "walk_on")
+        return 1 if kind in seen or (isinstance(on, list) and on) else 0
+    if kind in SERVER_KINDS:
+        v = (server or {}).get(kind, 0)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
     return 0
 
 
@@ -244,37 +290,40 @@ def ach_steps(line, progress, upto=0):
             "gems_all": ready * line["gems"], "upto_all": max(upto, top * step) if ready else upto}
 
 
-def ach_rows(cfg, farm, upto=None, has_art=None):
-    """화면에 보일 도전과제 줄 (숨긴 줄은 뺌): {"id", "type", "name", "step", "gems", "max", "progress"} + ach_steps 의 값.
-    upto: 과제 id -> 받은 데까지의 진행도 (서버 quest_state 의 ach, 없으면 0).
+def ach_rows(cfg, farm, upto=None, has_art=None, server=None):
+    """화면에 보일 도전과제 줄 (숨긴 줄은 뺌): {"id", "type", "name", "step", "gems", "max", "progress", "items", "one_time"}
+    + ach_steps 의 값. items 는 한 단계의 보상 물건(없으면 빈 목록), one_time 은 1회성 과제. 1회성 과제가 맨 위 (각각은 설정 순서).
+    upto: 과제 id -> 받은 데까지의 진행도 (서버 quest_state 의 ach, 없으면 0). server: 서버가 센 진행도 (ach_progress).
     만렙 찍은 작물 개수(crop_max)는 max 를 적지 않았으면 지금 작물 표의 작물 수(crop_count) // step 을 최대 단계로 씁니다."""
     upto = upto or {}
     out = []
     for line in cfg.get("achievements", []):
         if line.get("hidden"):
             continue
-        p = ach_progress(line["type"], farm, has_art)
+        p = ach_progress(line["type"], farm, has_art, server)
         if line["type"] == "crop_max" and line.get("max") is None:
             line = dict(line, max=crop_count(farm) // line["step"])    # 단계 간격이 2 면 작물 수의 절반 단계
             if line["max"] < 1:                 # 작물 수가 단계 간격보다 적음 (있을 수 없지만): 끝없음과 같게
                 line.pop("max")
         row = {"id": line["id"], "type": line["type"], "name": line["name"], "step": line["step"], "gems": line["gems"],
-               "max": line.get("max"), "progress": p}
+               "max": line.get("max"), "progress": p, "items": copy.deepcopy(line.get("items", [])),
+               "one_time": line["type"] in ONE_TIME_KINDS}
         row.update(ach_steps(line, p, max(0, int(upto.get(line["id"], 0) or 0))))
         out.append(row)
+    out.sort(key=lambda r: not r["one_time"])          # 안정 정렬: 1회성 과제가 맨 위, 나머지는 설정 순서
     return out
 
 
-def ready_ids(cfg, farm, today, claimed=(), upto=None, logged_in=False, arcade_today=0, has_art=None):
+def ready_ids(cfg, farm, today, claimed=(), upto=None, logged_in=False, arcade_today=0, has_art=None, server=None):
     """지금 받을 수 있는 (일일 id 목록, 도전과제 id 목록). [모두 받기]와 빨간 점이 씀"""
     daily = [r["id"] for r in daily_rows(cfg, farm, today, claimed, logged_in, arcade_today) if r["ready"]]
-    ach = [r["id"] for r in ach_rows(cfg, farm, upto, has_art) if r["ready"]]
+    ach = [r["id"] for r in ach_rows(cfg, farm, upto, has_art, server) if r["ready"]]
     return daily, ach
 
 
-def has_badge(cfg, farm, today, claimed=(), upto=None, logged_in=False, arcade_today=0, has_art=None):
+def has_badge(cfg, farm, today, claimed=(), upto=None, logged_in=False, arcade_today=0, has_art=None, server=None):
     """받을 것이 하나라도 있으면 True (대메뉴 도전과제 버튼·펼침 판의 빨간 점). 받기는 로그인해야 하므로 로그인하지 않았으면 False."""
     if not logged_in:
         return False
-    daily, ach = ready_ids(cfg, farm, today, claimed, upto, logged_in, arcade_today, has_art)
+    daily, ach = ready_ids(cfg, farm, today, claimed, upto, logged_in, arcade_today, has_art, server)
     return bool(daily or ach)

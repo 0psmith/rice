@@ -14,10 +14,11 @@ import re
 import unittest
 
 from ssalmeok.core.balance import level_design
+from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX, MAX_RANGE,
-                                          NAME_MAX)
+                                          NAME_MAX, ONE_TIME_KINDS, QUEST_ITEM_KINDS, QUEST_ITEMS_MAX, SERVER_KINDS)
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent.parent / "supabase" / "migrations"
 LEVEL_FN = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+private\.level_table\s*\(\s*\)", re.I)
@@ -106,6 +107,23 @@ class ServerRulesTest(unittest.TestCase):
         self.assertIn(f"private.quest_int(l -> 'max', {MAX_RANGE[0]}, {MAX_RANGE[1]})", line, "최대 단계 범위가 서버와 달라요")
         clean = server_fn_body("quest_clean") or ""
         self.assertIn(f"jsonb_array_length(kept) >= {LINES_MAX}", clean, "일일 줄 수 한도가 서버와 달라요")
+
+    def test_quest_kinds_match_server(self):
+        """1회성·서버 기록 종류와 도전과제 보상 물건 규칙 (이슈 #224, 20270101000040_quest_items.sql)"""
+        def arr(name):
+            body = server_fn_body(name) or ""
+            m = re.search(r"array\s*\[(.*?)\]", body, re.S)
+            return tuple(re.findall(r"'(\w+)'", m.group(1))) if m else None
+        self.assertEqual(arr("quest_one_time_kinds"), ONE_TIME_KINDS, "1회성 과제 종류가 서버와 달라요")
+        self.assertEqual(arr("quest_server_kinds"), SERVER_KINDS, "서버 기록으로 세는 종류가 서버와 달라요")
+        items = server_fn_body("quest_items_ok") or ""
+        kinds = re.search(r"not in \(([^)]*)\)", items)
+        self.assertIsNotNone(kinds, "private.quest_items_ok 의 종류 목록을 찾지 못했어요")
+        self.assertEqual(tuple(re.findall(r"'(\w+)'", kinds.group(1))), QUEST_ITEM_KINDS, "보상 물건 종류가 서버와 달라요")
+        self.assertIn(f"jsonb_array_length(p_items) <= {QUEST_ITEMS_MAX}", items, "보상 물건 줄 수가 서버와 달라요")
+        self.assertIn(f"then {MAIL_ITEM_N_MAX} else 1", items, "보상 동물 수 한도가 서버와 달라요")
+        self.assertEqual(set(QUEST_ITEM_KINDS) - {"animal"}, set(QUEST_ITEM_KINDS) & set(MAIL_ITEM_ONE),
+                         "동물이 아닌 보상 물건은 한 번만 의미가 있어야 해요 (서버는 n 을 1로 봄)")
 
     def test_crop_level_max_matches_app(self):
         body = server_fn_body("crop_level_max")
