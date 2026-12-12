@@ -120,8 +120,11 @@ class MainWindow(QWidget):
         self.apply_style()
         self.restore_pos()
         self.refresh_all()
+        self.topbar_off = self.ctl.topbar_hidden()
+        self.topbar.setVisible(not self.topbar_off)  # 상단 바를 숨기는 설정이면 높이를 재기 전에 숨김
         self.normal_h, self.mini_h = self.measure_heights()
         self.sync_mini_crops()
+        self.sync_crops()
         self.refit()
         self.ctl.changed.connect(self.on_changed)
         self.ctl.suspect_changed.connect(lambda _on: self.sync_suspect())
@@ -186,9 +189,14 @@ class MainWindow(QWidget):
         self.mail_fx = MailFx(self.normal_page, self.topbar.buttons["mail"], self.open_mailbox)    # 새 우편: 버튼 튀기 + 말풍선
         self.menu_panel = MenuPanel(self, self.run_menu)     # 대메뉴 펼침 판 (대메뉴 버튼을 누르면 버튼 아래에 뜸)
         self.strip = CardStrip()                    # 작물 카드 영역 (휠 / 아래 막대로 좌우로 넘김)
-        nl.addWidget(pad(self.strip, 12, 10, 12, 0))
+        self.crop_parts = [pad(self.strip, 12, 10, 12, 0)]
         self.hbar = HBar(self.strip.horizontalScrollBar())
-        nl.addWidget(pad(self.hbar, 12, 2, 34, 10))
+        self.crop_parts.append(pad(self.hbar, 12, 2, 34, 10))
+        for part in self.crop_parts:                # 작물 칸을 숨겨도 그 자리는 그대로 남김 (창 크기가 안 변함, view/hide.py)
+            sp = part.sizePolicy()
+            sp.setRetainSizeWhenHidden(True)
+            part.setSizePolicy(sp)
+            nl.addWidget(part)
         self.animals = AnimalStrip(self.game, self.assets)    # 화면 안 동물 줄 (동물이 없어도 자리는 그대로)
         nl.addWidget(pad(self.animals, 12, 0, 12, 6))
         lay.addWidget(self.normal_page)
@@ -252,6 +260,9 @@ class MainWindow(QWidget):
             self.sync_walkers()
         if full or kinds & {"settings", "crops"}:
             self.sync_mini_crops()
+            self.sync_crops()
+        if full or "settings" in kinds:
+            self.sync_topbar()
         if full or "online" in kinds:
             self.sync_online()
         if (full or kinds & {"money", "crops", "animals", "cosmetics", "online"}) and getattr(self, "quest_dot", None) is not None:
@@ -344,6 +355,36 @@ class MainWindow(QWidget):
     def sync_mini_crops(self):
         """미니 작물 칸 보이기: 자동 수확이 있을 때만 끌 수 있음 (창 크기는 그대로)"""
         self.mini_page.set_crops_shown(self.ctl.mini_crops_shown())
+
+    def sync_crops(self):
+        """기본 화면 작물 칸 숨기기 (설정 hide_crops, 자동 수확이 있을 때만): 칸·아래 막대만 감추고 자리와 창 크기는 그대로"""
+        hide = self.ctl.crops_hidden()
+        for part in self.crop_parts:
+            part.setVisible(not hide)
+
+    def sync_topbar(self):
+        """기본 화면 상단 바 숨기기 (설정 hide_topbar): 바가 빠진 만큼 창 높이가 줄어듦. 메뉴는 우클릭 메뉴(build_menu)로 엶.
+        높이는 글꼴마다 가장 큰 값으로 고정하므로 다시 잼."""
+        off = self.ctl.topbar_hidden()
+        if off == self.topbar_off:
+            return
+        self.topbar_off = off
+        self.menu_panel.close()
+        self.mail_fx.dismiss()                   # 새 우편 말풍선은 우편함 버튼 아래에 붙으므로
+        hide_all()
+        self.topbar.setVisible(not off)
+        self.normal_h, self.mini_h = self.measure_heights()
+        if not self.mini:
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)
+        self.refit()
+        self.backdrop.place()
+
+    def note_anchor(self):
+        """짧은 안내 말풍선을 붙일 곳: 작물 칸 (숨겼으면 기본 화면 전체, 미니는 미니 화면)"""
+        if self.mini:
+            return self.mini_page
+        return self.normal_page if self.ctl.crops_hidden() else self.strip
 
     def sync_animals(self):
         """켜 둔 동물(animal_on)을 기본 화면 동물 줄에 맞춥니다. 줄을 끄면 동물만 사라지고 창 크기는 그대로.
@@ -579,7 +620,7 @@ class MainWindow(QWidget):
         """짧은 안내(controller.note)를 말풍선 창으로 잠깐 보입니다: 마우스 아래 위젯(누른 수확 버튼 등) 위, 없으면 작물 칸 위."""
         w = QApplication.widgetAt(QCursor.pos())
         if w is None or not (w is self or self.isAncestorOf(w)):
-            w = self.mini_page if self.mini else self.strip
+            w = self.note_anchor()
         show_note(w, text)
 
     def open_gacha(self, tab=None):
@@ -765,7 +806,7 @@ class MainWindow(QWidget):
         for w in (self.mailbox_win, self.arcade_win):
             if w is not None and w.isVisible():
                 return
-        if self.mini or self.topbar.buttons["mail"].isHidden():
+        if self.mini or self.topbar.isHidden() or self.topbar.buttons["mail"].isHidden():
             return
         self.mail_fx.announce(*mail_bubble(text))
 
@@ -845,8 +886,8 @@ class MainWindow(QWidget):
     def build_menu(self):
         """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
         (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다.
-        순서: 대메뉴 > / 항상 위에 표시 / 설정 | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
-        미니 화면으로 / 최소화 | 디버그(디버그 모드) | 종료"""
+        순서: 대메뉴 > / 항상 위에 표시 / 설정 (/ 상단 바를 숨겼을 때만 레벨 표) | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
+        미니 화면으로 / 최소화 (/ 상단 바를 숨겼을 때만 닫기) | 디버그(디버그 모드) | 종료"""
         menu = QMenu(self)
         sub = menu.addMenu("대메뉴")
         for item in self.menu_entries():
@@ -859,6 +900,8 @@ class MainWindow(QWidget):
         top.setChecked(self.ctl.switch("topmost"))
         top.triggered.connect(lambda on: self.ctl.set_switch("topmost", on))
         menu.addAction("설정", lambda: self.open_settings())
+        if self.topbar_off and not self.mini:       # 상단 바를 숨기면 그 바에서만 열던 것도 여기서 엶 (이슈 #223)
+            menu.addAction("레벨 표", lambda: self.open_levels())
         # 레벨 표·작물 레벨 표는 뺌 (주인 결정): 레벨 표는 상단 바·미니의 레벨을, 작물 레벨 표는 기본 화면 카드 이름을 눌러 엶
         svc = self.online
         mail = bool(svc is not None and svc.enabled and svc.logged_in and self.ctl.arcade is not None)
@@ -875,6 +918,8 @@ class MainWindow(QWidget):
         to_mini = not self.mini
         menu.addAction("미니 화면으로" if to_mini else "기본 화면으로", lambda: self.set_mode(to_mini))
         menu.addAction("최소화", lambda: self.showMinimized())
+        if self.topbar_off and not self.mini:       # 상단 바의 [닫기] 자리: 트레이로 보내거나 끔 (설정 close_to_tray 대로)
+            menu.addAction("닫기", lambda: self.close())
         if self.debug:
             menu.addSeparator()
             menu.addAction("디버그", lambda: self.open_debug())
@@ -926,7 +971,7 @@ class MainWindow(QWidget):
         if not self.load_note:
             return
         note, self.load_note = self.load_note, ""
-        show_note(self.mini_page if self.mini else self.strip, note, LOAD_NOTE_MS)
+        show_note(self.note_anchor(), note, LOAD_NOTE_MS)
 
     def restart_for_update(self, exe):
         """업데이트로 exe를 바꾼 뒤: 저장하고, 새 exe를 띄우고, 이 프로그램은 끝냄 (새 exe는 이 프로세스가 끝나기를 기다렸다가 켜짐)"""

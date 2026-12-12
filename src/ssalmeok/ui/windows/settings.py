@@ -25,7 +25,8 @@ from ssalmeok.view.cosmetics import (OWNED_EMPTY, font_state, owned_effects, own
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view import elevation as elevation_text
-from ssalmeok.view import scale, tray
+from ssalmeok.view import hide, scale, tray
+from ssalmeok.view.hide import crops_can_hide
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
 MY_ANIMALS_TAB = MYPAGE_TABS.index("내동물")    # 마이페이지 '내동물' 탭 번호 (동물 고르기, 이슈 #158)
@@ -106,6 +107,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     "끄면 미니 화면에서 작물 칸이 사라져요 (수확은 자동으로 계속 · 창 크기는 그대로)" if can
                     else "자동 수확을 사면 쓸 수 있어요",
                     ctl.mini_crops_shown(), lambda on: ctl.set_switch("mini_crops", on), can)
+        self.fill_hide(lay)
         self.fill_card_clear(lay)
         self.fill_ui_scale(lay)
         self.fill_autostart(lay)
@@ -115,6 +117,15 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.fill_monitors(lay)
         self.fill_update(lay)
         self.fill_online(lay)
+
+    def fill_hide(self, lay):
+        """기본 화면 숨기기 (view/hide.py, 이슈 #223): 작물 칸(자동 수확을 산 뒤에만)과 상단 메뉴 줄"""
+        ctl = self.ctl
+        can = crops_can_hide(ctl.game.farm)
+        self.toggle(lay, hide.CROPS_NAME, hide.crops_desc(ctl.game.farm), ctl.crops_hidden(),
+                    lambda on: ctl.set_switch(hide.CROPS_KEY, on), can)
+        self.toggle(lay, hide.TOPBAR_NAME, hide.TOPBAR_DESC, ctl.topbar_hidden(),
+                    lambda on: ctl.set_switch(hide.TOPBAR_KEY, on))
 
     def fill_walk_taskbar(self, lay):
         """작업표시줄(Mac 은 Dock 위) 동물 창을 이 컴퓨터에서 켜고 끄기 (컴퓨터마다 따로, 이슈 #133).
