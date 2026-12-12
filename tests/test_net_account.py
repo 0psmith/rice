@@ -7,7 +7,8 @@ from net_fake import FakeSupabase
 
 from ssalmeok.net.account import Account, AccountError, check_nickname
 from ssalmeok.net.client import ApiError, AuthError, Client
-from ssalmeok.net.social import Social, clean_my_periods, clean_period_row, parse_day, split_friendships
+from ssalmeok.core.farm import COUNT_MAX
+from ssalmeok.net.social import Social, clean_card, clean_my_periods, clean_period_row, parse_day, split_friendships
 
 KEY = "sb_publishable_test"
 
@@ -205,6 +206,37 @@ class FriendsSplitTest(unittest.TestCase):
         self.assertEqual([i["user_id"] for i in got["incoming"]], ["b"])
         self.assertEqual([i["user_id"] for i in got["outgoing"]], ["c"])
         self.assertEqual(split_friendships([], "me"), {"friends": [], "incoming": [], "outgoing": []})
+
+
+class CleanCardTest(unittest.TestCase):
+    """friend_farm 의 농장 카드 칸 읽기 (20270101000020_friend_card.sql, 이슈 #210)"""
+    NEW = {"level": 7, "keys_all": 12345, "clicks_all": 67, "crop_count": 4, "animal_count": 3, "skin_count": 2,
+           "effect_count": 1, "animals": ["cat", "dog", "fox"]}
+
+    def test_new_server(self):
+        self.assertEqual(clean_card(self.NEW), {"keys_all": 12345, "clicks_all": 67, "crop_count": 4, "animal_count": 3,
+                                                "skin_count": 2, "effect_count": 1})
+
+    def test_old_server_is_none(self):
+        """새 칸이 하나도 없으면 예전 서버: None (화면은 예전 카드)"""
+        old = {"level": 4, "total": 100, "animal_count": 2, "animals": ["cat"], "skin": "green", "prestige": 0}
+        self.assertIsNone(clean_card(old))
+        for bad in (None, [], "x", 3):
+            self.assertIsNone(clean_card(bad))
+
+    def test_bad_values_become_zero(self):
+        d = dict(self.NEW, keys_all=-1, clicks_all=1.5, crop_count="4", skin_count=True, effect_count=COUNT_MAX + 1)
+        got = clean_card(d)
+        self.assertEqual((got["keys_all"], got["clicks_all"], got["crop_count"], got["skin_count"], got["effect_count"]),
+                         (0, 0, 0, 0, 0))
+        self.assertEqual(clean_card(dict(self.NEW, keys_all=COUNT_MAX))["keys_all"], COUNT_MAX)
+
+    def test_partial_and_animal_fallback(self):
+        """새 칸이 일부만 와도 카드로 읽고 없는 칸은 0, 동물 수가 이상하면 받은 동물 목록 길이"""
+        got = clean_card({"keys_all": 9, "animals": ["cat", "dog"], "animal_count": None})
+        self.assertEqual(got, {"keys_all": 9, "clicks_all": 0, "crop_count": 0, "animal_count": 2,
+                               "skin_count": 0, "effect_count": 0})
+        self.assertEqual(clean_card({"keys_all": 9, "animals": "cat"})["animal_count"], 0)
 
 
 class SocialTest(Base):

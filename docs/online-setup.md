@@ -67,6 +67,7 @@ npx supabase db push                                    # migrations 폴더의 S
 > (2026-12-06, 2.9.0 게시 뒤: 바구니 결정 D9에 따라 `app_config`의 `min_app_version`을 `2.9.0`으로 올렸습니다. 2.9.0보다 낮은 앱은 온라인 기록 올리기가 막히고 업데이트 안내를 봅니다.)
 > (2026-12-08, 2.13.0 게시: 태그 직전에 `20261229000000_level_design_v2.sql`, `20261230000000_showcase.sql`, `20261231000000_quests.sql`, `20261231000001_arcade_no_gems.sql`, `20261231000002_prestige.sql`, `20261231000003_drop_old_crop_row.sql`을 실제 서버에 적용했습니다(로컬 pgTAP 955개 통과 뒤). 빌드가 끝난 뒤 `app_config`의 `min_app_version`을 `2.9.0`에서 `2.13.0`으로 올렸습니다(예전 앱이 `life`·`table`·`quest`·`rent`·`prestige` 칸을 지우지 않게). 이 PC는 IPv6가 안 돼 `--db-url`로 IPv4 세션 풀러(`aws-1-ap-northeast-2.pooler.supabase.com:5432`, 사용자 `postgres.<프로젝트-id>`)를 썼습니다.)
 > (2026-12-12: `20270101000000_full_reset.sql`(관리자 전체 초기화 `admin_full_reset`, 예전 `admin_start_season` 지움, 이슈 #219)이 새로 생겼습니다. 이 마이그레이션은 **올리기만 해서는 아무 기록도 바꾸지 않고**, 관리 창 초기화 탭에서 [전체 초기화]를 눌렀을 때만 모든 기록을 새 농장으로 바꿉니다. 이 기능이 든 앱을 게시하기 전에 올립니다. 올리면 예전 관리 창의 시즌 탭 [새 시즌 시작]은 함수를 찾지 못한다는 오류를 보입니다.)
+> (2026-12-13: `20270101000020_friend_card.sql`(친구 농장 카드, 이슈 #210)이 새로 생겼습니다. `friend_farm`이 `keys_all`·`clicks_all`(평생 타자·클릭, 이제 친구에게 보임)과 `crop_count`·`skin_count`·`effect_count`를 더 돌려줍니다. 예전 칸은 그대로라 예전 앱도 그대로 읽습니다. 다음 게시 때 올립니다. 올리기 전에는 새 앱의 친구 농장 보기가 예전 요약 카드로 보입니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -334,7 +335,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `remove_friend(other uuid)` | 없음. 보낸 요청 취소도 이것으로 하고, 관계가 없어도 오류가 나지 않음 |
 | `my_friends()` | `[{id, user_id, nickname, status, direction, created_at}]`. `direction`은 `friend`/`incoming`/`outgoing` |
 | `leaderboard(scope text, lim int = 50)` | `[{rank, user_id, nickname, level, total, animal_count, skin}]`. 레벨·총 입력 순, 같으면 같은 `rank`. `lim`은 1~100 |
-| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`day_*`·`keys_all`·`clicks_all` 칸은 뺌). 기록이 없으면 `null`. `animals`는 대표 동물 중 아직 가진 것(고른 순서), 대표가 없으면 가진 동물 앞의 5마리. `showcase`는 대표를 정한 적이 없으면 `null`, 있으면 `{crop(아직 가진 대표 작물 또는 null), crop_level, animals}`(`20261230000000_showcase.sql`) |
+| `friend_farm(other uuid)` | `stats` 줄 JSON 객체(`day_*` 칸은 뺌). `keys_all`·`clicks_all`(평생 타자·클릭)과 서버 기록의 `crop_count`·`skin_count`·`effect_count`(친구 농장 카드, `20270101000020_friend_card.sql`, 그 전에는 `keys_all`·`clicks_all`도 뺐음). 기록이 없으면 `null`. `animals`는 대표 동물 중 아직 가진 것(고른 순서), 대표가 없으면 가진 동물 앞의 5마리. `showcase`는 대표를 정한 적이 없으면 `null`, 있으면 `{crop(아직 가진 대표 작물 또는 null), crop_level, animals}`(`20261230000000_showcase.sql`) |
 | `set_showcase(p_crop text = null, p_animals text[] = '{}')` | `{crop, animals}`. 마이페이지 대표 작물 하나·대표 동물 5마리까지. 서버 기록(`saves.farm`)에 있는 것만(작물은 가졌는지만 보고 만렙은 앱이 확인). 둘 다 비우면 줄을 지움(정하지 않은 것과 같음). 프로필이 있어야 함 |
 | `my_showcase()` | `{crop, animals}`. 정한 적이 없으면 `{crop: null, animals: []}` |
 | `push_presses(p_device_id text, p_device_name text, p_presses bigint, p_clicks bigint, p_seq bigint = null, p_gems bigint = 0)` | `{presses, clicks, gems, seq, applied}`: 이 기기의 누적. `p_seq`가 이미 받은 번호 이하면 더하지 않고(보석도) `applied: false`. 한 번에 키 입력 200000, 클릭 20000, 보석 100까지. `p_gems`를 모르는 예전 앱의 호출도 그대로 됨 |

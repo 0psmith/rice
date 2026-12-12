@@ -1,8 +1,9 @@
 """쌀먹 Qt - 친구 (이슈 #158): 마이페이지 '친구' 탭(FriendsTab)과, 순위 창·친구 탭이 같이 쓰는 다른 사람 농장 요약(farm_card).
 친구 탭: 닉네임으로 찾아 친구 요청(자동완성), 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기).
 예전 친구·순위 창의 '친구' 탭을 옮긴 것이고, 순위 창(ui/windows/social.py)에는 순위만 남았습니다.
-농장 요약은 레벨·총 입력·스킨과, 그 사람이 마이페이지에서 정한 대표 작물·대표 동물(최대 5, 이슈 #156) 그림입니다.
-대표를 정하지 않았으면 가진 동물 앞 5마리 (view.mypage.other_farm).
+농장 보기는 그 사람이 마이페이지 '내 농장'에서 보는 카드 그대로입니다 (ui/windows/farm_card.py 의 FarmCard, 이슈 #210:
+스킨 배경, 두 칸 요약, 대표 동물·대표 작물. 글자는 view.mypage.friend_card). 대표 동물을 정하지 않았으면 가진 동물 앞 5마리
+(view.mypage.other_farm). 서버에 카드 칸이 없으면(예전 서버) 예전 요약(레벨·총 입력·스킨·동물 줄, legacy_card).
 로그인 전·온라인 꺼짐·닉네임 전이면 안내와 [계정 창 열기]만. 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -11,8 +12,9 @@ from ssalmeok.ui.theme.consts import FARM_ANIMAL
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.nickname import NicknameEdit
-from ssalmeok.view.mypage import (FRIENDS_LOGIN, FRIENDS_NEED_PROFILE, FRIENDS_OFF, crop_label, other_animal_head,
-                                  other_farm)
+from ssalmeok.ui.windows.farm_card import FarmCard
+from ssalmeok.view.mypage import (FRIENDS_LOGIN, FRIENDS_NEED_PROFILE, FRIENDS_OFF, crop_label, friend_card,
+                                  other_animal_head, other_farm)
 from ssalmeok.view.online import animal_name, farm_lines
 
 
@@ -30,7 +32,17 @@ def animal_picture(win, aid, size=FARM_ANIMAL):
 
 
 def farm_card(win, farm, on_close):
-    """보고 있는 농장 요약 카드. farm: {"user_id", "nickname", "data"(friend_farm 결과, 없으면 None)}"""
+    """보고 있는 농장 카드. farm: {"user_id", "nickname", "data"(friend_farm 결과, 없으면 None)}.
+    서버가 카드 칸을 주면 그 친구의 '내 농장' 카드와 같은 FarmCard (이슈 #210), 아니면(예전 서버·올린 기록 없음) 예전 요약"""
+    card = friend_card(farm["data"], farm["nickname"]) if farm["data"] else None
+    if card is not None:
+        return FarmCard(win, card["skin"], card["title"], card["level"], card["stats"], card["animals"], card["crop"],
+                        card["crop_tip"], head=button("닫기", "ghost", lambda _=False: on_close()))
+    return legacy_card(win, farm, on_close)
+
+
+def legacy_card(win, farm, on_close):
+    """예전 농장 요약 (카드 칸이 없는 예전 서버, 올린 기록이 없을 때): 레벨·총 입력·스킨·동물 수와 대표 작물·동물 줄"""
     fr = QFrame()
     fr.setObjectName("infobox")
     vl = QVBoxLayout(fr)

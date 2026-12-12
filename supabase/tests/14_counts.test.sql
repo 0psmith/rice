@@ -128,15 +128,15 @@ update public.saves set total = 3000, farm = '{"coins": 0, "season": 2, "counts"
 select results_eq($$ select keys_all, clicks_all from public.stats where user_id = 'a1400000-0000-0000-0000-00000000000a' $$,
                   $$ values (3000::bigint, 50000021::bigint) $$, '지난 최고를 넘으면 농장 값을 따름');
 
--- ---------- 사용자에게는 아직 보이지 않음 ----------
+-- ---------- 표 칸은 직접 못 읽고, friend_farm 으로만 보임 ----------
 insert into public.saves (user_id, farm, level, total, season) values
   ('b1400000-0000-0000-0000-00000000000b', '{"coins": 1, "season": 2, "counts": {"keys": 3, "clicks": 1}}', 1, 3, 2);
 select set_config('request.jwt.claims', '{"sub":"b1400000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 select throws_ok($$ select keys_all from public.stats where user_id = 'b1400000-0000-0000-0000-00000000000b' $$,
                  '42501', null, '본인도 keys_all 칸은 직접 읽을 수 없음');
-select ok(not (public.friend_farm('b1400000-0000-0000-0000-00000000000b') ?| array['keys_all', 'clicks_all']),
-          'friend_farm 에 평생 횟수는 없음');
+select ok(public.friend_farm('b1400000-0000-0000-0000-00000000000b') ?& array['keys_all', 'clicks_all'],
+          'friend_farm 에는 평생 횟수가 있음 (친구 농장 카드, 20270101000020_friend_card.sql)');
 reset role;
 
 select * from finish();

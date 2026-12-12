@@ -3,9 +3,12 @@ respond_friend_request / remove_friend / leaderboard / period_leaderboard / my_p
 기간 순위(오늘·이번 주·이번 달)는 supabase/migrations/20261208000000_period_stats.sql: 날짜는 한국 시각, 주는 월요일 시작,
 기간은 [d_from, d_to) (d_to 는 그 기간 다음 날). 예전 '이번 시즌' 기간과 프레스티지 회차(prestige) 칸은 없앴습니다 (이슈 #219:
 서버는 예전 앱을 위해 그 기간·칸을 그대로 두지만 이 앱은 묻지도 읽지도 않음). 지금 초기화 번호(current_season)는 clean_season 으로 정리합니다.
-서버가 보낸 오류(not_friend, not_owner 등)는 client.ApiError 그대로 올라가고, err.matches("not_friend") 로 고릅니다."""
+서버가 보낸 오류(not_friend, not_owner 등)는 client.ApiError 그대로 올라가고, err.matches("not_friend") 로 고릅니다.
+friend_farm 의 농장 카드 칸(평생 타자·클릭, 작물·동물·스킨·효과 수, 20270101000020_friend_card.sql, 이슈 #210)은
+clean_card 로 읽습니다 (그 칸이 없는 예전 서버면 None: 화면은 예전 카드)."""
 import datetime
 
+from ssalmeok.core.farm import COUNT_MAX
 from ssalmeok.net.client import AuthError, eq, in_
 
 SCOPES = ("all", "friends")                 # 순위표: 전체 / 친구
@@ -16,6 +19,30 @@ ROLES = ("user", "admin", "owner")     # 일반 / 관리자 / 주인 (주는 것
 KST = datetime.timezone(datetime.timedelta(hours=9))
 LEADERBOARD_LIMIT = 50
 PENDING, ACCEPTED = "pending", "accepted"
+
+
+CARD_KEYS = ("keys_all", "clicks_all", "crop_count", "animal_count", "skin_count", "effect_count")     # 농장 카드 칸
+CARD_NEW = ("keys_all", "clicks_all", "crop_count", "skin_count", "effect_count")    # 이것이 다 없으면 예전 서버
+
+
+def _card_count(v):
+    """0~COUNT_MAX 의 정수(참·거짓 아님)면 그 값, 아니면 None"""
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if 0 <= v <= COUNT_MAX else None
+
+
+def clean_card(data):
+    """friend_farm 결과에서 농장 카드 칸 -> {keys_all, clicks_all, crop_count, animal_count, skin_count, effect_count} (정수).
+    새 칸(CARD_NEW)이 하나도 없으면 예전 서버라 None (화면은 예전 카드). 칸이 있는데 값이 이상하면(음수·소수·글자·너무 큼)
+    그 칸만 0. animal_count 가 이상하면 받은 동물 목록 길이"""
+    if not isinstance(data, dict) or not any(k in data for k in CARD_NEW):
+        return None
+    out = {k: _card_count(data.get(k)) for k in CARD_KEYS}
+    if out["animal_count"] is None:
+        animals = data.get("animals")
+        out["animal_count"] = len(animals) if isinstance(animals, list) else 0
+    return {k: (0 if v is None else v) for k, v in out.items()}
 
 
 def split_friendships(rows, me, nicknames=None):
@@ -221,7 +248,7 @@ class Social:
 
     def friend_farm(self, user_id):
         """친구의 농장 요약 (서버가 정한 모양 그대로, 친구가 아니면 ApiError not_friend).
-        기록을 올린 적이 없으면 None"""
+        기록을 올린 적이 없으면 None. 농장 카드 칸은 clean_card 로 읽음"""
         self._need_login()
         d = self.client.rpc("friend_farm", {"other": user_id})
         if isinstance(d, list):
