@@ -20,7 +20,8 @@ from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN, EFFECTS  # noqa: E402
 from ssalmeok.core.balance.crops import CROPS  # noqa: E402
 from ssalmeok.core.farm import new_crop, new_farm  # noqa: E402
 from ssalmeok.core.fmt import fmt  # noqa: E402
-from ssalmeok.ui.theme.consts import COLLECTION_TABS, GACHA_TABS, MYPAGE_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLLECTION_TABS, GACHA_TABS, MYPAGE_TABS  # noqa: E402
+from ssalmeok.ui.widgets.common import ClickCard  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART  # noqa: E402
 from ssalmeok.ui.windows.mypage_animals import DexBox  # noqa: E402
 from ssalmeok.view import collection as V  # noqa: E402
@@ -155,6 +156,20 @@ class MyPageTabsWindowTest(OnlineUICase):
     def labels(widget, text):
         return [lb for lb in widget.findChildren(QLabel) if lb.text() == text and lb.isVisibleTo(widget)]
 
+    def assert_fills(self, w):
+        """도감 칸 격자가 목록 너비를 채움: 첫 열과 끝 열이 양쪽 끝 가까이, 열 간격이 고름 (이슈 #208)"""
+        APP.processEvents()
+        view = w.scroll.viewport()
+        boxes = [b for b in w.scroll.widget().findChildren(ClickCard, "dexbox") if b.isVisibleTo(w)]
+        xs = sorted({b.mapTo(view, b.rect().topLeft()).x() for b in boxes})
+        self.assertEqual(len(xs), COLL_COLS)
+        left, right = xs[0], view.width() - (xs[-1] + COLL_BOX)
+        self.assertLess(left, 30)
+        self.assertLess(right, 30)
+        self.assertLessEqual(abs(left - right), 2)
+        steps = [b - a for a, b in zip(xs, xs[1:])]
+        self.assertLessEqual(max(steps) - min(steps), 1)
+
     def test_animals_tab_toggles(self):
         """내동물 탭: 예전 뽑기 창 '내 동물'과 같이 칸을 눌러 켜고, 뽑기 창에는 그 탭이 없음"""
         win = self.window_with(collection_farm())
@@ -192,6 +207,7 @@ class MyPageTabsWindowTest(OnlineUICase):
         self.assertIn(f"작물 2 / {len(CROPS)}", t)
         self.assertEqual(len(self.labels(w, V.UNKNOWN)), len(CROPS) - 2)    # 없는 작물은 '?'
         self.assertEqual(len(self.labels(w, fmt(1234))), 1)                 # 첫 작물 구석에 평생 수확 수
+        self.assert_fills(w)
         self.shot(w, "157-collection-crops")
         # 수만 바뀜(수확): 칸을 다시 만들지 않고 구석의 수만 고침
         content = w.scroll.widget()
@@ -218,6 +234,7 @@ class MyPageTabsWindowTest(OnlineUICase):
         cells = V.collection_cells("skin", win.game.farm, ART.has_art)
         self.assertIn(V.count_text("skin", cells), texts(w))
         self.assertNotIn(V.UNKNOWN_NAME, [c["name"] for c in cells])
+        self.assert_fills(w)
         self.shot(w, "157-collection-skins")
         dex.select_sub(COLLECTION_TABS.index("효과"))
         self.idle()
