@@ -45,6 +45,7 @@ from ssalmeok.view.basket import FULL_NOTE
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview, rent_end_note
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
 from ssalmeok.view.effects import active_effects, effect_is_on, store_pick
+from ssalmeok.view.hide import crops_can_hide, crops_hidden, topbar_hidden
 from ssalmeok.view.level_design import moved_note
 from ssalmeok.view.monitors import monitor_setting
 from ssalmeok.view import scale
@@ -59,7 +60,8 @@ BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"
              "boost": {"money"}, "basket": {"money"}}
 # 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
-            "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True, "dock_popups": False, "magnet_popups": False}
+            "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True, "dock_popups": False, "magnet_popups": False,
+            "hide_crops": False, "hide_topbar": False}
 
 
 class Controller(QObject):
@@ -234,6 +236,14 @@ class Controller(QObject):
 
     def mini_crops_shown(self):
         return not (self.mini_crops_can_hide() and not self.settings.get("mini_crops", True))
+
+    def crops_hidden(self):
+        """기본 화면 작물 칸을 숨기는 중인지 (자동 수확이 있을 때만, view/hide.py)"""
+        return crops_hidden(self.settings, self.game.farm)
+
+    def topbar_hidden(self):
+        """기본 화면 상단 바를 숨기는 중인지 (view/hide.py)"""
+        return topbar_hidden(self.settings)
 
     def switch(self, key):
         return bool(self.settings.get(key, SWITCHES[key]))
@@ -643,6 +653,8 @@ class Controller(QObject):
         """켜고 끄는 창 설정 하나를 바꾸고 저장합니다 (미니, 항상 위, 동물 표시 등)."""
         if key == "mini_crops" and not self.mini_crops_can_hide():
             return
+        if key == "hide_crops" and not crops_can_hide(self.game.farm):
+            return
         self.settings[key] = bool(on)
         self.emit({"settings"}, save_now=True)
 
@@ -721,6 +733,7 @@ class Controller(QObject):
         if self._blocked():
             return False
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
+        self.settings.pop("hide_crops", None)        # 기본 화면 작물 칸도
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 초기화 번호는 그대로 (지난 번호로 돌아가 서버에서 다시 초기화되지 않게)
         self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
@@ -774,6 +787,7 @@ class Controller(QObject):
         자동 수확이 없어지므로 미니 작물 칸 설정은 기본(보임)으로 돌립니다 (초기화 reset 과 같음)."""
         if not farm.get("auto"):
             self.settings.pop("mini_crops", None)
+            self.settings.pop("hide_crops", None)
         self._replace(int(total), farm, "season")
 
     def set_farm_season(self, season):
