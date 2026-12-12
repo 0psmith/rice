@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { builtinAnimals } from '../src/core/animals'
 import { ContentTables } from '../src/core/content'
 import { type Farm, type RentKind, cleanFarm, cleanFarmReport, seasonReset } from '../src/core/farm'
-import { Game } from '../src/core/game'
+import { Game, RETIRED_LEVEL_BOOSTS } from '../src/core/game'
 import { type Rng, pickWeighted } from '../src/core/rng'
 
 const DIR = new URL('./golden/', import.meta.url)
@@ -59,8 +59,14 @@ function apply(game: Game, clock: { t: number }, tables: ContentTables, s: Step)
       return game.harvest(s.name as string)
     case 'buy':
       return game.buy(s.act as string, s.arg as string | null)
-    case 'level_boost':
-      return game.buyLevelBoost(s.mult as number)
+    case 'level_boost': {
+      // 없앤 레벨 부스터를 값 없이 켬 (파이썬 scripts/web_golden.py 의 level_boost 단계와 같음)
+      const lb = RETIRED_LEVEL_BOOSTS.find((b) => b.mult === s.mult)
+      if (lb === undefined) return null
+      if (game.lboostActive() && (game.lboost as { mult: number }).mult !== lb.mult) return 'blocked'
+      game.startLevelBoost(lb)
+      return 'ok'
+    }
     case 'skin':
       return game.selectSkin(s.id as string)
     case 'font':

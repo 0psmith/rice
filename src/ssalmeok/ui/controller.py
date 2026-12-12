@@ -33,7 +33,7 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
-from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.cosmetics import EFFECTS, EFFECT_BY_ID, FONTS, FONT_BY_ID, RENT_DAYS, SKINS, SKIN_BY_ID
 from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
@@ -537,19 +537,7 @@ class Controller(QObject):
         self._store_effect(eid, bool(on))
         self.emit({"cosmetics", "settings"}, save_now=True)
 
-    # ----- 뽑기 창 (보석) -----
-    def buy_level_boost(self, mult):
-        """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음 (같이 치기 중이어도 None)"""
-        if self._blocked():
-            return None
-        coins0, gems0 = self.game.farm["coins"], self.game.gems
-        res = self.game.buy_level_boost(mult)
-        self.check_expired()
-        if res == "ok":
-            self.emit({"money"}, save_now=True)
-            self._log_spend("lboost", str(mult), coins0, gems0)
-        return res
-
+    # ----- 상점 (보석) -----
     def buy_slot(self, walk=False):
         if self._blocked():
             return False
@@ -949,7 +937,7 @@ class Controller(QObject):
         if kind == "crop":
             self.game.start_boost(arg)
         else:
-            lb = next((b for b in LEVEL_BOOSTS if b["mult"] == arg), None)
+            lb = next((b for b in LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS if b["mult"] == arg), None)
             if lb is None:
                 return
             if self.game.lboost_active() and self.game.lboost["mult"] != arg:

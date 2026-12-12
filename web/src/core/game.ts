@@ -81,20 +81,19 @@ interface LevelBoostRow {
   name: string
   mult: number
   secs: number
-  gems: number
 }
 
 /** 작물 부스트 (코인으로 삼, 작물 자람만 배로) */
 export const BOOSTS: readonly BoostRow[] = DATA.boosts
-/** 레벨 부스터 (보석으로 삼, 경험치만 배로) */
-export const LEVEL_BOOSTS: readonly LevelBoostRow[] = DATA.level_boosts
+/** 없앤 레벨 부스터 (경험치만 배로, 상점에서 팔지 않음. 켜 둔 것만 끝날 때까지 이어 켬. 이슈 #215) */
+export const RETIRED_LEVEL_BOOSTS: readonly LevelBoostRow[] = DATA.retired_level_boosts
 const BOOST_BY_ID = new Map(BOOSTS.map((b) => [b.id, b]))
 /** 농장 boosts 칸에서 이어 켤 때 확인하는 표: 지금 파는 것 + 없앤 것 (파이썬 _CARRY_BOOST_BY_ID / _CARRY_LEVEL_BOOSTS) */
 const CARRY_BOOST_BY_ID = new Map<string, { id: string; mult: number; secs: number }>([
   ...DATA.retired_boosts.map((b): [string, { id: string; mult: number; secs: number }] => [b.id, b]),
   ...BOOSTS.map((b): [string, { id: string; mult: number; secs: number }] => [b.id, b]),
 ])
-const CARRY_LEVEL_BOOSTS: readonly { mult: number; secs: number }[] = [...LEVEL_BOOSTS, ...DATA.retired_level_boosts]
+const CARRY_LEVEL_BOOSTS: readonly { mult: number; secs: number }[] = RETIRED_LEVEL_BOOSTS
 const CARRY_LEVEL_MAX_SECS: number = DATA.carry_level_max_secs
 const GEM_CHANCE = DATA.gem_chance
 const AUTO_PRICE = DATA.auto_price
@@ -560,8 +559,8 @@ export class Game {
     this.boostField('crop', this.boost)
   }
 
-  /** 레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 시간을 더합니다 */
-  private startLevelBoost(lb: LevelBoostRow): void {
+  /** 레벨 부스터를 켭니다 (팔지 않으므로 시험만 부름). 같은 부스터가 이미 켜져 있으면 남은 시간에 그 시간을 더합니다 */
+  startLevelBoost(lb: LevelBoostRow): void {
     if (this.lboostActive()) {
       const b = this.lboost as { until: number; at: number }
       b.until += lb.secs
@@ -617,16 +616,6 @@ export class Game {
     const paid = Math.min(n, Math.max(0, this.gems))
     this.gems -= paid
     return paid
-  }
-
-  /** 보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / null 살 수 없음 */
-  buyLevelBoost(mult: number): 'ok' | 'blocked' | null {
-    const lb = LEVEL_BOOSTS.find((b) => b.mult === mult)
-    if (lb === undefined || this.gems < lb.gems) return null
-    if (this.lboostActive() && (this.lboost as { mult: number }).mult !== mult) return 'blocked'
-    this.gems -= lb.gems
-    this.startLevelBoost(lb)
-    return 'ok'
   }
 
   // ----- 성장 / 수확 -----

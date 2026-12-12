@@ -23141,14 +23141,6 @@
    "ratio": 3.0
   }
  ],
- "level_boosts": [
-  {
-   "name": "레벨 2배 (5분)",
-   "mult": 2,
-   "secs": 300,
-   "gems": 1
-  }
- ],
  "retired_boosts": [
   {
    "id": "b5",
@@ -23158,6 +23150,12 @@
   }
  ],
  "retired_level_boosts": [
+  {
+   "name": "레벨 2배 (5분)",
+   "mult": 2,
+   "secs": 300,
+   "gems": 1
+  },
   {
    "name": "레벨 5배 (3분)",
    "mult": 5,

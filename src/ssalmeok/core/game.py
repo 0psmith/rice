@@ -40,11 +40,6 @@ def crop_name(crop_id):
     return next((c["name"] for c in CROPS if c.get("id") == crop_id), None) if crop_id else None
 
 
-def level_boost_of(key):
-    """우편 물건의 레벨 부스터 id (배수 글자, 예: "2") -> LEVEL_BOOSTS 항목 (팔지 않는 배수면 None)"""
-    return next((lb for lb in LEVEL_BOOSTS if str(lb["mult"]) == key), None)
-
-
 def _left_secs(left, elapsed, cap):
     """넘겨받은 남은 시간(초)에서 흐른 시간을 빼고 cap 으로 자른 값. 숫자가 아니거나 유한하지 않으면 0."""
     if isinstance(left, bool) or not isinstance(left, (int, float)) or not math.isfinite(left):
@@ -450,7 +445,7 @@ class Game:
         self._boost_field("crop", self.boost)
 
     def start_level_boost(self, lb):
-        """레벨 부스터를 켭니다. 같은 부스터가 이미 켜져 있으면 남은 시간에 그 부스터의 시간을 더합니다."""
+        """레벨 부스터를 켭니다 (팔지 않으므로 디버그·테스트만 부름). 같은 부스터가 이미 켜져 있으면 남은 시간에 그 부스터의 시간을 더합니다."""
         if self.lboost_active():
             self._extend(self.lboost, lb["secs"])
         else:
@@ -550,17 +545,6 @@ class Game:
         paid = min(n, max(0, self.gems))
         self.gems -= paid
         return paid
-
-    def buy_level_boost(self, mult):
-        """보석으로 레벨 부스터 구매. 'ok' 샀음 / 'blocked' 다른 배수가 켜져 있어 못 삼 / None 살 수 없음."""
-        lb = next((b for b in LEVEL_BOOSTS if b["mult"] == mult), None)
-        if lb is None or self.gems < lb["gems"]:
-            return None
-        if self.lboost_active() and self.lboost["mult"] != mult:
-            return "blocked"
-        self.gems -= lb["gems"]
-        self.start_level_boost(lb)
-        return "ok"
 
     # ----- 성장 / 수확 -----
     def grow(self, presses):
@@ -751,7 +735,7 @@ class Game:
     def grant_block(self, kind, id=""):
         """그 물건을 지금 한 개 더 받을 수 없는 까닭 (받을 수 있으면 None). 상점 규칙과 같되 값·레벨 조건·숨김은 보지 않음:
         'owned' 이미 가짐, 'max' 최대, 'busy' 다른 부스트(부스터) 사용 중, 'no_crop' 그 작물이 없음(레벨업),
-        'unknown' 이 앱이 모르는 것(작물 표에 없는 작물, 없앤 부스트, 모르는 종류)."""
+        'retired' 없앤 물건(레벨 부스터, 이슈 #215), 'unknown' 이 앱이 모르는 것(작물 표에 없는 작물, 모르는 종류)."""
         f = self.farm
         if kind == "animal":
             return None if isinstance(id, str) and _ID_RE.match(id) else "unknown"
@@ -783,22 +767,19 @@ class Game:
                 return "unknown"
             return "busy" if self.boost_active() and self.boost["id"] != id else None
         if kind == "lboost":
-            lb = level_boost_of(id)
-            if lb is None:
-                return "unknown"
-            return "busy" if self.lboost_active() and self.lboost["mult"] != lb["mult"] else None
+            return "retired"             # 레벨 부스터는 더 주지 않음 (이슈 #215). 켜 둔 것만 끝날 때까지 이어 켬
         return "unknown"
 
     def grant(self, items):
         """우편 물건 목록([{"kind", "id", "n"}])을 값 없이 농장에 넣음. 줄마다 {"kind", "id", "n", "got": 실제로 넣은 수,
-        "why": 다 넣지 못한 까닭(grant_block) 또는 None} 목록을 돌려줌. 상점에서 사는 것과 같은 길(_give, start_level_boost)이고:
+        "why": 다 넣지 못한 까닭(grant_block) 또는 None} 목록을 돌려줌. 상점에서 사는 것과 같은 길(_give)이고:
         - 동물: 뽑기처럼 마릿수 +1 씩 (이미 가졌으면 중복이 되고, 중복은 뽑기 창의 교환 규칙 그대로). 이 앱이 모르는 동물(아직 못
           받은 서버 펫)도 기록에 넣음 (농장은 모르는 id 를 지우지 않으므로 펫을 받으면 보임).
         - 스킨·효과·글꼴: 없으면 넣음 (숨긴 것·아직 못 받은 서버 콘텐츠도 id 로 넣음), 이미 가졌으면 'owned'.
         - 작물: 레벨 조건 없이 엶 (이미 가졌으면 'owned', 이 앱 표에 없는 작물이면 'unknown': 작물은 이름으로 저장하므로).
         - 레벨업·바구니·동물 칸: n 번까지 하나씩, 최대에 닿으면 남은 것은 'max'. 자동 수확: 한 번.
         - 작물 부스트: 꺼져 있으면 켜고, 같은 부스트가 켜져 있으면 그 시간만큼 늘림 (n 번), 다른 부스트가 켜져 있으면 'busy'.
-          레벨 부스터: 상점과 같이 같은 배수면 늘리고 다른 배수가 켜져 있으면 'busy'. 부스트는 산 것과 같이 농장 'boosts' 칸에 적힘.
+          레벨 부스터는 없앴으므로(이슈 #215) 늘 'retired'(받을 수 없음). 부스트는 산 것과 같이 농장 'boosts' 칸에 적힘.
         이상한 줄(모르는 종류, n 이 1~100 정수가 아님)은 got 0, why 'unknown'. 저장·알림은 하지 않음."""
         out = []
         for it in items or []:
@@ -830,8 +811,6 @@ class Game:
                 self.extend_boost(BOOST_BY_ID[id]["secs"])
             else:
                 self.start_boost(id)
-        elif kind == "lboost":
-            self.start_level_boost(level_boost_of(id))
         else:
             self._give(kind, id or None)
 

@@ -1128,7 +1128,6 @@ class MultiDeviceTest(OnlineCase):
         before = copy.deepcopy(b.game.farm)
         self.assertFalse(b.ctl.buy("level", crop))
         self.assertIsNone(b.ctl.pull())
-        self.assertIsNone(b.ctl.buy_level_boost(2))
         self.assertEqual(b.ctl.toggle_animal(False, "cat"), "blocked")
         self.assertFalse(b.ctl.reset())
         b.ctl.harvest(crop)

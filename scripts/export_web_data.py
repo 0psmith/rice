@@ -87,7 +87,6 @@ def build():
         "stage_names": list(crops.STAGE_NAMES),
         "auto_price": crops.AUTO_PRICE,
         "boosts": plain(boosts.BOOSTS),
-        "level_boosts": plain(boosts.LEVEL_BOOSTS),
         # 농장 'boosts' 칸에서 이어 켤 때 확인하는 표: 없앤 부스트도 남은 시간까지 (Game._load_boosts, 이슈 #179)
         "retired_boosts": plain(boosts.RETIRED_BOOSTS),
         "retired_level_boosts": plain(boosts.RETIRED_LEVEL_BOOSTS),

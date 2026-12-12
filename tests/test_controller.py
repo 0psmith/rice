@@ -117,11 +117,6 @@ class ControllerTest(unittest.TestCase):
         self.check({"money", "animals"})
         self.assertTrue(self.ctl.buy_slot(walk=True))
         self.check({"money", "animals"})
-        self.assertEqual(self.ctl.buy_level_boost(2), "ok")
-        self.check({"money"})
-        self.assertIsNone(self.ctl.buy_level_boost(5))              # 없앤 레벨 5배 (3분)
-        self.game.lboost["mult"] = 5                                 # 업데이트로 넘어온 5배가 켜져 있으면
-        self.assertEqual(self.ctl.buy_level_boost(2), "blocked")
         self.assertEqual(self.take(), [])
         gained = self.ctl.exchange_dups()                            # A0 4마리(뽑은 것 포함) -> 중복 3마리 x 2
         self.assertEqual(gained, 6)

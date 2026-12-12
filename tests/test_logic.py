@@ -49,38 +49,33 @@ class ShopLogicTest(unittest.TestCase):
         self.assertEqual(r[1]["price"], 30)
 
     def test_feature_tab_and_boost_note(self):
-        """기능 탭: 코인 줄(자동 수확·작물 부스트)과 보석 줄(레벨 부스터·동물 칸, 예전 뽑기 > 기능)이 함께, 줄마다 재화"""
+        """기능 탭: 코인 줄(자동 수확·작물 부스트)과 보석 줄(동물 칸, 예전 뽑기 > 기능)이 함께, 줄마다 재화. 레벨 부스터는 팔지 않음(이슈 #215)"""
         g = sample_game()                              # 코인 2000, 보석 3
         items = tab_items(g, 2, NO_ART)
-        self.assertEqual([t for kind, t in items if kind == "sub"], ["작물", "레벨 부스터", "동물 칸"])
+        self.assertEqual([t for kind, t in items if kind == "sub"], ["작물", "동물 칸"])
         r = rows(items)
-        self.assertEqual([x["act"] for x in r], ["auto", "basket", "boost", "lboost", "slot", "walk_slot"])
+        self.assertEqual([x["act"] for x in r], ["auto", "basket", "boost", "slot", "walk_slot"])
         self.assertEqual([x["name"] for x in r],
-                         ["자동 수확", "바구니 확장", "30분 2배", "레벨 2배 (5분)", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기"])
-        self.assertEqual([x["cur"] for x in r], ["coin", "coin", "coin", "gem", "gem", "gem"])
+                         ["자동 수확", "바구니 확장", "30분 2배", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기"])
+        self.assertEqual([x["cur"] for x in r], ["coin", "coin", "coin", "gem", "gem"])
         self.assertEqual((r[0]["price"], r[1]["price"]), (20000, 1800))
-        self.assertEqual([x["price"] for x in r[3:]], [1, 2, 3])
-        self.assertEqual([x["can_buy"] for x in (r[0], r[1], *r[3:])], [False, True, True, True, True])   # 코인 / 보석으로 따로 봄
+        self.assertEqual([x["price"] for x in r[3:]], [2, 3])
+        self.assertEqual([x["can_buy"] for x in (r[0], r[1], *r[3:])], [False, True, True, True])   # 코인 / 보석으로 따로 봄
         g.farm["gems"] = 1
-        self.assertEqual([x["can_buy"] for x in rows(tab_items(g, 2, NO_ART))[3:]], [True, False, False])
+        self.assertEqual([x["can_buy"] for x in rows(tab_items(g, 2, NO_ART))[3:]], [False, False])
         g.start_boost("b2")
         notes = [x["note"] for x in rows(tab_items(g, 2, NO_ART))]
-        self.assertEqual(notes, ["", "", "사용 중", "", "", ""])
+        self.assertEqual(notes, ["", "", "사용 중", "", ""])
 
-    def test_feature_tab_level_boost_and_slots(self):
+    def test_feature_tab_slots(self):
         """예전 뽑기 > 기능 줄 시험 (view.gacha.feature_rows -> view.shop)"""
         g = sample_game()
         r = {x["act"]: x for x in rows(tab_items(g, 2, NO_ART))}
         self.assertIn("(3칸 → 4칸, 최대 10칸)", r["slot"]["desc"])
-        self.assertEqual(r["lboost"]["desc"], "5분 동안 레벨이 2배로 올라요")
-        g.buy_level_boost(2)
-        r = {x["act"]: x for x in rows(tab_items(g, 2, NO_ART))}
-        self.assertEqual((r["lboost"]["note"], r["lboost"]["tag"], r["lboost"]["can_buy"]),
-                         ("", "사용 중 (사면 5분 추가)", True))          # 같은 배수: 사면 시간 추가
-        g2 = sample_game()
-        g2.restore_carry({"level": {"mult": 5, "left": 100}})              # 없앤 5배가 업데이트로 넘어와 켜져 있음
-        lb = next(x for x in rows(tab_items(g2, 2, NO_ART)) if x["act"] == "lboost")
-        self.assertEqual(lb["note"], "다른 부스터 사용 중")
+        self.assertNotIn("lboost", r)                                       # 레벨 부스터는 팔지 않음 (이슈 #215)
+        g.restore_carry({"level": {"mult": 2, "left": 100}})               # 켜 둔 것이 넘어와도 줄은 없고 이어 켜기만 함
+        self.assertEqual(g.lvl_mult(), 2)
+        self.assertNotIn("lboost", {x["act"] for x in rows(tab_items(g, 2, NO_ART))})
         g.farm["animal_slots"] = 10
         r = {x["act"]: x for x in rows(tab_items(g, 2, NO_ART))}
         self.assertEqual((r["slot"]["price"], r["slot"]["note"]), (None, "최대"))

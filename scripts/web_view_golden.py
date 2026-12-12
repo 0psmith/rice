@@ -22,7 +22,7 @@ view/sprites.py, view/progress.py, view/rates.py, view/macro.py (그리고 shop�
   rates.json 의 texts = [[값, rate_text(값)]] (파이썬 .2f 반올림: 이진수로 정확히 반일 때만 짝수 쪽)
   shop.json      {"tabs": SHOP_TAB_SECTIONS, "cases": [{"name", "farm", "total", "pre": [단계], "font_bad": [글꼴 id], "preview",
                   "has_art": [배경 그림이 있는 스킨 id], "items": [탭마다 tab_items 결과]}]}
-                  pre 의 단계는 scripts/web_golden.py 와 같은 모양 (buy / level_boost). items 의 튜플(key)은 배열로
+                  pre 의 단계는 scripts/web_golden.py 와 같은 모양 (buy 등). items 의 튜플(key)은 배열로
   gacha.json     {"odds": [{"rates", "text"}], "farms": [{"farm", "rates", "hide", "pull_info", "multi_tip", "dex_modes",
                   "dex_cells": [화면 안, 작업표시줄], "exchange_question", "exchange_button"}], "results": [{"res", "lines"}],
                   "multi": [{"results", "cells", "summary"}], "dex_hint": [화면 안, 작업표시줄], "toggle": [{"status", "walk", "text"}]}
@@ -316,7 +316,7 @@ SHOP_CASES = [
                    skins=["green", "blue", "spring"], skin="spring", fonts=["default", "galmuri"], font="galmuri",
                    effects=["rain"], animal_slots=10, walk_slots=3), 4 * 10 ** 6, [], [], None),
     ("boosts_on", _farm(coins=10 ** 6, gems=20, exp=40000), 40000,
-     [{"op": "buy", "act": "boost", "arg": "b2"}, {"op": "level_boost", "mult": 2}], [], None),
+     [{"op": "buy", "act": "boost", "arg": "b2"}], [], None),
     ("max_level_crop", _farm(coins=123, gems=1, exp=200, crops=[_crop("데이지", 99), _crop("쌀", 2)],
                              walk_slots=10, skins=["green", "blue"], skin="green"), 200, [], ["galmuri"],
      {"skin": "spring", "font": "galmuri"}),
