@@ -12,16 +12,18 @@
   (총 타자수 | 총 마우스 입력, 작물 | 동물, 보유 스킨 | 보유 효과, 글자는 view.mypage.my_stats. 총 코인·보석은 없앰, 이슈 #220),
   아래 왼쪽 대표 동물 5칸(고르게 나눈 고정 칸), 아래 오른쪽 대표 작물 칸. 두 구역은 바탕 없이 투명(이슈 #208).
   키를 칠 때(money)는 통계·레벨 글자만 고칩니다. (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
-- 대표선택: 작은 탭 작물 / 동물 아래 고를 수 있는 것(그림 + 이름) 격자. 작물은 최고 레벨인 것 중 1개, 동물은 가진 것 중 5마리까지
-  (칸을 눌러 켜고 끔) -> [저장]. 서버에만 저장합니다 (net/showcase.py, 농장 기록을 바꾸지 않으므로 같이 치는 기기에서도 고름).
-  로그인 전·온라인 꺼짐·예전 서버면 안내만.
+- 대표선택: 작은 탭 작물 / 동물 / 테두리 아래 고를 수 있는 것(그림 + 이름) 격자. 작물은 최고 레벨인 것 중 1개, 동물은 가진 것 중
+  5마리까지, 테두리(이슈 #222)는 가진 것 중 1개 (칸을 눌러 켜고 끔) -> [저장]. 고르는 동안 위 카드가 고른 대로 바뀝니다.
+  서버에만 저장합니다 (net/showcase.py, 농장 기록을 바꾸지 않으므로 같이 치는 기기에서도 고름).
+  로그인 전·온라인 꺼짐·예전 서버면 안내만. 테두리 전 서버면 테두리 탭만 빠집니다.
 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.net.showcase import Showcase
-from ssalmeok.ui.theme.consts import MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_H, PICK_IMG, PICK_TABS, PICK_W
-from ssalmeok.ui.theme.images import crop_pixmap
+from ssalmeok.ui.theme.consts import (MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_FRAME_H, PICK_FRAME_W, PICK_H, PICK_IMG,
+                                      PICK_TABS, PICK_W)
+from ssalmeok.ui.theme.images import crop_pixmap, frame_pixmap
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
@@ -30,10 +32,10 @@ from ssalmeok.ui.windows.farm_card import FarmCard, animal_still
 from ssalmeok.ui.windows.friends import FriendsTab
 from ssalmeok.ui.windows.mypage_animals import MyAnimalsTab
 from ssalmeok.ui.windows.mypage_dex import CollectionTab
-from ssalmeok.view.mypage import (ANIMAL_NONE, CROP_NONE, LOAD_FAIL_NOTE, LOGIN_NOTE, NEED_PROFILE_NOTE, OFFLINE_NOTE,
-                                  OLD_SERVER_NOTE, SAVED_NOTE, ZONE_EMPTY, animal_head, crop_label, crop_tip,
-                                  empty_pick, farm_title, fit_pick, level_text, max_crops, my_stats,
-                                  owned_animals, same_pick, toggle_animal, toggle_crop)
+from ssalmeok.view.mypage import (ANIMAL_NONE, CROP_NONE, FRAME_HEAD, FRAME_NONE, LOAD_FAIL_NOTE, LOGIN_NOTE,
+                                  NEED_PROFILE_NOTE, OFFLINE_NOTE, OLD_SERVER_NOTE, SAVED_NOTE, ZONE_EMPTY, animal_head,
+                                  crop_label, crop_tip, empty_pick, farm_title, fit_pick, frame_name, level_text, max_crops,
+                                  my_stats, owned_animals, owned_frames, same_pick, toggle_animal, toggle_crop, toggle_frame)
 from ssalmeok.view.online import animal_name
 
 FARM_TAB, ANIMALS_TAB, DEX_TAB, FRIENDS_TAB = (MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "도감", "친구"))
@@ -73,8 +75,9 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.tab = FARM_TAB
         self.pick_tab = PICK_TABS[0][0]  # 대표선택 작은 탭: 'crop' / 'animal' (창이 켜 있는 동안만)
         self.user = None                # 대표를 받은 사용자 (로그인이 바뀌면 다 버림)
-        self.saved = None               # 서버에 저장된 대표 {"crop", "animals"}. None = 아직 못 받음
+        self.saved = None               # 서버에 저장된 대표 {"crop", "animals", "frame"}. None = 아직 못 받음
         self.unsupported = False        # 서버에 대표 기능이 없음 (예전 서버)
+        self.frames_ok = False          # 서버가 테두리를 앎 (테두리 전 서버면 테두리 탭을 뺌)
         self.load_failed = False
         self.loading = False
         self.saving = False
@@ -158,7 +161,7 @@ class MyPageWindow(RowsMixin, PopupWindow):
         if uid != self.user:
             self.user = uid
             self.saved, self.draft, self.msg = None, None, ""
-            self.unsupported = self.load_failed = self.loading = self.saving = False
+            self.unsupported = self.load_failed = self.loading = self.saving = self.frames_ok = False
             return True
         return False
 
@@ -194,7 +197,8 @@ class MyPageWindow(RowsMixin, PopupWindow):
                 self.unsupported = True
             else:
                 self.unsupported = False
-                self.saved = {"crop": res["crop"], "animals": list(res["animals"])}
+                self.frames_ok = bool(res.get("frames_ok"))
+                self.saved = {"crop": res["crop"], "animals": list(res["animals"]), "frame": res.get("frame")}
                 self.draft = fit_pick(self.saved, self.game.farm)
             self.refresh_tab(FARM_TAB)
         self.svc.call(sc.mine, done)
@@ -215,11 +219,12 @@ class MyPageWindow(RowsMixin, PopupWindow):
             if err:
                 self.msg = err
             else:
-                self.saved = {"crop": res["crop"], "animals": list(res["animals"])}
+                self.saved = {"crop": res["crop"], "animals": list(res["animals"]), "frame": res.get("frame")}
                 self.draft = fit_pick(self.saved, self.game.farm)
                 self.msg = SAVED_NOTE
             self.refresh_tab(FARM_TAB)
-        self.svc.call(lambda: sc.save(pick["crop"], pick["animals"]), done)
+        frames_ok = self.frames_ok
+        self.svc.call(lambda: sc.save(pick["crop"], pick["animals"], pick["frame"], frames_ok), done)
         self.refresh_tab(FARM_TAB)
 
     # ----- 고르기 -----
@@ -237,6 +242,13 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.msg = ""
         self.refresh_tab(FARM_TAB)
 
+    def click_frame(self, fid):
+        if not self.can_pick() or not self.frames_ok:
+            return
+        self.draft = toggle_frame(self.pick(), fid)
+        self.msg = ""
+        self.refresh_tab(FARM_TAB)
+
     def click_animal(self, aid):
         if not self.can_pick():
             return
@@ -244,8 +256,14 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.refresh_tab(FARM_TAB)
 
     def dirty(self):
-        """서버에 저장된 것과 다르게 골랐는지 ([저장]을 켬). 저장된 대표가 이 농장에 없으면 그것을 뺀 선택도 다른 것으로 봄"""
-        return self.can_pick() and not same_pick(self.pick(), self.saved)
+        """서버에 저장된 것과 다르게 골랐는지 ([저장]을 켬). 저장된 대표가 이 농장에 없으면 그것을 뺀 선택도 다른 것으로 봄.
+        테두리 전 서버면 테두리는 보내지 않으므로 비교하지 않음"""
+        if not self.can_pick():
+            return False
+        pick, saved = self.pick(), dict(self.saved)
+        if not self.frames_ok:
+            pick["frame"] = saved["frame"] = None
+        return not same_pick(pick, saved)
 
     # ----- 그리기 -----
     def wants(self, i, kinds):
@@ -322,7 +340,8 @@ class MyPageWindow(RowsMixin, PopupWindow):
         crop = (pick or {}).get("crop")
         card = FarmCard(self.win, self.ctl.look_ids()[0], farm_title(self.nickname()), level_text(self.game.exp),
                         my_stats(self.game), (pick or {}).get("animals") or [], crop,
-                        f"대표 작물: {crop}" if crop else "", ZONE_EMPTY if pick is not None else "")
+                        f"대표 작물: {crop}" if crop else "", ZONE_EMPTY if pick is not None else "",
+                        frame=(pick or {}).get("frame") if self.frames_ok else None)
         self.stat_lbls, self.lv_lbl = card.stat_lbls, card.lv_lbl
         return card
 
@@ -356,7 +375,10 @@ class MyPageWindow(RowsMixin, PopupWindow):
         tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(4)
         self.pick_btns = {}
-        for kind, name in PICK_TABS:
+        shown = [(k, n) for k, n in PICK_TABS if k != "frame" or self.frames_ok]     # 테두리 전 서버면 테두리 탭을 뺌
+        if self.pick_tab not in {k for k, _ in shown}:
+            self.pick_tab = shown[0][0]
+        for kind, name in shown:
             b = button(name, "tab", lambda _=False, k=kind: self.select_pick_tab(k))
             b.setCheckable(True)
             b.setChecked(kind == self.pick_tab)
@@ -373,6 +395,14 @@ class MyPageWindow(RowsMixin, PopupWindow):
             else:
                 self.grid(lay, [(crop_pixmap(name, 3, PICK_IMG), name, f"{crop_tip(name)} · {crop_label(name, lv)}",
                                  name == pick["crop"], lambda n=name: self.click_crop(n)) for name, lv in crops])
+        elif self.pick_tab == "frame":
+            lay.addWidget(label(FRAME_HEAD, "lsub"))
+            frames = owned_frames(farm)
+            if not frames:
+                self.note(lay, FRAME_NONE)
+            else:
+                self.grid(lay, [(frame_pixmap(fid, PICK_FRAME_W, PICK_FRAME_H, keep=True), frame_name(fid), frame_name(fid),
+                                 fid == pick["frame"], lambda f=fid: self.click_frame(f)) for fid in frames])
         else:
             lay.addWidget(label(animal_head(pick), "lsub"))
             animals = owned_animals(farm)

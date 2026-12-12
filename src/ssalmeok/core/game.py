@@ -672,6 +672,8 @@ class Game:
         elif act == "effect":
             self.farm.setdefault("effects", []).append(arg)
             self._drop_rent("effect", arg)
+        elif act == "frame":                    # 테두리 (이슈 #222): 상점에서 팔지 않아 우편·도전과제 보상(grant)으로만 옴
+            self.farm.setdefault("frames", []).append(arg)
         elif act == "boost":
             self.start_boost(arg)
         elif act == "slot":
@@ -765,10 +767,11 @@ class Game:
         f = self.farm
         if kind == "animal":
             return None if isinstance(id, str) and _ID_RE.match(id) else "unknown"
-        if kind in ("skin", "effect", "font"):
+        if kind in ("skin", "effect", "font", "frame"):
             if not (isinstance(id, str) and _ID_RE.match(id)):
                 return "unknown"
-            owned = f["skins"] if kind == "skin" else f["fonts"] if kind == "font" else f.get("effects", [])
+            owned = (f["skins"] if kind == "skin" else f["fonts"] if kind == "font"
+                     else f.get("frames", []) if kind == "frame" else f.get("effects", []))
             return "owned" if id in owned else None
         if kind in ("crop", "level"):
             name = crop_name(id)
@@ -801,7 +804,7 @@ class Game:
         "why": 다 넣지 못한 까닭(grant_block) 또는 None} 목록을 돌려줌. 상점에서 사는 것과 같은 길(_give)이고:
         - 동물: 뽑기처럼 마릿수 +1 씩 (이미 가졌으면 중복이 되고, 중복은 뽑기 창의 교환 규칙 그대로). 이 앱이 모르는 동물(아직 못
           받은 서버 펫)도 기록에 넣음 (농장은 모르는 id 를 지우지 않으므로 펫을 받으면 보임).
-        - 스킨·효과·글꼴: 없으면 넣음 (숨긴 것·아직 못 받은 서버 콘텐츠도 id 로 넣음), 이미 가졌으면 'owned'.
+        - 스킨·효과·글꼴·테두리: 없으면 넣음 (숨긴 것·아직 못 받은 서버 콘텐츠도 id 로 넣음), 이미 가졌으면 'owned'.
         - 작물: 레벨 조건 없이 엶 (이미 가졌으면 'owned', 이 앱 표에 없는 작물이면 'unknown': 작물은 이름으로 저장하므로).
         - 레벨업·바구니·동물 칸: n 번까지 하나씩, 최대에 닿으면 남은 것은 'max'. 자동 수확: 한 번.
         - 작물 부스트: 꺼져 있으면 켜고, 같은 부스트가 켜져 있으면 그 시간만큼 늘림 (n 번), 다른 부스트가 켜져 있으면 'busy'.

@@ -1,5 +1,6 @@
 """쌀먹 Qt - 그림 불러오기. Tk 버전의 get_image / crop_image / gif_frames 자리입니다.
 작물 그림은 core.content.crop_file 이 찾은 파일(내장 resources/images 또는 받아 둔 서버 작물 그림)을 씁니다.
+테두리 그림(이슈 #222)은 core.content.file_of("frame", id, "frame") 의 받아 둔 서버 파일을 씁니다 (frame_pixmap).
 서버 콘텐츠가 바뀌면 clear() 로 캐시를 비웁니다 (ui/content_sync.py)."""
 import os
 
@@ -13,11 +14,36 @@ from ssalmeok.ui.theme.consts import FIRE_GIF, IMG_DIR, MOUSE_GIF
 _pixmaps = {}
 _crops = {}             # (파일 경로, 크기) -> QPixmap 또는 None
 _movies = {}
+_frames = {}            # (파일 경로, 고친 시각, 가로, 세로, 비율 유지) -> QPixmap 또는 None
 
 
 def clear():
-    """작물 그림 캐시를 비웁니다 (서버 콘텐츠가 바뀐 뒤)"""
+    """작물·테두리 그림 캐시를 비웁니다 (서버 콘텐츠가 바뀐 뒤)"""
     _crops.clear()
+    _frames.clear()
+
+
+def frame_pixmap(frame_id, w, h, keep=False):
+    """테두리 그림을 w x h 로 (가까운 픽셀로 늘이거나 줄여 도트가 흐려지지 않게). keep 이면 비율을 지켜 그 안에 맞춤 (썸네일).
+    모르는 테두리이거나 파일이 없으면(아직 못 받음) None"""
+    path = content.file_of("frame", frame_id, "frame") if isinstance(frame_id, str) and frame_id else None
+    if path is None or w <= 0 or h <= 0:
+        return None
+    try:
+        key = (path, os.stat(path).st_mtime_ns, int(w), int(h), bool(keep))
+    except OSError:
+        return None
+    if key not in _frames:
+        pm = None
+        try:
+            src = QPixmap(path)
+            if not src.isNull():
+                pm = src.scaled(int(w), int(h), Qt.KeepAspectRatio if keep else Qt.IgnoreAspectRatio,
+                                Qt.FastTransformation)
+        except Exception:
+            pm = None
+        _frames[key] = pm
+    return _frames[key]
 
 
 def _load(path, size):

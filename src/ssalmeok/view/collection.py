@@ -1,18 +1,19 @@
 """쌀먹 - 마이페이지 도감 탭의 칸과 글자 (화면 없이 계산만, 이슈 #157). 창은 ui/windows/mypage_dex.py.
-작은 탭 작물 / 배경 / 동물 / 효과(COLLECTION_KINDS, 화면 이름은 ui/theme/consts.py 의 COLLECTION_TABS, 같은 순서)마다
+작은 탭 작물 / 배경 / 동물 / 효과 / 테두리(COLLECTION_KINDS, 화면 이름은 ui/theme/consts.py 의 COLLECTION_TABS, 같은 순서)마다
 칸 목록(collection_cells)을 만듭니다. 칸은 {"id", "name", "owned", "count"}이고, 가진 것은 그림, 없는 것은 '?'로 그립니다.
 - 작물: 지금 표(CROPS: 내장 + 서버) 순서. 가졌다 = 농장에 있는 작물. count = 평생 수확 수(life.harvest).
 - 배경: 배경 그림이 있는 스킨만 (설정 창 '배경' 탭과 같은 기준, has_art 는 그림을 아는 화면 쪽이 넘겨 줌). 색상 스킨은 넣지 않음.
 - 동물: 동물 목록(ANIMALS: 내장 + 서버 펫). 가졌다 = 1마리 이상. count = 평생 얻은 수(life.animals).
 - 효과: EFFECTS.
+- 테두리(이슈 #222): FRAMES (서버 콘텐츠만). 가졌다 = 농장 frames 에 있음. 상점에서 팔지 않아 '도전과제 보상·운영 우편으로 받아요'.
 숨긴(hidden) 항목은 가졌을 때만 칸이 있고, 안 가진 숨긴 항목은 아예 빼서 전체 수에도 세지 않습니다 (상점·설정의 listed 와 같음)."""
 from ssalmeok.core import animals as animal_list
 from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
 from ssalmeok.core.content import listed
 from ssalmeok.core.fmt import fmt
 
-COLLECTION_KINDS = ("crop", "skin", "animal", "effect")      # 도감 작은 탭 순서 (COLLECTION_TABS 와 같은 순서)
-COLLECTION_NAMES = {"crop": "작물", "skin": "배경", "animal": "동물", "effect": "효과"}
+COLLECTION_KINDS = ("crop", "skin", "animal", "effect", "frame")      # 도감 작은 탭 순서 (COLLECTION_TABS 와 같은 순서)
+COLLECTION_NAMES = {"crop": "작물", "skin": "배경", "animal": "동물", "effect": "효과", "frame": "테두리"}
 UNKNOWN = "?"                                               # 없는 칸의 그림 자리
 UNKNOWN_NAME = "???"                                        # 없는 칸의 이름 자리
 EMPTY_NOTE = "아직 보일 칸이 없어요."
@@ -56,6 +57,12 @@ def effect_cells(farm):
     return [{"id": e["id"], "name": e["name"], "owned": e["id"] in have, "count": 0} for e in listed("effect", have)]
 
 
+def frame_cells(farm):
+    """테두리 칸: 테두리 표 순서, 숨긴 테두리는 가졌을 때만"""
+    have = set(farm.get("frames") or [])
+    return [{"id": f["id"], "name": f["name"], "owned": f["id"] in have, "count": 0} for f in listed("frame", have)]
+
+
 def collection_cells(kind, farm, has_art=None):
     """작은 탭(kind) 의 칸 목록. 모르는 kind 면 []"""
     if kind == "crop":
@@ -66,6 +73,8 @@ def collection_cells(kind, farm, has_art=None):
         return animal_cells(farm)
     if kind == "effect":
         return effect_cells(farm)
+    if kind == "frame":
+        return frame_cells(farm)
     return []
 
 
@@ -106,7 +115,8 @@ def cell_tip(kind, cell):
     if cell["owned"]:
         return f"{cell['name']} · {life}" if life else cell["name"]
     how = {"crop": "상점 > 새 작물에서 살 수 있어요", "skin": "상점 > 배경에서 살 수 있어요",
-           "animal": "뽑기에서 나와요", "effect": "상점 > 효과에서 살 수 있어요"}.get(kind, "")
+           "animal": "뽑기에서 나와요", "effect": "상점 > 효과에서 살 수 있어요",
+           "frame": "도전과제 보상·운영 우편으로 받아요"}.get(kind, "")
     head = f"아직 없어요 · {how}" if how else "아직 없어요"
     return f"{head} ({life})" if n > 0 and life else head
 

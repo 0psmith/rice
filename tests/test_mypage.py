@@ -118,7 +118,7 @@ class ViewTest(unittest.TestCase):
         self.assertIsNone(M.toggle_crop(pick, a)["crop"])
         self.assertEqual(M.toggle_crop(pick, b)["crop"], b)
         fitted = M.fit_pick({"crop": b, "animals": ["cat", "nope", "cat", "dog"]}, f)
-        self.assertEqual(fitted, {"crop": None, "animals": ["cat", "dog"]})     # 만렙 아닌 작물·없는 동물은 뺌
+        self.assertEqual(fitted, {"crop": None, "animals": ["cat", "dog"], "frame": None})     # 만렙 아닌 작물·없는 동물은 뺌
         self.assertTrue(M.same_pick(None, M.empty_pick()))
         self.assertFalse(M.same_pick({"crop": a, "animals": []}, M.empty_pick()))
 
@@ -138,7 +138,7 @@ class ViewTest(unittest.TestCase):
     def test_clean_and_check(self):
         self.assertIsNone(clean_showcase(None))
         self.assertEqual(clean_showcase({"crop": "  ", "animals": ["cat", "cat", "BAD", 3] + [f"x{i}" for i in range(9)]}),
-                         {"crop": None, "crop_level": None, "animals": ["cat", "x0", "x1", "x2", "x3"]})
+                         {"crop": None, "crop_level": None, "animals": ["cat", "x0", "x1", "x2", "x3"], "frame": None})
         self.assertIsNone(check_pick("쌀", ["cat"]))
         self.assertIsNotNone(check_pick("쌀", ["cat"] * 2))
         self.assertIsNotNone(check_pick(None, [f"a{i}" for i in range(6)]))
@@ -151,7 +151,7 @@ class ViewTest(unittest.TestCase):
 
     def test_tabs(self):
         self.assertEqual(MYPAGE_TABS, ["내 농장", "내동물", "도감", "친구"])
-        self.assertEqual([n for _, n in PICK_TABS], ["작물", "동물"])
+        self.assertEqual([n for _, n in PICK_TABS], ["작물", "동물", "테두리"])
 
 
 # ---------- 통신 (가짜 서버) ----------
@@ -165,7 +165,7 @@ class NetTest(unittest.TestCase):
         self.sc = Showcase(Client(self.cloud.srv.url, KEY, token=auth.access_token, sleep=lambda s: None), auth)
 
     def test_save_and_read(self):
-        self.assertEqual(self.sc.mine(), {"crop": None, "crop_level": None, "animals": []})
+        self.assertEqual(self.sc.mine(), {"crop": None, "crop_level": None, "animals": [], "frame": None, "frames_ok": True})
         crop = CROPS[0]["name"]
         got = self.sc.save(crop, ["fox", "cat"])
         self.assertEqual((got["crop"], got["animals"]), (crop, ["fox", "cat"]))

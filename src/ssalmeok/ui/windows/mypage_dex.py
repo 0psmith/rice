@@ -1,8 +1,9 @@
-"""쌀먹 Qt - 마이페이지 '도감' 탭 (이슈 #157). 작은 탭 작물 / 배경 / 동물 / 효과(COLLECTION_TABS)마다
+"""쌀먹 Qt - 마이페이지 '도감' 탭 (이슈 #157). 작은 탭 작물 / 배경 / 동물 / 효과 / 테두리(COLLECTION_TABS)마다
 맨 위 '동물 12 / 75'(모은 수 / 전체) 한 줄과 칸 격자(COLL_COLS 열, 칸 너비를 고르게 나눠 창 너비를 채움, 이슈 #208): 가진 것은 그림, 없는 것은 '?'. 작물 칸 구석에 평생 수확 수,
 동물 칸 구석에 평생 얻은 수 (농장 life, 이슈 #152). 칸 목록·글자는 view/collection.py (Qt 없음).
 그림: 작물은 수확 그림(images.crop_pixmap), 동물은 멈춤 첫 장(AnimalStills), 배경(배경 그림이 있는 스킨)·효과는
-미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb_async: 백그라운드로 만들고 그동안 스피너, 이슈 #198). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
+미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb_async: 백그라운드로 만들고 그동안 스피너, 이슈 #198),
+테두리는 테두리 그림을 칸에 맞춰 줄인 것(images.frame_pixmap, 이슈 #222). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
 칸이 많아도(작물 100종 넘게) 가볍게: 이 탭을 처음 열 때 칸을 만들고, 칸 모양(무엇이 있고 가졌는지)이 그대로면 다시 만들지 않고
 구석의 수와 맨 위 한 줄만 고칩니다. 콘텐츠·동물 표가 바뀌면(changed: all) 다시 만듭니다."""
 from PySide6.QtCore import Qt
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from ssalmeok.core import content
 from ssalmeok.ui.main.animals import AnimalStills
 from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLL_IMG, COLLECTION_TABS
-from ssalmeok.ui.theme.images import crop_pixmap
+from ssalmeok.ui.theme.images import crop_pixmap, frame_pixmap
 from ssalmeok.ui.theme.skinart import ART, effect_folder
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.spinner import ThumbSlot
@@ -99,6 +100,8 @@ class CollectionTab:
             return pm
         if kind == "skin":
             return ART.mini_thumb_async(cid, COLL_IMG, callback)
+        if kind == "frame":
+            return frame_pixmap(cid, COLL_IMG, COLL_IMG, keep=True)
         e = content.get("effect", cid)
         return ART.mini_thumb_async(cid, COLL_IMG, callback, effect_folder(e)) if e is not None else None
 

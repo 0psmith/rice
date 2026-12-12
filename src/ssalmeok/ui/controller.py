@@ -867,7 +867,7 @@ class Controller(QObject):
 
     # 우편 물건 종류 -> 바뀌는 화면 종류
     GRANT_KINDS = {"animal": "animals", "slot": "animals", "walk_slot": "animals", "skin": "cosmetics",
-                   "effect": "cosmetics", "font": "cosmetics", "crop": "crops", "level": "crops", "auto": "crops"}
+                   "effect": "cosmetics", "font": "cosmetics", "frame": "cosmetics", "crop": "crops", "level": "crops", "auto": "crops"}
 
     def mail_bonus(self, reward_id, gems, coins=0, items=()):
         """우편 보상(보석·코인·물건)을 한 번만 더함 (Game.mail_bonus). 더했으면 알리고 바로 저장하고 물건 결과 목록,

@@ -1,5 +1,5 @@
 """쌀먹 Qt - 콘텐츠 관리 창 (관리자·주인만 엶, 우클릭 → "콘텐츠 관리"). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
-탭 다섯 개: 스킨 / 효과 / 글꼴 / 작물 / 펫. 앞의 넷은 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기, 이름, 가격,
+탭 여섯 개: 스킨 / 효과 / 글꼴 / 작물 / 테두리 / 펫. 앞의 다섯은 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기, 이름, 가격,
 내장 / 서버 / 숨김 표시)과 [새로 만들기] / [고치기] → 편집기(editor.py).
 펫 탭은 예전 '펫 관리' 창의 화면(ui/windows/pets 의 PetTab: 목록(숨긴 펫 포함), 끌어다 놓는 편집기, 숨기기 / 다시 보이기)을
 서버 저장할 곳(net/pet_store.py 의 ServerPetStore)으로 그대로 넣었습니다. 처음 펫 탭을 열 때 만들고, 목록은 창을 열 때마다 새로 받습니다.
@@ -24,7 +24,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.windows.content.editor import ContentEditor
-from ssalmeok.ui.windows.content.previews import image_fit, sheet_thumb, skin_thumb
+from ssalmeok.ui.windows.content.previews import frame_fit, image_fit, sheet_thumb, skin_thumb
 from ssalmeok.ui.windows.pets.editor import PetTab
 from ssalmeok.ui.windows.pets.window import pets_css
 from ssalmeok.view import content_admin as A
@@ -450,8 +450,8 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
             lb.setPixmap(sheet_thumb(files.get("normal") or files.get("mini"),
                                      "normal" if files.get("normal") else "mini", *THUMB, self.win.bg,
                                      d.get("thumb_frame", 1)))
-        elif kind == "crop":
-            pm = image_fit(files.get("harvest"), CROP_THUMB)
+        elif kind in ("crop", "frame"):
+            pm = image_fit(files.get("harvest"), CROP_THUMB) if kind == "crop" else frame_fit(files.get("frame"), *THUMB)
             if pm is not None:
                 lb.setPixmap(pm)
             else:

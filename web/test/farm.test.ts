@@ -75,7 +75,7 @@ describe('newFarm', () => {
   it('파이썬 new_farm() 과 같은 항목·순서·값', () => {
     const f = newFarm()
     expect(Object.keys(f)).toEqual([
-      'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
+      'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'frames', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
       'quest', 'table', 'rent', 'field',
     ])
@@ -86,6 +86,7 @@ describe('newFarm', () => {
       skins: ['green'],
       skin: 'green',
       effects: [],
+      frames: [],
       fonts: ['default'],
       font: 'default',
       gems: 0,
@@ -416,6 +417,13 @@ describe('모르는 id 와 dev 표시 (지우지 않음)', () => {
     ])
     expect('foo' in farm).toBe(false)
     expect(problems).toEqual(['effects[2]'])
+  })
+
+  it('받은 테두리 frames: 모르는 id 도 남기고 겹침·이상한 모양은 뺀다 (파이썬 tests/test_frame.py, 이슈 #222)', () => {
+    const { farm, problems } = cleanFarmReport({ frames: ['rainbow', 'rainbow', 'zz_unknown', 'BAD ID', 3] })
+    expect(farm.frames).toEqual(['rainbow', 'zz_unknown'])
+    expect(problems).toEqual(['frames[4]'])
+    expect(cleanFarmReport({}).farm.frames).toEqual([]) // 예전 기록: 빈 목록
   })
 
   it('dev 는 "debug"/"edited" 만 남고 모르는 값은 조용히 뺀다 (문제 목록에도 안 넣음)', () => {

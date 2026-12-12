@@ -332,7 +332,7 @@ class AdminCloud(FakeCloud):
     @staticmethod
     def items_ok(items):
         """서버 private.mail_items_ok"""
-        kinds = ("animal", "skin", "effect", "font", "crop", "level", "auto", "basket", "boost", "lboost", "slot", "walk_slot")
+        kinds = ("animal", "skin", "effect", "font", "crop", "level", "auto", "basket", "boost", "lboost", "slot", "walk_slot", "frame")
         return isinstance(items, list) and len(items) <= 20 and all(
             isinstance(it, dict) and set(it) == {"kind", "id", "n"} and it["kind"] in kinds and isinstance(it["id"], str)
             and re.fullmatch(r"[a-z0-9_]{0,32}", it["id"]) and isinstance(it["n"], int) and not isinstance(it["n"], bool)

@@ -55,8 +55,8 @@ class ViewTest(unittest.TestCase):
         self.tmp = tmp.name
 
     def test_texts(self):
-        self.assertEqual(A.TAB_NAMES, ["스킨", "효과", "글꼴", "작물"])
-        self.assertEqual(A.WINDOW_TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "펫"])
+        self.assertEqual(A.TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "테두리"])
+        self.assertEqual(A.WINDOW_TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "테두리", "펫"])
         self.assertEqual(A.WINDOW_TABS, tuple(A.TABS) + (A.PET_TAB,))
         self.assertEqual((A.hint_text("skin"), A.hint_text(A.PET_TAB)), (A.HINT, A.PET_HINT))
         self.assertEqual((A.price_text(0), A.price_text(1500)), ("무료", "1,500코인"))
@@ -293,7 +293,8 @@ class ListTest(ContentAdminCase):
             ids = [b["id"] for b in C.bundled(kind)]
             self.assertEqual(list(cw.row_widgets), ids)
             t = texts(cw)
-            self.assertIn(A.BUNDLED, t)
+            if ids:                                                     # 테두리는 내장이 없음 (서버 콘텐츠만)
+                self.assertIn(A.BUNDLED, t)
             self.assertIn(A.count_text(kind, A.rows_from_live(kind)), t)
             self.assertEqual(len(buttons(cw, A.EDIT_TEXT)), len(ids))
             self.shot(cw, f"content_tab_{kind}")

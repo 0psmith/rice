@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 콘텐츠 관리 창의 편집기 (스킨·효과·글꼴·작물 하나를 새로 만들거나 고침).
+"""쌀먹 Qt - 콘텐츠 관리 창의 편집기 (스킨·효과·글꼴·작물·테두리 하나를 새로 만들거나 고침). 테두리는 팔지 않아 가격 칸이 없음.
 글자와 규칙(입력 칸 <-> 정보, 검사, 보낼 파일, 버튼을 켤지)은 view/content_admin.py 에 있고, 여기는 화면만 맡습니다.
 서버 일(저장, 숨기기)은 창(host, window.py)이 스레드에서 하고 끝나면 목록으로 돌아갑니다.
 
@@ -26,7 +26,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal
 from ssalmeok.net import policy as net_policy
 from ssalmeok.ui.widgets.rows import Switch
 from ssalmeok.ui.widgets.when import WhenPicker
-from ssalmeok.ui.windows.content.previews import image_fit, sheet_thumb, skin_thumb
+from ssalmeok.ui.windows.content.previews import frame_fit, image_fit, sheet_thumb, skin_thumb
 from ssalmeok.view import admin as AD
 from ssalmeok.view import content_admin as A
 
@@ -37,6 +37,7 @@ EDITOR_H = CONTENT_LIST_H - EDITOR_HEAD_H - EDITOR_ERR_H - EDITOR_BAR_H     # �
 NORMAL_PREVIEW = (252, 100)     # 기본 화면 그림 미리보기 (1008x400 의 1/4)
 MINI_PREVIEW = (100, 100)
 CROP_PREVIEW = 64
+FRAME_PREVIEW = (231, 120)      # 테두리 그림 미리보기 (462x240 의 1/2)
 FIELD_W = 220                   # 글자 입력 칸 너비
 NUM_W = 110                     # 숫자 입력 칸 너비
 COLOR_BTN = (96, 24)
@@ -142,6 +143,8 @@ class SlotBox(QFrame):
         row.setSpacing(10)
         if kind == "crop":
             size = (CROP_PREVIEW, CROP_PREVIEW)
+        elif kind == "frame":
+            size = FRAME_PREVIEW
         elif kind == "font":
             size = (0, 0)
         else:
@@ -196,6 +199,8 @@ class SlotBox(QFrame):
         if path and not st.get("error"):
             if ed.kind == "crop":
                 pm = image_fit(path, CROP_PREVIEW)
+            elif ed.kind == "frame":
+                pm = frame_fit(path, *FRAME_PREVIEW)
             else:
                 w, h = self.preview.width(), self.preview.height()
                 pm = sheet_thumb(path, self.slot, w, h, ed.host.win.bg, ed.form.get("thumb_frame", 1))
@@ -432,9 +437,10 @@ class ContentEditor(QWidget):
             self.add_field("이름", name, A.NAME_LOCKED)
         else:
             self.add_field("이름", name)
-        price = self.line("price", self.form["price"], "0 이면 무료", NUM_W)
-        price.setAlignment(Qt.AlignRight)
-        self.add_field("가격", price, "코인", inline=True)
+        if "price" in self.form:                            # 테두리는 팔지 않아 가격 칸이 없음 (이슈 #222)
+            price = self.line("price", self.form["price"], "0 이면 무료", NUM_W)
+            price.setAlignment(Qt.AlignRight)
+            self.add_field("가격", price, "코인", inline=True)
         if "rent_price" in self.form:                       # 스킨·효과: 기간제 값 (이슈 #159)
             rent = self.line("rent_price", self.form["rent_price"], "0 이면 기간제 없음", NUM_W)
             rent.setAlignment(Qt.AlignRight)

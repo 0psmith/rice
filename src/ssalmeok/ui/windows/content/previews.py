@@ -1,4 +1,5 @@
 """쌀먹 Qt - 콘텐츠 관리 창의 작은 미리보기 그림: 스킨·효과 시트의 썸네일 프레임(thumb_frame, 기본 첫 프레임), 작물 그림(작으면 정수 배로 또렷하게),
+테두리 그림(비율 유지, 가까운 픽셀),
 스킨 색 견본. 시트는 게임과 같은 규칙(ui/theme/skinart 의 frame_count, cover_rect)으로 첫 프레임만 읽습니다
 (큰 시트도 그 프레임만 잘라 읽어서 가벼움). 그림은 (경로, 고친 시각, 크기)로 캐시합니다."""
 import os
@@ -67,6 +68,14 @@ def image_fit(path, box):
         return None
     pm = QPixmap(path)
     return None if pm.isNull() else fit(pm, box)
+
+
+def frame_fit(path, w, h):
+    """테두리 그림을 w x h 안에 (비율 유지, 가까운 픽셀로 줄여 도트가 흐려지지 않게). 못 읽으면 None"""
+    if not path:
+        return None
+    pm = QPixmap(path)
+    return None if pm.isNull() else pm.scaled(w, h, Qt.KeepAspectRatio, Qt.FastTransformation)
 
 
 def skin_thumb(colors, path, w, h, frame=1):
