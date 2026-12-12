@@ -27,7 +27,7 @@ RESTORED = "지난번에 받던 보상을 마저 넣었어요."
 WEEKLY_SOON = "주간 퀘스트는 준비 중이에요."
 EMPTY = "지금은 퀘스트가 없어요."
 DAILY_HINT = "일일 퀘스트는 매일 0시(한국 시간)에 새로 시작해요."
-ACH_HINT = "도전과제는 단계마다 한 번씩 받아요. 시즌이 바뀌어도 받은 단계는 그대로예요."
+ACH_HINT = "도전과제는 [수령]마다 한 단계씩 받고, [모두 받기]는 쌓인 단계를 한꺼번에 받아요. 시즌이 바뀌어도 받은 단계는 그대로예요."
 
 WHY_TEXT = {"not_done": "아직 다 하지 않음", "claimed": "이미 받음", "hidden": "닫힌 퀘스트", "unknown": "없어진 퀘스트"}
 
@@ -72,7 +72,7 @@ def daily_line(row, logged_in=True):
 def ach_line(row, per_gems, logged_in=True):
     """도전과제 한 줄 (core.quest.ach_rows 의 줄, per_gems: 한 단계 보석) -> (id, 제목, 보상 글, 상태).
     제목 '동물 모음(2) (10/20)': 괄호 안 숫자는 다음에 받을 단계, 뒤는 (진행도/그 단계 문턱). 끝까지 받았으면 '자동 수확을 구매함 (완료)'.
-    보상 글은 지금 받으면 받을 보석(여러 단계가 쌓였으면 합), 아니면 한 단계 보석"""
+    보상 글은 한 단계 보석([수령]은 한 번에 한 단계, 이슈 #207). 받을 단계가 둘 이상 쌓였으면 '보석 10개 · 받을 단계 3'"""
     if row["done"]:
         return (row["id"], f"{row['name']} ({DONE_TEXT})", gems_text(per_gems), DONE)
     title = f"{row['name']}({row['stage']}) ({num(row['progress'])}/{num(row['next'])})"
@@ -81,7 +81,10 @@ def ach_line(row, per_gems, logged_in=True):
         state = LOGIN if ready else WAIT
     else:
         state = READY if ready else WAIT
-    return (row["id"], title, gems_text(row["gems"] if ready else per_gems), state)
+    reward = gems_text(per_gems)
+    if row["ready"] > 1:
+        reward += f" · 받을 단계 {num(row['ready'])}"
+    return (row["id"], title, reward, state)
 
 
 def total_ready(lines):

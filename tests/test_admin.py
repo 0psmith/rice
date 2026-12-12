@@ -1304,6 +1304,23 @@ class ViewQuestAdminTest(unittest.TestCase):
         self.assertTrue(any("최대 단계" in p for p in probs))
         self.assertIn("오늘 타자 수", A.quest_type_line("daily", d["daily"][2]))
 
+    def test_crop_max_line(self):
+        """만렙 찍은 작물 개수 (이슈 #207): 종류 이름·'최대 0이면 작물 표의 작물 수까지', 최대 0 은 보내지 않음, 범위 검사"""
+        d = A.quest_draft(self.cfg)
+        row = next(r for r in d["achievements"] if r["type"] == "crop_max")
+        self.assertEqual(row["max"], 0)
+        line = A.quest_type_line("achievements", row)
+        self.assertIn("만렙 작물 수", line)
+        self.assertIn(A.QUEST_TABLE_MAX["crop_max"], line)
+        self.assertNotIn(A.QUEST_TABLE_MAX["crop_max"], A.quest_type_line("achievements", d["achievements"][0]))
+        self.assertNotIn("max", next(x for x in A.quest_payload(d)["achievements"] if x["type"] == "crop_max"))
+        self.assertEqual(A.quest_problems(d), [])
+        row["step"], row["max"] = 101, 51
+        self.assertTrue(any("만렙 찍은 작물 개수" in p and "단계" in p for p in A.quest_problems(d)))
+        row["step"] = 1
+        self.assertEqual(A.quest_problems(d), [])
+        self.assertEqual(next(x for x in A.quest_payload(d)["achievements"] if x["type"] == "crop_max")["max"], 51)
+
 
 class AdminQuestTest(AdminUICase):
     def open_quests(self, role="admin"):
@@ -1325,7 +1342,9 @@ class AdminQuestTest(AdminUICase):
         names = [e.text() for e in self.name_edits(aw)]
         self.assertIn("로그인하기", names)
         self.assertIn("동물 모음", names)
-        self.assertEqual(len(names), 8 + 10)
+        self.assertIn("만렙 찍은 작물 개수", names)                     # 이슈 #207
+        self.assertEqual(len(names), 8 + 11)
+        self.assertTrue(any(A.QUEST_TABLE_MAX["crop_max"] in x for x in t))
         self.assertEqual(len(self.calls("quest_config")), 1)
         self.assertEqual(buttons(aw, A.QUEST_REMOVE), [])                 # 서버에 있던 줄은 뺄 수 없음
         self.shot(aw, "quest-admin")
