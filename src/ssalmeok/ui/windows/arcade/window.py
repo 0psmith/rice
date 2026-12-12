@@ -46,6 +46,7 @@ LOGIN_HINT = "로그인하면 주간 순위를 볼 수 있어요"
 FAME_LOGIN_HINT = "로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요"
 FAME_EVERY_MS = 60 * 1000       # 명예의 전당 남은 시간을 고치는 간격
 FAME_GAP = 16                   # 명예의 전당 두 칸(이번 주 | 지난 주) 사이
+FAME_GAME_GAP = 16              # 명예의 전당 게임과 게임 사이 (이슈 #246, 어디까지가 한 게임인지 보이게)
 FAME_COL_W = (ARCADE_W - 24 - 28 - 12 - FAME_GAP) // 2   # 한 칸 너비: 목록 여백 24, 카드 여백 28, 스크롤 막대 몫 12를 뺀 절반
 _WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
 
@@ -504,9 +505,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         else:
             on = getattr(self.ctl, "online", None)
             nick = on.nickname if on is not None else None
-            for g in GAMES:
+            for i, g in enumerate(GAMES):
+                if i:
+                    bl.addSpacing(FAME_GAME_GAP)
                 bl.addWidget(label(g["name"], "rname"))
                 self.fame_game(bl, g["id"], nick, note)
+            bl.addSpacing(FAME_GAME_GAP // 2)                  # 마지막 게임과 아래 안내 줄 사이
         note(rules_text(self.arcade.cfg))
 
     def fame_game(self, bl, game_id, nick, note):
