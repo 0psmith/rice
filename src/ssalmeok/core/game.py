@@ -152,7 +152,7 @@ class Game:
         self._rent_live = set()             # 기간 중으로 본 기간제 {(종류, id)}: 이 앱이 켜 있는 동안 끝나는 순간을 알아채려고 (저장 안 함)
         self._watch_rent()
         self._load_boosts()                 # 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
-        # 레벨디자인 v1 기록이면 v2 표로 한 번 옮김 (이슈 #153, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
+        # 레벨디자인 v1·v2 기록이면 지금 표(v3)로 한 번 옮김 (이슈 #153·#216, core/farm.py). 옮긴 결과는 화면이 한 번 안내하고 비움 (저장 안 함)
         self.table_moved = fit_table(self.farm)
 
     # ----- 자주 쓰는 값 -----
@@ -1074,7 +1074,7 @@ class Game:
         fit_boosts(farm)
         fit_rent(farm)
         self._watch_rent()                      # 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
-        self.table_moved = fit_table(farm)      # 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
+        self.table_moved = fit_table(farm)      # 레벨디자인 v1·v2 기록이면 v3 로 옮김 (불러오기·서버 기록 받기, core/farm.py)
         self.best = 0
         self.cur_cps = 0
         self.recent.clear()

@@ -159,10 +159,10 @@ describe('cleanFarm (파이썬 tests/test_farm.py)', () => {
     ]
     const c = cleanFarm(f)
     const rice = CROPS.find((x) => x.name === RICE)!
-    expect(rice.levels.length).toBe(50)
+    expect(rice.levels.length).toBe(20)
     expect(c.crops).toEqual([
       { id: '없는 작물', level: 1, stage: 0, progress: 0.0 }, // 표에 없는 작물도 지우지 않음 (서버 콘텐츠)
-      { id: RICE, level: 50, stage: 3, progress: 0.0 }, // 최고 레벨로, 다 자랐으면 진행 0
+      { id: RICE, level: 20, stage: 3, progress: 0.0 }, // 최고 레벨로, 다 자랐으면 진행 0
       { id: WALNUT, level: 1, stage: 0, progress: 0.0 },
       { id: DAISY, level: 1, stage: 0, progress: 0.0 }, // 빠진 기본 작물은 뒤에 채움
     ])

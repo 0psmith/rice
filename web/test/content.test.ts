@@ -58,7 +58,7 @@ describe('내장 콘텐츠 bundled', () => {
   it('내장 순서 그대로, 그림은 res/ 주소', () => {
     expect(bundled('skin')[0]).toMatchObject({ id: 'green', hidden: false, server: false, rev: 0 })
     expect(bundled('skin').map((s) => s.id)).toEqual(DATA.skins.map((s) => s.id))
-    expect(bundled('crop')).toHaveLength(101)
+    expect(bundled('crop')).toHaveLength(51)
     expect(bundled('crop').map((c) => c.data.name)).toEqual(CROPS.map((c) => c.name))
     const green = bundled('skin')[0]
     expect(green.files).toEqual({ normal: null, mini: null }) // 그림 없는 기본 스킨 (단색)
@@ -137,7 +137,7 @@ describe('정보 검사 validate', () => {
     expect(validate('crop', cropData({ levels: [[10, 0], [0, 5]] })).errors).toEqual([
       '레벨 2: 수확 코인은 1 이상의 정수로 적어 주세요',
     ])
-    expect(validate('crop', cropData({ unlock: 1001 })).errors).toEqual(['해금 레벨은 1~1000 사이로 적어 주세요'])
+    expect(validate('crop', cropData({ unlock: 501 })).errors).toEqual(['해금 레벨은 1~500 사이로 적어 주세요'])
     expect(validate('pet' as Kind, {}).errors).toEqual(['모르는 종류예요'])
     expect(validate('skin', 'x').errors).toEqual(['정보가 비어 있어요'])
   })
@@ -170,10 +170,10 @@ describe('정보 검사 validate', () => {
 
   it('작물', () => {
     expect(validate('crop', cropData()).errors).toEqual([])
-    expect(validate('crop', cropData({ unlock: 1000 })).errors).toEqual([])
+    expect(validate('crop', cropData({ unlock: 500 })).errors).toEqual([])
     const bads: CropData[] = [
       cropData({ unlock: 0 }),
-      cropData({ unlock: 1001 }),
+      cropData({ unlock: 501 }),
       cropData({ price: -5 }),
       cropData({ steps: [1, 2] }),
       cropData({ steps: [1, 0, 3] }),
@@ -248,7 +248,7 @@ describe('합치기 merge', () => {
     expect(got.find((s) => s.id === 'alpha')?.files).toEqual({ normal: null, mini: null })
     const crops = merge('crop', items)
     expect(crops.find((c) => c.id === 'gooseberry')?.data.levels).toEqual([[50, 0], [60, 100]])
-    expect(crops).toHaveLength(102)
+    expect(crops).toHaveLength(52)
     expect(merge('skin', [])).toEqual(bundled('skin')) // 서버 것이 없으면 내장 그대로
   })
 
@@ -557,7 +557,7 @@ describe('예약 적용 itemsAt / nextChange (파이썬 ContentCache.items(now) 
 describe('ContentTables', () => {
   it('처음에는 내장 표', () => {
     const t = new ContentTables()
-    expect(t.items('crop')).toHaveLength(101)
+    expect(t.items('crop')).toHaveLength(51)
     expect(t.get('skin', 'green')?.data.name).toBe(DATA.skins[0].data.name)
     expect(t.get('skin', 'nope')).toBeUndefined()
     expect(t.cropByName('쌀')?.id).toBe('rice')
@@ -568,8 +568,8 @@ describe('ContentTables', () => {
 
   it('작물 표는 farm.ts 가 받는 모양 (이름·가격·해금·레벨표)으로도 꺼낼 수 있음', () => {
     const rows = new ContentTables().cropRows()
-    expect(rows).toHaveLength(101)
-    expect(rows[1]).toMatchObject({ id: 'rice', name: '쌀', price: 50, unlock: 10, hidden: false })
+    expect(rows).toHaveLength(51)
+    expect(rows[1]).toMatchObject({ id: 'rice', name: '쌀', price: 2800, unlock: 5, hidden: false })
     expect(rows[1].levels[1]).toEqual(CROPS[1].levels[1])
     expect(rows.map((r) => r.name)).toEqual(CROPS.map((c) => c.name))
   })
@@ -689,7 +689,7 @@ describe('ContentTables', () => {
     expect(t.cropFile('쌀', 0)).toBe('res/images/rice_1_seed.png')
     expect(t.cropFile('쌀', 1)).toBe('res/images/sprout.png') // 새싹은 모든 작물이 같은 그림
     expect(t.cropFile('쌀', 2)).toBe('res/images/rice_3_growing.png')
-    expect(t.cropFile('별', 3)).toBe('res/images/star_4_harvest.png')
+    expect(t.cropFile('국화', 3)).toBe('res/images/chrysanthemum_4_harvest.png')
     expect(t.cropFile('없는 작물', 1)).toBeNull()
     expect(t.cropFile('쌀', 4)).toBeNull()
     expect(t.cropFile('쌀', -1)).toBeNull()

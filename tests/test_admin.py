@@ -256,8 +256,9 @@ class ViewAdminTest(unittest.TestCase):
         self.assertEqual(A.server_rate_text(1, "exp", 2), "지금 서버 ×1 → 예약 ×2")
         self.assertEqual(A.server_rate_text(0.2, "gacha_animal", 0.2), "지금 서버 20%")
         self.assertIn("1,000타", A.rate_desc("gacha_coin"))
-        self.assertEqual(A.gacha_coin_example(1, 1200), "내 농장이면 ×1 → 1,200코인 (1,000타 수입 그대로)")
-        self.assertEqual(A.gacha_coin_example(2.5, 3000), "내 농장이면 ×2.5 → 3,000코인 (2,500타 수입만큼)")
+        self.assertEqual(A.gacha_coin_example(1, 400), "내 농장이면 ×1 → 400코인 (333타 수입만큼)")
+        self.assertEqual(A.gacha_coin_example(2.5, 1000), "내 농장이면 ×2.5 → 1,000코인 (833타 수입만큼)")
+        self.assertEqual(A.rate_keys_text(3), "1,000타 수입 그대로")
 
     def test_time_texts(self):
         self.assertEqual([A.left_text(s) for s in (-1, 30, 60, 125, 3600, 3700, 90000, None)],
