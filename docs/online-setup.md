@@ -66,6 +66,7 @@ npx supabase db push                                    # migrations 폴더의 S
 > (2026-12-06, 2.9.0 게시 전: `20261217000000_notice.sql`, `20261218000000_arcade_podium.sql`, `20261219000000_arcade_whack.sql`, `20261220000000_inbox_gems.sql`, `20261221000000_arcade_top_per_user.sql`을 실제 서버에 적용했습니다. inbox_gems를 예전 번호로 올린 적이 없어 `migration repair`는 하지 않았습니다. `migration list`에서 19개 모두 Remote가 있습니다.)
 > (2026-12-06, 2.9.0 게시 뒤: 바구니 결정 D9에 따라 `app_config`의 `min_app_version`을 `2.9.0`으로 올렸습니다. 2.9.0보다 낮은 앱은 온라인 기록 올리기가 막히고 업데이트 안내를 봅니다.)
 > (2026-12-08, 2.13.0 게시: 태그 직전에 `20261229000000_level_design_v2.sql`, `20261230000000_showcase.sql`, `20261231000000_quests.sql`, `20261231000001_arcade_no_gems.sql`, `20261231000002_prestige.sql`, `20261231000003_drop_old_crop_row.sql`을 실제 서버에 적용했습니다(로컬 pgTAP 955개 통과 뒤). 빌드가 끝난 뒤 `app_config`의 `min_app_version`을 `2.9.0`에서 `2.13.0`으로 올렸습니다(예전 앱이 `life`·`table`·`quest`·`rent`·`prestige` 칸을 지우지 않게). 이 PC는 IPv6가 안 돼 `--db-url`로 IPv4 세션 풀러(`aws-1-ap-northeast-2.pooler.supabase.com:5432`, 사용자 `postgres.<프로젝트-id>`)를 썼습니다.)
+> (2026-12-12: `20270101000000_full_reset.sql`(관리자 전체 초기화 `admin_full_reset`, 예전 `admin_start_season` 지움, 이슈 #219)이 새로 생겼습니다. 이 마이그레이션은 **올리기만 해서는 아무 기록도 바꾸지 않고**, 관리 창 초기화 탭에서 [전체 초기화]를 눌렀을 때만 모든 기록을 새 농장으로 바꿉니다. 이 기능이 든 앱을 게시하기 전에 올립니다. 올리면 예전 관리 창의 시즌 탭 [새 시즌 시작]은 함수를 찾지 못한다는 오류를 보입니다.)
 > 올리지 않아도 앱은 그대로 돌아가지만, 서버의 매크로 판단이 예전 기준(초당 50)으로 남고 하루 상한이 없으며, 기기 버전은 기록되지 않습니다(앱은 실패를 조용히 넘김).
 
 ## 2. 서버 함수 올리기 (계정 삭제·정리·합치기)
@@ -236,7 +237,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 3. 아래에 `Success. 1 rows affected`(1줄 바뀜)가 나와야 합니다. 0줄이면 닉네임 글자가 다른 것이니 다시 확인합니다.
    - SQL Editor는 관리자 권한으로 실행되므로 이 줄이 됩니다. 앱에서는 이렇게 권한을 바꿀 수 없습니다.
-4. 이제 앱의 "권한" 창에서 도와줄 친구를 찾아 `admin`(관리자)을 줄 수 있습니다. 관리자는 배율·시즌·콘텐츠·펫을 관리합니다.
+4. 이제 앱의 "권한" 창에서 도와줄 친구를 찾아 `admin`(관리자)을 줄 수 있습니다. 관리자는 배율·전체 초기화·콘텐츠·펫을 관리합니다.
    - 예전의 `pet_admin`(펫 담당)은 `20261214000000_policy.sql`부터 없습니다. 있던 펫 담당은 일반(`user`)이 됩니다.
    - owner는 여러 명이어도 됩니다.
    - 마지막 owner는 앱에서 내릴 수 없습니다.
@@ -361,18 +362,19 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 | `policy_head()` | 누구나(로그인 안 해도) | `{"version", "now"}`. 앱은 1분마다 이것만 부르고, `version`이 바뀌었을 때만 나머지를 받음 |
 | `game_policy()` | 누구나 | `{"now", "version", "rates": 지금 배율, "next": {"rates", "at"} 또는 null}` |
 | `game_rates()` | 누구나 | 지금 적용 중인 배율 `{exp, grow, coin, gem, gacha_animal, gacha_coin, gacha_cost}` (예전 앱용) |
-| `current_season()` | 누구나 | `[{id, name, started_at}]` |
+| `current_season()` | 누구나 | `[{id, name, started_at}]`. 지금 초기화 번호(예전 이름 시즌) |
 | `admin_set_rates(p_rates jsonb, p_at timestamptz = null)` | admin/owner | `{"rates", "at"}` + 같은 배율 칸을 맨 위에도. 바로 바꾸지 않고 예약 (기본 2분 뒤를 분 단위로 올림, 90초~30일). 남은 예약은 새 예약으로 바뀜 |
 | `policy_seen(p_version bigint, p_app_version text)` | 로그인한 사람 | `{"version", "now"}`. 적용한 정책 번호와 앱 버전(20자까지)을 알림. 새 번호를 적용했을 때와 5분마다 |
 | `admin_policy_status()` | admin/owner | `{"version", "now", "rates_next", "content_next": [{kind, id, at}], "online", "seen", "users": [{nickname, version, app_version, seen_at}]}`. 켜 있음 = 15분 안에 알림 |
-| `admin_start_season(p_name, p_confirm, p_min_version)`, `admin_flagged()`, `admin_clear_flag(target)` | admin/owner | `docs/plans/2026-12-04-관리자-기능.md` |
+| `admin_full_reset(p_confirm, p_min_version)` | admin/owner | `{season, archived, saves, welcome}`. 전체 초기화(`20270101000000_full_reset.sql`, `docs/adr/0007-전체-초기화.md`). 확인 문구 '전체 초기화', 모든 `saves`를 새 농장으로, 순위·퀘스트·오락실·우편 지움, 환영 우편 다시, 최소 버전 올림. 예전 `admin_start_season`은 지움 |
+| `admin_flagged()`, `admin_clear_flag(target)` | admin/owner | `docs/plans/2026-12-04-관리자-기능.md` |
 
 - 배율 칸: `exp`·`grow`·`coin`·`gem`·`gacha_coin`·`gacha_cost`는 배수(0.1~10, 기본 1), `gacha_animal`은 뽑기에서 동물이 나올 확률 그대로(0.01~1, 기본 0.2).
 - `content` 표에 `effective_at`(적용 시각), `prev`(그 전까지 쓸 모습 `{data, files, status, sort}`, null이면 아직 없음)가 있습니다.
   - 앱은 `서버 시각 < effective_at`이면 `prev`, 아니면 지금 칸을 씁니다.
   - 관리자는 만들기·고치기에 `effective_at`을 같이 보낼 수 있습니다(안 보내면 2분 뒤).
   - 버킷 파일은 바꿀 때마다 새 이름으로 올립니다(`prev`가 가리키는 파일을 덮어쓰지 않게).
-- 정책 번호는 배율 예약, 콘텐츠·펫 만들기와 고치기(`rev`가 오를 때), 새 시즌, `app_config` 값이 바뀔 때 오릅니다.
+- 정책 번호는 배율 예약, 콘텐츠·펫 만들기와 고치기(`rev`가 오를 때), 전체 초기화(예전 새 시즌), `app_config` 값이 바뀔 때 오릅니다.
 - 오류:
 
 | 코드 | 나오는 곳 | 뜻 |
@@ -450,7 +452,7 @@ update public.profiles set role = 'owner' where nickname = '내닉네임';
 
 ### 플레이 기록 (`20261223000000_game_log.sql`, 2026-12-06 실제 서버에 적용)
 
-설계는 `docs/plans/2026-12-06-플레이-기록.md`. 표 `game_log`는 RPC로만 씁니다. 서버는 농장 기록을 보지 않으므로 '앱이 알려 준 것'의 기록입니다. 종류(`kind`)는 gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상), sync 서버 기록으로 바뀜, season 시즌 초기화, import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작입니다.
+설계는 `docs/plans/2026-12-06-플레이-기록.md`. 표 `game_log`는 RPC로만 씁니다. 서버는 농장 기록을 보지 않으므로 '앱이 알려 준 것'의 기록입니다. 종류(`kind`)는 gacha 뽑기, buy 구매, sell 바구니 판매, exchange 중복 동물 교환, mail 운영 우편 받기, arcade 오락실 보석(판·주간 보상), sync 서버 기록으로 바뀜, season 전체 초기화(예전 시즌 초기화), import 불러오기, reset 기록 초기화, revert 앱 밖에서 바뀐 저장 파일 되돌림, debug 디버그 조작입니다.
 
 | 함수 | 누가 | 돌려주는 것 |
 |---|---|---|

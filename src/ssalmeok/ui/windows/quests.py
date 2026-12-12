@@ -186,8 +186,8 @@ class QuestWindow(RowsMixin, PopupWindow):
         return self.quest.claim(daily=[qid], ach=[])
 
     def claim_all(self):
-        """[모두 받기]: 보고 있는 탭의 받을 것 전부 (한 번의 quest_claim)"""
+        """[모두 받기]: 보고 있는 탭의 받을 것 전부 (한 번의 quest_claim). 도전과제는 과제마다 쌓인 단계를 모두 (이슈 #207)"""
         d, a = self.quest.ready()
         if self.tab == ACH_TAB:
-            return self.quest.claim(daily=[], ach=a)
+            return self.quest.claim(daily=[], ach=a, whole=True)
         return self.quest.claim(daily=d, ach=[])

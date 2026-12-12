@@ -23,7 +23,7 @@ LATE_SECONDS = 5 * 60           # 한 때와 서버에 닿은 때가 이만큼 �
 # 종류 이름 (net/game_log.py 의 ALL_KINDS 순서). 관리 창 종류 고르기가 이 순서로 보임
 KIND_NAMES = {
     "gacha": "뽑기", "buy": "구매", "sell": "판매", "exchange": "중복 교환", "mail": "우편 받기", "arcade": "오락실 보석",
-    "sync": "서버 기록 받음", "season": "시즌 초기화", "import": "불러오기", "reset": "기록 초기화", "revert": "저장 파일 되돌림",
+    "sync": "서버 기록 받음", "season": "전체 초기화", "import": "불러오기", "reset": "기록 초기화", "revert": "저장 파일 되돌림",
     "debug": "디버그", "quest": "퀘스트 보상",
 }
 KIND_CHOICES = [("", LOG_ALL)] + list(KIND_NAMES.items())     # [(종류 코드, 이름)] 맨 앞은 모든 종류
@@ -74,7 +74,7 @@ def snap_text(s):
         return "모름"
     bits = []
     for key, fmt in (("lv", "Lv {}"), ("gems", "보석 {}"), ("coins", "코인 {}"), ("animals", "동물 {}종"), ("pets", "{}마리"),
-                     ("basket", "바구니 {}"), ("season", "시즌 {}")):
+                     ("basket", "바구니 {}"), ("season", "초기화 번호 {}")):
         if key in s and isinstance(s[key], (int, float)):
             bits.append(fmt.format(_n(s[key])))
     return " · ".join(bits) or "모름"
@@ -194,7 +194,7 @@ def row_lines(r):
         elif kind == "arcade":
             title, detail = _arcade(d)
         elif kind in ("sync", "season", "import", "reset"):
-            title, detail = _change(d, {"sync": "서버 기록을 받아 이 컴퓨터 기록이 바뀜", "season": "시즌 초기화",
+            title, detail = _change(d, {"sync": "서버 기록을 받아 이 컴퓨터 기록이 바뀜", "season": "관리자 전체 초기화",
                                        "import": "파일에서 불러옴", "reset": "기록 초기화"}[kind])
         elif kind == "revert":
             title, detail = _revert(d)

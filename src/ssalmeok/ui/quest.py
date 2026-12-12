@@ -5,7 +5,7 @@
 - 받은 기록(state): 로그인한 사용자의 quest_state (오늘 받은 일일 id, 도전과제 받은 데까지, 오늘 오락실 판 수, 알리지 않은 grant).
   로그인·동기화 시작이 바뀔 때, 창을 열 때, 받은 뒤, 오락실 판이 끝난 뒤, 그리고 STATE_EVERY_MS 마다 읽습니다.
   로그인하지 않았으면 서버에 묻지 않습니다(진행도만 보임). 퀘스트 함수가 없는 예전 서버면 missing (받기 없음).
-- 받기 (claim): 같이 치는 기기면 Controller.blocked_now ([여기를 주 기기로] 상자). 주 기기로 동기화 중일 때만.
+- 받기 (claim): 도전과제 [수령]은 한 번에 한 단계, [모두 받기](whole)는 과제마다 쌓인 단계를 모두 (이슈 #207). 같이 치는 기기면 Controller.blocked_now ([여기를 주 기기로] 상자). 주 기기로 동기화 중일 때만.
   1. 알리지 않은 grant(pending)를 먼저 처리 (아래 되살리기)
   2. Game.quest_roll() → 저장 → 주 기기 올리기 한 번 (OnlineService.upload_now). 실패하면 받지 않고 안내
   3. quest_claim (보석 수는 서버가 정함) → grant {id, gems}
@@ -288,8 +288,9 @@ class QuestService(QObject):
         on.upload_now(uploaded)
 
     # ---------- 받기 ----------
-    def claim(self, daily=None, ach=None):
-        """[수령] / [모두 받기]: daily·ach 는 받을 id (둘 다 None 이면 지금 받을 수 있는 것 전부). 받기를 시작했으면 True"""
+    def claim(self, daily=None, ach=None, whole=False):
+        """[수령] / [모두 받기]: daily·ach 는 받을 id (둘 다 None 이면 지금 받을 수 있는 것 전부, whole 과 같음).
+        whole: 도전과제의 쌓인 단계를 모두 받음 ([모두 받기]). 아니면 도전과제는 과제마다 한 단계. 받기를 시작했으면 True"""
         if self.busy:
             return False
         if not self.logged_in():
@@ -310,14 +311,16 @@ class QuestService(QObject):
         if self.ctl.game.quest_roll():      # 날짜가 지났으면 카운터를 새로 셈 (올릴 농장에 오늘 날짜가 들어가게)
             self.ctl.emit({"money"})
         ready_d, ready_a = self.ready()
-        want_d = ready_d if daily is None and ach is None else [i for i in daily or () if i in ready_d]
-        want_a = ready_a if daily is None and ach is None else [i for i in ach or () if i in ready_a]
+        every = daily is None and ach is None
+        whole = whole or every
+        want_d = ready_d if every else [i for i in daily or () if i in ready_d]
+        want_a = ready_a if every else [i for i in ach or () if i in ready_a]
         if not want_d and not want_a:
             return False
         self.busy = True
         self.notice = ""
         self.changed.emit()
-        self.settle(after=lambda: self._upload_then_claim(want_d, want_a))
+        self.settle(after=lambda: self._upload_then_claim(want_d, want_a, whole))
         return True
 
     def _end(self, text=None, refresh=True):
@@ -328,7 +331,7 @@ class QuestService(QObject):
         if refresh:
             self.refresh()
 
-    def _upload_then_claim(self, daily, ach):
+    def _upload_then_claim(self, daily, ach, whole=False):
         on = self._online()
         if on is None or not self.logged_in():
             self._end(V.LOGIN_HINT, refresh=False)
@@ -336,16 +339,19 @@ class QuestService(QObject):
         if self.ctl.unsaved and not self.ctl.save_now():
             self._end(V.SAVE_FAILED, refresh=False)
             return
-        progress = {r["id"]: r["progress"] for r in self.achievements() if r["id"] in ach and r["type"] == "backgrounds"}
+        hinted = ("backgrounds", "crop_max")            # 서버가 앱이 센 수와 서버가 센 수 중 작은 쪽을 쓰는 종류
+        progress = {r["id"]: r["progress"] for r in self.achievements() if r["id"] in ach and r["type"] in hinted}
         before = self.upto()
-        rows = {r["id"]: r for r in self.achievements()}
+        rows = {}
+        for r in self.achievements():               # 서버가 받았다고 하면 적힐 받은 데까지 (한 단계 / 쌓인 단계 전부)
+            rows[r["id"]] = dict(r, upto=r["upto_all"] if whole else r["upto"])
 
         def uploaded(ok):
             if not ok:
                 self._end(V.UPLOAD_FAILED, refresh=False)
                 return
             api = self._api()
-            on.run(lambda: api.claim(daily, ach, progress), lambda res, err: self._claimed(res, err, before, rows), "quest")
+            on.run(lambda: api.claim(daily, ach, progress, whole), lambda res, err: self._claimed(res, err, before, rows), "quest")
 
         on.upload_now(uploaded)
 

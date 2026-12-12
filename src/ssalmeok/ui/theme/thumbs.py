@@ -2,7 +2,7 @@
 시트 PNG 는 프레임을 가로로 이어 붙인 큰 그림(기본 화면 8064 x 400 등)이라, 첫 프레임 한 장을 쓰려 해도 PNG 전체를
 디코드해야 합니다 (QImageReader.setClipRect 는 PNG 에서 시간을 줄이지 못함). 스킨 하나에 약 18ms 라 목록이 길면 화면이 멈춥니다.
 - 디스크 캐시: 만든 썸네일을 저장 폴더 thumbs/ 에 PNG 로 둡니다. 이름은 원본 경로·크기·고친 시각·목표 크기로 정해서
-  원본(내장 그림, 받아 둔 서버 그림)이 바뀌면 새 이름이 됩니다. 다음부터는 작은 PNG 만 읽습니다 (약 0.3ms).
+  원본(내장 그림, 받아 둔 서버 그림)이나 쓸 프레임 번호(thumb_frame, 이슈 #209)가 바뀌면 새 이름이 됩니다. 다음부터는 작은 PNG 만 읽습니다 (약 0.3ms).
   파일이 THUMB_DISK_MAX 개를 넘으면 오래 안 쓴 것부터 지웁니다. 바꿔치기해도 내 목록의 작은 그림만 달라집니다.
 - 백그라운드: Loader 가 워커 쓰레드에서 render 를 부르고, 결과(QImage)는 큐로 받아 화면 쓰레드의 타이머가 꺼내
   QPixmap 으로 바꾼 뒤 콜백을 부릅니다. 워커에는 QObject 를 넘기지 않습니다 (이슈 #120: 화면 쓰레드 밖에서 QObject 가
@@ -26,22 +26,24 @@ POLL_MS = 30                # 화면 쓰레드가 결과를 꺼내는 간격 (�
 LOADING = object()          # 아직 만드는 중 (콜백으로 받음)
 
 
-def disk_name(path, aspect, w, h):
-    """디스크 캐시 파일 이름. 원본이 없으면 OSError"""
+def disk_name(path, aspect, w, h, frame=1):
+    """디스크 캐시 파일 이름. 원본이 없으면 OSError. frame: 쓸 프레임 번호(1부터)"""
     st = os.stat(path)
-    raw = f"{THUMB_VERSION}|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{aspect}|{w}x{h}"
+    raw = f"{THUMB_VERSION}|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{aspect}|{w}x{h}|f{frame}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32] + ".png"
 
 
-def _first_frame(path, aspect, w, h):
-    """시트의 첫 프레임을 가운데 기준으로 잘라 w x h 로 맞춘 QImage. 못 읽으면 None"""
+def _first_frame(path, aspect, w, h, frame=1):
+    """시트의 frame 번째(1부터, 시트보다 크면 마지막) 프레임을 가운데 기준으로 잘라 w x h 로 맞춘 QImage. 못 읽으면 None"""
+    from ssalmeok.core.content import clamp_frame
     from ssalmeok.ui.theme.skinart import cover_rect, frame_count
     img = QImage(path)
     if img.isNull():
         return None
     n = frame_count(img.width(), img.height(), aspect)
-    x, y, cw, ch = cover_rect(img.width() // n, img.height(), w, h)
-    out = img.copy(x, y, cw, ch)
+    fw = img.width() // n
+    x, y, cw, ch = cover_rect(fw, img.height(), w, h)
+    out = img.copy((clamp_frame(frame, n) - 1) * fw + x, y, cw, ch)
     if out.width() != w or out.height() != h:
         out = out.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     return out
@@ -107,21 +109,21 @@ def _save(img, cache_dir, name):
         pass
 
 
-def render(sources, w, h, cache_dir=None):
-    """sources([(시트 경로, 프레임 비율)]) 중 처음 읽히는 시트의 첫 프레임을 w x h 로. 디스크 캐시가 있으면 그것을 씁니다.
+def render(sources, w, h, cache_dir=None, frame=1):
+    """sources([(시트 경로, 프레임 비율)]) 중 처음 읽히는 시트의 frame 번째(1부터, 기본 첫) 프레임을 w x h 로. 디스크 캐시가 있으면 그것을 씁니다.
     어느 쓰레드에서나 부를 수 있습니다 (QImage 만 씀). 그림이 없으면 None"""
     if w <= 0 or h <= 0:
         return None
     for path, aspect in sources:
         try:
-            name = disk_name(path, aspect, w, h)
+            name = disk_name(path, aspect, w, h, frame)
         except OSError:
             continue
         if cache_dir:
             img = _cached(cache_dir, name, w, h)
             if img is not None:
                 return img
-        img = _first_frame(path, aspect, w, h)
+        img = _first_frame(path, aspect, w, h, frame)
         if img is None:
             continue
         if cache_dir:
@@ -130,10 +132,10 @@ def render(sources, w, h, cache_dir=None):
     return None
 
 
-def _work(done, job, sources, w, h, cache_dir):
+def _work(done, job, sources, w, h, cache_dir, frame=1):
     """워커 쓰레드: 만들어서 결과 큐에 넣습니다 (QObject 를 건드리지 않음)"""
     try:
-        img = render(sources, w, h, cache_dir)
+        img = render(sources, w, h, cache_dir, frame)
     except Exception:
         img = None
     done.put((job, img))
@@ -153,7 +155,7 @@ class Loader:
     def busy(self):
         return bool(self.waiting)
 
-    def submit(self, job, sources, w, h, cache_dir, callback):
+    def submit(self, job, sources, w, h, cache_dir, callback, frame=1):
         """job(열쇠)을 만들기 시작하거나, 이미 만드는 중이면 콜백만 더합니다."""
         cbs = self.waiting.get(job)
         if cbs is not None:
@@ -163,7 +165,7 @@ class Loader:
         self.waiting[job] = [callback] if callback is not None else []
         if self.pool is None:
             self.pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="thumbs")
-        self.pool.submit(_work, self.done, job, list(sources), w, h, cache_dir)
+        self.pool.submit(_work, self.done, job, list(sources), w, h, cache_dir, frame)
         self._start_timer()
 
     def _start_timer(self):

@@ -326,12 +326,12 @@ class ViewTest(unittest.TestCase):
         g = make()
         fill(g, 30)
         self.assertEqual(V.basket_header(g), "30/100")
-        cases = ((0, "empty"), (29, "empty"), (30, "third"), (59, "third"), (60, "two_thirds"), (99, "two_thirds"),
-                 (100, "full"), (130, "full"))
+        cases = ((0, "empty"), (29, "empty"), (30, "empty"), (49, "empty"), (50, "half"), (59, "half"), (60, "half"),
+                 (99, "half"), (100, "full"), (130, "full"))
         for used, want in cases:
             self.assertEqual(V.basket_stage(used, 100), want, used)
-        self.assertEqual(V.basket_stage(599, 2000), "empty")
-        self.assertEqual(V.basket_image("two_thirds"), "mangtae_two_thirds_64px")
+        self.assertEqual(V.basket_stage(999, 2000), "empty")
+        self.assertEqual(V.basket_image("half"), "sack_half_64px")
 
     def test_rows_texts(self):
         g = make(crops=[new_crop("데이지"), new_crop("쌀"), dict(new_crop("딸기"), level=5)],
@@ -491,7 +491,7 @@ class BasketWindowTest(WindowCase):
         win = self.window(crops=crops, basket=basket, coins=1234)
         w = self.open(win)
         self.assertEqual(w.count_lbl.text(), "36/100")
-        self.assertEqual(w._stage, "third")
+        self.assertEqual(w._stage, "empty")
         self.assertEqual(list(w._rows), [c["name"] for c in content.items("crop")])
         row = w._rows["딸기"]
         self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  1,340코인", "판매 시 5,989"))

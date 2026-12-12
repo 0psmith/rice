@@ -121,7 +121,7 @@ export interface RemoteResult {
   harvested: number
 }
 export interface GameOptions {
-  /** 총 키 입력 횟수 (저장됨, 시즌 초기화 때 0) */
+  /** 총 키 입력 횟수 (저장됨, 관리자 전체 초기화 때 0) */
   total?: number
   rng?: Rng
   /** 단조 시계(초). 없으면 clock, 그것도 없으면 performance.now() */
@@ -244,7 +244,7 @@ export class Game {
   set gems(v: number) {
     this.farm.gems = v
   }
-  /** 평생 센 키 입력 횟수 (시즌이 바뀌어도 줄지 않음) */
+  /** 평생 센 키 입력 횟수 (관리자 전체 초기화에서만 0) */
   get keys(): number {
     return this.farm.counts.keys
   }
@@ -716,7 +716,7 @@ export class Game {
     else if (act === 'level') (this.cropState(id) as CropState).level += 1
     else if (act === 'auto') {
       this.farm.auto = true
-      this.questSeen('auto') // 도전과제 '자동 수확을 구매함' (시즌 초기화로 꺼져도 남음)
+      this.questSeen('auto') // 도전과제 '자동 수확을 구매함' (한 번 보면 남음)
     }
     else if (act === 'basket') this.farm.basket.cap += BASKET.BASKET_STEP
     else if (act === 'skin') {

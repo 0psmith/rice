@@ -1,10 +1,12 @@
 """쌀먹 - 일일 퀘스트·도전과제 숫자표 (설계 docs/plans/2026-12-08-일일-퀘스트와-도전과제.md, 이슈 #160·#161).
 목표·보상은 서버 설정(app_config 'quests', 관리 창)이 정하고, 여기 값은 서버 설정이 없거나 이상할 때 쓰는 기본값과 허용 범위입니다.
-서버 마이그레이션(supabase/migrations/20261231000000_quests.sql 의 private.quest_default·범위 함수)에 같은 표가 있고,
+서버 마이그레이션(supabase/migrations/20261231000000_quests.sql, 고친 것은 20261231000010_quest_stage.sql 의 private.quest_default·범위 함수)에 같은 표가 있고,
 tests/test_server_rules.py 가 둘이 같은지 확인합니다. 설정 검사는 core/quest.py 의 clean_config 가 맡습니다."""
 
 # 기본 설정 (서버 설정이 없거나 JSON 이 아닐 때). 줄 모양:
 #  일일 {"id", "type", "name", "target", "gems"[, "hidden"]}, 도전과제 {"id", "type", "name", "step", "gems"[, "max"][, "hidden"]}
+#  만렙 찍은 작물 개수(crop_max, 이슈 #207)는 max 를 적지 않습니다: 앱이 지금 작물 표의 작물 수를 최대 단계로 씁니다
+#  (core/quest.py 의 ach_rows. 작물 표가 바뀌어도 저절로 맞음, 서버는 진행도가 작물 수를 넘지 못하므로 따로 막지 않음).
 DEFAULT_QUESTS = {
     "v": 1,
     "daily": [
@@ -29,6 +31,7 @@ DEFAULT_QUESTS = {
         {"id": "basket", "type": "basket", "name": "바구니 확장", "step": 1, "gems": 10},
         {"id": "basket_full", "type": "basket_full", "name": "바구니를 꽉 채워 봤음", "step": 1, "gems": 30, "max": 1},
         {"id": "crop_levels", "type": "crop_levels", "name": "작물 레벨업", "step": 1, "gems": 2},
+        {"id": "crop_max", "type": "crop_max", "name": "만렙 찍은 작물 개수", "step": 1, "gems": 10},
     ],
 }
 
@@ -54,6 +57,7 @@ ACH_STEPS = {
     "basket": (1, 100),
     "basket_full": (1, 100),
     "crop_levels": (1, 100),
+    "crop_max": (1, 100),
 }
 
 GEMS_RANGE = (0, 1000)          # 한 줄(일일 한 번, 도전과제 한 단계)의 보석

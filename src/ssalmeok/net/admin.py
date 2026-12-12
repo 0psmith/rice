@@ -8,9 +8,11 @@
   배수는 0.1 ~ 10, 뽑기 동물 확률(gacha_animal)은 0.01 ~ 1, 서버가 소수 둘째 자리로 반올림. 보내지 않은 칸은 가장 늦은 예약
   (없으면 지금 값)을 이어 받음. 남은 예약은 새 예약 하나로 바뀜.
 - admin_policy_status() -> 받아 간 사람 수 (clean_status 모양, 관리자·주인만).
-- current_season() -> (id, name, started_at) (누구나, net/social.py 의 clean_season 으로 정리).
-- admin_start_season(p_name, p_confirm, p_min_version) -> {season, name, archived}. 이름을 두 번 같게 보내야 함.
-  p_min_version 보다 낮은 앱은 그 뒤로 기록을 올리지 못함 (서버 min_app_version, 낮추지는 않음).
+- current_season() -> (id, name, started_at): 지금 초기화 번호 (누구나, net/social.py 의 clean_season 으로 정리).
+- admin_full_reset(p_confirm, p_min_version) -> {season, archived, saves, welcome}: 관리자 전체 초기화 (이슈 #219,
+  supabase/migrations/20270101000000_full_reset.sql). p_confirm 은 확인 문구 RESET_PHRASE 그대로여야 함.
+  p_min_version 보다 낮은 앱은 그 뒤로 기록을 올리지 못함 (서버 min_app_version, 낮추지는 않음). 예전 새 시즌 시작
+  (admin_start_season)은 없앴습니다.
 - admin_flagged() -> 매크로 의심 표시된 사람 [{user_id, nickname, level, total, flag_reason, updated_at}].
   admin_clear_flag(target) 로 풉니다.
 - game_notice() -> {"text", "updated_at"} (누구나), admin_set_notice(p_text) -> 같은 모양 (관리자·주인만, 바로 바뀜).
@@ -32,7 +34,7 @@ from ssalmeok.net.social import clean_season
 RATE_DEFAULT = 1.0              # 배수의 기본값 (칸마다는 DEFAULT_RATES, 뽑기 동물 확률은 0.2)
 SOON_SECONDS = 90               # 예약 시각은 서버 시각으로 지금부터 이만큼 뒤부터 (서버와 같음)
 LATE_SECONDS = 30 * 24 * 3600   # 그리고 이만큼 안 (30일)
-SEASON_NAME_MAX = 40
+RESET_PHRASE = "전체 초기화"     # 관리자 전체 초기화 확인 문구 (서버 admin_full_reset 과 같음)
 FLAG_REASONS = ("speed", "day", "first", "level", "debug", "edited")     # stats.flag_reason (없으면 예전 표시)
 
 ADMIN_MESSAGES = {
@@ -40,8 +42,7 @@ ADMIN_MESSAGES = {
     "rates_invalid": "배율은 0.1부터 10까지(뽑기 동물 확률은 1%부터 100%까지) 정할 수 있어요.",
     "policy_too_soon": "적용 시각이 너무 가까워요. 지금부터 2분 뒤 이후로 정해 주세요.",
     "policy_too_late": "적용 시각은 30일 안으로 정해 주세요.",
-    "season_name_invalid": f"시즌 이름은 1~{SEASON_NAME_MAX}자로 정해 주세요.",
-    "season_confirm_mismatch": "확인으로 입력한 시즌 이름이 처음 이름과 달라요.",
+    "reset_confirm_mismatch": f"확인 문구가 달라요. '{RESET_PHRASE}'를 그대로 입력해 주세요.",
     "version_invalid": "앱 버전을 읽지 못했어요.",
     "notice_invalid": f"공지는 {NOTICE_MAX:,}자까지 쓸 수 있어요.",
     "notice_missing": "서버에 아직 공지 기능이 없어요. 서버를 먼저 새로 맞춰야 해요.",
@@ -193,15 +194,13 @@ def clean_status(d):
             "users": users}
 
 
-def check_season_name(name, confirm):
-    """새 시즌 이름 확인 (순수 함수): 앞뒤 빈칸을 뺀 이름이 1~40자이고 확인 글과 같아야 함. 정리한 이름.
-    아니면 AdminError('season_name_invalid' / 'season_confirm_mismatch')"""
-    nm = name.strip() if isinstance(name, str) else ""
-    if not 1 <= len(nm) <= SEASON_NAME_MAX:
-        raise AdminError("season_name_invalid")
-    if (confirm.strip() if isinstance(confirm, str) else "") != nm:
-        raise AdminError("season_confirm_mismatch")
-    return nm
+def check_reset_phrase(confirm):
+    """전체 초기화 확인 문구 (순수 함수): 앞뒤 빈칸을 뺀 글이 RESET_PHRASE 와 같아야 함. 정리한 글.
+    아니면 AdminError('reset_confirm_mismatch')"""
+    text = confirm.strip() if isinstance(confirm, str) else ""
+    if text != RESET_PHRASE:
+        raise AdminError("reset_confirm_mismatch")
+    return text
 
 
 def _int(v, default=0):
@@ -228,13 +227,13 @@ def clean_flagged(rows):
     return out
 
 
-def clean_start(d, name):
-    """admin_start_season 결과 -> {"season": int|None, "name": 글자, "archived": int}"""
+def clean_reset(d):
+    """admin_full_reset 결과 -> {"season": int|None (새 초기화 번호), "archived": int, "saves": int, "welcome": int}"""
     d = d[0] if isinstance(d, list) and d else d
     d = d if isinstance(d, dict) else {}
     sid = _int(d.get("season"), 0)
-    return {"season": sid if sid > 0 else None, "name": str(d.get("name") or name),
-            "archived": max(_int(d.get("archived")), 0)}
+    return {"season": sid if sid > 0 else None, "archived": max(_int(d.get("archived")), 0),
+            "saves": max(_int(d.get("saves")), 0), "welcome": max(_int(d.get("welcome")), 0)}
 
 
 class Admin:
@@ -293,17 +292,15 @@ class Admin:
         return got
 
     def current_season(self):
-        """지금 시즌 (net.social.clean_season 모양, 누구나)"""
+        """지금 초기화 번호 (net.social.clean_season 모양, 누구나)"""
         return clean_season(self._rpc("current_season", login=False))
 
-    def start_season(self, name, confirm, min_version):
-        """새 시즌 시작 (관리자·주인, 되돌릴 수 없음). {"season", "name", "archived"(보관한 기록 수)}"""
-        nm = check_season_name(name, confirm)
+    def full_reset(self, confirm, min_version):
+        """관리자 전체 초기화 (관리자·주인, 되돌릴 수 없음). {"season", "archived", "saves", "welcome"} (clean_reset 모양)"""
+        text = check_reset_phrase(confirm)
         if not isinstance(min_version, str) or not min_version.strip():
             raise AdminError("version_invalid")
-        d = self._rpc("admin_start_season", {"p_name": nm, "p_confirm": confirm.strip(),
-                                             "p_min_version": min_version.strip()})
-        return clean_start(d, nm)
+        return clean_reset(self._rpc("admin_full_reset", {"p_confirm": text, "p_min_version": min_version.strip()}))
 
     def flagged(self):
         """매크로 의심 표시된 사람 목록 (clean_flagged 모양, 마지막으로 올린 순)"""

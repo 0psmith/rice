@@ -6,8 +6,10 @@
   - state(): {"now", "day", "daily": {퀘스트 id: 받은 때 글자}, "ach": {과제 id: 받은 데까지의 진행도}, "arcade_today": 오늘 판 수,
     "pending": [{"id", "gems"}] (보석을 아직 농장에 넣었다고 알리지 않은 grant)}. 서버 시각도 맞춥니다.
     서버에 퀘스트 기능이 없으면(예전 서버) None (조용히 없음).
-  - claim(daily, ach, progress): 받기 -> {"grant": {"id", "gems"} 또는 None, "done": [id], "refused": [{"id", "why"}]}.
-    보석 수는 서버가 서버 설정으로 정합니다. progress 는 {과제 id: 앱이 센 진행도} (배경 모음만 서버가 씀).
+  - claim(daily, ach, progress, whole): 받기 -> {"grant": {"id", "gems"} 또는 None, "done": [id], "refused": [{"id", "why"}]}.
+    보석 수는 서버가 서버 설정으로 정합니다. progress 는 {과제 id: 앱이 센 진행도} (배경 모음·만렙 찍은 작물 개수만 서버가 씀).
+    도전과제는 과제마다 한 단계만 받고, whole 이면([모두 받기]) 쌓인 단계를 모두 받습니다 (p_all, 이슈 #207,
+    supabase/migrations/20261231000010_quest_stage.sql).
   - ack(ids): grant 의 보석을 농장에 넣고 그 기록을 올렸음 -> 고친 줄 수.
 - 받은 보석은 농장 arcade.claimed 에 QUEST_KEY_BASE + grant id 로 적어 두 번 넣지 않습니다 (ui/quest.py 의 QuestService)."""
 import json
@@ -174,8 +176,10 @@ class Quests:
             P.CLOCK.observe(got["now"])
         return got
 
-    def claim(self, daily=(), ach=(), progress=None):
-        """받기 (clean_claim 모양). id 가 하나도 없으면 서버에 묻지 않고 빈 결과"""
+    def claim(self, daily=(), ach=(), progress=None, whole=False):
+        """받기 (clean_claim 모양). id 가 하나도 없으면 서버에 묻지 않고 빈 결과.
+        whole: 도전과제의 쌓인 단계를 모두 받음 ([모두 받기]). 아니면 과제마다 한 단계.
+        p_all 을 모르는 예전 서버(20261231000010 전)는 늘 쌓인 단계를 모두 주므로, 그 서버면 p_all 없이 다시 보냅니다."""
         self._need_login()
         daily, ach = _ids(daily), _ids(ach)
         if not daily and not ach:
@@ -185,6 +189,15 @@ class Quests:
         args = {"p_daily": daily, "p_ach": ach}
         if progress:
             args["p_progress"] = {k: int(v) for k, v in progress.items() if isinstance(k, str) and _whole(v) is not None}
+        if not whole:
+            return clean_claim(self.client.rpc("quest_claim", args))
+        try:
+            return clean_claim(self.client.rpc("quest_claim", dict(args, p_all=True)))
+        except AuthError:
+            raise
+        except ApiError as e:
+            if not P.missing_function(e):
+                raise
         return clean_claim(self.client.rpc("quest_claim", args))
 
     def ack(self, ids):

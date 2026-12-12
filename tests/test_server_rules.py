@@ -5,12 +5,15 @@
 - 레벨 부스터의 가장 큰 배수는 서버 app_config 의 exp_cap_mult (처음 5) 이하여야 합니다.
 - 일일 퀘스트·도전과제의 기본 설정과 범위(core/balance/quests.py)는 서버 private.quest_default()·quest_daily_types()·quest_ach_types()
   (가장 나중 마이그레이션)와 같아야 합니다. 서버는 설정이 없거나 깨지면 이 기본값으로 받기를 확인합니다.
+- '만렙 찍은 작물 개수' 도전과제(이슈 #207)의 서버 내장 만렙 private.crop_level_max() 는 앱 내장 작물 표의 레벨표 길이와 같아야 합니다.
+  레벨디자인을 바꿔 작물 만렙이 달라지면 이 함수를 다시 만드는 새 마이그레이션을 함께 넣습니다(안 넣으면 서버가 만렙 작물을 세지 못해 받기를 거절).
 실행:  uv run python -m unittest discover tests"""
 import json
 import pathlib
 import re
 import unittest
 
+from ssalmeok.core.balance import level_design
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX, MAX_RANGE,
@@ -103,6 +106,19 @@ class ServerRulesTest(unittest.TestCase):
         self.assertIn(f"private.quest_int(l -> 'max', {MAX_RANGE[0]}, {MAX_RANGE[1]})", line, "최대 단계 범위가 서버와 달라요")
         clean = server_fn_body("quest_clean") or ""
         self.assertIn(f"jsonb_array_length(kept) >= {LINES_MAX}", clean, "일일 줄 수 한도가 서버와 달라요")
+
+    def test_crop_level_max_matches_app(self):
+        body = server_fn_body("crop_level_max")
+        self.assertIsNotNone(body, "supabase/migrations 에서 private.crop_level_max() 를 찾지 못했어요")
+        nums = re.findall(r"\d+", body)
+        self.assertEqual(len(nums), 1, "private.crop_level_max() 는 숫자 하나를 돌려줘야 해요")
+        tops = {len(c["levels"]) for c in level_design.CROPS}
+        self.assertEqual(len(tops), 1, f"앱 내장 작물의 만렙이 작물마다 달라요({sorted(tops)}). 서버 private.crop_level_max() 는 하나뿐이라 "
+                                       "private.crop_top_level 을 작물마다 보게 고쳐야 해요.")
+        self.assertEqual(int(nums[0]), tops.pop(),
+                         "서버 내장 작물 만렙(private.crop_level_max())이 앱 작물 표의 레벨표 길이와 달라요. "
+                         "레벨디자인을 바꿨으면 private.crop_level_max() 를 다시 만드는 새 마이그레이션을 넣어 주세요 "
+                         "(그대로 두면 서버가 '만렙 찍은 작물 개수' 받기를 거절해요).")
 
 
 if __name__ == "__main__":

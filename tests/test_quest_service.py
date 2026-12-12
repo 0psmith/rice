@@ -17,6 +17,7 @@ from test_online_service import OnlineCase
 from test_policy import PolicySyncCase
 from test_window import APP
 
+from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME  # noqa: E402
 from ssalmeok.core.balance.quests import DEFAULT_QUESTS, QUEST_KEY_BASE  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.quest import clean_config  # noqa: E402
@@ -120,6 +121,65 @@ class ClaimTest(QuestCase):
         self.assertEqual(q.upto()["animals"], 20)
         self.assertEqual(q.ready(), ([], []))
         self.assertFalse(q.badge())
+
+    def test_claim_one_achievement_stage_at_a_time(self):
+        """[수령]은 한 단계씩: 3단계가 쌓였으면 세 번 눌러야 다 받음 (이슈 #207)"""
+        farm = new_farm()
+        farm["animals"] = {f"a{i}": 1 for i in range(35)}                 # 동물 모음 10마리 단계 셋
+        q = self.service(farm=farm)
+        row = next(r for r in q.achievements() if r["id"] == "animals")
+        self.assertEqual((row["ready"], row["gems"], row["gems_all"]), (3, 5, 15))
+        self.assertEqual(next(ln for ln in q.lines()[1] if ln[0] == "animals")[2], "보석 5개 · 받을 단계 3")
+        gems = self.ctl.game.gems
+        for n in (1, 2, 3):
+            self.assertTrue(q.claim(daily=[], ach=["animals"]))
+            self.settle()
+            self.assertEqual(q.upto()["animals"], 10 * n)
+            self.assertEqual(self.ctl.game.gems, gems + 5 * n)
+        self.assertEqual([g["gems"] for g in self.cloud.quest_grants], [5, 5, 5])
+        self.assertEqual([g["detail"]["ach"]["animals"] for g in self.cloud.quest_grants], [[0, 10], [10, 20], [20, 30]])
+        sent = [c[2] for c in self.cloud.quest_calls if c[0] == "claim"]
+        self.assertTrue(all("p_all" not in b for b in sent))              # [수령]은 p_all 을 보내지 않음
+        self.assertNotIn("animals", q.ready()[1])
+        self.assertFalse(q.claim(daily=[], ach=["animals"]))
+
+    def test_claim_all_whole_sends_p_all(self):
+        """[모두 받기](창의 claim_all 은 whole=True): 쌓인 단계를 모두 한 번에"""
+        farm = new_farm()
+        farm["animals"] = {f"a{i}": 1 for i in range(35)}
+        q = self.service(farm=farm)
+        self.assertTrue(q.claim(daily=[], ach=["animals"], whole=True))
+        self.settle()
+        self.assertEqual(q.upto()["animals"], 30)
+        self.assertEqual(self.cloud.quest_grants[0]["gems"], 15)
+        self.assertIs([c[2] for c in self.cloud.quest_calls if c[0] == "claim"][-1].get("p_all"), True)
+
+    def test_claim_all_on_old_server_retries_without_p_all(self):
+        """p_all 을 모르는 예전 서버(늘 쌓인 단계 모두): 함수를 못 찾으면 p_all 없이 다시 보냄"""
+        self.cloud.quest_stage_old = True
+        farm = new_farm()
+        farm["animals"] = {f"a{i}": 1 for i in range(35)}
+        q = self.service(farm=farm)
+        self.assertTrue(q.claim(daily=[], ach=["animals"], whole=True))
+        self.settle()
+        self.assertEqual(q.upto()["animals"], 30)
+        self.assertEqual(len(self.cloud.quest_grants), 1)
+        sent = [c[2] for c in self.cloud.quest_calls if c[0] == "claim"]
+        self.assertEqual(["p_all" in b for b in sent], [True, False])
+
+    def test_crop_max_sends_progress_hint(self):
+        """만렙 찍은 작물 개수: 앱이 센 수를 p_progress 로 보내고 서버는 작은 쪽"""
+        farm = new_farm()
+        names = [c["name"] for c in CROPS[:2]]
+        farm["crops"] = [{"id": n, "level": len(CROP_BY_NAME[n]["levels"]), "stage": 0, "progress": 0.0} for n in names]
+        q = self.service(farm=farm)
+        self.assertIn("crop_max", q.ready()[1])
+        self.assertTrue(q.claim(daily=[], ach=["crop_max"]))
+        self.settle()
+        body = [c[2] for c in self.cloud.quest_calls if c[0] == "claim"][-1]
+        self.assertEqual(body["p_progress"], {"crop_max": 2})
+        self.assertEqual(q.upto()["crop_max"], 1)
+        self.assertEqual(self.cloud.quest_grants[-1]["gems"], 10)
 
     def test_not_logged_in_asks_nothing(self):
         q = self.service(uid=None)
@@ -315,7 +375,8 @@ class ViewTextTest(unittest.TestCase):
         self.assertEqual(V.daily_line(keys)[1], "타자치기 (1) (3,201/10,000)")
         ach = {"id": "animals", "name": "동물 모음", "stage": 2, "next": 20, "progress": 10, "ready": 0, "gems": 0, "done": False}
         self.assertEqual(V.ach_line(ach, 5), ("animals", "동물 모음(2) (10/20)", "보석 5개", V.WAIT))
-        self.assertEqual(V.ach_line(dict(ach, stage=1, ready=2, gems=10, progress=25), 5)[2:], ("보석 10개", V.READY))
+        self.assertEqual(V.ach_line(dict(ach, stage=1, ready=2, gems=5, progress=25), 5)[2:], ("보석 5개 · 받을 단계 2", V.READY))
+        self.assertEqual(V.ach_line(dict(ach, stage=2, ready=1, gems=5, progress=25), 5)[2:], ("보석 5개", V.READY))
         self.assertEqual(V.ach_line(dict(ach, done=True, name="자동 수확을 구매함"), 20)[1:3],
                          ("자동 수확을 구매함 (완료)", "보석 20개"))
         self.assertEqual(V.ach_line(dict(ach, ready=1), 5, logged_in=False)[3], V.LOGIN)

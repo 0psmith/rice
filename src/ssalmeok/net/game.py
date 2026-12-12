@@ -1,7 +1,7 @@
-"""쌀먹 - 서버에서 정하는 게임 값: 배율과 지금 시즌 (화면과 무관, 표준 라이브러리만).
+"""쌀먹 - 서버에서 정하는 게임 값: 배율과 지금 초기화 번호(예전 이름 시즌, 화면과 무관, 표준 라이브러리만).
 - game_rates(client): 지금 서버 배율 일곱 칸 (RPC game_rates, 로그인 없이도 됨, 예전 서버용). 이상한 칸은 기본값.
   정책 예약 적용을 아는 서버는 net/policy.py 의 game_policy 로 지금 배율과 다음 예약을 같이 받습니다.
-- current_season(client): 지금 시즌 {id, name, started_at} (RPC current_season, 로그인 없이도 됨). 모양이 이상하면 None.
+- current_season(client): 지금 초기화 번호 {id, name, started_at} (RPC current_season, 로그인 없이도 됨). 모양이 이상하면 None.
 - 받은 값은 저장 폴더의 rates.json 에 둡니다 (load_cache / save_cache, 정책까지는 load_state). 인터넷이 없으면 지난번 값,
   받은 적이 없으면 기본값. 정책(다음 예약, 정책 번호, 서버 시각 차이)도 같은 파일에 둡니다 (켤 때 바로 예약을 이어 가려고).
 서버 규칙: supabase/migrations/20261211000000_admin.sql, 20261214000000_policy.sql. 배율 규칙: core/balance/rates.py."""
@@ -19,10 +19,10 @@ CACHE_VERSION = 2               # 2: 정책(next, policy_version, offset) 도 �
 
 
 class GameConfigError(OnlineError):
-    """서버 답의 모양이 배율·시즌이 아님 (프록시 페이지 등): 받아 둔 값을 그대로 씁니다."""
+    """서버 답의 모양이 배율·초기화 번호가 아님 (프록시 페이지 등): 받아 둔 값을 그대로 씁니다."""
 
     def __init__(self):
-        super().__init__("서버 배율·시즌 답의 모양이 이상해요")
+        super().__init__("서버 배율·초기화 번호 답의 모양이 이상해요")
 
 
 def game_rates(client):

@@ -18,7 +18,7 @@ from ssalmeok.view.menu import MENU_COLS, MENU_ITEMS, OFFLINE, SOON, menu_entrie
 from test_ui_fixes import Case
 from test_window import APP
 
-NAMES = ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제", "순위", "공지", "도움말"]
+NAMES = ["상점", "뽑기", "바구니", "오락실", "도전과제", "마이페이지", "순위", "도움말", "공지"]
 NOT_READY = {"help"}                    # 도전과제는 퀘스트 창 (이슈 #160·#161)
 MENU_BY_ID = {i["id"]: i for i in MENU_ITEMS}
 
@@ -40,12 +40,12 @@ def shot(widget_or_pixmap, name):
 # ---------- 목록 규칙 (Qt 없음) ----------
 class MenuDataTest(unittest.TestCase):
     def test_order_names_icons(self):
-        self.assertEqual([i["name"] for i in MENU_ITEMS], NAMES)          # 이슈 #155 의 3x3 순서
+        self.assertEqual([i["name"] for i in MENU_ITEMS], NAMES)          # 이슈 #155 의 3x3, 순서는 시안대로 (#206)
         icons = {i["id"]: i["icon"] for i in MENU_ITEMS}
         self.assertEqual((icons["achievements"], icons["account"], icons["ranking"]), ("trophy", "friends", "stats"))
         self.assertEqual(len({i["id"] for i in MENU_ITEMS}), len(MENU_ITEMS))
-        self.assertEqual([i["id"] for i in MENU_ITEMS], ["basket", "shop", "gacha", "account", "arcade", "achievements",
-                                                         "ranking", "notice", "help"])       # id 는 그대로 (계정 -> 마이페이지는 이름만)
+        self.assertEqual([i["id"] for i in MENU_ITEMS], ["shop", "gacha", "basket", "arcade", "achievements",
+                                                         "account", "ranking", "help", "notice"])       # id 는 그대로 (계정 -> 마이페이지는 이름만)
 
     def test_not_ready_items(self):
         e = {x["id"]: x for x in menu_entries()}
@@ -295,8 +295,8 @@ class ContextMenuTest(Case):
         self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
         sub = menu.actions()[0].menu()
         self.assertIs(sub.parentWidget(), menu)
-        self.assertEqual(self.texts(sub), ["바구니", "상점", "뽑기", "마이페이지", "오락실", "도전과제", "순위",
-                                           "공지", "도움말 (준비 중)"])
+        self.assertEqual(self.texts(sub), ["상점", "뽑기", "바구니", "오락실", "도전과제", "마이페이지", "순위",
+                                           "도움말 (준비 중)", "공지"])
         self.assertEqual([a.isEnabled() for a in sub.actions()], [x["enabled"] for x in menu_entries()])
         menu.popup(win.mapToGlobal(QPoint(100, 60)))
         APP.processEvents()

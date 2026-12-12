@@ -12,6 +12,8 @@
 - 숨긴(hidden) 항목: 표에 그대로 있어서 이미 가진 사람은 계속 쓰고, 상점에서만 빠집니다 (sellable, listed).
 - 지킬 것: 기본 스킨(green)과 기본 글꼴(default)은 숨길 수 없고 가격은 0, 처음부터 가지고 시작하는 작물(가격 0, 해금 1)은
   숨길 수 없음, 작물 이름(농장 저장 키)은 한 번 정하면 못 바꿈. 서버 값이 이것을 어겨도 합칠 때 지킵니다.
+- 스킨·효과의 선택 칸 thumb_frame(1부터, 없으면 1): 목록·도감 썸네일을 시트의 몇 번째 프레임으로 그릴지 (이슈 #209).
+  시트보다 크면 마지막 프레임. 이 칸을 모르는 예전 앱은 validate 가 아는 칸만 읽어서 그냥 무시함.
 - 모든 검사 글은 화면에 그대로 보여 줄 수 있는 한국어입니다."""
 import copy
 import json
@@ -50,6 +52,9 @@ MAX_CROP_NAME = 20                      # 작물 이름 길이 (서버 검사와
 MAX_LEVELS = 50
 MAX_STEP = 10 ** 9
 FPS_RANGE = (1, 30)
+THUMB_KINDS = ("skin", "effect")        # 목록 썸네일을 시트의 몇 번째 프레임으로 그릴지 고를 수 있는 종류 (이슈 #209)
+THUMB_FRAME_DEFAULT = 1                 # thumb_frame 의 기본값 (1부터 센 프레임 번호)
+THUMB_FRAME_MAX = 500                   # 이보다 큰 번호는 쓰지 않음 (시트가 이보다 짧으면 마지막 프레임을 씀)
 SCALE_RANGE = (0.5, 2.0)
 PIXEL_RANGE = (6, 64)
 EFFECT_GROUPS = ("weather",)            # 지금은 모든 효과가 한 묶음 (저장된 선택과 이어지게)
@@ -127,6 +132,31 @@ def _rent_price(v, errors):
     return n
 
 
+def _thumb_frame(v, errors):
+    """썸네일 프레임 번호 (1부터). 없으면 기본값. 예전 앱은 이 칸을 모르고 무시합니다 (validate 가 아는 칸만 돌려줌)"""
+    n = _int(v)
+    if n is None or not 1 <= n <= THUMB_FRAME_MAX:
+        errors.append(f"썸네일 프레임은 1~{THUMB_FRAME_MAX} 사이의 정수로 적어 주세요")
+        return THUMB_FRAME_DEFAULT
+    return n
+
+
+def clamp_frame(frame, count):
+    """썸네일 프레임 번호(1부터)를 시트 프레임 수(count)에 맞춤: 1 아래·이상한 값은 1, 시트보다 크면 마지막 프레임"""
+    n = _int(frame)
+    n = THUMB_FRAME_DEFAULT if n is None or n < 1 else n
+    return min(n, max(1, _int(count) or 1))
+
+
+def thumb_frame_of(kind, id):
+    """지금 표의 스킨·효과가 썸네일로 쓸 프레임 번호 (1부터, 없으면 1). 시트 길이에 맞추는 것은 clamp_frame 이 함"""
+    if kind not in THUMB_KINDS:
+        return THUMB_FRAME_DEFAULT
+    e = get(kind, id)
+    n = _int(e.get("thumb_frame", THUMB_FRAME_DEFAULT)) if e is not None else None
+    return n if n is not None and 1 <= n <= THUMB_FRAME_MAX else THUMB_FRAME_DEFAULT
+
+
 def rent_price_of(kind, id):
     """기간제(RENT_DAYS 일) 값 (이슈 #159). 기간제로 팔지 않으면 None: 스킨·효과가 아님, 표에 없음, 숨김, 값(price)이 0(기본 스킨 등),
     rent_price 가 0. rent_price 가 없는 항목은 RENT_PRICE."""
@@ -154,6 +184,8 @@ def validate(kind, data, id=None):
         clean = {"name": _name(data.get("name"), MAX_NAME, errors), "price": _price(data.get("price"), errors)}
         if kind in _cos.RENT_KINDS:                 # 기간제 값 (이슈 #159): 없으면 기본값, 0 이면 기간제로 팔지 않음
             clean["rent_price"] = _rent_price(data.get("rent_price", _cos.RENT_PRICE), errors)
+        if kind in THUMB_KINDS:                     # 목록 썸네일 프레임 (이슈 #209): 없으면 1
+            clean["thumb_frame"] = _thumb_frame(data.get("thumb_frame", THUMB_FRAME_DEFAULT), errors)
         if kind == "skin":
             clean["colors"] = _colors(data.get("colors"), errors)
         elif kind == "effect":
@@ -450,6 +482,8 @@ def _entry_data(kind, e):
     out = {"name": e["name"], "price": e["price"]}
     if kind in _cos.RENT_KINDS:
         out["rent_price"] = e.get("rent_price", _cos.RENT_PRICE)
+    if kind in THUMB_KINDS:
+        out["thumb_frame"] = e.get("thumb_frame", THUMB_FRAME_DEFAULT)
     if kind == "skin":
         out["colors"] = dict(e["colors"])
     elif kind == "effect":

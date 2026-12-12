@@ -14,6 +14,7 @@ ContentCache (받기, 펫의 net/pets.PetCache 와 같은 방식):
 - 정보가 core.content.validate 를 통과하지 못한 행은 받지 않고 예전 캐시 항목을 그대로 둡니다 (failed 에 이유).
 - 서버에 닿지 않으면 캐시 그대로 씁니다 (오프라인). 목록 대신 이상한 답(프록시 페이지의 JSON 등)이 오면 캐시를 건드리지 않고
   ContentCacheError. 서버 목록에서 사라진 항목은 지우지 않고 숨김(gone)으로 둡니다 (가진 사람에게는 보이게).
+  단 내장에도 있는 id 면 items 가 돌려주지 않아 내장 모습으로 돌아갑니다 (이슈 #211, 서버 행 지우기).
 - 같은 캐시 폴더를 여러 스레드가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다.
 - 바꿔치기 막기 (net/filecheck.py): 받아 둔 파일이 서버 지문(없으면 받을 때 적어 둔 sha256)과 다르면 그 항목은 파일이 없는
   것처럼 쓰지 않고(items: 내장·기본 모양으로, 글꼴도 등록하지 않음), verify / sync 가 그 파일을 지워 다시 받습니다.
@@ -486,13 +487,16 @@ class ContentCache:
 
     def items(self, now=None):
         """캐시에 있는 서버 콘텐츠를 core.content.apply_server 모양 목록으로 (파일이 다 있는 것만):
-        [{"kind", "id", "data", "files": {칸: 절대 경로}, "status", "sort", "rev"}] (사라진 항목은 status hidden)
+        [{"kind", "id", "data", "files": {칸: 절대 경로}, "status", "sort", "rev"}] (사라진 항목은 status hidden.
+        단 내장에도 있는 id 가 사라졌으면 빠져서 내장 모습이 쓰임: 서버 행을 지운 것은 서버 값을 버린다는 뜻, 이슈 #211)
         now: 서버 시각 (epoch 초, 생략하면 이 컴퓨터 시계). 적용 시각 전인 항목은 prev 모습 (prev 가 없으면 빠짐)"""
         now = time.time() if now is None else now
         out = []
         whole = self.load_index()
         bad, _ = self._check(whole)
         for _key, e in self._entries(whole):
+            if e.get("gone") and C.bundled_item(e["kind"], e["id"]) is not None:
+                continue                        # 지운 서버 행이 내장 항목을 계속 덮어쓰지 않게
             look = e
             at = e.get("at")
             if isinstance(at, (int, float)) and not isinstance(at, bool) and now < at:

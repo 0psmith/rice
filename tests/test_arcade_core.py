@@ -376,12 +376,12 @@ class FarmArcadeTest(unittest.TestCase):
         self.assertNotIn("extra", farm["arcade"])
         self.assertEqual(problems, [])
 
-    def test_season_keeps_arcade(self):
+    def test_full_reset_clears_arcade(self):
+        """관리자 전체 초기화(이슈 #219): 받은 번호도 비움 (서버도 우편·오락실 기록을 모두 지우고 새로 셈)"""
         f = new_farm()
         f["arcade"] = {"day": "2024-12-05", "gems": 12, "claimed": [3, 9]}
         out = season_reset(f, 2)
-        self.assertEqual(out["arcade"], f["arcade"])
-        self.assertIsNot(out["arcade"], f["arcade"])
+        self.assertEqual(out["arcade"], new_farm()["arcade"])
         self.assertEqual(out["season"], 2)
 
     def test_replace_keeps_working(self):

@@ -106,6 +106,7 @@ def price_text(price):
     return "무료" if price == 0 else f"{price:,}코인"
 
 
+THUMB_HINT = f"1~{C.THUMB_FRAME_MAX} · 목록·도감 작은 그림에 쓸 시트의 몇 번째 프레임 (시트보다 크면 마지막)"   # 편집기 '썸네일 프레임' 칸 옆 글
 RENT_HINT = f"코인 · {RENT_DAYS}일 동안 쓰는 값 (0 이면 기간제로 팔지 않아요)"   # 편집기 '기간제 가격' 칸 옆 글
 
 
@@ -146,6 +147,8 @@ def entry_data(kind, e):
     out = {"name": e.get("name", ""), "price": e.get("price", 0)}
     if kind in RENT_KINDS:                          # 기간제 값 (이슈 #159)
         out["rent_price"] = e.get("rent_price", RENT_PRICE)
+    if kind in C.THUMB_KINDS:                       # 썸네일 프레임 (이슈 #209)
+        out["thumb_frame"] = e.get("thumb_frame", C.THUMB_FRAME_DEFAULT)
     if kind == "skin":
         out["colors"] = dict(e.get("colors") or {})
     elif kind == "effect":
@@ -231,6 +234,8 @@ def row_desc(row):
     parts = [row["id"], price_text(d.get("price", 0))]
     if kind in RENT_KINDS:
         parts.append(rent_price_text(d))
+    if kind in C.THUMB_KINDS and d.get("thumb_frame", C.THUMB_FRAME_DEFAULT) != C.THUMB_FRAME_DEFAULT:
+        parts.append(f"썸네일 {d.get('thumb_frame')}번째 프레임")
     if kind == "skin":
         if any(row["files"].values()):
             parts.append("배경 그림")
@@ -266,6 +271,8 @@ def new_data(kind):
     d = {"name": "", "price": 0}
     if kind in RENT_KINDS:
         d["rent_price"] = RENT_PRICE
+    if kind in C.THUMB_KINDS:
+        d["thumb_frame"] = C.THUMB_FRAME_DEFAULT
     if kind == "skin":
         base = C.bundled_item("skin", DEFAULT_SKIN) or {"data": {"colors": {}}}
         d["colors"] = dict(base["data"].get("colors") or {})
@@ -290,6 +297,9 @@ def form_from_data(kind, data):
     f = {"name": _s(data.get("name")), "price": _s(data.get("price", 0))}
     if kind in RENT_KINDS:
         f["rent_price"] = _s(data.get("rent_price", RENT_PRICE))
+    if kind in C.THUMB_KINDS:
+        tf = C._int(data.get("thumb_frame"))
+        f["thumb_frame"] = tf if tf is not None and 1 <= tf <= C.THUMB_FRAME_MAX else C.THUMB_FRAME_DEFAULT
     if kind == "skin":
         colors = data.get("colors") or {}
         f["colors"] = {k: _s(colors.get(k) or "#000000").lower() for k in C.COLOR_KEYS}
@@ -328,6 +338,8 @@ def data_from_form(kind, f):
     d = {"name": (f.get("name") or "").strip(), "price": parse_int(f.get("price"))}
     if kind in RENT_KINDS:
         d["rent_price"] = parse_int(f.get("rent_price"))
+    if kind in C.THUMB_KINDS:
+        d["thumb_frame"] = parse_int(f.get("thumb_frame", C.THUMB_FRAME_DEFAULT))
     if kind == "skin":
         d["colors"] = {k: (f.get("colors") or {}).get(k, "").strip() for k in C.COLOR_KEYS}
     elif kind == "effect":

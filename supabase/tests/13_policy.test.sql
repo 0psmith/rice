@@ -163,13 +163,13 @@ select lives_ok($$ insert into public.pets (id, name) values ('newt', '도롱뇽
 reset role;
 select ok(pg_temp.head() > (select v from mark), '펫을 만들면 번호가 오름');
 
--- ---------- 시즌, 최소 버전 ----------
+-- ---------- 전체 초기화(초기화 번호), 최소 버전 ----------
 update mark set v = pg_temp.head();
 select set_config('request.jwt.claims', '{"sub":"b4000000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
-select lives_ok($$ select public.admin_start_season('봄', '봄', '2.9.0') $$, '새 시즌');
+select lives_ok($$ select public.admin_full_reset('전체 초기화', '2.9.0') $$, '전체 초기화');
 reset role;
-select ok(pg_temp.head() > (select v from mark), '새 시즌은 번호를 올림');
+select ok(pg_temp.head() > (select v from mark), '전체 초기화는 정책 번호를 올림');
 update mark set v = pg_temp.head();
 update public.app_config set value = '2.9.1' where key = 'min_app_version';
 select is(pg_temp.head(), (select v from mark) + 1, '최소 버전을 바꾸면 번호가 오름');

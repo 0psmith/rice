@@ -503,15 +503,6 @@ PERIOD_RAW = [
     "not a row",
 ]
 
-SEASON_RAW = [
-    None, [], {}, [{"id": 2, "name": " 겨울 시즌 ", "started_at": "2026-11-30T15:00:00+00:00"}],
-    {"id": "3", "name": "", "started_at": "2026-12-01"}, {"id": 0, "name": "x"}, {"id": True, "name": "x"},
-    {"id": "x"}, [{"id": 4, "name": None, "started_at": "2026-12-01T05:00:00Z"}],
-    {"id": 5, "name": 7, "started_at": "2026-12-01T23:30:00"}, {"id": 6, "started_at": "2026-12-01T20:00:00-05:00"},
-    {"id": 7, "started_at": "bad"}, {"id": 8, "started_at": 5},
-]
-
-
 def build_ranking():
     o = online
     return {
@@ -524,15 +515,10 @@ def build_ranking():
         "period_range": [{"period": p, "today": t, "back": b, "out": _day(o.period_range(p, t, b))}
                          for t in TODAYS for p in ("day", "week", "month", "season") for b in (0, 1, 2, 13)],
         "my_periods_text": [{"mine": m, "text": o.my_periods_text(m)} for m in MINE],
-        "season_head": [{"season": _day(s), "from": f, "text": o.season_head(s, f)}
-                        for s in [None, {}, {"name": "겨울 시즌", "start_day": datetime.date(2026, 12, 1)},
-                                  {"name": "", "start_day": None}, {"name": "봄"}]
-                        for f in [None, "2026-11-30"]],
         "back": [{"period": p, "back": b, "has": o.has_back(p), "text": o.back_button_text(p, b)}
                  for p in ("day", "week", "month") for b in (0, 1)],
         "clean_my_periods": [{"rows": r, "out": _day(social.clean_my_periods(r))} for r in MY_PERIODS_RAW],
         "clean_period_row": [{"row": r, "out": _day(social.clean_period_row(r))} for r in PERIOD_RAW],
-        "clean_season": [{"rows": r, "out": _day(social.clean_season(r))} for r in SEASON_RAW],
     }
 
 
@@ -732,31 +718,12 @@ def build_level_design():
     return {"cases": [{"moved": m, "text": level_design.moved_note(m)} for m in MOVED_CASES]}
 
 
-# ---------- 새 시즌 안내의 프레스티지 줄 (view/online.py 의 prestige_line, 웹 web/src/view/prestigeText.ts, 이슈 #191) ----------
-_LAST = {"season": 4, "level": 412, "coins": 6003240, "gems": 0}
-PRESTIGE_CASES = [
-    (None, None), ({}, None), ({"prestige": {"n": 0}}, None),
-    ({"prestige": {"n": 4, "last": _LAST}}, None), ({"prestige": {"n": 4, "last": _LAST}}, 4),
-    ({"prestige": {"n": 4, "last": _LAST}}, 5),
-    ({"prestige": {"n": 2, "last": dict(_LAST, level=1000, coins=817853240, gems=30)}}, None),
-    ({"prestige": {"n": 1, "last": dict(_LAST, level=7, coins=0, gems=0)}}, 4),
-    ({"prestige": {"n": 1, "last": dict(_LAST, coins=0, gems=3)}}, None),
-    ({"prestige": {"n": 1, "last": dict(_LAST, level="412")}}, None), ({"prestige": {"n": True, "last": _LAST}}, None),
-    ({"prestige": {"n": 3, "last": dict(_LAST, coins=-1)}}, None), ({"prestige": {"n": 3, "last": {"season": 4}}}, None),
-    ({"prestige": {"last": _LAST}}, None), ({"prestige": "x"}, None),
-]
-
-
-def build_prestige():
-    return {"cases": [{"farm": f, "season": sn, "text": online.prestige_line(f, sn)} for f, sn in PRESTIGE_CASES]}
-
-
 def build_all():
     with _web_golden()._Tables():
         out = {"sprites": build_sprites(), "progress": build_progress(), "rates": build_rates(), "macro": build_macro(),
                "shop": build_shop(), "gacha": build_gacha(), "ranking": build_ranking(), "nickname": build_nickname(),
                "game_log": build_game_log(),
-               "basket": build_basket(), "level_design": build_level_design(), "prestige": build_prestige()}
+               "basket": build_basket(), "level_design": build_level_design()}
         for name, (ids, seed, period) in WALK_RUNS.items():
             out[name] = run_case(ids, seed, period)
         return out

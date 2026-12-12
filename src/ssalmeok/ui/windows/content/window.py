@@ -445,10 +445,11 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         lb.setFixedSize(*THUMB)
         lb.setAlignment(Qt.AlignCenter)
         if kind == "skin":
-            lb.setPixmap(skin_thumb(d.get("colors"), files.get("normal"), *THUMB))
+            lb.setPixmap(skin_thumb(d.get("colors"), files.get("normal"), *THUMB, frame=d.get("thumb_frame", 1)))
         elif kind == "effect":
             lb.setPixmap(sheet_thumb(files.get("normal") or files.get("mini"),
-                                     "normal" if files.get("normal") else "mini", *THUMB, self.win.bg))
+                                     "normal" if files.get("normal") else "mini", *THUMB, self.win.bg,
+                                     d.get("thumb_frame", 1)))
         elif kind == "crop":
             pm = image_fit(files.get("harvest"), CROP_THUMB)
             if pm is not None:

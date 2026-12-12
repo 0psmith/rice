@@ -714,7 +714,7 @@ class MainWindow(QWidget):
         self.show_popup(self.roles_win, 80)
 
     def open_admin(self):
-        """관리 창 (관리자·주인만): 배율, 시즌, 매크로 의심 풀기"""
+        """관리 창 (관리자·주인만): 배율, 전체 초기화, 매크로 의심 풀기 등"""
         if not can_admin(self.online.role):
             return
         if self.admin_win is None:

@@ -1,5 +1,5 @@
 // 플레이 기록 서비스 (파이썬 ui/game_log.py 의 GameLogService 웹판, 이슈 #75). 로그인해서 한 중요한 일을 서버에 한 줄씩 남깁니다:
-// 뽑기(gacha)·구매(buy)·판매(sell)·중복 교환(exchange)·서버 기록으로 바뀜(sync)·시즌 초기화(season). 관리 창 '기록' 탭에서 봅니다.
+// 뽑기(gacha)·구매(buy)·판매(sell)·중복 교환(exchange)·서버 기록으로 바뀜(sync)·관리자 전체 초기화(season). 관리 창 '기록' 탭에서 봅니다.
 // 줄 만들기·모아 두기·보내기는 net/gameLog.ts 에 있고, 여기서는 Session·Online 이 일을 마친 뒤 부르는 입구(record)와 보내는 때만 정합니다.
 // 파이썬과 같은 규칙이고, **게임을 막지 않습니다**:
 //  - 로그인하지 않았거나 같이 치는 기기면 아무것도 모으지 않습니다 (서버에 아무것도 묻지 않는 원칙). 다른 탭이 맞추는 중인 탭(보기만)도.
@@ -33,7 +33,7 @@ export interface Before {
   animals: Record<string, number>
 }
 
-/** 기록이 통째로 바뀔 때 앞뒤를 견줄 요약 (파이썬 Controller._snap): 레벨, 총 입력, 보석, 코인, 가진 동물 종류·마릿수, 바구니에 담긴 수, 시즌 */
+/** 기록이 통째로 바뀔 때 앞뒤를 견줄 요약 (파이썬 Controller._snap): 레벨, 총 입력, 보석, 코인, 가진 동물 종류·마릿수, 바구니에 담긴 수, 초기화 번호 */
 export interface Snap {
   lv: number
   total: number
@@ -177,7 +177,7 @@ export class PlayLog {
     return { snap: snapOf(game), animals: { ...game.farm.animals } }
   }
 
-  /** 기록이 통째로 바뀐 뒤: why 줄 (sync 서버 기록으로 바뀜, season 시즌 초기화) */
+  /** 기록이 통째로 바뀐 뒤: why 줄 (sync 서버 기록으로 바뀜, season 관리자 전체 초기화) */
   replaced(why: 'sync' | 'season', before: Before, game: Game): boolean {
     try {
       return this.record(why, replaceData(before, game))

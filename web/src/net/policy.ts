@@ -20,10 +20,10 @@ export class PolicyError extends OnlineError {
   }
 }
 
-/** 서버 배율·시즌 답의 모양이 이상함 (프록시 페이지 등): 받아 둔 값을 그대로 씁니다. */
+/** 서버 배율·초기화 번호 답의 모양이 이상함 (프록시 페이지 등): 받아 둔 값을 그대로 씁니다. */
 export class GameConfigError extends OnlineError {
   constructor() {
-    super('서버 배율·시즌 답의 모양이 이상해요')
+    super('서버 배율·초기화 번호 답의 모양이 이상해요')
   }
 }
 

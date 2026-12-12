@@ -182,6 +182,37 @@ class CacheTest(ContentCase):
         self.assertEqual(cache.sync()["gone"], ["skin/neon"])
         self.assertEqual(cache.items()[0]["status"], "hidden")
 
+    def test_gone_server_only_stays_hidden_in_table(self):
+        """서버에만 있던 항목이 사라지면 숨김으로 남아 가진 사람은 계속 씀 (이슈 #211)"""
+        self.cloud.put_content("skin", "neon", skin_data(), {})
+        cache = self.cache()
+        cache.sync()
+        del self.cloud.content[("skin", "neon")]
+        cache.sync()
+        C.apply_server(cache.items())
+        self.assertTrue(C.SKIN_BY_ID["neon"]["hidden"])
+
+    def test_gone_bundled_id_falls_back_to_bundled(self):
+        """내장에도 있는 id 의 서버 행을 지우면 서버 값이 내장 항목을 덮어쓰지 않음 (이슈 #211: 고구마)"""
+        bundled = C.bundled_item("skin", "blue")["data"]
+        self.cloud.put_content("skin", "blue", dict(skin_data("서버 파랑", price=777), name="서버 파랑"), {})
+        self.cloud.put_content("skin", "neon", skin_data(), {})
+        cache = self.cache()
+        cache.sync()
+        C.apply_server(cache.items())
+        self.assertEqual(C.SKIN_BY_ID["blue"]["price"], 777)         # 서버 행이 있는 동안은 서버가 이김
+        del self.cloud.content[("skin", "blue")]
+        self.assertEqual(cache.sync()["gone"], ["skin/blue"])
+        self.assertEqual([i["id"] for i in cache.items()], ["neon"])   # 사라진 내장 id 는 빠짐, 서버 전용은 남음
+        C.apply_server(cache.items())
+        self.assertEqual(C.SKIN_BY_ID["blue"]["price"], bundled["price"])
+        self.assertFalse(C.SKIN_BY_ID["blue"].get("hidden"))
+        # 지웠던 행이 다시 생기면 다시 서버 값 (gone 이 풀림)
+        self.cloud.put_content("skin", "blue", skin_data("또 파랑", price=555), {})
+        cache.sync()
+        C.apply_server(cache.items())
+        self.assertEqual(C.SKIN_BY_ID["blue"]["price"], 555)
+
     def test_offline_and_garbage_keep_cache(self):
         self.cloud.put_content("skin", "neon", skin_data(), sheet_files())
         cache = self.cache()

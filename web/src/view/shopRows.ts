@@ -203,7 +203,7 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   out.push(['header', 'feature', '기능'])
   out.push(['sub', '작물'])
   row('자동 수확', '다 자란 작물을 알아서 바구니에 담아요 (모든 작물)', 'auto', null, { note: farm.auto ? '구매 완료' : '' })
-  const cap = game.basketCap() // 바구니 확장 (#31): 코인으로 칸을 늘림, 시즌이 바뀌면 처음으로
+  const cap = game.basketCap() // 바구니 확장 (#31): 코인으로 칸을 늘림, 전체 초기화로 처음으로
   const canGrow = game.basketPrice() !== null
   row(
     '바구니 확장',

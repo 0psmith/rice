@@ -111,11 +111,12 @@ class BoostFarmTest(unittest.TestCase):
         self.assertEqual(clean["boosts"], {})
         self.assertFalse([p for p in problems if p.startswith("boosts")])
 
-    def test_season_keeps(self):
+    def test_full_reset_clears(self):
+        """관리자 전체 초기화(이슈 #219): 진행 중인 부스트도 비움"""
         g = self.make()
         g.buy("boost", BOOSTS[0]["id"])
-        kept = season_reset(copy.deepcopy(g.farm), 2)
-        self.assertEqual(kept["boosts"], g.farm["boosts"])
+        self.assertTrue(g.farm["boosts"])
+        self.assertEqual(season_reset(copy.deepcopy(g.farm), 2)["boosts"], {})
 
     def test_empty_field_not_in_hash(self):
         farm = rich()

@@ -22,7 +22,7 @@ def basket_header(game):
 
 
 def basket_stage(used, cap):
-    """바구니 그림 단계 (D8): 담긴 수 / 칸이 30% 미만 'empty', 30% 이상 'third', 60% 이상 'two_thirds', 꽉 차면 'full'"""
+    """바구니 그림 단계 (D8): 담긴 수 / 칸이 50% 미만 'empty', 50% 이상 'half', 꽉 차면 'full'"""
     if cap <= 0 or used >= cap:
         return BASKET_FULL
     ratio = used / cap
@@ -34,7 +34,7 @@ def basket_stage(used, cap):
 
 def basket_image(stage):
     """단계의 그림 이름 (resources/images/<이름>.png)"""
-    return f"mangtae_{stage}_64px"
+    return f"sack_{stage}_64px"
 
 
 def level_text(n):

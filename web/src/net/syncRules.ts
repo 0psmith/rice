@@ -4,7 +4,8 @@
 // 규칙 요약 (자세한 것은 파이썬 net/sync.py 맨 위 설명과 docs/plans/2026-12-05-웹-버전.md "기록 맞추기"):
 //  - 켤 때(decideStart): 마지막으로 맞춘 뒤 바뀐 쪽을 씀. 둘 다 바뀌면 CONFLICT, 처음 맞추는데 이 기기 기록이 비었으면 DOWNLOAD.
 //  - 다른 기기가 120초 안에 썼으면 OTHER_DEVICE, 서버 기록을 더 새 버전이 썼으면 OUTDATED (올리지도 받지도 않음).
-//  - 시즌(seasonPlan): 지난 시즌 기록이면 성장만 초기화한 기록으로 바꿔 판단. 새 계정 첫 올리기는 번호만 바꿈.
+//  - 관리자 전체 초기화(seasonPlan, 코드의 season 은 초기화 번호): 지난 번호의 기록이면 새 농장으로 바꿔 판단하고, 그 기록은 남길 것이
+//    없으므로 고르기로 묻지 않음 (이 기기 기록이 지난 번호면 받고, 서버 기록이 지난 번호면 올림). 새 계정 첫 올리기는 번호만 바꿈.
 //  - 같이 치기 우편함(inboxDelta / inboxGemDelta): 기기마다 누적이므로 반영한 위치와의 차이만 더함.
 //
 // 파이썬과 다른 점:
@@ -27,7 +28,6 @@ import {
   newArcade,
   newBasket,
   newLife,
-  newPrestige,
   seasonOf,
   seasonReset,
 } from '../core/farm'
@@ -100,7 +100,7 @@ export const LOCAL = 'local'
 export const SERVER = 'server'
 export type Choice = typeof LOCAL | typeof SERVER
 
-/** seasonPlan 이 바꾼 서버 행 표시: 원래 지난 시즌(또는 다른 번호) 기록이라 받으면 다시 올림 */
+/** seasonPlan 이 바꾼 서버 행 표시: 원래 지난 번호(또는 다른 번호) 기록이라 받으면 다시 올림 */
 export const STALE = 'season_stale'
 
 // ---------- 모양 ----------
@@ -128,7 +128,7 @@ export interface Summary {
   time: unknown
 }
 
-/** 할 일 (파이썬 Decision). record 등 시즌 칸은 seasonPlan 이 채움 */
+/** 할 일 (파이썬 Decision). record 등 초기화 칸은 seasonPlan 이 채움 */
 export interface Decision {
   action: Action
   local: Summary | null
@@ -137,18 +137,18 @@ export interface Decision {
   deviceName: string
   /** OUTDATED 일 때 서버 기록을 쓴 (더 새) 버전 */
   serverVersion: string
-  /** 올리거나 이 기기에 둘 기록 (지금 시즌으로 바꾼 것). null 이면 이 기기 기록 그대로 */
+  /** 올리거나 이 기기에 둘 기록 (지금 초기화 번호으로 바꾼 것). null 이면 이 기기 기록 그대로 */
   record: SyncRecord | null
   /** record 가 이 기기 기록과 달라짐 (화면이 이 기기 기록을 record 로 바꿔야 함) */
   moved: boolean
-  /** 이 기기 기록이 지난 시즌이라 성장을 초기화함 (oldSeason: 그 번호. 화면이 백업을 남김) */
+  /** 이 기기 기록이 지난 번호이라 새 농장으로 바꿈 (oldSeason: 그 번호. 화면이 백업을 남김) */
   localReset: boolean
   oldSeason: number
-  /** 서버 기록이 지난 시즌(다른 번호)이었음 (받은 기록도 초기화된 것, 받으면 다시 올림) */
+  /** 서버 기록이 지난 번호(다른 번호)이었음 (받은 기록도 초기화된 것, 받으면 다시 올림) */
   stale: boolean
-  /** 서버의 지금 시즌 번호 (모르면 0) */
+  /** 서버의 지금 초기화 번호 번호 (모르면 0) */
   season: number
-  /** 화면이 남긴 시즌 백업 이름 */
+  /** 화면이 남긴 초기화 백업 이름 */
   backup: string
   /** tick 이 서버 기록에 넣은 밀린 흔들기 보석. 부르는 쪽은 화면 기록의 gems 에 이만큼 더하기만 함 (기록을 바꿔 끼우지 않음) */
   heldGemsApplied: number
@@ -226,7 +226,7 @@ async function sha256Hex(text: string): Promise<string> {
  * 넣지 않습니다 (업데이트만 한 기록이 예전 해시와 같게). 평생 누적(life)도 '항목이 없던 기록을 읽은 값'(수확·코인·보석 0, 동물은
  * 지금 가진 수 그대로)이면 넣지 않습니다. 진행 중인 부스트(boosts)도 비어 있으면 넣지 않습니다. 레벨디자인 표 판 번호(table)도 넣지 않습니다 (normalize 가 늘 지금 판으로 옮김).
  * 퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음, 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
- * 기간제 스킨·효과(rent, 이슈 #159)도 비어 있으면 넣지 않습니다. 프레스티지(prestige, 이슈 #191)도 기본값(회차 0, 마지막 보상 없음)이면 넣지 않습니다.
+ * 기간제 스킨·효과(rent, 이슈 #159)도 비어 있으면 넣지 않습니다.
  * 파이썬 record_hash 와 같음. */
 export async function recordHash(total: unknown, farm: unknown, crops?: readonly CropLike[]): Promise<string> {
   const [t, f] = normalize(total, farm, crops)
@@ -240,7 +240,6 @@ export async function recordHash(total: unknown, farm: unknown, crops?: readonly
   if (Object.keys(f.boosts).length === 0) delete out.boosts // 부스트도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
   if (canonicalJson(f.quest) === canonicalJson(freshQuest(f))) delete out.quest // 퀘스트 진행도도 같은 까닭 (아직 센 날이 없는 값)
   if (Object.values(f.rent).every((m) => Object.keys(m).length === 0)) delete out.rent // 기간제도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
-  if (canonicalJson(f.prestige) === canonicalJson(newPrestige())) delete out.prestige // 프레스티지도 같은 까닭: 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
   delete out.table // 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
   return sha256Hex(canonicalJson({ total: t, farm: out }))
 }
@@ -329,9 +328,9 @@ export async function decideStart(
   return decision(NOTHING, both)
 }
 
-/** [total, farm] 을 시즌 season 의 기록으로: [total, farm, 초기화했는지].
- * 지난 시즌이면 성장만 초기화([0, seasonReset], 프레스티지 보상·회차 포함), 번호가 더 크면(서버 시즌이 되돌아감) 번호만 맞추고, 같으면 정리만.
- * 지난 시즌이어도 초기화해서 잃는 것이 없는 기록(새로 시작한 기록)은 초기화로 치지 않고 번호만 바꿉니다 (회차가 오르지 않게, 파이썬 to_season) */
+/** [total, farm] 을 초기화 번호 season 의 기록으로: [total, farm, 초기화했는지].
+ * 지난 번호면 새 농장([0, seasonReset]), 번호가 더 크면(서버 번호가 되돌아감) 번호만 맞추고, 같으면 정리만.
+ * 지난 번호여도 초기화해서 잃는 것이 없는 기록(새로 시작한 기록)은 초기화로 치지 않고 번호만 바꿉니다 (백업·안내를 하지 않게, 파이썬 to_season) */
 export async function toSeason(
   total: unknown,
   farm: unknown,
@@ -342,16 +341,15 @@ export async function toSeason(
   const cur = seasonOf(f)
   if (cur < season) {
     const moved = { ...f, season }
-    if ((await recordHash(0, seasonReset(f, season, crops, false), crops)) === (await recordHash(t, moved, crops))) {
-      return [t, moved, false]
-    }
-    return [0, seasonReset(f, season, crops), true]
+    const fresh = seasonReset(f, season, crops)
+    if ((await recordHash(0, fresh, crops)) === (await recordHash(t, moved, crops))) return [t, moved, false]
+    return [0, fresh, true]
   }
   if (cur > season) return [t, { ...f, season }, false]
   return [t, f, false]
 }
 
-/** 서버 행을 시즌 season 의 것으로 바꾼 복사본 (번호가 달랐으면 STALE 표시). server 가 없으면 그대로 */
+/** 서버 행을 초기화 번호 season 의 것으로 바꾼 복사본 (번호가 달랐으면 STALE 표시). server 가 없으면 그대로 */
 export async function serverInSeason(server: SyncRow | null, season: number, crops?: readonly CropLike[]): Promise<SyncRow | null> {
   if (!server) return server
   const farm = server.farm
@@ -360,11 +358,12 @@ export async function serverInSeason(server: SyncRow | null, season: number, cro
   return { ...server, total, farm: f, [STALE]: true }
 }
 
-/** 켤 때 판단(decideStart 결과 d, 바꾸기 전 기록으로 낸 것)을 지금 시즌 season 에 맞춥니다: [Decision, 서버 행].
- * - OUTDATED / OTHER_DEVICE 는 그대로 (시즌은 주 기기·새 버전이 바꿈). season 을 모르면(null·0) 그대로.
- * - 이 기기 기록과 서버 행을 지금 시즌 것으로 바꾸고, 무엇을 할지는 d 를 따릅니다. 서버 행이 지난 시즌인데 NOTHING 이면 UPLOAD.
+/** 켤 때 판단(decideStart 결과 d, 바꾸기 전 기록으로 낸 것)을 지금 초기화 번호 season 에 맞춥니다: [Decision, 서버 행].
+ * - OUTDATED / OTHER_DEVICE 는 그대로 (번호는 주 기기·새 버전이 바꿈). season 을 모르면(null·0) 그대로.
+ * - 이 기기 기록과 서버 행을 지금 번호의 것으로 바꾸고, 무엇을 할지는 d 를 따르되 지난 번호의 기록은 새 농장이 되어 남길 것이 없으므로:
+ *   서버 행이 지난 번호(STALE)면 NOTHING·CONFLICT 는 UPLOAD, 이 기기 기록만 지난 번호면 CONFLICT·UPLOAD·NOTHING 은 DOWNLOAD.
  * - 새 계정 첫 올리기(이 기기에서 맞춘 적 없음, 서버 기록 없음)면 이 기기 기록은 초기화하지 않고 번호만 바꿉니다.
- * - localReset 은 초기화로 실제로 잃는 것(성장)이 있을 때만 true (그때만 화면이 백업을 남김, 프레스티지 보상·회차도 그때만). */
+ * - localReset 은 초기화로 실제로 잃는 것이 있을 때만 true (그때만 화면이 백업을 남기고 안내함). 파이썬 season_plan 과 같음. */
 export async function seasonPlan(
   d: Decision,
   state: SyncStateLike,
@@ -381,7 +380,8 @@ export async function seasonPlan(
   const old = seasonOf(farm)
   let rec: SyncRecord
   let reset: boolean
-  if (server === null && !known) {
+  const first = server === null && !known
+  if (first) {
     rec = [total, { ...farm, season }]
     reset = false
   } else {
@@ -391,7 +391,12 @@ export async function seasonPlan(
   }
   const srv = await serverInSeason(server, season, crops)
   const stale = Boolean(srv && srv[STALE])
-  const action = d.action === NOTHING && stale ? UPLOAD : d.action
+  let action = d.action
+  if (stale) {
+    if (action === NOTHING || action === CONFLICT) action = UPLOAD // 서버 기록도 지난 번호: 남길 것이 없음
+  } else if (srv && old < season && !first && (action === CONFLICT || action === UPLOAD || action === NOTHING)) {
+    action = DOWNLOAD // 이 기기 기록만 지난 번호: 지금 번호의 서버 기록이 이김
+  }
   const localSum = summary(rec[0], rec[1], d.local ? d.local.time : null, crops)
   const serverSum = srv ? summary(srv.total, srv.farm, srv.updated_at, crops) : d.server
   const moved = (await recordHash(rec[0], rec[1], crops)) !== (await recordHash(total, farm, crops))
