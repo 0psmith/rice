@@ -96,7 +96,7 @@ POP_MS = 350                        # 뽑기 결과 그림이 커지며 나타�
 
 # ---------- 바구니 창 (ui/windows/basket.py) ----------
 BASKET_LIST_H = 400                 # 바구니 목록 높이 (고정, 넘치면 마우스 휠로 스크롤)
-BASKET_IMG = 64                     # 머리의 바구니 그림 크기 (mangtae_<단계>_64px.png)
+BASKET_IMG = 64                     # 머리의 바구니 그림 크기 (sack_<단계>_64px.png)
 SELL_SRC_W = 50                     # [판매] 버튼 원본 너비 (sell_button_*_50x24.png)
 SELL_BTN_W = 100                    # [판매] 버튼 그림 너비 (원본 50x24의 2배)
 

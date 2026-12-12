@@ -11,6 +11,7 @@ from test_game import Clock, FakeRng
 
 from ssalmeok.core import quest as Q  # noqa: E402
 from ssalmeok.core.balance.arcade import MAIL_KEY_BASE  # noqa: E402
+from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME  # noqa: E402
 from ssalmeok.core.balance.quests import DEFAULT_QUESTS, LINES_MAX, QUEST_KEY_BASE  # noqa: E402
 from ssalmeok.core.farm import (clean_farm, clean_farm_report, fit_quest, new_farm, new_quest,  # noqa: E402
                                 season_reset)
@@ -319,8 +320,31 @@ class AchievementTest(unittest.TestCase):
         line = {"id": "animals", "type": "animals", "name": "동물 모음", "step": 10, "gems": 5}
         st = Q.ach_steps(line, 24, upto=20)
         self.assertEqual((st["stage"], st["next"], st["ready"], st["gems"], st["upto"]), (3, 30, 0, 0, 20))
-        st = Q.ach_steps(line, 47, upto=0)              # 쌓인 단계를 한 번에
-        self.assertEqual((st["ready"], st["gems"], st["upto"], st["stage"], st["next"]), (4, 20, 40, 1, 10))
+        st = Q.ach_steps(line, 47, upto=0)              # 4단계 쌓임: [수령]은 한 단계, [모두 받기]는 넷 다 (이슈 #207)
+        self.assertEqual((st["ready"], st["gems"], st["upto"], st["stage"], st["next"]), (4, 5, 10, 1, 10))
+        self.assertEqual((st["gems_all"], st["upto_all"]), (20, 40))
+        st = Q.ach_steps(line, 47, upto=st["upto"])     # 한 번 받은 뒤: 셋 남음
+        self.assertEqual((st["ready"], st["gems"], st["upto"], st["stage"], st["next"]), (3, 5, 20, 2, 20))
+
+    def test_one_stage_per_claim_until_done(self):
+        """3단계가 쌓였으면 [수령]을 세 번 눌러야 다 받음 (이슈 #207 완료 기준)"""
+        line = {"id": "c", "type": "crops", "name": "작물 모음", "step": 10, "gems": 10, "max": 5}
+        upto, got = 0, []
+        while True:
+            st = Q.ach_steps(line, 34, upto)
+            if not st["ready"]:
+                break
+            got.append(st["gems"])
+            upto = st["upto"]
+        self.assertEqual((got, upto), ([10, 10, 10], 30))
+        st = Q.ach_steps(line, 99, upto)                # 최대 5단계: 남은 둘을 한꺼번에
+        self.assertEqual((st["ready"], st["gems_all"], st["upto_all"]), (2, 20, 50))
+        self.assertTrue(Q.ach_steps(line, 99, st["upto_all"])["done"])
+
+    def test_nothing_ready_keeps_upto(self):
+        line = {"id": "a", "type": "animals", "name": "x", "step": 10, "gems": 5}
+        st = Q.ach_steps(line, 5, upto=0)
+        self.assertEqual((st["gems"], st["upto"], st["gems_all"], st["upto_all"]), (0, 0, 0, 0))
 
     def test_step_change_keeps_upto(self):
         line = {"id": "a", "type": "animals", "name": "x", "step": 5, "gems": 1}
@@ -355,6 +379,53 @@ class AchievementTest(unittest.TestCase):
         self.assertFalse(Q.has_badge(cfg, f, "2026-12-08", claimed={"login"}, upto=upto, logged_in=False))
         upto["animals"] = 10
         self.assertFalse(Q.has_badge(cfg, f, "2026-12-08", claimed={"login"}, upto=upto, logged_in=True))
+
+    def test_crop_max_progress_reads_table(self):
+        """만렙 = 그 작물 레벨표 길이 (숫자를 적지 않고 표에서 읽음: 레벨디자인이 바뀌어도 그대로, 이슈 #207)"""
+        a, b, c = CROPS[0], CROPS[1], CROPS[2]
+        top = lambda crop: len(crop["levels"])      # noqa: E731
+        f = new_farm()
+        f["crops"] = [grown(a["name"], top(a)), grown(b["name"], top(b) - 1), grown(c["name"], top(c)),
+                      grown("모르는작물", 10 ** 6), grown(a["name"], top(a)), "x"]
+        self.assertEqual(Q.ach_progress("crop_max", f), 2)
+        self.assertEqual(Q.maxed_crops(f), {a["name"], c["name"]})
+        self.assertEqual(Q.crop_top(a["name"]), top(a))
+        self.assertIsNone(Q.crop_top("모르는작물"))
+
+    def test_crop_max_row_capped_at_table_size(self):
+        cfg = Q.clean_config(None)
+        line = next(x for x in cfg["achievements"] if x["type"] == "crop_max")
+        self.assertNotIn("max", line)               # 설정에는 max 를 적지 않음
+        f = new_farm()
+        f["crops"] = [grown(c["name"], len(c["levels"])) for c in CROPS]
+        listed = sum(1 for c in CROPS if not c.get("hidden"))
+        self.assertEqual(Q.crop_count(new_farm()), listed)
+        self.assertEqual(Q.crop_count(f), len(CROPS))   # 숨긴 작물도 가졌으면 셈
+        row = next(r for r in Q.ach_rows(cfg, f) if r["type"] == "crop_max")
+        self.assertEqual((row["max"], row["progress"], row["ready"], row["gems"], row["gems_all"]),
+                         (len(CROPS), len(CROPS), len(CROPS), 10, 10 * len(CROPS)))
+        row = next(r for r in Q.ach_rows(cfg, f, upto={"crop_max": len(CROPS)}) if r["type"] == "crop_max")
+        self.assertTrue(row["done"])
+        line["step"] = 2                            # 단계 간격 2 면 작물 수의 절반 단계
+        row = next(r for r in Q.ach_rows(cfg, f) if r["type"] == "crop_max")
+        self.assertEqual(row["max"], len(CROPS) // 2)
+        line["max"] = 3                             # 관리자가 적은 max 가 이김
+        row = next(r for r in Q.ach_rows(cfg, f) if r["type"] == "crop_max")
+        self.assertEqual(row["max"], 3)
+
+    def test_crop_max_hidden_crop_counts_when_owned(self):
+        hidden = dict(CROPS[-1], hidden=True)
+        name = hidden["name"]
+        old = CROP_BY_NAME[name]
+        i = CROPS.index(old)
+        CROPS[i], CROP_BY_NAME[name] = hidden, hidden
+        try:
+            self.assertEqual(Q.crop_count(new_farm()), len(CROPS) - 1)
+            f = new_farm()
+            f["crops"] = [grown(name, 1)]
+            self.assertEqual(Q.crop_count(f), len(CROPS))
+        finally:
+            CROPS[i], CROP_BY_NAME[name] = old, old
 
     def test_key_base_does_not_collide(self):
         self.assertGreater(QUEST_KEY_BASE, MAIL_KEY_BASE)

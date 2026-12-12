@@ -668,8 +668,9 @@ QUEST_TYPE_NAMES = {        # 일일 종류 (core/balance/quests.py 의 DAILY_TA
 QUEST_ACH_NAMES = {         # 도전과제 종류 (ACH_STEPS)
     "animals": "가진 동물 종류", "backgrounds": "가진 배경", "effects": "가진 효과", "crops": "가진 작물",
     "keys": "기능을 켠 뒤 타자 수", "level": "레벨", "auto": "자동 수확 가진 작물", "basket": "바구니 확장 횟수",
-    "basket_full": "바구니를 꽉 채움", "crop_levels": "작물 레벨업 합",
+    "basket_full": "바구니를 꽉 채움", "crop_levels": "작물 레벨업 합", "crop_max": "만렙 작물 수",
 }
+QUEST_TABLE_MAX = {"crop_max": "최대 0이면 작물 표의 작물 수까지"}    # 최대 0(적지 않음)이 끝없음이 아닌 종류 (core/quest.py 의 ach_rows)
 QUEST_SECTION_NAMES = {"daily": "일일", "achievements": "도전과제"}
 
 
@@ -688,10 +689,12 @@ def quest_range(section, kind):
 
 
 def quest_type_line(section, line):
-    """줄 카드의 설명: '종류 오늘 타자 수 · id keys1 · 목표 1,000~1,000,000'"""
+    """줄 카드의 설명: '종류 오늘 타자 수 · id keys1 · 목표 1,000~1,000,000' (만렙 작물 수는 뒤에 '최대 0이면 작물 표의 작물 수까지')"""
     lo, hi = quest_range(section, line.get("type"))
     what = "단계" if section == "achievements" else "목표"
-    return f"종류 {quest_type_name(section, line.get('type'))} · id {line.get('id')} · {what} {lo:,}~{hi:,}"
+    out = f"종류 {quest_type_name(section, line.get('type'))} · id {line.get('id')} · {what} {lo:,}~{hi:,}"
+    note = QUEST_TABLE_MAX.get(line.get("type")) if section == "achievements" else None
+    return out + (f" · {note}" if note else "")
 
 
 def quest_draft(cfg):

@@ -14,8 +14,8 @@ BASKET_CURRENCY = "coin"            # 확장에 드는 재화 (D5: 코인. 전�
 BASKET_PRICES = tuple(_design.BASKET_PRICES)
 assert len(BASKET_PRICES) == (BASKET_MAX - BASKET_START) // BASKET_STEP
 
-# 바구니 그림 단계 (D8): 담긴 수 / 칸이 이 값 이상이면 그 그림. 위에서부터 봅니다 (꽉 참은 담긴 수 >= 칸일 때만)
-BASKET_STAGES = ((0.6, "two_thirds"), (0.3, "third"))
+# 바구니 그림 단계 (D8, 이슈 #218에서 자루 3단계 0·50·100%로): 담긴 수 / 칸이 이 값 이상이면 그 그림. 위에서부터 봅니다 (꽉 참은 담긴 수 >= 칸일 때만)
+BASKET_STAGES = ((0.5, "half"),)
 BASKET_FULL, BASKET_EMPTY = "full", "empty"
 
 BASKET_LEVEL_MAX = 999              # 바구니에 적힌 작물 레벨의 상한 (저장 파일 정리 규칙)
