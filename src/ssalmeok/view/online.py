@@ -14,7 +14,6 @@ from ssalmeok.core.balance.cosmetics import SKIN_BY_ID
 from ssalmeok.core.fmt import fmt
 from ssalmeok.net import config
 from ssalmeok.net.account import NICK_MAX, NICK_MIN, clean_nickname, nickname_problem
-from ssalmeok.net.social import prestige_count
 from ssalmeok.net.sync import parse_time
 from ssalmeok.update.version import VERSION
 
@@ -24,7 +23,7 @@ OUTDATED = "outdated"           # 서버 기록을 더 새 버전이 썼음: 이
 HELPER = "helper"               # 같이 치는 중: 다른 기기(주 기기)의 농장에 키 입력 횟수만 보냄
 STATUSES = (OFF, SYNCED, SYNCING, OFFLINE, CONFLICT, OTHER_DEVICE, OUTDATED, HELPER)
 ROLE_NAMES = {"user": "일반", "admin": "관리자", "owner": "주인"}    # 이 밖의 권한(예전 'pet_admin' 등)은 '일반'으로 봄
-ADMIN_ROLES = ("admin", "owner")                # 관리 창(배율·시즌·매크로 의심 풀기)과 콘텐츠 관리 창(펫 포함)을 열 수 있는 권한
+ADMIN_ROLES = ("admin", "owner")                # 관리 창(배율·전체 초기화·매크로 의심 풀기)과 콘텐츠 관리 창(펫 포함)을 열 수 있는 권한
 
 # 매크로 의심 표시 (계정 창 맨 위 / 순위 창 순위표 위)
 FLAG_TITLE = "🚨 전체 순위에서 빠졌어요"
@@ -280,51 +279,11 @@ def farm_lines(farm):
             ("동물", f"{int(farm.get('animal_count') or len(farm.get('animals') or []))}종")]
 
 
-# ----- 새 시즌 안내의 프레스티지 줄 (이슈 #191, docs/plans/2026-12-08-프레스티지.md) -----
-PRESTIGE_NONE = "보상 없음"     # 10레벨 미만이라 받은 것이 없음
-
-
-def prestige_line(farm, season=None):
-    """새 시즌 안내 뒤에 붙이는 지난 시즌 보상 한 줄 (농장 'prestige' 의 last 로 만듦):
-    '지난 시즌 Lv 412 → 코인 6,003,240 · 4회차' (보석은 받았을 때만 '· 보석 4', 받은 것이 없으면 '→ 보상 없음').
-    season 을 주면 last 가 그 시즌의 초기화일 때만. 보여 줄 것이 없으면(기록 없음·모양이 이상함) ''."""
-    p = farm.get("prestige") if isinstance(farm, dict) else None
-    last = p.get("last") if isinstance(p, dict) else None
-    if not isinstance(last, dict):
-        return ""
-    vals = [last.get(k) for k in ("season", "level", "coins", "gems")] + [p.get("n")]
-    if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in vals):
-        return ""
-    s, level, coins, gems, n = vals
-    if season is not None and s != season:
-        return ""
-    got = [f"코인 {coins:,}"] if coins else []
-    if gems:
-        got.append(f"보석 {gems:,}")
-    return f"지난 시즌 Lv {level} → {' · '.join(got) or PRESTIGE_NONE} · {n}회차"
-
-
-def prestige_text(n):
-    """회차 표시 '3회차' (이슈 #192: 마이페이지 제목 옆·친구 농장 카드·순위 줄). 0·없음·이상한 값이면 '' (보이지 않음)"""
-    n = prestige_count(n)
-    return f"{n:,}회차" if n else ""
-
-
-def row_prestige(row):
-    """순위 줄·friend_farm 결과의 회차 글자 ('prestige' 칸이 없는 예전 서버면 '')"""
-    return prestige_text(row.get("prestige")) if isinstance(row, dict) else ""
-
-
-PRESTIGE_TIP = "새 시즌을 맞아 성장이 처음으로 돌아간 횟수예요"     # 회차 글자 말풍선
-
-
-# ----- 기간 순위 (이번 시즌·오늘·이번 주·이번 달) -----
-# 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 네 기간.
-# 이번 시즌은 지난번 보기가 없음 (서버 back 0만)
+# ----- 기간 순위 (오늘·이번 주·이번 달) -----
+# 순위 탭 위의 고르기: 누적(레벨·총 입력 순위, 예전 그대로)과 서버 period_leaderboard 의 세 기간 (예전 '이번 시즌'은 없앰, 이슈 #219)
 TOTAL = "total"
-SEASON = "season"
-PERIOD_TABS = ((TOTAL, "누적"), (SEASON, "이번 시즌"), ("day", "오늘"), ("week", "이번 주"), ("month", "이번 달"))
-PERIOD_NAMES = {SEASON: "이번 시즌", "day": "오늘", "week": "이번 주", "month": "이번 달"}
+PERIOD_TABS = ((TOTAL, "누적"), ("day", "오늘"), ("week", "이번 주"), ("month", "이번 달"))
+PERIOD_NAMES = {"day": "오늘", "week": "이번 주", "month": "이번 달"}
 PREV_NAMES = {"day": "어제", "week": "지난주", "month": "지난달"}     # back = 1
 PERIOD_EMPTY = "아직 이 기간에 친 기록이 없어요."
 WEEKDAYS = "월화수목금토일"
@@ -401,15 +360,6 @@ def period_head(period, back, d_from, d_to):
     """순위표 위의 기간 한 줄: '이번 주 · 11월 30일(월) ~ 12월 6일(일)' (날짜를 모르면 이름만)"""
     rng = range_text(period, d_from, d_to)
     return f"{period_title(period, back)} · {rng}" if rng else period_title(period, back)
-
-
-def season_head(season, d_from=None):
-    """이번 시즌 순위표 위의 한 줄: '겨울 시즌 · 12월 1일부터'. season: net.social.clean_season 결과 (못 받았으면 None).
-    시작일은 시즌 정보 > 순위 줄의 d_from. 이름을 모르면 '이번 시즌', 날짜를 모르면 이름만"""
-    season = season or {}
-    name = season.get("name") or PERIOD_NAMES[SEASON]
-    start = _as_day(season.get("start_day")) or _as_day(d_from)
-    return f"{name} · {day_text(start)}부터" if start else name
 
 
 def has_back(period):

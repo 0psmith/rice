@@ -22,13 +22,12 @@ from ssalmeok.core.balance.macro import PRESS_CAP  # noqa: E402
 from ssalmeok.core.farm import (COUNT_MAX, clean_farm, clean_farm_report, fit_counts, new_farm,  # noqa: E402
                                 season_reset)
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, Game  # noqa: E402
-from ssalmeok.core.prestige import prestige_reward  # noqa: E402
 from ssalmeok.net import sync as S  # noqa: E402
 from ssalmeok.storage import seal  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
 from ssalmeok.ui.theme.consts import SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.theme.style import register_fonts  # noqa: E402
-from ssalmeok.view.record import lifetime_line, lifetime_text  # noqa: E402
+from ssalmeok.view.record import LIFETIME_DESC, lifetime_line, lifetime_text  # noqa: E402
 
 RECORD_TAB = SETTINGS_TABS.index("기록")
 
@@ -84,13 +83,13 @@ class FarmCountsTest(unittest.TestCase):
             clean_farm({"counts": {"keys": "많이"}}, strict=True)
         self.assertIn("counts.keys", str(cm.exception))
 
-    def test_season_reset_keeps_counts(self):
+    def test_full_reset_clears_counts(self):
+        """관리자 전체 초기화(이슈 #219)는 평생 횟수도 처음으로"""
         f = rich_farm()
         f["counts"] = {"keys": 9_000, "clicks": 40}
         out = season_reset(f, 2)
-        self.assertEqual(out["counts"], {"keys": 9_000, "clicks": 40})
-        self.assertIsNot(out["counts"], f["counts"])                     # 따로 복사
-        self.assertEqual(out["coins"], prestige_reward(f["exp"])[1])     # 코인은 프레스티지 보상만 (이슈 #191)
+        self.assertEqual(out["counts"], {"keys": 0, "clicks": 0})
+        self.assertEqual(out["coins"], 0)
 
     def test_fit_counts(self):
         f = new_farm()
@@ -281,7 +280,7 @@ class SettingsLifetimeTest(WindowCase):
             self.assertLessEqual(right, view.width(), fid)                       # 창 너비를 넘지 않음
             self.assertGreaterEqual(lbl.height(), lbl.heightForWidth(lbl.width()), fid)   # 줄이 바뀌어도 아래가 잘리지 않음
             self.assertIn("123,456,789,012", lbl.text())
-            self.assertTrue(any(isinstance(w, QLabel) and w.text().startswith("시즌이 바뀌어도")
+            self.assertTrue(any(isinstance(w, QLabel) and w.text() == LIFETIME_DESC
                                 for w in sw.scroll.widget().findChildren(QLabel)), fid)
 
 

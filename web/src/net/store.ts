@@ -6,7 +6,7 @@
 //   sync        동기화 상태 (SyncState, 파이썬 sync.json 과 같은 칸 + 흔들기 보석 칸)
 //   device_id   이 브라우저의 기기 id (처음 한 번 crypto.randomUUID). 상태가 깨지거나 로그아웃해도 그대로
 //   record      이 브라우저의 기록 사본 {total, farm, saved_at}
-//   backups     고르지 않은 기록·지난 시즌 기록 (최근 BACKUP_KEEP 벌, 오래된 것부터 지움)
+//   backups     고르지 않은 기록·초기화 전 기록 (최근 BACKUP_KEEP 벌, 오래된 것부터 지움)
 import type { Farm } from '../core/farm'
 import { isDict } from '../core/farm'
 import type { Absorbed, AbsorbedGems, Role } from './syncRules'
@@ -50,7 +50,7 @@ export interface SyncState {
   /** 예전 서버에서 밀린 보석을 기록에 넣어 올리는 중 (응답을 받기 전 저장): 보석 수, 올린 기록 해시, 확인한 서버 시각,
    * 그 뒤 이 기기의 '켜 있음'(touch_save)이 바꾼 서버 시각 (내용은 그대로라 해시로 정할 수 있음) */
   gem_fold?: { gems: number; hash: string; base: string | null; touched?: string | null }
-  /** 새 시즌 안내를 보여 준 마지막 시즌 번호 */
+  /** 초기화 안내를 보여 준 마지막 초기화 번호 */
   season_notice?: number
 }
 

@@ -5,7 +5,8 @@
 __init__ 에서 super().__init__() 뒤에 self.srv.on("POST", "/rest/v1/rpc/<함수>", self._내함수) 로 더하거나 덮어씁니다.
 답 함수는 req 를 받아 (상태, 몸) 을 돌려줍니다 (req.json(), req.query, self.uid_of(req) 로 보낸 사람).
 배율·시즌 상태: self.rates (dict, game_rates 가 그대로 답함), self.seasons ([{id, name, started_at}], 마지막이 지금 시즌),
-start_season(이름) 이 새 시즌을 더합니다 (서버 admin_start_season 처럼 기록은 그대로 두고 번호만). 기록 올리기(saves)는
+start_season(이름) 이 번호만 올리고(예전 admin_start_season: 기록은 그대로, 지난 번호 행을 흉내), full_reset() 이 관리자 전체 초기화
+(admin_full_reset: saves 행도 새 농장으로)를 흉내 냅니다. 기록 올리기(saves)는
 서버 트리거처럼 로그인한 사람이 지금 시즌보다 작은 season 으로 쓰면 'season_changed'(details=지금 번호), 크면 'season_invalid'.
 서버 콘텐츠 (supabase/migrations/20261212000000_content.sql 흉내): self.content {(kind, id): 행}, self.content_objects
 {버킷 경로: bytes}. 누구나 읽고, 쓰기(행 insert/PATCH, 버킷 올리기)는 역할이 admin/owner 인 사용자만 (아니면 RLS 처럼 막음).
@@ -46,7 +47,6 @@ import urllib.request
 
 from net_fake import FakeSupabase, token_response
 
-from ssalmeok.core.farm import prestige_n
 from ssalmeok.net.client import Client
 
 KEY = "sb_publishable_test"
@@ -186,7 +186,6 @@ class FakeCloud:
         self.showcases = {}         # uid -> {"crop", "animals"}
         self.showcase_old = False   # 참이면 my_showcase / set_showcase 가 없고 friend_farm 이 예전 모양인 서버
         self.showcase_calls = []    # 받은 set_showcase 인자
-        self.prestige_old = False   # 참이면 friend_farm 에 회차 prestige 칸이 없는 예전 서버 (20261231000002_prestige.sql 전)
         s.on("POST", "/rest/v1/rpc/my_showcase", self._my_showcase)
         s.on("POST", "/rest/v1/rpc/set_showcase", self._set_showcase)
         s.on("POST", "/rest/v1/rpc/find_profiles", self._find)
@@ -371,6 +370,36 @@ class FakeCloud:
         with self.lock:
             sid = self.season + 1
             self.seasons.append({"id": sid, "name": name or f"시즌 {sid}", "started_at": iso()})
+            self.bump()
+        return sid
+
+    def full_reset(self):
+        """관리자 전체 초기화 흉내 (admin_full_reset, supabase/migrations/20270101000000_full_reset.sql): 번호를 올리고
+        모든 saves 행을 새 농장({season: 새 번호}, 총 입력 0)으로 바꾸고 주 기기 표시·흡수 위치·같이 치기 우편함을 비웁니다.
+        대표·퀘스트 받은 기록·오락실 판·주간 순위·모든 우편도 지우고, 프로필이 있는 사람마다 환영 우편(달팽이)을 다시 넣습니다.
+        계정·프로필·친구·플레이 기록은 그대로. 새 번호"""
+        with self.lock:
+            sid = self.season + 1
+            self.seasons.append({"id": sid, "name": f"초기화 {sid}", "started_at": iso()})
+            for u in self.users.values():
+                row = u.get("save")
+                if row:
+                    u["save"] = dict(row, farm={"season": sid}, total=0, level=1, season=sid, absorbed={}, absorbed_gems={},
+                                     device_id=None, device_name=None, updated_at=iso())
+            self.inbox.clear()
+            self.showcases.clear()
+            self.quest_daily.clear()
+            self.quest_ach.clear()
+            self.quest_grants.clear()
+            self.arcade_runs.clear()
+            self.arcade_daily.clear()
+            self.arcade_weeks.clear()
+            self.arcade_mail.clear()
+            self.ops_mail.clear()
+            self.ops_box.clear()
+            uids = [uid for uid, u in self.users.items() if u.get("profile")]
+            self.add_ops_mail(uids, title="달팽이 선물", body="쌀먹에 오신 것을 환영해요!\n새 기본 동물 달팽이를 한 마리 보내 드려요.",
+                              to_all=True, items=[{"kind": "animal", "id": "snail", "n": 1}], system=True)
             self.bump()
         return sid
 
@@ -1388,8 +1417,8 @@ class FakeCloud:
 
     def _friend_farm(self, req):
         """friend_farm: self.farms 에 넣은 사람만 (아니면 not_friend). showcase_old 가 아니면 20261230000000_showcase.sql 처럼
-        동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이),
-        prestige_old 가 아니면 회차 prestige 칸 (farms 에 넣은 값, 없으면 그 사람 서버 기록의 prestige.n)"""
+        동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이).
+        회차 prestige 칸은 예전 앱을 위해 서버가 계속 주지만 프레스티지를 없앴으므로 늘 0 (이 앱은 읽지 않음)"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
@@ -1408,10 +1437,7 @@ class FakeCloud:
             st = next((c for c in farm.get("crops") or [] if isinstance(c, dict) and c.get("id") == sc["crop"]), None)
             out["showcase"] = {"crop": sc["crop"] if st else None, "crop_level": st.get("level") if st else None,
                                "animals": pick}
-        if self.prestige_old:
-            out.pop("prestige", None)
-        elif "prestige" not in out:         # 20261231000002_prestige.sql: 서버 기록(saves.farm)의 prestige.n (0~10,000 정수만)
-            out["prestige"] = prestige_n(((self.users.get(other) or {}).get("save") or {}).get("farm"))
+        out.setdefault("prestige", 0)
         return 200, out
 
     def _showcase_user(self, req):
