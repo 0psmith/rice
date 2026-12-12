@@ -38,7 +38,7 @@ select is((select e from jsonb_array_elements(private.quest_default() -> 'achiev
           '기본 설정에 만렙 찍은 작물 개수 (단계 1, 보석 10, max 없음)');
 select is((select count(*) from jsonb_array_elements((select value::jsonb from public.app_config where key = 'quests') -> 'achievements') e
             where e ->> 'type' = 'crop_max'), 1::bigint, '저장된 설정에 crop_max 줄을 한 번 더함');
-select is(public.quest_config() -> 'achievements' -> -1 ->> 'id', 'crop_max', 'quest_config 의 도전과제 끝에 보임');
+select is(public.quest_config() -> 'achievements' -> 10 ->> 'id', 'crop_max', 'quest_config 의 도전과제 끝(그때 마지막, 뒤에 이슈 #224 의 1회성 줄)에 보임');
 select is(private.quest_line('achievements', '{"id": "m", "type": "crop_max", "name": "x", "step": 101, "gems": 1}'), null::jsonb,
           '단계 범위 밖이면 그 줄을 뺌');
 

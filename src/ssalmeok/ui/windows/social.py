@@ -11,6 +11,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
+from ssalmeok.ui.quest import poke as poke_quest
 from ssalmeok.ui.theme.consts import SOCIAL_LIST_H
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
@@ -159,6 +160,7 @@ class SocialWindow(RowsMixin, PopupWindow):
                 self.farm = None
                 return
             self.farm = {"user_id": user_id, "nickname": nickname, "data": data}
+            poke_quest(self.ctl)                    # 1회성 도전과제 '친구농장 구경해보기' (서버가 셈)
         self._get("farm", lambda: social.friend_farm(user_id), done)
 
     def close_farm(self):

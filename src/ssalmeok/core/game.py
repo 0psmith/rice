@@ -228,7 +228,8 @@ class Game:
         n[kind] = n.get(kind, 0) + k
 
     def _quest_seen(self, name):
-        """평생 표시(seen)에 name 을 남김 ('auto' 자동 수확을 가진 적 있음, 'basket_full' 바구니를 꽉 채운 적 있음)"""
+        """평생 표시(seen)에 name 을 남김 ('auto' 자동 수확을 가진 적 있음, 'basket_full' 바구니를 꽉 채운 적 있음,
+        'animal_screen'·'animal_taskbar' 화면 안·작업표시줄 동물을 켠 적 있음)"""
         seen = self.farm["quest"]["seen"]
         if name not in seen:
             seen.append(name)
@@ -1252,4 +1253,5 @@ class Game:
         if len(on) >= slots:
             return "full"
         on.append(aid)
+        self._quest_seen("animal_taskbar" if walk else "animal_screen")    # 1회성 도전과제 '… 동물 등록해보기' (이슈 #224)
         return "on"

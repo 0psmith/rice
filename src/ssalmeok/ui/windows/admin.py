@@ -223,6 +223,8 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.q_add_kind = "keys"        # [줄 더하기]에서 고른 일일 종류
         self.q_problem = None           # 그려 둔 퀘스트 문제 글
         self.q_apply = None             # 그려 둔 퀘스트 [적용] 버튼
+        self.q_pick = None              # 보상 물건을 고르는 중인 도전과제 id (한 줄씩, 이슈 #224)
+        self.q_item = {"kind": A.QUEST_PICK_KINDS[0], "id": None, "n": 1}     # 그 줄의 물건 고르기 칸 (종류·물건·개수)
         self.msg = ""                   # 마지막 결과·오류 안내
         self.loading = set()            # 받는 중·보내는 중: 'rates' / 'season' / 'flagged' / 'status' / 'apply' / 'start' / 'clear' / 'arcade' / 'arc_top' / 'arc_apply' / 'void' / 'notice' / 'notice_apply' / 'mail' / 'mail_check' / 'mail_send' / 'glog'
         self.spins = {}                 # 그려 둔 배율 입력 칸 (키 -> RateBox)
@@ -1408,6 +1410,91 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.q_draft["daily"] = [r for r in self.q_draft["daily"] if r is not row]
         self.refresh()
 
+    def toggle_quest_items(self, row):
+        """도전과제 줄의 [물건 고르기]/[닫기] (한 번에 한 줄만 고르기 칸을 펼침)"""
+        self.q_pick = None if self.q_pick == row.get("id") else row.get("id")
+        self.refresh()
+
+    def pick_quest_item_kind(self, kind):
+        self.q_item.update(kind=kind, id=None, n=1)
+        self.refresh()
+
+    def add_quest_item(self, row):
+        """[더하기]: 고른 물건을 그 줄의 보상 물건에 (우편 물건 고르기와 같은 규칙: 같은 것이면 개수를 더함)"""
+        d = self.q_item
+        ids = [c[0] for c in M.item_choices(d["kind"])]
+        pid = d["id"] if d["id"] in ids else (ids[0] if ids else None)
+        if pid is None:
+            return
+        A.quest_add_item(row, d["kind"], pid, d["n"])
+        self.refresh()
+
+    def remove_quest_item(self, row, i):
+        A.quest_remove_item(row, i)
+        self.refresh()
+
+    def quest_items(self, ml, row):
+        """도전과제 줄 왼쪽 아래: 보상 물건 글과 [물건 고르기]. 고르는 중이면 물건마다 [빼기]와 종류·물건 줄, 개수·[더하기] 줄"""
+        open_ = self.q_pick == row.get("id")
+        top = clear(QWidget())
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(4)
+        t = label(A.quest_item_line(row), "ltext" if row.get("items") else "lsub")
+        t.setWordWrap(True)
+        tl.addWidget(t, 1)
+        tl.addWidget(button(A.QUEST_ITEM_DONE if open_ else A.QUEST_ITEM_PICK, "ghost",
+                            lambda _=False, r=row: self.toggle_quest_items(r)), 0, Qt.AlignTop)
+        ml.addWidget(top)
+        if not open_:
+            return
+        for i, it in enumerate(row.get("items") or []):
+            line = clear(QWidget())
+            ll = QHBoxLayout(line)
+            ll.setContentsMargins(8, 0, 0, 0)
+            name = label(M.item_text(it), "ltext")
+            name.setWordWrap(True)
+            ll.addWidget(name, 1)
+            ll.addWidget(button(A.MAIL_ITEM_REMOVE, "ghost", lambda _=False, r=row, j=i: self.remove_quest_item(r, j)))
+            ml.addWidget(line)
+        d = self.q_item
+        pick = clear(QWidget())
+        hl = QHBoxLayout(pick)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        kinds = PickBox(4)
+        for k in A.QUEST_PICK_KINDS:
+            kinds.addItem(M.KIND_NAMES[k], k)
+        kinds.setCurrentIndex(A.QUEST_PICK_KINDS.index(d["kind"]))
+        kinds.currentIndexChanged.connect(lambda i, c=kinds: self.pick_quest_item_kind(c.itemData(i)))
+        hl.addWidget(kinds)
+        choices = M.item_choices(d["kind"])
+        what = PickBox()
+        for cid, name in choices:
+            what.addItem(name, cid)
+        ids = [c[0] for c in choices]
+        if d["id"] in ids:
+            what.setCurrentIndex(ids.index(d["id"]))
+        what.currentIndexChanged.connect(lambda i, c=what: d.__setitem__("id", c.itemData(i)))
+        hl.addWidget(what, 1)
+        ml.addWidget(pick)
+        # 개수·[더하기]는 다음 줄 (한 줄에 다 두면 왼쪽 칸보다 넓어져 줄 전체가 창 밖으로 밀림)
+        more = clear(QWidget())
+        hl = QHBoxLayout(more)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(4)
+        hl.addStretch(1)
+        n = RewardBox(MAIL_ITEM_N_MAX, ARCADE_SPIN_W)
+        n.setMinimum(1)
+        n.setValue(max(1, int(d["n"])))
+        n.setEnabled(M.has_count(d["kind"]))
+        n.valueChanged.connect(lambda v: d.__setitem__("n", int(v)))
+        hl.addWidget(n)
+        add = button(A.QUEST_ITEM_ADD, "ghost", lambda _=False, r=row: self.add_quest_item(r))
+        add.setEnabled(bool(choices) and A.quest_can_add_item(row))
+        hl.addWidget(add)
+        ml.addWidget(more)
+
     def quest_saved(self, row):
         """서버에 이미 있는 줄인지 (id 로)"""
         return any(r.get("id") == row.get("id") for r in (self.q_base or {}).get("daily") or [])
@@ -1475,10 +1562,13 @@ class AdminWindow(RowsMixin, PopupWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(3)
         ach = sec == "achievements"
-        self.quest_spin(bl, "단계" if ach else "목표", row, A.quest_field(sec))
+        step = self.quest_spin(bl, "단계" if ach else "목표", row, A.quest_field(sec))
+        step.setEnabled(not A.quest_fixed_step(sec, row))    # 튜토리얼 1회성 과제는 단계 1 고정
         self.quest_spin(bl, "보석", row, "gems")
-        if ach:
+        if ach and not A.quest_one_time(row):
             self.quest_spin(bl, "최대", row, "max")
+        if ach:
+            self.quest_items(ml, row)
         tail = clear(QWidget())
         tl = QHBoxLayout(tail)
         tl.setContentsMargins(0, 0, 0, 0)

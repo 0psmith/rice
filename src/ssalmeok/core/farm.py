@@ -61,7 +61,7 @@ Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)�
 'quest' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "keys0": 정수, "n": {종류: 정수}, "seen": [이름, ...]}: 일일 퀘스트·도전과제 진행도
 (이슈 #160·#161, docs/plans/2026-12-08-일일-퀘스트와-도전과제.md 2.4절). day 날짜에 센 수 n(gacha 뽑은 횟수, harvest 바구니에 담은 수,
 sell 판매 동작 수)과 그날 처음 본 counts.keys(keys0, 타자 진행도 = counts.keys - keys0), 평생 표시 seen(auto 자동 수확을 가진 적 있음,
-basket_full 바구니를 꽉 채운 적 있음). 날짜가 바뀌면 Game.quest_roll 이 새로 셉니다. 받은 기록은 서버에 있으므로 이 칸이 되돌아가도
+basket_full 바구니를 꽉 채운 적 있음, animal_screen·animal_taskbar 화면 안·작업표시줄 동물을 켠 적 있음). 날짜가 바뀌면 Game.quest_roll 이 새로 셉니다. 받은 기록은 서버에 있으므로 이 칸이 되돌아가도
 다시 받지 못합니다. n 의 칸·seen 의 값은 모르는 것도 이름 모양([a-z][a-z0-9_]{0,31})이면 남깁니다(종류가 늘어도 지우지 않게).
 예전 저장 파일(항목 없음)은 빈 기본값(fit_quest 가 지금 농장에서 seen 을 채움).
 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈: 잃는 것은 오늘 진행도뿐).

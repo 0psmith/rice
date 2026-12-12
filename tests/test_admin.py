@@ -1310,7 +1310,7 @@ class AdminQuestTest(AdminUICase):
         self.assertIn("로그인하기", names)
         self.assertIn("동물 모음", names)
         self.assertIn("만렙 찍은 작물 개수", names)                     # 이슈 #207
-        self.assertEqual(len(names), 8 + 11)
+        self.assertEqual(len(names), 8 + 11 + 8)                          # 1회성 과제 8개 (이슈 #224)
         self.assertTrue(any(A.QUEST_TABLE_MAX["crop_max"] in x for x in t))
         self.assertEqual(len(self.calls("quest_config")), 1)
         self.assertEqual(buttons(aw, A.QUEST_REMOVE), [])                 # 서버에 있던 줄은 뺄 수 없음

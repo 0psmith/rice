@@ -8,6 +8,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from ssalmeok.ui.quest import poke as poke_quest
 from ssalmeok.ui.theme.consts import FARM_ANIMAL
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
@@ -206,6 +207,7 @@ class FriendsTab:
                 self.farm = None
                 return
             self.farm = {"user_id": user_id, "nickname": nickname, "data": data}
+            poke_quest(self.page.ctl)               # 1회성 도전과제 '친구농장 구경해보기' (서버가 셈)
         self._get("farm", lambda: social.friend_farm(user_id), done)
 
     def close_farm(self):
@@ -218,6 +220,7 @@ class FriendsTab:
             if not err:
                 self.msg = ok_msg(res) if callable(ok_msg) else ok_msg
                 self.load_friends()
+                poke_quest(self.page.ctl)           # 1회성 도전과제 '처음으로 친구 등록하기' (서버가 셈)
         self._get(f"act-{id(work)}", work, done)
 
     def send_request(self, user_id):

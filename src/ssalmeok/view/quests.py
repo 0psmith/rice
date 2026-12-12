@@ -1,7 +1,10 @@
 """쌀먹 - 퀘스트 창 글자 (Qt 없음). 창은 ui/windows/quests.py, 받기는 ui/quest.py, 진행도 규칙은 core/quest.py (이슈 #160·#161).
 줄 한 줄은 (id, 제목, 보상 글, 상태): 제목은 '로그인하기 (0/1)'·'동물 모음(2) (10/20)', 보상 글은 '보석 1개'.
 상태: READY(받을 수 있음: [수령]) / WAIT(아직: [수령]을 흐리게) / CLAIMED(오늘 받음) / DONE(도전과제를 끝까지 받음) /
-LOGIN(로그인하지 않음: 다 했으면 [로그인])."""
+LOGIN(로그인하지 않음: 다 했으면 [로그인]).
+도전과제 보상 물건(이슈 #224)은 보상 글에 운영 우편 물건 글자로 붙습니다: '보석 5개 · 동물: 날다람쥐', 보석이 0 이면 '동물: 날다람쥐'.
+1회성 과제는 단계 번호 없이 '대표동물 등록해보기 (0/1)'."""
+from ssalmeok.view.mail import item_text
 
 READY, WAIT, CLAIMED, DONE, LOGIN = "ready", "wait", "claimed", "done", "login"
 
@@ -40,9 +43,17 @@ def gems_text(n):
     return f"보석 {num(n)}개"
 
 
-def bonus_text(gems):
-    """받은 결과 안내"""
-    return f"보석 {num(gems)}개를 받았어요!"
+def reward_text(gems, items=()):
+    """보상 글: '보석 5개', '보석 5개 · 동물: 날다람쥐', 보석이 0 이고 물건이 있으면 '동물: 날다람쥐'"""
+    parts = [gems_text(gems)] if gems or not items else []
+    return " · ".join(parts + [item_text(it) for it in items or ()])
+
+
+def bonus_text(gems, items=()):
+    """받은 결과 안내 ('보석 5개를 받았어요!', 물건이 있으면 '보상을 받았어요! 보석 5개 · 동물: 날다람쥐')"""
+    if not items:
+        return f"보석 {num(gems)}개를 받았어요!"
+    return f"보상을 받았어요! {reward_text(gems, items)}"
 
 
 def refused_text(refused):
@@ -72,16 +83,22 @@ def daily_line(row, logged_in=True):
 def ach_line(row, per_gems, logged_in=True):
     """도전과제 한 줄 (core.quest.ach_rows 의 줄, per_gems: 한 단계 보석) -> (id, 제목, 보상 글, 상태).
     제목 '동물 모음(2) (10/20)': 괄호 안 숫자는 다음에 받을 단계, 뒤는 (진행도/그 단계 문턱). 끝까지 받았으면 '자동 수확을 구매함 (완료)'.
-    보상 글은 한 단계 보석([수령]은 한 번에 한 단계, 이슈 #207). 받을 단계가 둘 이상 쌓였으면 '보석 10개 · 받을 단계 3'"""
+    보상 글은 한 단계 보석([수령]은 한 번에 한 단계, 이슈 #207)과 물건. 받을 단계가 둘 이상 쌓였으면 '보석 10개 · 받을 단계 3'.
+    1회성 과제(one_time)는 단계 번호를 쓰지 않고 진행도를 목표에서 멈춰 씀: '대표동물 등록해보기 (0/1)'"""
+    items = row.get("items") or ()
     if row["done"]:
-        return (row["id"], f"{row['name']} ({DONE_TEXT})", gems_text(per_gems), DONE)
-    title = f"{row['name']}({row['stage']}) ({num(row['progress'])}/{num(row['next'])})"
+        return (row["id"], f"{row['name']} ({DONE_TEXT})", reward_text(per_gems, items), DONE)
+    one = row.get("one_time")
+    stage = "" if one else f"({row['stage']})"
+    # 1회성은 목표에서 멈춰 보임: 타자 1,000,000 이어도 '(950,914/950,914)'
+    shown = min(row["progress"], row["next"]) if one else row["progress"]
+    title = f"{row['name']}{stage} ({num(shown)}/{num(row['next'])})"
     ready = row["ready"] > 0
     if not logged_in:
         state = LOGIN if ready else WAIT
     else:
         state = READY if ready else WAIT
-    reward = gems_text(per_gems)
+    reward = reward_text(per_gems, items)
     if row["ready"] > 1:
         reward += f" · 받을 단계 {num(row['ready'])}"
     return (row["id"], title, reward, state)

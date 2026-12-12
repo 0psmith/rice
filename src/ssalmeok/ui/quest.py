@@ -15,6 +15,9 @@
      설계는 '저장 → ack' 이지만, 우편 받기와 같은 까닭(이슈 #178)으로 '올림 → ack' 입니다: 먼저 알렸는데 올리기 전에 다른 기기가
      주 기기가 되면 새 주 기기의 농장에는 보석이 없는데 서버는 넣었다고 해 다시 받을 수 없음.
 - 되살리기: pending 중 번호가 농장에 없으면 4~6, 있으면 6만. 그래서 3과 5 사이에 꺼져도 다음에 받고, 5와 6 사이에 꺼져도 두 번 받지 않습니다.
+- 도전과제 보상 물건(이슈 #224): grant 의 items 를 보석과 같이 Controller.quest_bonus 로 넣습니다(Game.grant, 우편 물건과 같은 규칙).
+- 대표·친구 1회성 과제의 진행도는 받은 기록의 progress(서버가 셈)입니다. 대표를 저장하거나 친구가 생기거나 친구 농장을 보면
+  그 화면이 poke(ctl) 를 불러 곧 다시 읽습니다.
 - changed: 보일 것(설정·받은 기록·받는 중·안내 글)이 바뀜. 창과 대메뉴 빨간 점(MainWindow.sync_quests)이 받습니다."""
 import os
 
@@ -30,6 +33,13 @@ from ssalmeok.view.online import OFFLINE, SYNCED
 
 STATE_EVERY_MS = 10 * 60 * 1000     # 로그인해 있으면 받은 기록을 이만큼마다 다시 읽음 (날이 바뀌거나 다른 기기에서 받음)
 SOON_MS = 1500                      # 오락실 판이 끝나는 등 곧 다시 읽을 때 기다림 (서버가 판을 적을 시간)
+
+
+def poke(ctl):
+    """서버가 세는 도전과제 진행도(대표·친구)가 바뀌었을 수 있음: 받은 기록을 곧 다시 읽음 (퀘스트 기능이 없으면 아무것도 안 함)"""
+    q = getattr(ctl, "quest", None)
+    if q is not None:
+        q.poke()
 
 
 class QuestService(QObject):
@@ -125,6 +135,15 @@ class QuestService(QObject):
     def arcade_today(self):
         return self.state["arcade_today"] if self._same_day() else 0
 
+    def server(self):
+        """서버가 센 도전과제 진행도 (대표·친구 종류 -> 0/1, 받은 기록을 아직 못 받았으면 빈 dict)"""
+        return dict(self.state.get("progress") or {}) if self.loaded() else {}
+
+    def poke(self):
+        """곧(SOON_MS 뒤) 받은 기록을 다시 읽음 (로그인했을 때만)"""
+        if self._user() is not None:
+            self.soon.start()
+
     def has_art(self, skin_id):
         """배경 그림이 있는 스킨인지 (설정 창 배경 탭과 같은 기준). 화면 쪽 그림 정보라 처음 쓸 때 가져옴"""
         if self._art is None:
@@ -139,7 +158,7 @@ class QuestService(QObject):
     def achievements(self):
         """도전과제 줄 (core.quest.ach_rows) + "per": 한 단계 보석 (ach_rows 의 gems 는 지금 받을 보석)"""
         per = {line["id"]: line["gems"] for line in self.cfg.get("achievements", [])}
-        rows = ach_rows(self.cfg, self.ctl.game.farm, self.upto(), self.has_art)
+        rows = ach_rows(self.cfg, self.ctl.game.farm, self.upto(), self.has_art, self.server())
         for r in rows:
             r["per"] = per.get(r["id"], 0)
         return rows
@@ -159,14 +178,14 @@ class QuestService(QObject):
         if not self.loaded() or self.missing:
             return [], []
         return ready_ids(self.cfg, self.ctl.game.farm, self.today(), self.claimed_today(), self.upto(), True,
-                         self.arcade_today(), self.has_art)
+                         self.arcade_today(), self.has_art, self.server())
 
     def badge(self):
         """대메뉴 도전과제 빨간 점: 로그인했고 받은 기록을 받았고 받을 것이 있음"""
         if not self.loaded() or self.missing or self.helping():
             return False
         return has_badge(self.cfg, self.ctl.game.farm, self.today(), self.claimed_today(), self.upto(), True,
-                         self.arcade_today(), self.has_art)
+                         self.arcade_today(), self.has_art, self.server())
 
     def _set_notice(self, text):
         self.notice = text
@@ -249,13 +268,13 @@ class QuestService(QObject):
         texts = []
         for g in pending:
             if net_quest.key_of(g["id"]) not in claimed:
-                added, saved = self.ctl.quest_bonus(g["id"], g["gems"])
+                added, saved = self.ctl.quest_bonus(g["id"], g["gems"], items=g.get("items", ()))
                 if not saved:                       # 저장하지 못함: 알리지 않음 (다음에 다시, 번호가 있어 두 번 넣지 않음)
                     self._set_notice(V.SAVE_FAILED)
                     finish()
                     return
-                if added and g["gems"]:
-                    texts.append(V.bonus_text(g["gems"]))
+                if added and (g["gems"] or g.get("items")):
+                    texts.append(V.bonus_text(g["gems"], g.get("items", ())))
         if texts:
             self._set_notice(V.RESTORED + " " + " ".join(texts))
         self._ack(pending, finish)
@@ -377,8 +396,8 @@ class QuestService(QObject):
             return
         detail = {"daily": [q for q in res["done"] if q not in rows],
                   "ach": {q: [before.get(q, 0), rows[q]["upto"]] for q in res["done"] if q in rows}}
-        _added, saved = self.ctl.quest_bonus(grant["id"], grant["gems"], detail)
-        text = V.bonus_text(grant["gems"]) + (" " + refused if refused else "")
+        _added, saved = self.ctl.quest_bonus(grant["id"], grant["gems"], detail, grant.get("items", ()))
+        text = V.bonus_text(grant["gems"], grant.get("items", ())) + (" " + refused if refused else "")
         if not saved:                       # 저장하지 못함: 알리지 않음 (다음에 pending 으로, 번호가 있어 두 번 넣지 않음)
             self._end(V.SAVE_FAILED)
             return

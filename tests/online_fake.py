@@ -49,6 +49,7 @@ import urllib.request
 
 from net_fake import FakeSupabase, token_response
 
+from ssalmeok.core.balance.quests import SERVER_KINDS
 from ssalmeok.net.client import Client
 
 KEY = "sb_publishable_test"
@@ -220,7 +221,9 @@ class FakeCloud:
         self.quests = quest_clean(None)     # app_config 'quests' (정리한 설정)
         self.quest_daily = {}       # (uid, 퀘스트 id, 한국 날짜) -> {"gems", "grant_id", "claimed_at"}
         self.quest_ach = {}         # (uid, 과제 id) -> 받은 데까지의 진행도 (upto)
-        self.quest_grants = []      # [{id, user_id, gems, detail, delivered_at}]
+        self.quest_grants = []      # [{id, user_id, gems, items, detail, delivered_at}]
+        self.quest_marks = set()    # (uid, 표시): 서버가 남기는 평생 표시 (친구 농장을 본 'friend_visit', 20270101000040_quest_items.sql)
+        self.quest_items_old = False    # 참이면 물건 보상·1회성 과제(20270101000040) 전 서버: progress·items 를 주지 않음
         self.quest_calls = []       # 받은 요청 (RPC 이름, uid, 본문) 차례대로
         self.quest_fail = {}        # RPC 이름 -> (상태, 본문): 그 답으로 (서버 오류·응답 잃음 흉내)
         self.quest_stage_old = False    # p_all 이 없는 예전 quest_claim (20261231000010 전)
@@ -395,6 +398,7 @@ class FakeCloud:
             self.quest_daily.clear()
             self.quest_ach.clear()
             self.quest_grants.clear()
+            self.quest_marks.clear()
             self.arcade_runs.clear()
             self.arcade_daily.clear()
             self.arcade_weeks.clear()
@@ -1302,6 +1306,39 @@ class FakeCloud:
             p = min(int(hint), p)
         return p
 
+    def quest_server_progress(self, uid, kind):
+        """private.quest_server_progress: 대표(showcases)·친구(friend_rows 에 accepted)·표시(quest_marks) -> 0/1"""
+        sc = self.showcases.get(uid) or {}
+        if kind == "showcase_animal":
+            return 1 if sc.get("animals") else 0
+        if kind == "showcase_crop":
+            return 1 if sc.get("crop") else 0
+        if kind == "frame_set":
+            return 1 if sc.get("frame") else 0
+        if kind == "friend_first":
+            return 1 if any(isinstance(r, dict) and r.get("status") == "accepted" for r in self.friend_rows) else 0
+        if kind == "friend_visit":
+            return 1 if (uid, "friend_visit") in self.quest_marks else 0
+        return 0
+
+    @staticmethod
+    def quest_merge_items(items):
+        """quest_claim 의 물건 합치기: 같은 (종류, id) 는 한 줄, 동물은 수를 더해 100마리씩 나눔, 스킨·효과·테두리는 1"""
+        order, total = [], {}
+        for it in items:
+            key = (it["kind"], it["id"])
+            if key not in total:
+                order.append(key)
+                total[key] = 0
+            total[key] = total[key] + it["n"] if it["kind"] == "animal" else 1
+        out = []
+        for kind, iid in order:
+            t = total[(kind, iid)]
+            while t > 0:
+                out.append({"kind": kind, "id": iid, "n": min(100, t)})
+                t -= 100
+        return out
+
     def quest_seed(self, uid, farm):
         for a in self.quests["achievements"]:
             if a["type"] == "keys":
@@ -1333,8 +1370,10 @@ class FakeCloud:
                 "daily": {q: iso(v["claimed_at"]) for (u, q, d), v in self.quest_daily.items() if u == uid and d == today},
                 "ach": {a: v for (u, a), v in self.quest_ach.items() if u == uid},
                 "arcade_today": self.quest_arcade_today(uid),
-                "pending": [{"id": g["id"], "gems": g["gems"]} for g in self.quest_grants
-                            if g["user_id"] == uid and g["delivered_at"] is None]}
+                "pending": [dict({"id": g["id"], "gems": g["gems"]}, **({"items": g["items"]} if g.get("items") else {}))
+                            for g in self.quest_grants if g["user_id"] == uid and g["delivered_at"] is None],
+                **({} if self.quest_items_old else
+                   {"progress": {k: self.quest_server_progress(uid, k) for k in SERVER_KINDS}})}
 
     def _quest_claim(self, req):
         uid, bad = self._quest_guard(req, "claim")
@@ -1358,7 +1397,7 @@ class FakeCloud:
             if d_ids and (farm.get("quest") or {}).get("day") != today.isoformat():
                 return err("quest_day")
             self.quest_seed(uid, farm)
-            total, done, refused, d_got, a_got = 0, [], [], [], {}
+            total, done, refused, d_got, a_got, items = 0, [], [], [], {}, []
             for qid in d_ids:
                 line = next((x for x in self.quests["daily"] if x["id"] == qid), None)
                 if line is None:
@@ -1384,7 +1423,10 @@ class FakeCloud:
                     refused.append({"id": qid, "why": "hidden"})
                     continue
                 hint = prog.get(qid) if isinstance(prog, dict) and isinstance(prog.get(qid), (int, float)) else None
-                p = self.quest_ach_progress(line["type"], farm, hint)
+                if line["type"] in SERVER_KINDS:
+                    p = self.quest_server_progress(uid, line["type"])
+                else:
+                    p = self.quest_ach_progress(line["type"], farm, hint)
                 cur = self.quest_ach.setdefault((uid, qid), 0)
                 step, mx = line["step"], line.get("max")
                 have, top = cur // step, p // step
@@ -1399,16 +1441,20 @@ class FakeCloud:
                 new = max(cur, (have + ready) * step)
                 self.quest_ach[(uid, qid)] = new
                 total += ready * line["gems"]
+                items += [dict(it, n=it["n"] * ready) for it in line.get("items") or []]
                 a_got[qid] = [cur, new]
                 done.append(qid)
             grant = None
-            if total > 0:
+            merged = self.quest_merge_items(items)
+            if total > 0 or merged:
                 gid = len(self.quest_grants) + 1
-                self.quest_grants.append({"id": gid, "user_id": uid, "gems": total, "delivered_at": None,
+                self.quest_grants.append({"id": gid, "user_id": uid, "gems": total, "items": merged, "delivered_at": None,
                                           "detail": {"day": today.isoformat(), "daily": d_got, "ach": a_got}})
                 for qid in d_got:
                     self.quest_daily[(uid, qid, today)]["grant_id"] = gid
                 grant = {"id": gid, "gems": total}
+                if merged:
+                    grant["items"] = merged
             return 200, {"grant": grant, "done": done, "refused": refused}
 
     def _quest_ack(self, req):
@@ -1433,6 +1479,9 @@ class FakeCloud:
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
+        uid = self.uid_of(req)
+        if uid is not None and other != uid:        # 20270101000040_quest_items.sql: 친구 농장을 본 표시
+            self.quest_marks.add((uid, "friend_visit"))
         data = self.farms[other]
         if self.showcase_old or not isinstance(data, dict):
             return 200, data

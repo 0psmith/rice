@@ -205,3 +205,21 @@ describe('mirror (같이 치는 기기가 서버 기록으로 맞춤)', () => {
     expect(game.total).toBe(500)
   })
 })
+
+describe('toggleAnimal 의 도전과제 표시 (이슈 #224)', () => {
+  it('켜면 quest.seen 에 animal_screen·animal_taskbar 가 남고 꺼도 그대로', () => {
+    const { game } = makeGame()
+    const farm = game.farm
+    const aid = builtinAnimals()[0].id
+    farm.animals = { [aid]: 1 }
+    expect(game.toggleAnimal(false, aid)).toBe('on')
+    expect(game.toggleAnimal(false, aid)).toBe('off')
+    expect(farm.quest.seen).toEqual(['animal_screen'])
+    expect(game.toggleAnimal(true, 'nope')).toBe(null)
+    expect(farm.quest.seen).toEqual(['animal_screen'])
+    expect(game.toggleAnimal(true, aid)).toBe('on')
+    expect(game.toggleAnimal(true, aid)).toBe('off')
+    expect(game.toggleAnimal(true, aid)).toBe('on')
+    expect(farm.quest.seen).toEqual(['animal_screen', 'animal_taskbar'])
+  })
+})

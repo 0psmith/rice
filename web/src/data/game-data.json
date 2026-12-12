@@ -6433,7 +6433,9 @@
   ],
   "SEEN_KEYS": [
    "auto",
-   "basket_full"
+   "basket_full",
+   "animal_screen",
+   "animal_taskbar"
   ]
  },
  "legacy_crops": [
