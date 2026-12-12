@@ -113,14 +113,19 @@ class HideWindowTest(Case):
         self.assertTrue(win.topbar.isVisible())
         self.assertEqual(win.height(), h)
 
+    @staticmethod
+    def spot(win):
+        """창 높이와 작물 칸의 세로 자리 (상단 바 자리가 그대로면 둘 다 안 변함)"""
+        return win.height(), win.strip.mapTo(win, win.strip.rect().topLeft()).y()
+
     def test_topbar_hidden_at_start(self):
         win = self.window({"hide_topbar": True})
         self.assertFalse(win.topbar.isVisible())
-        shown = self.window({"hide_topbar": False})
-        self.assertEqual(win.height(), shown.height())     # 숨기고 켜도 창 높이는 같음
-        self.assertEqual(win.normal_h, shown.normal_h)
-        self.assertEqual(win.strip.mapTo(win, win.strip.rect().topLeft()).y(),
-                         shown.strip.mapTo(shown, shown.strip.rect().topLeft()).y())
+        hidden = self.spot(win)
+        win.ctl.set_switch("hide_topbar", False)           # 시작할 때 숨겼어도 켜면 같은 자리
+        APP.processEvents()
+        self.assertTrue(win.topbar.isVisible())
+        self.assertEqual(self.spot(win), hidden)
 
     def test_topbar_hide_keeps_height_mini(self):
         win = self.window({"mini": True})
@@ -128,11 +133,13 @@ class HideWindowTest(Case):
         win.ctl.set_switch("hide_topbar", True)           # 미니에는 상단 바가 없어 아무 변화 없음
         APP.processEvents()
         self.assertEqual((win.height(), win.mini_h), (h, mini_h))
-        win.set_mode(False)                                # 기본 화면으로 돌아와도 높이는 같음
+        win.set_mode(False)                                # 기본 화면으로 돌아와도 상단 바 자리는 그대로
         APP.processEvents()
         self.assertFalse(win.topbar.isVisible())
-        normal = self.window({"hide_topbar": False})
-        self.assertEqual(win.height(), normal.height())
+        hidden = self.spot(win)
+        win.ctl.set_switch("hide_topbar", False)
+        APP.processEvents()
+        self.assertEqual(self.spot(win), hidden)
 
     def test_topbar_hidden_menu_in_mini_has_no_extra(self):
         win = self.window({"hide_topbar": True, "mini": True})

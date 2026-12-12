@@ -78,6 +78,7 @@ class MainWindow(QWidget):
         self.scale_box = None           # 큰 모니터 화면 크기 안내 (컴퓨터마다 한 번)
         self.normal_h = 0               # 기본 / 미니 화면 고정 높이 (모든 글꼴로 재서 가장 큰 값, 시작할 때 한 번 정함)
         self.mini_h = 0
+        self.topbar_off = False         # 기본 화면 상단 바를 숨기는 중 (설정 hide_topbar, sync_topbar)
         self._look = None               # 지금 입힌 ((스킨, 글꼴), 콘텐츠 판). 서버 콘텐츠가 바뀌면 같은 스킨이어도 다시 입힘
         self._crops_gen = None          # 작물 칸을 만든 때의 콘텐츠 판 (바뀌면 그림·이름을 다시 만듦)
         self._stale = False             # 최소화 중이라 미뤄 둔 화면 갱신이 있음 (돌아오면 한 번에 그림)
@@ -120,12 +121,11 @@ class MainWindow(QWidget):
         self.apply_style()
         self.restore_pos()
         self.refresh_all()
-        self.topbar_off = self.ctl.topbar_hidden()
-        self.topbar.setVisible(not self.topbar_off)  # 상단 바를 숨기는 설정이면 숨김 (자리는 그대로)
         self.normal_h, self.mini_h = self.measure_heights()
         self.sync_mini_crops()
         self.sync_crops()
         self.refit()
+        self.sync_topbar()                           # 상단 바를 숨기는 설정이면 숨김 (높이를 잰 뒤에 숨겨야 자리가 그대로)
         self.ctl.changed.connect(self.on_changed)
         self.ctl.suspect_changed.connect(lambda _on: self.sync_suspect())
         self.ctl.note.connect(self.show_note)
@@ -375,7 +375,18 @@ class MainWindow(QWidget):
         self.menu_panel.close()
         self.mail_fx.dismiss()                   # 새 우편 말풍선은 우편함 버튼 아래에 붙으므로
         hide_all()
+        self.relayout_topbar()                   # 숨기기 전에 지금 글꼴로 크기를 다시 재 둠 (숨긴 위젯의 크기는 마지막으로 잰 값을 계속 씀)
         self.topbar.setVisible(not off)
+
+    def relayout_topbar(self):
+        """상단 바를 지금 스타일(글꼴)로 다시 잼. 높이를 글꼴마다 재고 난 뒤(measure_heights)에는 숨긴 바에 지난 글꼴의 크기가 남아
+        숨겨도 남겨 두는 자리가 보일 때보다 작아질 수 있어서, 숨기기 전과 스타일을 바꾼 뒤(refit)에 부릅니다."""
+        for w in reversed([self.topbar] + self.topbar.findChildren(QWidget)):
+            w.ensurePolished()
+            if w.layout() is not None:
+                w.layout().invalidate()
+                w.layout().activate()
+        self.normal_page.layout().invalidate()
 
     def note_anchor(self):
         """짧은 안내 말풍선을 붙일 곳: 작물 칸 (숨겼으면 기본 화면 전체, 미니는 미니 화면)"""
@@ -554,6 +565,8 @@ class MainWindow(QWidget):
 
     def refit(self):
         """창 높이를 정합니다. 글꼴이 바뀌어도 화면(기본 / 미니)마다 같은 고정 높이. 너비는 고정."""
+        if self.topbar_off:
+            self.relayout_topbar()                  # 숨긴 상단 바가 남겨 두는 자리도 새 글꼴로
         lay = self.layout()
         lay.activate()
         h = pick_height(lay.sizeHint().height(), self.mini_h if self.mini else self.normal_h)
