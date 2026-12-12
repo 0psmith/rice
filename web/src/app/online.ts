@@ -83,7 +83,6 @@ import {
   serverNewer,
 } from '../net/syncRules'
 import { VERSION } from '../net/version'
-import { prestigeLine } from '../view/prestigeText'
 import type { PlayLog } from './gameLog'
 import { Bell, Once, Repeat, type Scheduler, Tracker, realScheduler } from './scheduler'
 
@@ -96,11 +95,12 @@ export const FAST_MS = 5_000
 export const SOON_MS = 3_000
 /** 기기 버전 알리기 간격 (파이썬 REPORT_EVERY) */
 export const REPORT_EVERY_MS = 60 * 60 * 1000
-/** 시즌 때문에 올리기를 거절당했을 때 켤 때 판단을 다시 하는 횟수 */
+/** 전체 초기화 때문에 올리기를 거절당했을 때 켤 때 판단을 다시 하는 횟수 */
 const SEASON_TRIES = 1
 
 // ---------- 화면 글 ----------
-export const SEASON_NOTICE = '새 시즌이 시작됐어요! 레벨·코인·작물은 처음부터 시작하고, 동물·스킨·보석은 그대로예요.'
+/** 관리자 전체 초기화 안내 (이슈 #219, 파이썬 ui/online.py 의 RESET_NOTICE) */
+export const RESET_NOTICE = '관리자가 모든 기록을 초기화했어요. 새 농장에서 처음부터 시작해요.'
 export const OTHER_TAB_TEXT = '다른 탭에서 쌀먹이 열려 있어요'
 export const LOGIN_LOST_TEXT = '로그인이 풀렸어요. 다시 로그인해 주세요.'
 
@@ -133,7 +133,7 @@ export function message(err: unknown): string {
 /** 동기화 상태 (파이썬 view/online.py STATUSES + 웹의 stale_web) */
 export type Status = 'off' | 'synced' | 'syncing' | 'offline' | 'conflict' | 'outdated' | 'helper' | 'stale_web'
 
-/** 화면에 묻는 일: 충돌 고르기 / 새 시즌 안내(답 없음) / 같이 치는 중 막힌 동작 */
+/** 화면에 묻는 일: 충돌 고르기 / 전체 초기화 안내(답 없음) / 같이 치는 중 막힌 동작 */
 export type AskKind = 'conflict' | 'season' | 'blocked'
 export interface ConflictInfo {
   /** 이 기기 기록 요약 (time: 이 기기 시각 ms) */
@@ -157,7 +157,7 @@ export const TAKE_OVER = 'take_over'
 /** 묻는 곳: conflict 면 'local' | 'server' | null(나중에), blocked 면 TAKE_OVER | null, season 은 답을 보지 않음 */
 export type Asker = (kind: AskKind, info: AskInfo) => Promise<string | null>
 
-/** 게임 기록이 바뀐 종류: 'all' 통째로 바뀜(받기·맞추기·시즌), 'money' 숫자만 (보석·우편함 반영) */
+/** 게임 기록이 바뀐 종류: 'all' 통째로 바뀜(받기·맞추기·전체 초기화), 'money' 숫자만 (보석·우편함 반영) */
 export type GameChange = 'all' | 'money'
 
 // ---------- 페이지와 탭 ----------
@@ -367,7 +367,7 @@ export class Online {
   private heldShake = 0
   /** 일이 있어 미뤄 둔 사용자 선택 (줄이 비면 함) */
   private deferred: (() => void) | null = null
-  /** 떠 있는 안내 상자 (새 시즌): 닫힌 뒤 다음 질문을 띄움 */
+  /** 떠 있는 안내 상자 (전체 초기화): 닫힌 뒤 다음 질문을 띄움 */
   private openAsk: Promise<unknown> | null = null
   private queue: Promise<void> = Promise.resolve()
   /** 판단하는 동안 동작이 있었음 (synced 에서 곧 올리기, 이슈 #178) */
@@ -990,7 +990,7 @@ export class Online {
     this.markStale(version, staleText(version))
   }
 
-  /** 정책 확인(익명)에서 지금 시즌 번호를 알게 됨. 주 기기로 동기화 중이고 이 기록이 지난 시즌이면 바로 다시 판단합니다 */
+  /** 정책 확인(익명)에서 지금 초기화 번호를 알게 됨. 주 기기로 동기화 중이고 이 기록이 지난 번호면 바로 다시 판단합니다 */
   seasonSeen(season: number): void {
     if (!Number.isInteger(season) || season < 1) return
     if (this.stopped || this.stale || this.user === null || this.profile === null || !this.started || this.helping) return
@@ -1264,7 +1264,7 @@ export class Online {
         const rec = d.record ?? [total, farm]
         if (d.action === UPLOAD) {
           if (engine.role === HELPER || d.localReset) {
-            // 같이 치던 기기인데 서버 기록이 없음 / 새 시즌으로 초기화한 기록: 밀린 횟수는 더 쓸 데가 없음
+            // 같이 치던 기기인데 서버 기록이 없음 / 전체 초기화한 기록: 밀린 횟수는 더 쓸 데가 없음
             engine.dropUnsent()
             await engine.upload(rec[0], rec[1])
           } else {
@@ -1317,7 +1317,7 @@ export class Online {
     }
     if (d.action === UPLOAD || d.action === DOWNLOAD || d.action === NOTHING) {
       if (got !== null) this.applySynced(got as SyncRecord)
-      else if (d.moved) this.applyRecord(d) // 새 시즌으로 바꾼 이 기기 기록 (방금 올린 것과 같음)
+      else if (d.moved) this.applyRecord(d) // 초기화 번호를 맞춘 이 기기 기록 (방금 올린 것과 같음)
       this.settleGems() // 올리거나 받은 뒤 (받으면 엔진이 지움)
       this.synced()
       this.seasonNotice(d, d.localReset || (got !== null && d.stale))
@@ -1325,7 +1325,7 @@ export class Online {
       return
     }
     if (d.moved) {
-      // 고르기 전에 이 기기 기록부터 새 시즌으로 (고르는 두 기록이 같은 시즌)
+      // 고르기 전에 이 기기 기록부터 지금 번호로 (고르는 두 기록이 같은 번호)
       this.applyRecord(d)
       this.seasonNotice(d, d.localReset)
     }
@@ -1334,14 +1334,14 @@ export class Online {
     this.conflict = { d, server }
     this.changed()
     if (ask && !this.dismissed) {
-      const open = this.openAsk ?? Promise.resolve() // 새 시즌 안내가 떠 있으면 닫힌 뒤에
+      const open = this.openAsk ?? Promise.resolve() // 전체 초기화 안내가 떠 있으면 닫힌 뒤에
       void this.tracker.track(open.then(() => this.askConflict()))
     }
   }
 
   // ----- 기록 바꾸기 -----
   /** 서버에서 받은 기록으로 바꿉니다 (불러오기와 같은 길: replace, 저장, 'all'). why: 플레이 기록의 종류 (sync 서버 기록 받기,
-   * season 시즌 초기화. 파이썬 Controller.apply_synced / apply_season): 바뀌기 전후 요약과 줄거나 새로 생긴 동물을 남깁니다 */
+   * season 전체 초기화. 파이썬 Controller.apply_synced / apply_season): 바뀌기 전후 요약과 줄거나 새로 생긴 동물을 남깁니다 */
   private applySynced(rec: SyncRecord | [number, Farm, number], why: 'sync' | 'season' = 'sync'): void {
     const before = this.playLog?.capture(this.game) ?? null
     this.game.replace(Math.trunc(rec[0]), rec[1])
@@ -1350,7 +1350,7 @@ export class Online {
     if (before !== null) this.playLog?.replaced(why, before, this.game)
   }
 
-  /** 켤 때 판단이 지금 시즌으로 바꾼 이 기기 기록(d.record)을 씁니다. 성장을 초기화했으면 통째로(밀린 횟수도 버림), 번호만 바뀌었으면 번호만 */
+  /** 켤 때 판단이 지금 번호로 바꾼 이 기기 기록(d.record)을 씁니다. 새 농장으로 초기화했으면 통째로(밀린 횟수도 버림), 번호만 바뀌었으면 번호만 */
   private applyRecord(d: Decision): void {
     const rec = d.record
     if (rec === null) return
@@ -1363,7 +1363,7 @@ export class Online {
     }
   }
 
-  // ----- 시즌 -----
+  // ----- 전체 초기화 (초기화 번호) -----
   private seasonRefused(err: SeasonChangedError): void {
     if (this.seasonTries >= SEASON_TRIES) {
       this.syncStatus = 'offline'
@@ -1376,13 +1376,12 @@ export class Online {
     this.beginSync(!this.dismissed)
   }
 
-  /** 화면 기록의 성장이 새 시즌으로 초기화됐으면(reset) 안내를 한 번 (시즌마다 한 번) */
+  /** 화면 기록이 관리자 전체 초기화로 새 농장이 됐으면(reset) 안내를 한 번 (번호마다 한 번) */
   private seasonNotice(d: Decision, reset: boolean): void {
     const engine = this.engine
     if (!reset || !d.season || engine === null || !engine.noteSeason(d.season)) return
-    const line = prestigeLine(this.game.farm, d.season) // 지난 시즌 프레스티지 보상 한 줄 (이슈 #191)
-    const text = SEASON_NOTICE + (line ? '\n' + line : '')
-    this.notice = text + (d.backup ? ' 지난 시즌 기록은 이 브라우저에 따로 남겨 두었어요.' : '')
+    const text = RESET_NOTICE
+    this.notice = text + (d.backup ? ' 초기화 전 기록은 이 브라우저에 따로 남겨 두었어요.' : '')
     this.changed()
     if (this.asker !== null && !this.stopped && !this.asking) {
       // 다른 상자(충돌 고르기 등) 위에 겹쳐 띄우지 않음. 이 상자가 닫힐 때까지 다음 질문은 기다림 (openAsk)

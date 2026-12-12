@@ -149,13 +149,14 @@ class RentGameTest(unittest.TestCase):
         clock.t += 61
         self.assertEqual(g.pop_ended_rent(), [("effect", "rain")])
 
-    def test_season_reset_keeps_rent(self):
+    def test_full_reset_clears_rent(self):
+        """관리자 전체 초기화(이슈 #219): 기간제도 비우고 기본 스킨으로"""
         g, _ = make()
         g.rent("skin", "pink")
         g.select_skin("pink")
         f = season_reset(g.farm, 2)
-        self.assertEqual(f["rent"], g.farm["rent"])
-        self.assertEqual(f["skin"], "pink")
+        self.assertEqual(f["rent"], {"skin": {}, "effect": {}})
+        self.assertEqual(f["skin"], "green")
 
 
 class RentFarmTest(unittest.TestCase):

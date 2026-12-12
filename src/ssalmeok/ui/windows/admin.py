@@ -3,7 +3,8 @@
   정하고 [적용]. 바로 바뀌지 않고 예약됩니다 (적용 시각: 비우면 2분 뒤, 켜 있는 모든 앱이 같은 서버 시각에 바뀜).
   창을 열 때 서버의 지금 값과 예약(game_policy)을 받아, 예약이 있으면 예약 값을 칸에 넣습니다 (다음에 바뀔 값에서 고치게).
   [적용]은 바꾼 칸만 보냅니다. 3보다 큰 배수가 있으면 한 번 더 묻습니다.
-- 시즌: 지금 시즌 이름과 시작일, [새 시즌 시작] -> 이름을 두 번 같게 입력해야 켜지는 상자. 이 앱 버전(VERSION)을 최소 버전으로 보냄.
+- 초기화: 지금 초기화 번호, [전체 초기화] -> 확인 문구('전체 초기화')를 그대로 입력해야 켜지는 상자 (이슈 #219).
+  이 앱 버전(VERSION)을 최소 버전으로 보냄 (admin_full_reset).
 - 매크로 의심: 표시된 사람 목록 (닉네임, 레벨, 총 입력, 까닭, 마지막으로 올린 때)과 [풀기].
 - 적용 현황: "켜 있는 N명 중 M명이 최신 정책을 받았어요", 다음 배율 예약, 예약 중인 콘텐츠, 켜 있는 사람 목록
   (admin_policy_status). 이 탭이 보이는 동안 STATUS_EVERY_MS 마다 다시 받습니다.
@@ -48,7 +49,7 @@ from ssalmeok.update.version import VERSION
 from ssalmeok.view import admin as A, game_log as G, mail as M
 from ssalmeok.view.online import can_admin
 
-RATES, SEASON, FLAGS, STATUS, ARCADE, NOTICE, MAIL, GLOG, QUEST = 0, 1, 2, 3, 4, 5, 6, 7, 8   # 탭 번호 (ADMIN_TABS 순서)
+RATES, RESET, FLAGS, STATUS, ARCADE, NOTICE, MAIL, GLOG, QUEST = 0, 1, 2, 3, 4, 5, 6, 7, 8   # 탭 번호 (ADMIN_TABS 순서)
 QUEST_NAME_W = 150                      # 퀘스트 이름 칸 너비
 NOTICE_EDIT_H = 180                     # 공지 입력 칸 높이
 NOTICE_PREVIEW_H = 150                  # 공지 미리보기 높이
@@ -142,30 +143,24 @@ class RewardBox(QSpinBox):
         e.ignore()
 
 
-class SeasonDialog(AppDialog):
-    """새 시즌 이름을 두 번 입력받는 상자. 두 칸이 같고 비어 있지 않을 때만 [새 시즌 시작]이 켜짐.
-    ask() 는 (이름, 확인 글) 또는 None(취소)"""
+class ResetDialog(AppDialog):
+    """전체 초기화 확인 상자. 확인 문구를 그대로 입력했을 때만 [전체 초기화]가 켜짐. ask() 는 입력한 글 또는 None(취소)"""
 
     def __init__(self, win, version):
-        super().__init__(win, A.SEASON_DIALOG_TITLE, A.SEASON_WARN)
+        super().__init__(win, A.RESET_DIALOG_TITLE, A.RESET_WARN)
         ver = label(A.version_line(version), "gold9")
         ver.setWordWrap(True)
         self.body_lay.addWidget(ver)
-        self.body_lay.addWidget(label(A.SEASON_NAME_LABEL, "tbold"))
-        self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText(A.SEASON_NAME_HINT)
-        self.body_lay.addWidget(self.name_edit)
-        self.body_lay.addWidget(label(A.SEASON_CONFIRM_LABEL, "tbold"))
+        self.body_lay.addWidget(label(A.RESET_PHRASE_LABEL, "tbold"))
         self.confirm_edit = QLineEdit()
         self.body_lay.addWidget(self.confirm_edit)
         self.add_button("취소", None)
-        self.start_btn = self.add_button(A.SEASON_START, "start", "danger")      # 모든 사람의 성장이 처음으로
-        for ed in (self.name_edit, self.confirm_edit):
-            ed.textChanged.connect(self.check)
+        self.start_btn = self.add_button(A.RESET_START, "start", "danger")      # 모든 사람의 기록이 새 농장으로
+        self.confirm_edit.textChanged.connect(self.check)
         self.check()
 
     def ready(self):
-        return A.season_ready(self.name_edit.text(), self.confirm_edit.text())
+        return A.reset_ready(self.confirm_edit.text())
 
     def check(self, *_):
         self.start_btn.setEnabled(self.ready())
@@ -178,7 +173,7 @@ class SeasonDialog(AppDialog):
     def ask(self):
         if super().ask() != "start":
             return None
-        return self.name_edit.text(), self.confirm_edit.text()
+        return self.confirm_edit.text().strip()
 
 
 MAIL_EMPTY = {"to": "", "all": False, "title": "", "body": "", "gems": 0, "coins": 0, "items": [],   # 우편 탭 처음 값
@@ -197,7 +192,7 @@ class AdminWindow(RowsMixin, PopupWindow):
         self.next = None                # 서버 배율 예약 {"rates", "at"} (없으면 None)
         self.base = {}                  # 서버 값(예약이 있으면 예약 값)을 입력 칸에 넣은 값 (바뀐 칸만 보내려고)
         self.values = {}                # 입력 칸의 지금 값
-        self.season = None              # 지금 시즌 (net.social.clean_season 모양)
+        self.season = None              # 지금 초기화 번호 (net.social.clean_season 모양)
         self.flagged = None             # 매크로 의심 목록 (net.admin.clean_flagged 모양)
         self.status = None              # 적용 현황 (net.admin.clean_status 모양)
         self.arc_cfg = None             # 서버 오락실 설정 (core.arcade.clean_config 모양, 못 받았으면 None)
@@ -471,26 +466,26 @@ class AdminWindow(RowsMixin, PopupWindow):
         self._run("apply", lambda: admin.set_rates(send, at), done)
         self.refresh()
 
-    def start_season(self):
+    def full_reset(self):
         if "start" in self.loading:
             return
-        got = self.ask_season()
-        if not got:
+        confirm = self.ask_reset()
+        if not confirm:
             return
-        name, confirm = got
         self.msg = ""
         admin = self.admin
 
         def done(res, err):
             if not err:
-                self.msg = A.season_done(res)
+                self.msg = A.reset_done(res)
                 self.load_season()
-        self._run("start", lambda: admin.start_season(name, confirm, VERSION), done)
+                pet_sync.ensure(self.ctl).check_now()       # 이 컴퓨터도 새 번호를 바로 알아 새 농장으로 맞춤
+        self._run("start", lambda: admin.full_reset(confirm, VERSION), done)
         self.refresh()
 
-    def ask_season(self):
-        """새 시즌 이름 상자. (이름, 확인 글) 또는 None"""
-        return SeasonDialog(self.win, VERSION).ask()
+    def ask_reset(self):
+        """전체 초기화 확인 상자. 입력한 확인 문구 또는 None"""
+        return ResetDialog(self.win, VERSION).ask()
 
     def clear_flag(self, row):
         if "clear" in self.loading:
@@ -835,7 +830,7 @@ class AdminWindow(RowsMixin, PopupWindow):
                 ml, rl = self.card(lay)
                 self.text_block(ml, "안내", self.msg)
                 rl.addWidget(button("닫기", "ghost", lambda _=False: self.clear_msg()), 0, Qt.AlignRight)
-            (self.fill_rates, self.fill_season, self.fill_flags, self.fill_status, self.fill_arcade,
+            (self.fill_rates, self.fill_reset, self.fill_flags, self.fill_status, self.fill_arcade,
              self.fill_notice, self.fill_mail, self.fill_glog, self.fill_quests)[self.tab](lay)
         lay.addStretch(1)
         self.swap(self.scroll, content)
@@ -910,21 +905,21 @@ class AdminWindow(RowsMixin, PopupWindow):
         bl.addWidget(ap)
         lay.addWidget(bar)
 
-    def fill_season(self, lay):
-        self.section(lay, A.SEASON_HEAD)
+    def fill_reset(self, lay):
+        self.section(lay, A.RESET_HEAD)
         if self.season is None:
-            self.busy_note(lay, "season", A.SEASON_UNKNOWN)
+            self.busy_note(lay, "season", A.RESET_UNKNOWN)
         else:
             ml, _ = self.card(lay)
-            self.text_block(ml, *A.season_lines(self.season))
-        self.section(lay, A.SEASON_NEW)
+            self.text_block(ml, *A.reset_lines(self.season))
+        self.section(lay, A.RESET_NEW)
         ml, rl = self.card(lay)
-        self.text_block(ml, A.SEASON_NEW_TITLE, A.SEASON_DESC)
-        b = button(A.SEASON_START, "buy", lambda _=False: self.start_season())
+        self.text_block(ml, A.RESET_NEW_TITLE, A.RESET_DESC)
+        b = button(A.RESET_START, "danger", lambda _=False: self.full_reset())
         b.setEnabled("start" not in self.loading)
         rl.addWidget(b, 0, Qt.AlignRight)
         if "start" in self.loading:
-            self.note(lay, "새 시즌을 시작하는 중...")
+            self.note(lay, "전체 초기화하는 중...")
 
     def fill_flags(self, lay):
         head = clear(QWidget())

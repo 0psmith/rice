@@ -3,11 +3,11 @@
 
 'dev' 표시 (선택 항목, 새 농장에는 없음): 디버그 메뉴로 숫자를 바꾼 농장은 "debug", 저장 파일이 앱 밖에서 바뀐 농장은 "edited".
 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다 (supabase/migrations/20261210000000_tamper_guard.sql).
-한 번 붙으면 초기화(new_farm) 전까지 남고, "edited" 가 "debug" 보다 강합니다 (mark_dev). 시즌 초기화(season_reset)에도 남습니다.
+한 번 붙으면 초기화(new_farm) 전까지 남고, "edited" 가 "debug" 보다 강합니다 (mark_dev). 관리자 전체 초기화(season_reset)에서는 사라집니다.
 
-'season' (1부터): 이 농장이 어느 시즌의 기록인지. 예전 저장 파일(항목 없음)은 1. 로그인해 동기화할 때 서버의 지금 시즌보다
-작으면 성장만 처음으로 돌립니다 (season_reset, 동물·꾸미기·보석은 남김, docs/plans/2026-12-04-관리자-기능.md).
-로그인하지 않은 기록은 바뀌지 않습니다.
+'season' (1부터): 이 농장의 초기화 번호 (예전 이름 '시즌'을 그대로 씀, docs/adr/0007-전체-초기화.md). 예전 저장 파일(항목 없음)은 1.
+로그인해 동기화할 때 서버의 지금 번호보다 작으면 농장 전체를 새 농장으로 돌립니다 (season_reset: 보석·동물·꾸미기·평생 기록까지
+모두 처음으로). 로그인하지 않은 기록은 바뀌지 않습니다.
 
 서버 콘텐츠(core/content.py): 지금 표에 없는 작물·스킨·글꼴·효과(서버에서 받기 전, 다른 버전에서 생김 등)도 기록에서
 지우지 않고 그대로 둡니다 (산 것이 사라지지 않게). 작물은 known_crops 로 표에 있는 것만 보이고 자라며,
@@ -15,7 +15,7 @@
 
 'counts' {"keys": 정수, "clicks": 정수}: 평생 센 키 입력·클릭 횟수 (통계·명예의 전당용, 주인 결정 2026-12-04).
 keys 는 매크로 막기를 거친 '센' 키 입력, clicks 는 초당 CLICK_CAP 안에서 센 클릭(보석이 나왔는지와 상관없음)입니다.
-시즌 초기화에도 남고(SEASON_KEEP), 기록 초기화(new_farm)에서만 0이 됩니다. 늘 keys >= 총 키 입력 횟수(total)이도록
+기록 초기화(new_farm)·전체 초기화에서 0이 됩니다. 늘 keys >= 총 키 입력 횟수(total)이도록
 fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 부터 시작, 클릭은 0부터).
 예전 저장 파일(항목 없음)은 0으로 읽습니다. 이 항목을 모르는 예전 앱은 읽을 때 조용히 빼므로, 예전 앱이 저장하거나
 올린 기록에는 이 항목이 없습니다 (알고 있는 빈틈: 그 뒤 새 앱에서 keys 는 total 부터, clicks 는 0부터 다시 셉니다).
@@ -23,7 +23,7 @@ fit_counts 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 total 
 'life' {"harvest": {작물 이름: 정수}, "animals": {동물 id: 정수}, "coins": 정수, "gems": 정수}: 평생 누적 기록 (이슈 #152,
 도감·마이페이지용). harvest 는 작물별로 바구니에 담은 수(손·자동·같이 치는 기기, Game._store 기준, 꽉 차서 못 담은 것은 셈하지 않음),
 animals 는 동물별로 얻은 수(뽑기·우편·디버그, 중복 포함), coins·gems 는 얻은 코인·보석 합(쓴 것은 빼지 않음, Game.earn_coins/earn_gems).
-시즌 초기화에도 남고(SEASON_KEEP), 기록 초기화(new_farm)에서만 0이 됩니다. 예전 저장 파일(항목 없음)은 0부터 세고, 동물만은
+기록 초기화(new_farm)·전체 초기화에서 0이 됩니다. 예전 저장 파일(항목 없음)은 0부터 세고, 동물만은
 늘 animals[id] >= 지금 가진 수이도록 fit_life 가 맞춥니다 (이 항목이 생기기 전 기록은 지금 가진 수부터).
 표에 없는 작물 이름·동물 id 도 지우지 않습니다. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈).
 
@@ -31,14 +31,13 @@ animals 는 동물별로 얻은 수(뽑기·우편·디버그, 중복 포함), c
 day 날짜에 오락실로 번 보석 수(gems)와 이미 받은 주간 보너스 번호(claimed, 최근 CLAIMED_KEEP 개만, 같은 보너스를 두 번 받지 않게).
 하루 상한은 게임마다 따로 세므로 by_game {게임 id: 그 게임으로 day 에 번 보석 수}도 있습니다 (날짜가 오늘이 아니면 0으로 봄, 어느 칸이든
 gems 를 넘지 않음). by_game 이 없는 기록(예전 저장 파일)은 2.9.0 전에는 단어 소나기뿐이었으므로 gems 전부를
-word_rain 으로 번 것으로 읽습니다(min_app_version 2.9.0 이라 이 칸을 모르는 예전 앱이 지우는 일은 없음). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 기본값.
+word_rain 으로 번 것으로 읽습니다(min_app_version 2.9.0 이라 이 칸을 모르는 예전 앱이 지우는 일은 없음). 예전 저장 파일(항목 없음)은 기본값.
 
 'basket' {"cap": 칸 수, "crops": {작물 이름: {"n": {"레벨": 개수}, "coins": 다 팔면 받는 코인}}}: 바구니 (이슈 #31,
 docs/plans/2026-12-06-바구니.md). 수확한 작물은 코인 대신 여기에 쌓이고, 바구니 창에서 작물마다 한꺼번에 팔 때 coins 가 코인이 됩니다.
 n 은 수확할 때의 작물 레벨 -> 개수, coins 는 수확할 때 정해진 값(서버 코인 배율 포함)의 합이라 나중에 레벨을 올려도 바뀌지 않습니다.
 작물 이름은 farm["crops"][].id 와 같은 저장 키이고, 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)도 지우지 않습니다(값이 있어 팔 수 있음).
 cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/basket.py, 상점에서 코인으로 늘림).
-시즌 초기화에서는 코인처럼 내용·칸 모두 처음으로 돌아갑니다 (SEASON_KEEP 에 없음, 주인 결정 D4).
 예전 저장 파일(항목 없음)은 빈 바구니. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·arcade 와 같은 알고 있는 빈틈).
 
 'boosts' {"crop": {"id": 부스트 id, "until": 끝나는 시각}, "level": {"mult": 배수, "until": 끝나는 시각}} (둘 다 선택, 기본 {}):
@@ -48,13 +47,13 @@ cap 은 BASKET_START 부터 BASKET_STEP 씩 BASKET_MAX 까지 (core/balance/bask
 같은 때 끝납니다. 사기·늘리기·이어 켜기 때만 적고, 켜 둔 것이 끝나면 Game 이 뺍니다 (Game.boost_active / lboost_active).
 Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)만큼 켜고, 배수·시간은 규칙 표로 확인합니다(모르는 id·배수는 켜지 않음,
 남은 시간은 그 부스트 시간까지만). 여기서는 모양만 보고(_read_boosts), 이미 끝났거나 이 앱이 모르는 부스트도 지우지 않습니다
-(시각을 모르고, 켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김). 시즌 초기화에도 남습니다(SEASON_KEEP, 값을 내고 산
-짧은 효과). 예전 저장 파일(항목 없음)은 빈 것. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·basket 과 같은 알고 있는 빈틈).
+(시각을 모르고, 켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김).
+예전 저장 파일(항목 없음)은 빈 것. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·basket 과 같은 알고 있는 빈틈).
 'table' (정수): 이 기록이 어느 레벨디자인 표에 맞춰져 있는지 (이슈 #153, docs/plans/2026-12-08-레벨디자인-v2.md). 새 농장은 TABLE_VERSION(2).
 항목이 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록) v1 표 기록이라 fit_table 이 한 번 v2 로 옮기고 표시를 적습니다:
 새 표로 계산한 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 작물만, 처음부터 주는 작물은 빼고)을 회수하고,
 예전 표의 구입가 + 그 작물 레벨까지 올리는 데 쓴 비용을 코인으로 돌려줍니다. 그 밖의 작물·바구니·칸·자동 수확은 그대로.
-시즌 초기화(new_farm 의 값)에도 TABLE_VERSION 입니다. 이 항목을 모르는 예전 앱은 읽을 때 버리므로, 그 앱이 다시 올린 기록은
+전체 초기화(new_farm 의 값)에도 TABLE_VERSION 입니다. 이 항목을 모르는 예전 앱은 읽을 때 버리므로, 그 앱이 다시 올린 기록은
 다음에 한 번 더 옮겨집니다 (예전 앱이 예전 값으로 산 작물만 다시 회수·환불되므로 같은 코인이 두 번 들어오지 않음).
 
 'quest' {"day": 'YYYY-MM-DD'(한국 시간) 또는 "", "keys0": 정수, "n": {종류: 정수}, "seen": [이름, ...]}: 일일 퀘스트·도전과제 진행도
@@ -62,7 +61,7 @@ Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)�
 sell 판매 동작 수)과 그날 처음 본 counts.keys(keys0, 타자 진행도 = counts.keys - keys0), 평생 표시 seen(auto 자동 수확을 가진 적 있음,
 basket_full 바구니를 꽉 채운 적 있음). 날짜가 바뀌면 Game.quest_roll 이 새로 셉니다. 받은 기록은 서버에 있으므로 이 칸이 되돌아가도
 다시 받지 못합니다. n 의 칸·seen 의 값은 모르는 것도 이름 모양([a-z][a-z0-9_]{0,31})이면 남깁니다(종류가 늘어도 지우지 않게).
-시즌 초기화에도 남고(SEASON_KEEP), 예전 저장 파일(항목 없음)은 빈 기본값(fit_quest 가 지금 농장에서 seen 을 채움).
+예전 저장 파일(항목 없음)은 빈 기본값(fit_quest 가 지금 농장에서 seen 을 채움).
 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts 와 같은 알고 있는 빈틈: 잃는 것은 오늘 진행도뿐).
 
 'rent' {"skin": {스킨 id: 끝나는 시각}, "effect": {효과 id: 끝나는 시각}}: 기간제로 가진 스킨·효과 (이슈 #159).
@@ -72,15 +71,11 @@ basket_full 바구니를 꽉 채운 적 있음). 날짜가 바뀌면 Game.quest_
 id 는 콘텐츠 id 모양, 끝나는 시각은 boost_until 과 같은 규칙. 이미 끝났거나 표에 없는 id 도 지우지 않습니다(켤 때 지우면 껐다 켠
 것만으로 기록이 바뀌어 동기화 충돌이 생김, boosts 와 같은 까닭). 영구로도 가진 id 는 조용히 뺍니다. 고른 스킨(skin)은 영구 목록이나
 이 칸에 있으면 그대로 둡니다(끝난 기간제면 화면만 기본 스킨, look_skin). 끝난 것은 그 순간을 본 Game 이 칸에서 빼고 고른 스킨을
-기본으로 돌립니다(Game.pop_ended_rent). 시즌 초기화에도 남습니다(SEASON_KEEP, 값을 내고 산 짧은 효과). 예전 저장 파일(항목 없음)은 빈 것.
+기본으로 돌립니다(Game.pop_ended_rent). 예전 저장 파일(항목 없음)은 빈 것.
 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (boosts 와 같은 알고 있는 빈틈: 기간제로 산 것이 그 앱에서는 사라짐).
 
-'prestige' {"n": 회차, "last": {"season", "level", "coins", "gems"}}: 프레스티지 (시즌 초기화 보상, 이슈 #191,
-docs/plans/2026-12-08-프레스티지.md). n 은 실제로 시즌 초기화를 겪은 횟수(0 ~ PRESTIGE_N_MAX), last 는 마지막 초기화 때의
-새 시즌 번호·초기화 직전 레벨·받은 코인·보석(선택, 안내·기록 확인용). season_reset 이 보상을 새 농장에 더하고 n 을 올리고 last 를 적습니다
-(core/prestige.py). 시즌 초기화에도 남습니다(SEASON_KEEP). 예전 저장 파일(항목 없음)은 {"n": 0}.
-이 항목을 모르는 예전 앱은 읽을 때 버립니다 (시즌 시작이 최소 버전을 올리므로 잃는 것은 시즌 사이에 예전 앱으로 되돌린 경우뿐)."""
-import copy
+
+예전 항목 'prestige'(프레스티지 회차·보상, 이슈 #191)는 없앴습니다(이슈 #219). 예전 기록에 있으면 모르는 항목처럼 조용히 버립니다."""
 import math
 import re
 
@@ -94,7 +89,6 @@ from ssalmeok.core.balance.legacy_v1 import LEGACY_BY_NAME, refund_of
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.quests import ID_PATTERN as QUEST_ID_PATTERN, SEEN_MAX
 from ssalmeok.core.content import ID_RE
-from ssalmeok.core.prestige import prestige_reward
 
 
 UNKNOWN_CROP_NAME = 40              # 표에 없는 작물 이름을 남기는 최대 길이 (이보다 길면 작물 이름이 아니라고 봄)
@@ -120,10 +114,6 @@ LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코�
 LIFE_MAX = {"coins": COIN_MAX, "gems": COUNT_MAX}
 TABLE_VERSION = 2                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v2, 이슈 #153). 없거나 더 작으면 fit_table 이 옮김
 TABLE_MAX = 10 ** 6                 # 'table' 로 받아 두는 가장 큰 번호 (더 새 판을 쓰는 앱의 기록도 지우지 않게)
-PRESTIGE_N_MAX = 10 ** 4            # 'prestige' 회차 n 의 상한 (서버도 0~10,000 정수만 믿음)
-PRESTIGE_SEASON_MAX = 10 ** 6       # 'prestige' last.season 의 상한 (모양 확인용)
-PRESTIGE_LEVEL_MAX = 10 ** 6        # 'prestige' last.level 의 상한 (모양 확인용: 앞으로 레벨이 늘어도 지우지 않게)
-PRESTIGE_LAST_KEYS = ("season", "level", "coins", "gems")   # 'prestige' last 의 칸
 # 옮길 때 보는 새 표 (앱에 든 v2 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
 _TABLE_CROPS = {c["name"]: c for c in _design.CROPS}
 
@@ -171,18 +161,7 @@ def new_farm():
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
             "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "boosts": new_boosts(), "quest": new_quest(),
-            "table": TABLE_VERSION, "rent": new_rent(), "prestige": new_prestige()}
-
-
-def new_prestige():
-    return {"n": 0}
-
-
-def prestige_n(farm):
-    """농장의 프레스티지 회차 (없거나 이상하면 0)"""
-    p = farm.get("prestige") if isinstance(farm, dict) else None
-    n = p.get("n") if isinstance(p, dict) else None
-    return n if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= PRESTIGE_N_MAX else 0
+            "table": TABLE_VERSION, "rent": new_rent()}
 
 
 def new_boosts():
@@ -404,51 +383,21 @@ def fit_counts(farm, total):
     return c
 
 
-# 시즌 초기화(성장만)에서 남기는 항목. 나머지(coins, crops, auto, exp, basket)는 new_farm() 의 값으로 돌아가고 season 은 새 번호.
-# 총 키 입력 횟수(Game.total, 농장 밖)는 0. 평생 횟수(counts)·평생 누적(life)·진행 중인 부스트(boosts, 값을 내고 산 짧은 효과)는 남깁니다.
-# 퀘스트 진행도(quest)도 남깁니다 (seen 은 평생 표시, 일일 카운터는 날짜로만 바뀜). 기간제 스킨·효과(rent)도 스킨·효과처럼 남깁니다.
-# 프레스티지(prestige)는 남긴 뒤 season_reset 이 회차를 올리고 보상을 적습니다.
-SEASON_KEEP = ("skins", "skin", "effects", "fonts", "font", "gems",
-               "animals", "animal_slots", "animal_on", "walk_slots", "walk_on", "dev", "counts", "arcade", "life", "boosts",
-               "quest", "rent", "prestige")
-
-
 def season_of(farm):
-    """농장의 시즌 번호 (없거나 이상하면 1)"""
+    """농장의 초기화 번호 (항목 이름은 예전 그대로 'season', 없거나 이상하면 1)"""
     v = farm.get("season", 1) if isinstance(farm, dict) else 1
     if isinstance(v, bool) or not isinstance(v, int) or v < 1:
         return 1
     return v
 
 
-def season_reset(farm, season, reward=True):
-    """새 시즌 season 의 농장 (새 dict, farm 은 그대로): 성장(코인·작물·자동 수확·경험치·바구니 내용과 칸)만 처음으로 돌리고
-    동물·동물 칸·켜 둔 동물·스킨·글꼴·효과·보석·'dev' 표시·평생 횟수(counts)·오락실 보석 셈(arcade)·평생 누적(life)·
-    진행 중인 부스트(boosts)와 퀘스트 진행도(quest)는 남깁니다. 총 횟수는 부른 쪽이 0으로 합니다.
-    reward 면 프레스티지(이슈 #191): 초기화 직전 경험치(farm 의 exp)로 센 보상(core/prestige.py)을 새 농장의 코인·보석과 평생 누적
-    (life.coins·life.gems, 상한까지)에 더하고, 회차(prestige.n)를 1 올리고 last 에 {새 시즌, 초기화 직전 레벨, 코인, 보석}을 적습니다.
-    보상이 0 이어도(10레벨 미만) 회차는 오릅니다. reward=False 는 '초기화해도 잃는 것이 없는지' 비교할 때만 씁니다 (net/sync.py)."""
+def season_reset(farm, season):
+    """관리자 전체 초기화 뒤 번호 season 의 농장 (새 dict, farm 은 그대로 둠): 아무것도 남기지 않은 new_farm() 에 번호만 적습니다
+    (이슈 #219, docs/adr/0007-전체-초기화.md). 보석·동물·스킨·효과·글꼴·평생 기록(counts·life)·'dev' 표시도 모두 처음으로.
+    총 횟수는 부른 쪽이 0으로 합니다. farm 은 예전 부르는 곳과 같은 모양을 위해 받기만 합니다."""
+    del farm
     out = new_farm()
-    for k in SEASON_KEEP:
-        if k in farm:
-            out[k] = copy.deepcopy(farm[k])
     out["season"] = max(1, int(season))
-    if reward:
-        exp = farm.get("exp", 0)
-        exp = exp if isinstance(exp, (int, float)) and not isinstance(exp, bool) and math.isfinite(exp) and exp >= 0 else 0
-        _, coins, gems = prestige_reward(exp)
-        out["coins"] = min(COIN_MAX, out["coins"] + coins)
-        gem_now = out.get("gems")
-        out["gems"] = (gem_now if isinstance(gem_now, int) and not isinstance(gem_now, bool) and gem_now > 0 else 0) + gems
-        life = out.get("life")
-        if not isinstance(life, dict):
-            life = out["life"] = new_life()
-        for k, add in (("coins", coins), ("gems", gems)):      # 평생 얻은 코인·보석 (다른 칸은 그대로: 맞추는 것은 Game 의 fit_life)
-            v = life.get(k)
-            v = v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
-            life[k] = min(LIFE_MAX[k], v + add)
-        out["prestige"] = {"n": min(PRESTIGE_N_MAX, prestige_n(farm) + 1),
-                           "last": {"season": out["season"], "level": level_of(exp), "coins": coins, "gems": gems}}
     return out
 
 
@@ -844,35 +793,6 @@ def _read_rent(d, problems):
     return out
 
 
-def _read_prestige(d, problems):
-    """프레스티지 {"n", "last"}. 없으면(예전 저장 파일) 기본값 {"n": 0}. dict 가 아니면 기본값으로 하고 problems 에 'prestige'.
-    n: 0 이상 PRESTIGE_N_MAX 이하의 정수 (아니면 0, 'prestige.n'). last(선택, null 은 없는 것과 같음): dict 이고 칸마다
-    season 1 이상 PRESTIGE_SEASON_MAX, level 0 이상 PRESTIGE_LEVEL_MAX, coins 0 이상 COIN_MAX, gems 0 이상 COUNT_MAX 의 정수여야 하고
-    아니면 last 를 빼고 'prestige.last'. 모르는 칸은 조용히 뺍니다."""
-    raw = d.get("prestige")
-    out = new_prestige()
-    if raw is None:
-        return out
-    if not isinstance(raw, dict):
-        problems.append("prestige")
-        return out
-    n = _whole(raw.get("n", 0), 0, PRESTIGE_N_MAX)
-    if n is None:
-        problems.append("prestige.n")
-    else:
-        out["n"] = n
-    last = raw.get("last")
-    if last is not None:
-        limits = {"season": (1, PRESTIGE_SEASON_MAX), "level": (0, PRESTIGE_LEVEL_MAX), "coins": (0, COIN_MAX),
-                  "gems": (0, COUNT_MAX)}
-        got = {k: _whole(last.get(k), *limits[k]) for k in PRESTIGE_LAST_KEYS} if isinstance(last, dict) else None
-        if got is None or any(v is None for v in got.values()):
-            problems.append("prestige.last")
-        else:
-            out["last"] = got
-    return out
-
-
 def clean_farm_report(d):
     """clean_farm 과 같지만 (정리한 농장, 기본값으로 바꾼 항목 이름 목록)을 돌려줍니다.
     항목마다 따로 확인하므로, 이상한 값은 그 항목(또는 그 작물·동물 하나)만 기본값이 되고 나머지는 그대로 남습니다."""
@@ -907,7 +827,7 @@ def clean_farm_report(d):
             "animal_on": _read_on(d, "animal_on", animals, slots, problems),    # 화면에 나올 동물
             "walk_slots": wslots,
             "walk_on": _read_on(d, "walk_on", animals, wslots, problems)}       # 작업표시줄 위를 걸을 동물
-    season = read_count(d.get("season", 1), 1, problems, "season")    # 시즌 번호 (예전 저장 파일에는 없음: 1)
+    season = read_count(d.get("season", 1), 1, problems, "season")    # 초기화 번호 (예전 저장 파일에는 없음: 1)
     farm["season"] = max(1, season)
     farm["counts"] = _read_counts(d, problems)      # 평생 센 키 입력·클릭 (예전 저장 파일에는 없음: 0)
     farm["arcade"] = _read_arcade(d, problems)      # 오락실 보석 셈 (예전 저장 파일에는 없음: 기본값)
@@ -916,7 +836,6 @@ def clean_farm_report(d):
     farm["boosts"] = _read_boosts(d, problems)      # 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
     farm["quest"] = _read_quest(d, problems)        # 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fit_quest 가 채움)
     farm["rent"] = rent                             # 기간제 스킨·효과 (이슈 #159)
-    farm["prestige"] = _read_prestige(d, problems)  # 프레스티지 회차·마지막 보상 (이슈 #191, 예전 저장 파일에는 없음: n 0)
     if "table" in d:                                # 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fit_table 이 옮김
         t = _whole(d["table"], 1, TABLE_MAX)
         if t is None:

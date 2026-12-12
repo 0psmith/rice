@@ -18,8 +18,7 @@ _spec.loader.exec_module(wg)
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent",
-         "farm_prestige"]
+         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent"]
 
 
 def load(name):
@@ -266,11 +265,15 @@ class ScenarioTest(unittest.TestCase):
         g = load("season_reset")
         i = next(i for i, s in enumerate(g["steps"]) if s["op"] == "season")
         before, after = g["after"][i - 1], g["after"][i]
-        self.assertEqual(after["total"], 0)
-        self.assertEqual(after["farm"]["coins"], 0)
-        self.assertEqual(after["farm"]["gems"], before["farm"]["gems"])
-        self.assertEqual(after["farm"]["counts"], before["farm"]["counts"])
+        self.assertGreater(before["farm"]["gems"], 0)
+        self.assertEqual(after["total"], 0)                                  # 관리자 전체 초기화: 통째로 새 농장 (이슈 #219)
+        self.assertEqual((after["farm"]["coins"], after["farm"]["gems"], after["farm"]["animals"]), (0, 0, {}))
+        self.assertEqual(after["farm"]["counts"], {"keys": 0, "clicks": 0})
+        self.assertNotIn("dev", after["farm"])
         self.assertEqual(after["farm"]["season"], g["steps"][i]["n"])
+        cleaned = results(g, "clean")[0][1]                                 # 예전 기록의 프레스티지 칸은 문제 없이 빠짐
+        self.assertNotIn("prestige", cleaned["farm"])
+        self.assertEqual(cleaned["problems"], [])
 
     def test_unknown_ids_stay(self):
         g = load("unknown_ids")
@@ -298,7 +301,9 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(bad[0][1]["problems"], ["arcade"])
         loads = [i for i, s in enumerate(g["steps"]) if s["op"] == "load"]
         self.assertEqual(g["after"][loads[0]]["farm"]["arcade"]["by_game"], filled)
-        self.assertEqual(g["after"][-1]["farm"]["arcade"]["by_game"], {"whack": 7, "word_rain": 5})   # 규칙·시즌을 지나도 남음
+        season = next(i for i, s in enumerate(g["steps"]) if s["op"] == "season")
+        self.assertEqual(g["after"][season - 1]["farm"]["arcade"]["by_game"], {"whack": 7, "word_rain": 5})   # 규칙을 지나도 남음
+        self.assertEqual(g["after"][season]["farm"]["arcade"], {"day": "", "gems": 0, "claimed": [], "by_game": {}})  # 전체 초기화
         self.assertEqual({r for _, r in results(g, "pay_gems")}, {0, 3, 6, 10})
 
     def test_basket_rules(self):
@@ -339,7 +344,7 @@ class ScenarioTest(unittest.TestCase):
 
     def test_farm_life(self):
         """평생 누적(life): 정리 문제 이름, 예전 기록은 동물만 가진 수부터, 수확·판매·뽑기·교환·같이 치는 기기 보석이 쌓이고
-        꽉 차서 못 담은 수확은 세지 않으며, 쓴 것은 빼지 않고 시즌 초기화에도 남음"""
+        꽉 차서 못 담은 수확은 세지 않으며, 쓴 것은 빼지 않고 전체 초기화로 처음으로"""
         g = load("farm_life")
         problems = {p for _, r in results(g, "clean") for p in r["problems"]}
         self.assertTrue({"life", "life.harvest", "life.animals", "life.coins", "life.gems", "life.harvest.", "life.animals.x"} <= problems)
@@ -356,15 +361,12 @@ class ScenarioTest(unittest.TestCase):
         self.assertGreater(ops["exchange"]["gems"], ops["pulls"]["gems"])
         self.assertEqual(ops["level_boost"], ops["exchange"])              # 보석을 써도 줄지 않음
         seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
-        before, after = g["after"][seasons[0] - 1]["farm"], g["after"][seasons[0]]["farm"]
-        got = after["prestige"]["last"]                                  # 프레스티지 보상은 얻은 코인·보석으로 셈 (이슈 #191)
-        self.assertEqual(after["life"], dict(before["life"], coins=before["life"]["coins"] + got["coins"],
-                                             gems=before["life"]["gems"] + got["gems"]))
+        self.assertEqual(g["after"][seasons[0]]["farm"]["life"], {"harvest": {}, "animals": {}, "coins": 0, "gems": 0})   # 전체 초기화
         self.assertEqual(g["after"][loads[1]]["farm"]["life"]["animals"], {"cat": 9, "dog": 2})
 
     def test_farm_boosts(self):
         """진행 중인 부스트(boosts, 이슈 #179): 정리 문제 이름, 사면 끝나는 시각이 적히고, 다시 읽어도 이어지며, 끝나면 칸에서 빠지고,
-        모르는 것은 켜지 않아도 칸은 남고, 시즌 초기화에도 남음"""
+        모르는 것은 켜지 않아도 칸은 남고, 전체 초기화로 비워짐"""
         g = load("farm_boosts")
         problems = {p for _, r in results(g, "clean") for p in r["problems"]}
         self.assertEqual(problems, {"boosts", "boosts.crop", "boosts.level"})
@@ -382,10 +384,10 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(after[loads[2] + 1]["farm"]["boosts"]["crop"]["id"], "nope")                # 모르는 것은 칸 그대로
         self.assertEqual(after[loads[2] + 2]["farm"]["boosts"]["crop"]["id"], "b2")                  # 사면 덮어씀
         season = next(i for i, s in enumerate(steps) if s["op"] == "season")
-        self.assertEqual(after[season]["farm"]["boosts"], after[season - 1]["farm"]["boosts"])
+        self.assertEqual(after[season]["farm"]["boosts"], {})
 
     def test_farm_table(self):
-        """레벨디자인 v2 로 옮기기 (이슈 #153): 표시 정리, 회수·환불, 한 번만, 해금 레벨 경계, 시즌 초기화 뒤에도 표시"""
+        """레벨디자인 v2 로 옮기기 (이슈 #153): 표시 정리, 회수·환불, 한 번만, 해금 레벨 경계, 전체 초기화 뒤에도 표시"""
         g = load("farm_table")
         cleaned = results(g, "clean")
         self.assertEqual([("table" in r["farm"], r["farm"].get("table"), r["problems"]) for _, r in cleaned], [
@@ -426,11 +428,12 @@ class ScenarioTest(unittest.TestCase):
         self.assertEqual(g["after"][loads[1]]["farm"]["quest"]["seen"], [])
         self.assertEqual(g["after"][loads[2]]["farm"]["quest"]["keys0"], 300)
         seasons = [i for i, s in enumerate(g["steps"]) if s["op"] == "season"]
-        self.assertEqual(g["after"][seasons[0]]["farm"]["quest"], g["after"][seasons[0] - 1]["farm"]["quest"])
+        self.assertEqual(g["after"][seasons[0]]["farm"]["quest"]["seen"], [])           # 전체 초기화: 처음으로
+        self.assertEqual(g["after"][seasons[0]]["farm"]["quest"]["n"], {})
 
     def test_quest_counters(self):
         """퀘스트 카운터: 첫 roll 만 날짜를 넘김, 10연속 + 1회 = 11 (모자라면 안 셈), quest false 판매는 안 셈, 자동 수확을 사면 seen,
-        하루가 지나면 다음 입력에 새로 셈(keys0 = 그때 평생 키 입력), 미래 날짜는 그대로, 꽉 차면 seen, 시즌 초기화에 남음"""
+        하루가 지나면 다음 입력에 새로 셈(keys0 = 그때 평생 키 입력), 미래 날짜는 그대로, 꽉 차면 seen, 전체 초기화로 처음으로"""
         g = load("quest_counters")
         ops = [s["op"] for s in g["steps"]]
         after = g["after"]
@@ -451,7 +454,7 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("basket_full", q[load_at + 2]["seen"])
         self.assertEqual(q[load_at + 2]["n"]["harvest"], 1)
         season = ops.index("season")
-        self.assertEqual(q[season], q[season - 1])
+        self.assertEqual((q[season]["n"], q[season]["seen"]), ({}, []))
 
 
 if __name__ == "__main__":

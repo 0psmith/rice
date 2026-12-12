@@ -18,7 +18,6 @@ import {
   seasonOf,
   seasonReset,
 } from '../src/core/farm'
-import { levelOf } from '../src/core/levels'
 
 const DAISY = '데이지'
 const RICE = '쌀'
@@ -78,7 +77,7 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
-      'quest', 'table', 'rent', 'prestige',
+      'quest', 'table', 'rent',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -105,7 +104,6 @@ describe('newFarm', () => {
       quest: { day: '', keys0: 0, n: {}, seen: [] },
       table: FARM.TABLE_VERSION,
       rent: { skin: {}, effect: {} },
-      prestige: { n: 0 },
     })
   })
 
@@ -630,7 +628,7 @@ describe('오락실 arcade (2.8.0)', () => {
   })
 })
 
-describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
+describe('초기화 번호 (파이썬 tests/test_season.py)', () => {
   it('seasonOf: 없거나 이상하면 1', () => {
     expect(seasonOf(richFarm())).toBe(1)
     expect(seasonOf({ season: 4 })).toBe(4)
@@ -640,7 +638,7 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     expect(seasonOf('x')).toBe(1)
   })
 
-  it('seasonReset: 성장만 처음으로, SEASON_KEEP 은 남기고 새 번호', () => {
+  it('seasonReset: 관리자 전체 초기화는 통째로 새 농장, 번호만 새로 (이슈 #219)', () => {
     const f = richFarm()
     f.counts = { keys: 9_000, clicks: 40 }
     f.arcade = { day: '2026-12-05', gems: 7, claimed: [1], by_game: { whack: 7, word_rain: 2 } }
@@ -648,44 +646,24 @@ describe('시즌 (파이썬 tests/test_season.py, test_counts.py)', () => {
     const before = json(f)
     const out = seasonReset(f, 2)
     expect(f).toEqual(before) // 원래 농장은 그대로
-    expect(out.season).toBe(2)
-    // 코인은 프레스티지 보상만 (경험치 2,000,000 = 250레벨대 -> 250레벨 누적 보상, 이슈 #191)
-    expect([out.coins, out.auto, out.exp]).toEqual([663_240, false, 0])
-    expect(seasonReset(f, 2, undefined, false).coins).toBe(0)
-    expect(out.crops).toEqual(newFarm().crops)
-    for (const k of FARM.SEASON_KEEP) {
-      if (k !== 'prestige' && k !== 'life') expect(loose(out)[k], k).toEqual(loose(f)[k])
-    }
-    expect([out.life.coins, out.life.gems, out.life.harvest]).toEqual([f.life.coins + 663_240, f.life.gems, f.life.harvest]) // 얻은 것으로 셈
-    expect(out.prestige).toEqual({ n: 1, last: { season: 2, level: levelOf(2_000_000), coins: 663_240, gems: 0 } })
-    expect(out.counts).toEqual({ keys: 9_000, clicks: 40 })
-    expect(out.counts).not.toBe(f.counts) // 따로 복사
-    expect(out.animals).not.toBe(f.animals)
-    expect(out.arcade.claimed).not.toBe(f.arcade.claimed)
-    expect(out.arcade.by_game).toEqual({ whack: 7, word_rain: 2 }) // 오락실 게임별 셈도 남음
-    expect(out.arcade.by_game).not.toBe(f.arcade.by_game)
-    expect(out.dev).toBe('debug')
-    expect(Object.keys(out).sort()).toEqual([...Object.keys(newFarm()), 'dev'].sort())
+    expect(out).toEqual({ ...newFarm(), season: 2 }) // 보석·동물·꾸미기·평생 기록·dev 도 처음으로
+    expect('dev' in out).toBe(false)
+    expect('prestige' in out).toBe(false)
   })
 
-  it('seasonReset: 항목이 빠진 농장은 새 농장 값으로 채우고, 번호는 1 이상 정수로', () => {
-    const out = seasonReset({ skin: 'blue', skins: ['green', 'blue'] } as unknown as Farm, 3)
-    expect(out.season).toBe(3)
-    expect(out.skin).toBe('blue')
-    expect(out.counts).toEqual({ keys: 0, clicks: 0 })
-    expect('dev' in out).toBe(false)
+  it('seasonReset: 번호는 1 이상 정수로', () => {
+    expect(seasonReset({ skin: 'blue' } as unknown as Farm, 3).season).toBe(3)
     expect(seasonReset(newFarm(), 0).season).toBe(1)
     expect(seasonReset(newFarm(), -4).season).toBe(1)
     expect(seasonReset(newFarm(), 2.9).season).toBe(2)
     expect(() => seasonReset(newFarm(), Number.NaN)).toThrow()
   })
 
-  it('SEASON_KEEP 은 파이썬과 같은 목록이다', () => {
-    expect(FARM.SEASON_KEEP).toEqual([
-      'skins', 'skin', 'effects', 'fonts', 'font', 'gems',
-      'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'dev', 'counts', 'arcade', 'life', 'boosts', 'quest',
-      'rent', 'prestige',
-    ])
+  it('예전 기록의 프레스티지 칸은 문제 없이 빠진다', () => {
+    const r = cleanFarmReport({ ...newFarm(), prestige: { n: 4, last: { season: 3, level: 412, coins: 6_003_240, gems: 0 } } })
+    expect('prestige' in r.farm).toBe(false)
+    expect(r.problems).toEqual([])
+    expect('SEASON_KEEP' in FARM).toBe(false)
   })
 })
 
