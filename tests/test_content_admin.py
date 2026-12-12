@@ -104,6 +104,26 @@ class ViewTest(unittest.TestCase):
                 self.assertEqual(clean, C.validate(kind, b["data"])[0], (kind, b["id"]))
         self.assertEqual([A.parse_int(x) for x in ("1,000", " 7 ", "", "abc", "1.5")], [1000, 7, None, "abc", "1.5"])
 
+    def test_thumb_frame_form(self):
+        """썸네일 프레임 칸 (이슈 #209): 스킨·효과에만, 새 항목은 1, 글자·정보 왔다 갔다"""
+        for kind in ("skin", "effect"):
+            self.assertEqual(A.new_data(kind)["thumb_frame"], 1)
+            form = A.form_from_data(kind, dict(A.new_data(kind), thumb_frame=6))
+            self.assertEqual(form["thumb_frame"], 6)
+            self.assertEqual(A.data_from_form(kind, form)["thumb_frame"], 6)
+            self.assertEqual(A.form_from_data(kind, {"name": "x"})["thumb_frame"], 1)            # 칸이 없는 예전 항목
+            self.assertEqual(A.form_from_data(kind, {"thumb_frame": 0})["thumb_frame"], 1)
+        for kind in ("font", "crop"):
+            self.assertNotIn("thumb_frame", A.new_data(kind))
+            self.assertNotIn("thumb_frame", A.form_from_data(kind, A.new_data(kind)))
+        row = A.make_row("effect", "x", dict(A.new_data("effect"), name="이름", thumb_frame=6), {})
+        self.assertIn("썸네일 6번째 프레임", A.row_desc(row))
+        row = A.make_row("effect", "x", dict(A.new_data("effect"), name="이름"), {})
+        self.assertNotIn("썸네일", A.row_desc(row))                                              # 기본이면 안 보임
+        bad = A.form_from_data("effect", A.new_data("effect"))
+        bad["thumb_frame"] = 0
+        self.assertTrue(any("썸네일 프레임" in e for e in A.check("effect", "x", bad, {}, False)[1]))
+
     def test_check_new_items(self):
         skins = A.rows_from_live("skin")
         form = A.form_from_data("skin", A.new_data("skin"))
@@ -570,6 +590,23 @@ class FontEffectTest(ContentAdminCase):
         self.assertTrue(ed.save())
         self.idle()
         self.assertEqual(self.cloud.content[("effect", "snow2")]["data"]["fps"], 12)
+
+    def test_effect_thumb_frame_field(self):
+        win, cw = self.open_content()
+        self.tab(cw, "effect")
+        cw.new_item()
+        ed = cw.editor
+        self.assertEqual(ed.fields["thumb_frame"].value(), 1)
+        ed.fields["id"].setText("praise")
+        ed.fields["name"].setText("참 잘했어요")
+        ed.set_file("normal", write_png(self.tmp, "n6.png", 1008 * 8, 400, (240, 240, 255)))
+        ed.set_file("mini", write_png(self.tmp, "m6.png", 216 * 8, 216, (240, 240, 255)))
+        ed.fields["thumb_frame"].setValue(6)                                  # 칸을 고치면 그 프레임으로 검사·저장
+        self.assertEqual(ed.clean["thumb_frame"], 6)
+        self.assertEqual(ed.problems, [])
+        self.assertTrue(ed.save())
+        self.idle()
+        self.assertEqual(self.cloud.content[("effect", "praise")]["data"]["thumb_frame"], 6)
 
 
 # ---------------------------------------------------------------------------

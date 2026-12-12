@@ -75,6 +75,27 @@ class RenderTest(unittest.TestCase):
         open(blocker, "w").close()
         self.assertIsNotNone(thumbs.render(self.src, 20, 8, os.path.join(blocker, "thumbs")))   # 못 써도 그림은 줌
 
+    def test_thumb_frame_picks_nth_frame(self):
+        sheet = make_sheet(os.path.join(self.dir, "t_normal_sheet.png"), [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        src = [(sheet, KIND_ASPECT["normal"])]
+        for frame, want in ((1, "red"), (2, "green"), (3, "blue")):
+            img = thumbs.render(src, 80, 32, self.cache, frame)
+            self.assertEqual(getattr(img.pixelColor(40, 16), want)(), 255, frame)
+
+    def test_thumb_frame_clamped_to_last(self):
+        sheet = make_sheet(os.path.join(self.dir, "t_normal_sheet.png"), [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        img = thumbs.render([(sheet, KIND_ASPECT["normal"])], 80, 32, self.cache, 99)
+        self.assertEqual(img.pixelColor(40, 16).blue(), 255)                   # 시트보다 크면 마지막 프레임
+        self.assertEqual(thumbs.render([(sheet, KIND_ASPECT["normal"])], 80, 32, self.cache, 0).pixelColor(40, 16).red(), 255)
+
+    def test_disk_name_includes_frame(self):
+        a = thumbs.disk_name(self.sheet, 2.52, 80, 32, 1)
+        self.assertNotEqual(a, thumbs.disk_name(self.sheet, 2.52, 80, 32, 2))
+        self.assertEqual(a, thumbs.disk_name(self.sheet, 2.52, 80, 32))        # 기본은 첫 프레임
+        thumbs.render(self.src, 80, 32, self.cache, 1)
+        thumbs.render(self.src, 80, 32, self.cache, 2)
+        self.assertEqual(len(os.listdir(self.cache)), 2)                       # 프레임마다 따로 캐시
+
     def test_prune(self):
         os.makedirs(self.cache)
         for i in range(5):
@@ -117,7 +138,17 @@ class AsyncTest(unittest.TestCase):
         self.art.clear()                                                                 # 그새 그림이 바뀜
         self.art.wait_thumbs()
         self.assertEqual(len(got), 1)                                                    # 기다리던 쪽은 받음
-        self.assertNotIn(("a", 40, 16), self.art.thumbs)                                # 캐시에는 넣지 않음
+        self.assertNotIn(("a", 40, 16, 1), self.art.thumbs)                             # 캐시에는 넣지 않음
+
+    def test_thumb_key_follows_content_frame(self):
+        self.assertEqual(self.art.thumb_key("a", 40, 16, frame=6), ("a", 40, 16, 6))
+        self.assertNotEqual(self.art.thumb_key("a", 40, 16, frame=1), self.art.thumb_key("a", 40, 16, frame=6))
+        with mock.patch("ssalmeok.core.content.thumb_frame_of", lambda kind, i: 3 if i == "a" else 1):
+            self.assertEqual(self.art.thumb_frame("a"), 3)
+            self.art.thumb("a", 40, 16)
+            self.art.thumb("b", 40, 16)
+        self.assertIn(("a", 40, 16, 3), self.art.thumbs)                       # 프레임이 열쇠에 들어 있음
+        self.assertIn(("b", 40, 16, 1), self.art.thumbs)
 
     def test_forget_only_changed(self):
         for sid in ("a", "b"):
@@ -125,16 +156,16 @@ class AsyncTest(unittest.TestCase):
             self.art.count(sid, "normal")
             self.art.frames(sid, "normal", 50, 20)
         fx = os.path.join("effects", "weather")
-        self.art.thumbs[(fx, "a", 10, 10, ("mini", "normal"))] = None                  # 같은 id 의 효과
+        self.art.thumbs[(fx, "a", 10, 10, ("mini", "normal"), 1)] = None               # 같은 id 의 효과
         self.art.forget([("skin", "a"), ("font", "x")])
-        self.assertNotIn(("a", 40, 16), self.art.thumbs)
-        self.assertIn(("b", 40, 16), self.art.thumbs)
-        self.assertIn((fx, "a", 10, 10, ("mini", "normal")), self.art.thumbs)          # 효과는 그대로
+        self.assertNotIn(("a", 40, 16, 1), self.art.thumbs)
+        self.assertIn(("b", 40, 16, 1), self.art.thumbs)
+        self.assertIn((fx, "a", 10, 10, ("mini", "normal"), 1), self.art.thumbs)       # 효과는 그대로
         self.assertEqual({k[1] for k in self.art.scaled}, {"b"})
         self.assertEqual({k[1] for k in self.art.counts}, {"b"})
         self.assertEqual(self.art.bytes, sum(self.art.sizes.values()))
         self.art.forget([("effect", "a")])
-        self.assertNotIn((fx, "a", 10, 10, ("mini", "normal")), self.art.thumbs)
+        self.assertNotIn((fx, "a", 10, 10, ("mini", "normal"), 1), self.art.thumbs)
 
     def test_refresh_assets_selective(self):
         with mock.patch.object(ART, "forget") as forget, mock.patch.object(ART, "clear") as clear_all:
@@ -143,6 +174,40 @@ class AsyncTest(unittest.TestCase):
             clear_all.assert_not_called()
             content_sync.refresh_assets()                                                # 파일을 다시 받음: 모두
             clear_all.assert_called_once()
+
+
+class ContentFrameTest(unittest.TestCase):
+    """서버 효과의 thumb_frame 이 도감·상점 썸네일(ART.mini_thumb)에 그대로 쓰이는지 (이슈 #209)"""
+
+    def setUp(self):
+        from content_files import restore_content
+        self.addCleanup(restore_content)
+        self.dir = tempfile.mkdtemp(prefix="ssalmeok_thumbs_")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        colors = [(i * 30, 0, 0) for i in range(1, 9)]                       # 프레임 i 의 빨강 = 30 * i
+        mini = make_sheet(os.path.join(self.dir, "m.png"), colors, 216, 216)
+        normal = make_sheet(os.path.join(self.dir, "n.png"), colors, 252, 100)
+        self.item = {"kind": "effect", "id": "praise", "status": "active", "sort": 1, "rev": 1,
+                     "files": {"normal": normal, "mini": mini}}
+        self.art = SkinArt()
+        p = mock.patch("ssalmeok.ui.theme.skinart.thumb_dir", lambda: os.path.join(self.dir, "thumbs"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def apply(self, frame):
+        from content_files import effect_data
+        from ssalmeok.core import content
+        data = effect_data("참 잘했어요")
+        if frame is not None:
+            data["thumb_frame"] = frame
+        content.apply_server([dict(self.item, data=data)])
+        self.art.clear()
+        return self.art.mini_thumb("praise", 20, "effects\\weather")
+
+    def test_frame_used_and_clamped(self):
+        self.assertEqual(self.apply(None).toImage().pixelColor(10, 10).red(), 30)       # 칸이 없으면 첫 프레임
+        self.assertEqual(self.apply(6).toImage().pixelColor(10, 10).red(), 180)          # 6번째 프레임
+        self.assertEqual(self.apply(50).toImage().pixelColor(10, 10).red(), 240)         # 시트(8장)보다 크면 마지막
 
 
 class SlotTest(unittest.TestCase):

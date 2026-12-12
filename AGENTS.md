@@ -251,6 +251,7 @@ ui/                      Qt 화면
   - 표 항목에는 `id`, `hidden`, `server`, `rev`, `files`({칸: 파일 절대 경로 또는 None})가 붙습니다. 작물 id는 그림 이름(`rice` 등, 내장 작물은 `CROP_IMG`), 작물 `name`은 농장 저장 키입니다.
   - **그림·글꼴 파일 경로를 직접 만들지 않습니다.** `file_of(kind, id, 칸)`, `crop_file(작물 이름, 단계)`로 찾습니다(내장 `resources/` 또는 받아 둔 서버 파일). `ui/theme/skinart.py`(스킨·효과 시트), `images.py`(작물 그림), `style.py`(글꼴 등록)가 이것을 씁니다.
   - 숨긴(`hidden`) 항목은 표에 남아 가진 사람은 계속 쓰고, 상점·설정 목록에서는 가진 것만 보입니다(`listed`, 살 수 있는지는 `sellable`, `Game.price_for`).
+  - 스킨·효과의 선택 칸 `thumb_frame`(1부터, 없으면 1, `THUMB_FRAME_MAX` 500, 이슈 #209)는 목록·도감 썸네일을 시트의 몇 번째 프레임으로 그릴지입니다(`thumb_frame_of`, 시트보다 크면 마지막 프레임 `clamp_frame`). `ui/theme/skinart.py`의 썸네일 열쇠와 `thumbs.py` 디스크 캐시 이름에 프레임이 들어가고, 콘텐츠 관리 창 편집기에 '썸네일 프레임' 칸이 있습니다. 이 칸을 모르는 예전 앱은 `validate`가 아는 칸만 읽어 무시합니다.
   - 검사: `validate(kind, data, id)`(한국어 문제 글 목록), `check_file(kind, 칸, info)`(그림 크기·PNG/TTF/OTF), `sniff`/`file_info`. 지킬 것: 기본 스킨 `green`·기본 글꼴 `default`는 숨기지 못하고 가격 0, 처음부터 가진 작물(가격 0, 해금 1)은 숨기지 못함(`hide_error`), 작물 이름은 못 바꿈(`locked_name`). 서버 값이 어겨도 합칠 때 지킵니다.
 - `core/animals.py`: 뽑기 동물 목록(`ANIMALS`, `ANIMAL_BY_ID`). `resources/animals/animals.json`을 읽고, 없으면 `DEFAULT_ANIMALS`를 씁니다.
 - `core/farm.py`: 농장 저장 형식. 만들기(`new_farm`)와 항목별로 확인하는 정리(`clean_farm`, `clean_farm_report`, 엄격 모드 `strict=True`). 선택 항목 `dev`는 디버그 기능으로 숫자를 바꾼 농장(`"debug"`)이나 저장 파일이 앱 밖에서 바뀐 농장(`"edited"`)의 표시입니다. `mark_dev`가 남기고(`edited`가 `debug`보다 강함, 낮추지 않음), 서버는 이 표시가 있는 기록을 전체 순위에서 뺍니다. 새 농장에는 없고 초기화하면 사라집니다. 다른 값은 `clean_farm`이 조용히 뺍니다.

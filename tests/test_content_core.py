@@ -52,6 +52,33 @@ class ValidateTest(unittest.TestCase):
             self.assertTrue(C.validate("effect", effect_data(fps=fps))[1], fps)
         self.assertTrue(C.validate("effect", dict(effect_data(), group="light"))[1])
 
+    def test_thumb_frame(self):
+        """썸네일 프레임 (이슈 #209): 스킨·효과만, 없으면 1, 1~THUMB_FRAME_MAX 정수, 글꼴·작물에는 없음"""
+        for kind, good in (("skin", skin_data()), ("effect", effect_data())):
+            self.assertEqual(C.validate(kind, good)[0]["thumb_frame"], 1)                   # 없으면 기본 1
+            clean, errors = C.validate(kind, dict(good, thumb_frame=6))
+            self.assertEqual((errors, clean["thumb_frame"]), ([], 6))
+            self.assertEqual(C.validate(kind, dict(good, thumb_frame=6.0))[0]["thumb_frame"], 6)
+            self.assertEqual(C.validate(kind, dict(good, thumb_frame=C.THUMB_FRAME_MAX))[1], [])
+            for bad in (0, -1, C.THUMB_FRAME_MAX + 1, 2.5, "6", True, None):
+                clean, errors = C.validate(kind, dict(good, thumb_frame=bad))
+                self.assertTrue(any("썸네일 프레임" in e for e in errors), (kind, bad, errors))
+                self.assertEqual(clean["thumb_frame"], 1)
+        self.assertNotIn("thumb_frame", C.validate("font", dict(font_data(), thumb_frame=3))[0])
+        self.assertNotIn("thumb_frame", C.validate("crop", dict(crop_data(), thumb_frame=3))[0])
+
+    def test_old_apps_ignore_the_field(self):
+        """예전 앱은 이 칸을 모릅니다: 칸이 없어도, 있어도 validate 가 아는 칸만 돌려주므로 문제 없이 통과해야 함"""
+        clean, errors = C.validate("effect", dict(effect_data(), thumb_frame=6, 새칸="무시"))
+        self.assertEqual(errors, [])
+        self.assertNotIn("새칸", clean)
+
+    def test_clamp_frame(self):
+        self.assertEqual([C.clamp_frame(f, 8) for f in (1, 6, 8, 9, 500)], [1, 6, 8, 8, 8])
+        self.assertEqual([C.clamp_frame(f, 8) for f in (0, -3, None, "x", True)], [1, 1, 1, 1, 1])
+        self.assertEqual(C.clamp_frame(6, 1), 1)                                           # 한 프레임짜리 시트
+        self.assertEqual(C.clamp_frame(6, 0), 1)
+
     def test_font(self):
         clean, errors = C.validate("font", font_data())
         self.assertEqual(errors, [])
@@ -235,6 +262,27 @@ class MergeTest(unittest.TestCase):
         self.assertNotIn("zeta", cosmetics.SKIN_BY_ID)
         self.assertEqual(cosmetics.SKIN_BY_ID["blue"]["price"], cosmetics.SKIN_PRICE)
         self.assertNotIn("구스베리", crops.CROP_BY_NAME)
+
+    def test_thumb_frame_default_and_server_override(self):
+        """내장은 1, 서버가 정하면 그 값 (서버가 이김), 내려가면 다시 1, 없는 항목은 1"""
+        for kind in ("skin", "effect"):
+            for b in C.bundled(kind):
+                self.assertEqual(b["data"]["thumb_frame"], 1)
+        self.assertEqual(C.thumb_frame_of("effect", "rain"), 1)
+        self.assertEqual(C.thumb_frame_of("effect", "없는효과"), 1)
+        self.assertEqual(C.thumb_frame_of("font", "default"), 1)
+        fx = dict(effect_data("참 잘했어요"), thumb_frame=6)
+        C.apply_server([self.item("effect", "good_job", fx, sheet_files()),
+                        self.item("effect", "snow", dict(C.bundled_item("effect", "snow")["data"], thumb_frame=3),
+                                  sheet_files()),
+                        self.item("skin", "plain", skin_data("평범"), sheet_files())])
+        self.assertEqual(C.thumb_frame_of("effect", "good_job"), 6)
+        self.assertEqual(C.thumb_frame_of("effect", "snow"), 3)                             # 내장 효과도 서버가 이김
+        self.assertEqual(C.thumb_frame_of("effect", "rain"), 1)
+        self.assertEqual(C.thumb_frame_of("skin", "plain"), 1)                              # 칸이 없는 서버 항목은 기본 1
+        self.assertEqual(C.get("effect", "snow")["fps"], C.bundled_item("effect", "snow")["data"]["fps"])
+        C.apply_server([])
+        self.assertEqual(C.thumb_frame_of("effect", "snow"), 1)
 
     def test_protected_and_bad_items(self):
         green = dict(C.bundled_item("skin", "green")["data"], price=99, name="초록")
