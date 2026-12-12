@@ -54,14 +54,14 @@ class ShopFeatureTabTest(WindowCase):
         shop = self.open_feature(win)
         shot(shop, "shop_feature")
         body = texts(shop.scroll.widget())
-        for name in ("자동 수확", "30분 2배", "레벨 2배 (5분)", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기",
-                     "작물", "레벨 부스터", "동물 칸"):
+        for name in ("자동 수확", "30분 2배", "화면 안 동물 칸 늘리기", "작업표시줄 동물 칸 늘리기", "작물", "동물 칸"):
             self.assertIn(name, body)
+        self.assertFalse(any("레벨 부스터" in t or "레벨 2배" in t for t in body), body)   # 레벨 부스터는 팔지 않음 (이슈 #215)
         self.assertFalse(any("5배" in t for t in body), body)                  # 없앤 5배 부스터는 안 보임
         kinds = {key: {b.kind for b in frame.findChildren(MoneyBox)} for key, frame in shop._rows.items()}
         self.assertEqual(kinds[("auto", None)], {"coin"})
         self.assertEqual(kinds[("boost", "b2")], {"coin"})
-        for key in (("lboost", 2), ("slot", None), ("walk_slot", None)):
+        for key in (("slot", None), ("walk_slot", None)):
             self.assertEqual(kinds[key], {"gem"}, key)                          # 보석 줄은 보석 그림·숫자
         self.assertEqual(shop.gem_box.label.text(), "3")                       # 제목줄에 보석도
 
@@ -70,10 +70,6 @@ class ShopFeatureTabTest(WindowCase):
         shop = self.open_feature(win)
         g = win.game
         slots, walks = g.farm["animal_slots"], g.farm["walk_slots"]
-        self.buy_button(shop, ("lboost", 2)).click()
-        APP.processEvents()
-        self.assertEqual((g.gems, g.lvl_mult()), (9, 2))
-        self.assertIn("사용 중 (사면 5분 추가)", texts(shop._rows[("lboost", 2)]))
         self.buy_button(shop, ("slot", None)).click()
         APP.processEvents()
         self.assertEqual(g.farm["animal_slots"], slots + 1)
@@ -83,21 +79,16 @@ class ShopFeatureTabTest(WindowCase):
         self.assertEqual(shop.gem_box.label.text(), str(g.gems))
         shot(shop, "shop_feature_bought")
 
-    def test_gem_shortage_and_blocked(self):
+    def test_gem_shortage(self):
         win = self.window(coins=0, gems=0)
         shop = self.open_feature(win)
         lack = [b for b in shop._rows[("slot", None)].findChildren(MoneyBox) if b.label.objectName() == "lack"]
         self.assertEqual([b.kind for b in lack], ["gem"])
         self.assertEqual(lack[0].label.text(), "2 부족")
-        self.assertEqual([b.text() for b in shop._rows[("lboost", 2)].findChildren(QPushButton)], [])
-        win.ctl.debug_add(gems=1)                                             # 보석이 생기면 부족 -> 구매 버튼
+        self.assertEqual([b.text() for b in shop._rows[("slot", None)].findChildren(QPushButton)], [])
+        win.ctl.debug_add(gems=2)                                             # 보석이 생기면 부족 -> 구매 버튼
         APP.processEvents()
-        self.assertTrue(self.buy_button(shop, ("lboost", 2)))
-        win.game.restore_carry({"level": {"mult": 5, "left": 60}})           # 없앤 5배가 업데이트로 넘어와 켜져 있음
-        win.ctl.emit({"money"})
-        APP.processEvents()
-        self.assertIn("다른 부스터 사용 중", texts(shop._rows[("lboost", 2)]))
-        shot(shop, "shop_feature_blocked")
+        self.assertTrue(self.buy_button(shop, ("slot", None)))
 
 
 class GachaTabsTest(WindowCase):

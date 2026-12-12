@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QLabel, QToo
 
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
-from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
+from ssalmeok.core.balance.boosts import BOOSTS, RETIRED_LEVEL_BOOSTS  # noqa: E402
 from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, FONT_BY_ID, FONTS  # noqa: E402
 from ssalmeok.core.balance.crops import CROPS  # noqa: E402
 from ssalmeok.core.fmt import fmt  # noqa: E402
@@ -398,7 +398,7 @@ class TipsTest(Case):
         """F3: 미니 화면의 아이콘(부스트 그림)도 말풍선이 있음"""
         win = self.window({"mini": True})
         self.assertTrue(win.ctl.buy("boost", BOOSTS[0]["id"]))
-        self.assertEqual(win.ctl.buy_level_boost(2), "ok")
+        win.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         win.tick()
         for kind in BOOST_ROWS:
             lbl = win.mini_page.boost[kind]["lbl"]
@@ -519,7 +519,7 @@ class RenderPauseTest(Case):
         win = self.window({"bg_anim": True}, skin="study", animals={A0: 1}, animal_on=[A0])
         win.ctl.preview("effect", "rain")
         self.assertTrue(win.ctl.buy("boost", BOOSTS[0]["id"]))
-        self.assertEqual(win.ctl.buy_level_boost(2), "ok")
+        win.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         win.tick()
         APP.processEvents()
         before = self.running(win)
