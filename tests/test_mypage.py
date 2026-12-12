@@ -14,6 +14,7 @@ from test_net_account import FakeAuth
 from test_online_ui import OnlineUICase, buttons, texts
 from test_window import APP
 
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.net.client import ApiError, Client, OnlineError
@@ -64,6 +65,25 @@ class ViewTest(unittest.TestCase):
         self.assertEqual((vals["작물"], vals["동물"], vals["보유 스킨"], vals["보유 효과"]), ("4종", "7종", "3개", "1개"))
         self.assertIn("1,234,567회", rows[0][2])               # 줄인 숫자는 말풍선에 전체
         self.assertEqual(rows[1][2], "평생 센 클릭")            # 줄이지 않은 숫자는 설명만
+
+    def test_friend_card(self):
+        """친구 농장 카드 (이슈 #210): 서버 카드 칸으로 내 농장과 같은 통계 줄, 예전 서버면 None"""
+        data = {"level": 12, "skin": "spring", "keys_all": 1234567, "clicks_all": 8901, "crop_count": 4, "animal_count": 7,
+                "skin_count": 3, "effect_count": 1, "animals": ["tiger", "fox"],
+                "showcase": {"crop": "쌀", "crop_level": 20, "animals": ["tiger", "fox"]}}
+        card = M.friend_card(data, "친구1")
+        self.assertEqual((card["title"], card["level"], card["skin"]), ("친구1님의 농장", "Lv.12", "spring"))
+        self.assertEqual(card["stats"], M.stat_rows(rich_farm(), 1234567, 8901))       # 내 농장 카드와 같은 줄
+        self.assertEqual((card["animals"], card["crop"]), (["tiger", "fox"], "쌀"))
+        self.assertIn("쌀 Lv.20", card["crop_tip"])
+        # 대표가 없으면 동물 앞 5마리, 대표 작물 없음, 이상한 레벨·스킨은 1·기본 스킨
+        bare = dict(data, showcase=None, animals=["a", "b", "c", "d", "e", "f"], level="x", skin=None)
+        card = M.friend_card(bare, "")
+        self.assertEqual((card["animals"], card["crop"], card["crop_tip"]), (["a", "b", "c", "d", "e"], None, ""))
+        self.assertEqual((card["level"], card["title"]), ("Lv.1", "?님의 농장"))
+        self.assertEqual(card["skin"], DEFAULT_SKIN)
+        # 예전 서버 (카드 칸 없음)
+        self.assertIsNone(M.friend_card({"level": 3, "total": 10, "animal_count": 1, "animals": ["cat"], "skin": "green"}, "x"))
 
     def test_max_crops(self):
         f = rich_farm(maxed=2)
@@ -345,6 +365,72 @@ class MyPageWindowTest(OnlineUICase):
         self.assertEqual(sw.farm["data"]["animals"], ["tiger", "fox", "cat"])
         self.shot(sw, "156-other")
 
+
+    def test_friend_card_window(self):
+        """친구 농장 보기 (이슈 #210): 서버가 카드 칸을 주면 순위 창·마이페이지 친구 탭 모두 그 친구의 내 농장 카드(FarmCard)"""
+        crop = CROPS[0]["name"]
+        self.cloud.add_user("u2", "친구1", save={"farm": {"crops": [{"id": crop, "level": top(crop)}]}})
+        self.cloud.friend_rows = [{"id": 1, "user_id": "u2", "nickname": "친구1", "status": "accepted", "direction": "friend"}]
+        self.cloud.farms["u2"] = {"user_id": "u2", "nickname": "친구1", "level": 12, "total": 12345, "animal_count": 7,
+                                  "animals": ["cat", "dog", "fox", "hippo", "lion", "rabbit", "tiger"], "skin": "spring",
+                                  "keys_all": 2345678, "clicks_all": 4321, "crop_count": 9, "skin_count": 4,
+                                  "effect_count": 2, "prestige": 0}
+        self.cloud.showcases["u2"] = {"crop": crop, "animals": ["tiger", "fox", "cat"]}
+        win = self.login_window(rich_farm())
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        sw.show_farm("u2", "친구1")
+        self.idle()
+        cards = sw.scroll.widget().findChildren(FarmCard)
+        self.assertEqual(len(cards), 1)
+        card = cards[0]
+        self.assertEqual(card.title_lbl.text(), "친구1님의 농장")
+        self.assertEqual(card.lv_lbl.text(), "Lv.12")
+        self.assertEqual(card.skin, "spring")
+        self.assertEqual(card.stat_lbls["총 타자수"].text(), "총 타자수 2.35M회")
+        self.assertEqual(card.stat_lbls["작물"].text(), "작물 9종")
+        self.assertEqual(card.stat_lbls["보유 효과"].text(), "보유 효과 2개")
+        self.assertEqual(sum(1 for s in card.slots if s.findChildren(QLabel)), 3)   # 대표 3마리, 칸은 5개
+        self.assertNotIn("총 입력", texts(sw))                                       # 예전 요약 줄은 없음
+        self.shot(sw, "210-friend-card-ranking")
+        buttons(sw, "닫기")[0].click()
+        self.idle()
+        self.assertFalse(sw.scroll.widget().findChildren(FarmCard))
+        # 마이페이지 친구 탭도 같은 카드
+        win.open_mypage(MYPAGE_TABS.index("친구"))
+        self.idle()
+        w = win.mypage_win
+        buttons(w, "농장 보기")[0].click()
+        self.idle()
+        cards = w.scroll.widget().findChildren(FarmCard)
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0].stat_lbls["총 마우스 입력"].text(), "총 마우스 입력 4,321회")
+        if SHOTS:
+            for _ in range(100):
+                if cards[0].background() is not None:
+                    break
+                APP.processEvents()
+                time.sleep(0.02)
+        self.shot(w, "210-friend-card-mypage")
+
+    def test_friend_card_old_server(self):
+        """예전 서버(카드 칸 없음): 예전 요약 카드 그대로, 깨지지 않음"""
+        self.cloud.add_user("u2", "친구1")
+        self.cloud.friend_rows = [{"id": 1, "user_id": "u2", "nickname": "친구1", "status": "accepted", "direction": "friend"}]
+        self.cloud.farms["u2"] = {"user_id": "u2", "nickname": "친구1", "level": 5, "total": 777, "animal_count": 1,
+                                  "animals": ["cat"], "skin": "green"}
+        win = self.login_window(rich_farm())
+        win.open_mypage(MYPAGE_TABS.index("친구"))
+        self.idle()
+        w = win.mypage_win
+        buttons(w, "농장 보기")[0].click()
+        self.idle()
+        self.assertFalse(w.scroll.widget().findChildren(FarmCard))
+        t = texts(w)
+        self.assertIn("친구1님의 농장", t)
+        self.assertIn("777회", t)
+        self.shot(w, "210-friend-card-old-server")
 
 if __name__ == "__main__":
     unittest.main()

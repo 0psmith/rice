@@ -1426,7 +1426,8 @@ class FakeCloud:
     def _friend_farm(self, req):
         """friend_farm: self.farms 에 넣은 사람만 (아니면 not_friend). showcase_old 가 아니면 20261230000000_showcase.sql 처럼
         동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이).
-        회차 prestige 칸은 예전 앱을 위해 서버가 계속 주지만 프레스티지를 없앴으므로 늘 0 (이 앱은 읽지 않음)"""
+        회차 prestige 칸은 예전 앱을 위해 서버가 계속 주지만 프레스티지를 없앴으므로 늘 0 (이 앱은 읽지 않음).
+        농장 카드 칸(keys_all·crop_count 등, 20270101000020_friend_card.sql)은 self.farms 에 넣은 그대로 (넣지 않으면 예전 서버)"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")

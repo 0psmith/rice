@@ -2,14 +2,17 @@
 - 내 농장 탭: 위 카드의 'Lv.17'·'<닉네임>님의 농장', 통계 줄(my_stats),
   대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지). (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
 - 대표 선택은 서버에만 저장합니다 (net/showcase.py). 여기서는 고를 수 있는 것과 켜고 끄는 규칙만 정합니다.
-- 다른 사람 농장 보기(순위 창·마이페이지 친구 탭)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸).
+- 다른 사람 농장 보기(순위 창·마이페이지 친구 탭)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸)과
+  친구 농장 카드(friend_card: 친구의 내 농장 카드와 같은 모양, 이슈 #210).
 - 친구 탭(이슈 #158)의 로그인 안내 글. 도감 탭(이슈 #157)의 칸·글자는 view/collection.py."""
 from ssalmeok.core import animals as animal_list
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
 from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import known_crops
 from ssalmeok.core.fmt import fmt
 from ssalmeok.net.showcase import ANIMALS_MAX, clean_showcase
+from ssalmeok.net.social import clean_card
 
 CROP_NONE = "만렙 작물이 생기면 고를 수 있어요"
 ANIMAL_NONE = "동물이 생기면 고를 수 있어요"
@@ -28,7 +31,12 @@ FRIENDS_NEED_PROFILE = ("닉네임을 먼저 정해 주세요", "계정 창에�
 
 def level_text(exp):
     """위 카드의 레벨 'Lv.17'"""
-    return f"Lv.{level_of(exp)}"
+    return level_label(level_of(exp))
+
+
+def level_label(level):
+    """레벨 숫자 -> 'Lv.17' (1보다 작거나 이상한 값이면 1)"""
+    return f"Lv.{level if isinstance(level, int) and not isinstance(level, bool) and level >= 1 else 1}"
 
 
 def farm_title(nickname):
@@ -62,22 +70,25 @@ def max_crops(farm):
     return out
 
 
-def stat_rows(farm, keys, clicks):
-    """통계 줄 (두 열로 세 줄): [(이름, 보이는 값, 말풍선)]. 말풍선은 줄인 숫자(1.2M 등)의 전체 값이나 설명.
-    총 코인·총 보석은 없앰 (이슈 #220)"""
+def card_rows(keys, clicks, crops, animals, skins, effects):
+    """카드 통계 줄 (두 열로 세 줄): [(이름, 보이는 값, 말풍선)]. 말풍선은 줄인 숫자(1.2M 등)의 전체 값이나 설명.
+    내 농장(stat_rows)과 친구 농장(friend_card)이 같이 씀. 총 코인·총 보석은 없앰 (이슈 #220)"""
     rows = []
     for name, n, tip in (("총 타자수", keys, "평생 센 키 입력"), ("총 마우스 입력", clicks, "평생 센 클릭")):
         n = max(0, int(n or 0))
         text, full = fmt(n) + "회", f"{n:,}회"
         rows.append((name, text, f"{full} · {tip}" if fmt(n) != f"{n:,}" else tip))
-    crops = len(known_crops(farm))
-    skins = len(set(farm.get("skins") or []))
-    effects = len(set(farm.get("effects") or []))
-    rows += [("작물", f"{crops}종", "가진 작물 수"),
-             ("동물", f"{len(owned_animals(farm))}종", "가진 동물 종류 수"),
-             ("보유 스킨", f"{skins}개", "가진 스킨 수 (기본 스킨 포함)"),
-             ("보유 효과", f"{effects}개", "상점에서 산 효과 수")]
+    rows += [("작물", f"{int(crops or 0)}종", "가진 작물 수"),
+             ("동물", f"{int(animals or 0)}종", "가진 동물 종류 수"),
+             ("보유 스킨", f"{int(skins or 0)}개", "가진 스킨 수 (기본 스킨 포함)"),
+             ("보유 효과", f"{int(effects or 0)}개", "상점에서 산 효과 수")]
     return rows
+
+
+def stat_rows(farm, keys, clicks):
+    """내 농장 카드의 통계 줄 (card_rows)"""
+    return card_rows(keys, clicks, len(known_crops(farm)), len(owned_animals(farm)),
+                     len(set(farm.get("skins") or [])), len(set(farm.get("effects") or [])))
 
 
 def my_stats(game):
@@ -158,6 +169,26 @@ def other_farm(data):
         animals = sc["animals"]
     return {"crop": sc["crop"] if sc else None, "crop_level": sc["crop_level"] if sc else None,
             "animals": animals[:ANIMALS_MAX], "picked": picked}
+
+
+def friend_card(data, nickname):
+    """친구 농장 카드(그 친구의 '내 농장' 카드와 같은 모양, 이슈 #210)에 넣을 것 -> {"skin", "title", "level", "stats",
+    "animals", "crop", "crop_tip"}. 서버에 카드 칸이 없으면(예전 서버, net.social.clean_card) None: 화면은 예전 카드.
+    동물은 대표를 정했으면 대표, 아니면 가진 동물 앞 5마리 (other_farm)"""
+    card = clean_card(data)
+    if card is None:
+        return None
+    show = other_farm(data)
+    crop = show["crop"]
+    skin = data.get("skin")
+    return {"skin": skin if isinstance(skin, str) and skin else DEFAULT_SKIN,     # 모르는 스킨은 그림 없이 기본 색
+            "title": farm_title(nickname or "?"),
+            "level": level_label(data.get("level")),
+            "stats": card_rows(card["keys_all"], card["clicks_all"], card["crop_count"], card["animal_count"],
+                               card["skin_count"], card["effect_count"]),
+            "animals": show["animals"],
+            "crop": crop,
+            "crop_tip": f"대표 작물: {crop_label(crop, show['crop_level'])}" if crop else ""}
 
 
 def other_animal_head(view):
