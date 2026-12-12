@@ -84,7 +84,7 @@ from ssalmeok.core import animals, content
 from ssalmeok.core.balance.boosts import RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.cosmetics import FONT_BY_ID
 from ssalmeok.core.balance.levels import LEVELS
-from ssalmeok.core.farm import clean_farm, clean_farm_report, new_crop, new_farm, season_reset
+from ssalmeok.core.farm import TABLE_VERSION, clean_farm, clean_farm_report, new_crop, new_farm, season_reset
 from ssalmeok.core.game import Game
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -215,9 +215,10 @@ BASKET = {"op": "basket"}
 MOVED = {"op": "table_moved"}
 
 
-def v2(d):
-    """레벨디자인 v2 표시(table)를 붙인 불러오기용 기록 (표시가 없으면 불러올 때 v1 기록으로 보고 옮기므로, 옮기기가 장면의 뜻이 아니면 붙임)"""
-    return dict(d, table=2)
+def marked(d):
+    """지금 레벨디자인 표시(table = TABLE_VERSION)를 붙인 불러오기용 기록 (표시가 없거나 낮으면 불러올 때 예전 기록으로 보고 옮기므로,
+    옮기기가 장면의 뜻이 아니면 붙임)"""
+    return dict(d, table=TABLE_VERSION)
 
 
 def scene(farm, steps, rng=(), rates=None, total=0, hide_animals=False):
@@ -318,10 +319,11 @@ def shop_all():
 
 def round_price_half_even():
     """뽑기 코인(1,000타당 수입 x GACHA_COIN_RATIO x 배율)이 정확히 x.5 가 되는 가격: 파이썬 round 는 짝수쪽(10.5 -> 10, 17.5 -> 18).
-    웹의 Math.round 는 위쪽(10.5 -> 11)이라 이 장면이 둘을 구별함. 새 농장의 1,000타당 수입은 1000/30 (데이지 1레벨 10코인, 300타),
-    GACHA_COIN_RATIO 는 1. 난수 0.5 는 동물(0.2 미만)도 보석(0.9 이상)도 아닌 코인 자리"""
+    웹의 Math.round 는 위쪽(10.5 -> 11)이라 이 장면이 둘을 구별함. 데이지 6레벨(9코인, 300타)만 가진 농장의 1,000타당 수입은 30,
+    GACHA_COIN_RATIO 는 1/3 이라 배율 1 이면 10 (레벨디자인 v3). 난수 0.5 는 동물(0.2 미만)도 보석(0.9 이상)도 아닌 코인 자리"""
     farm = farm_with(gems=500)
-    rates = [0.315, 0.375, 0.585, 0.825, 1.515, 3.15, 4.05, 7.35]
+    farm["crops"][0]["level"] = 6
+    rates = [1.05, 1.15, 1.25, 1.45, 1.75, 1.85, 2.05, 2.15]
     steps = []
     for r in rates:
         steps += [RATES(gacha_coin=r, gacha_animal=0.2), PULL, GCOINS(r)]
@@ -522,10 +524,10 @@ def basket_rules():
     차례로 앞의 것만 담음(처음부터 다 자란 작물끼리 같은 때면 작물 순서). 팔기(작물마다 한꺼번에, 표에 없는 작물도), 칸 늘리기(가격표 끝까지,
     최대에서 못 삼), 레벨을 올려도 이미 담긴 값은 그대로, 수확 코인 배율의 소수점 아래는 작물마다 따로 모음, 전체 초기화로 바구니가 처음으로"""
     farm = farm_with(coins=10 ** 6, crops=[crop("데이지", 3), crop("쌀", 1), crop("호두", 2)])
-    near_full = v2({"coins": 3 * 10 ** 8, "auto": False, "exp": 50000,   # 바구니 칸을 끝까지 늘릴 코인 (합 206,369,300)
+    near_full = marked({"coins": 3 * 10 ** 8, "auto": False, "exp": 50000,   # 바구니 칸을 끝까지 늘릴 코인 (합 206,369,300)
                     "crops": [crop("데이지", 3), crop("쌀", 1, 2, 5.0), crop("호두", 2)],
                     "basket": {"cap": 100, "crops": _basket_of(98)}})
-    tie = v2({"coins": 0, "auto": True, "crops": [crop("데이지", 1, 3), crop("쌀", 1, 3), crop("호두", 1, 3)],
+    tie = marked({"coins": 0, "auto": True, "crops": [crop("데이지", 1, 3), crop("쌀", 1, 3), crop("호두", 1, 3)],
               "basket": {"cap": 100, "crops": _basket_of(99)}})
     unknown = {"coins": 5, "crops": [crop("데이지")],
                "basket": {"cap": 300, "crops": {"구아바": {"n": {"4": 2}, "coins": 777}, "데이지": {"n": {"1": 3}, "coins": 30}}}}
@@ -554,7 +556,7 @@ def basket_rules():
         {"op": "load", "total": 0, "data": tie}, BASKET, REMOTE(presses=1), BASKET,     # 셋 다 처음부터 다 자람, 남은 칸 1: 작물 순서로 데이지만
         C(1), BASKET, {"op": "load", "total": 0, "data": tie}, C(1), BASKET,           # 키 한 번씩(grow)도 작물 순서
         {"op": "load", "total": 0, "data": unknown}, BASKET, C(100), SELL("구아바"), SELL("구아바"), BASKET,
-        {"op": "load", "total": 0, "data": v2({"coins": 0, "auto": True, "crops": [crop("데이지", 4), crop("쌀", 3)]})},
+        {"op": "load", "total": 0, "data": marked({"coins": 0, "auto": True, "crops": [crop("데이지", 4), crop("쌀", 3)]})},
         RATES(coin=0.7), C(1), C(25), C(300), BASKET, H("쌀"), RATES(coin=1.3), C(500), BASKET,
         REMOTE(presses=777), BASKET, SELL("데이지"), BASKET,
         {"op": "season", "n": 5}, BASKET, C(100), BASKET,             # 전체 초기화: 바구니 내용·칸 모두 처음으로
@@ -616,7 +618,7 @@ def farm_life():
                        "animals": {"cat": 2, "ghost": 5, "": 1, "dog": 0, "x": -1, "y": 2.5, "z": "3", "constructor": 1, "w": True}}},
              {"life": {"harvest": {"쌀": 10 ** 12 + 1, "데이지": None}, "animals": {"cat": 10 ** 12}}},
              {"animals": {"cat": 3}, "life": {"animals": {"cat": 1}}}]
-    old = v2({"coins": 10 ** 6, "gems": 200, "auto": False, "animals": {"cat": 3, "ghost_cat": 2},
+    old = marked({"coins": 10 ** 6, "gems": 200, "auto": False, "animals": {"cat": 3, "ghost_cat": 2},
               "crops": [crop("데이지", 2), crop("쌀"), crop("호두")], "basket": {"cap": 100, "crops": _basket_of(98)}})
     plan = [
         (C(5000), []), (H("데이지"), []), (H("쌀"), []), (H("호두"), []),          # 98/100: 둘만 담기고 셋째는 꽉 참 (세지 않음)
@@ -667,28 +669,31 @@ def farm_boosts():
 
 
 def farm_table():
-    """레벨디자인 v2 로 옮기기 (이슈 #153, core/farm.py 의 fit_table): 표시(table) 정리 규칙, 표시가 없거나 이상한 기록을 불러오면
+    """레벨디자인 v1·v2 기록을 지금 표(v3)로 옮기기 (이슈 #153·#216, core/farm.py 의 fit_table): 표시(table) 정리 규칙, 표시가 없거나 이상한 기록을 불러오면
     새 표로 센 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 것, 처음부터 주는 데이지는 빼고)을 회수하고 예전 구입가 + 예전 레벨업 비용을
     돌려줌 (레벨은 예전 표 최고 20 까지로 셈). 해금 레벨에 닿은 작물·예전 표에 없는 작물(보리·감자·모르는 작물)·바구니·칸·자동 수확·평생 코인은
-    그대로. 한 번만 (표시가 있으면 그대로), 해금 레벨 경계, 전체 초기화 뒤에도 표시가 있음(새 농장)"""
-    lv10 = 2430                                   # 레벨 10 이 되는 경험치 (쌀 해금)
+    그대로. 한 번만 (표시가 있으면 그대로), 해금 레벨 경계, 전체 초기화 뒤에도 표시가 있음(새 농장).
+    v2 기록(table 2)은 회수·환불 없이 표시만 바뀜 (작물 레벨은 정리가 만렙 20 안으로, 이슈 #216)"""
+    lv5 = LEVELS[4]                               # 레벨 5 가 되는 경험치 (쌀 해금, v3)
     cases = [{}, {"table": 2}, {"table": 1}, {"table": 3}, {"table": 10 ** 6}, {"table": 10 ** 6 + 1}, {"table": 0},
              {"table": -1}, {"table": 2.0}, {"table": 2.5}, {"table": "2"}, {"table": True}, {"table": None}, {"table": [2]}]
-    old = {"coins": 1000, "exp": 17400, "auto": True,             # 레벨 25
+    old = {"coins": 1000, "exp": LEVELS[24], "auto": True,        # 레벨 25
            "crops": [crop("데이지", 5), crop("쌀", 3, 2, 7.0), crop("호두", 3, 1, 2.0), crop("고구마", 2), crop("별", 45),
                      crop("감자", 2), crop("구아바", 3)],
            "basket": {"cap": 300, "crops": {"호두": {"n": {"3": 2}, "coins": 300}}},
            "life": {"coins": 77, "harvest": {"호두": 2}}}
     steps = [{"op": "clean", "data": c} for c in cases] + [
         {"op": "load", "total": 100, "data": old}, MOVED, BASKET,
-        {"op": "load", "total": 100, "data": v2(old)}, MOVED,                 # 표시가 있으면 옮기지 않음
+        {"op": "load", "total": 100, "data": marked(old)}, MOVED,                 # 표시가 있으면 옮기지 않음
         {"op": "load", "total": 100, "data": dict(old, table="x")}, MOVED,     # 이상한 표시는 없는 것으로
         {"op": "load", "total": 100, "data": dict(old, table=1)}, MOVED,
         {"op": "season", "n": 2}, MOVED,                                     # 전체 초기화: 새 농장이라 표시가 있음
         {"op": "load", "total": 0, "data": {"exp": 30000000, "crops": [crop("별", 20), crop("인삼", 3)]}}, MOVED,
         {"op": "load", "total": 0, "data": {}}, MOVED,                         # 옮길 것이 없어도 표시는 남음
-        {"op": "load", "total": 0, "data": {"exp": lv10, "crops": [crop("쌀", 4)]}}, MOVED,          # 해금 레벨 그대로: 둠
-        {"op": "load", "total": 0, "data": {"exp": lv10 - 1, "crops": [crop("쌀", 4)]}}, MOVED,      # 한 레벨 모자람: 회수
+        {"op": "load", "total": 0, "data": {"table": 2, "crops": [crop("데이지", 45), crop("국화", 33), crop("호두", 3)]}},
+        MOVED,                                                                 # v2 기록: 회수·환불 없음
+        {"op": "load", "total": 0, "data": {"exp": lv5, "crops": [crop("쌀", 4)]}}, MOVED,           # 해금 레벨 그대로: 둠
+        {"op": "load", "total": 0, "data": {"exp": lv5 - 1, "crops": [crop("쌀", 4)]}}, MOVED,       # 한 레벨 모자람: 회수
         {"op": "load", "total": 0, "data": {"coins": 5, "crops": [crop("쌀"), crop("데이지", 50)]}}, MOVED,  # 예전 처음 작물 쌀: 0 코인
         C(500), H("데이지"),
     ]
@@ -714,9 +719,9 @@ def farm_quest():
              {"quest": {"seen": many}},
              {"quest": {"day": "2026-13-45", "keys0": 0}}]
     steps = [{"op": "clean", "data": c} for c in cases] + [
-        {"op": "load", "total": 100, "data": v2({"auto": True, "basket": {"cap": 100, "crops": _basket_of(100)}})},
-        {"op": "load", "total": 100, "data": v2({"auto": False, "basket": {"cap": 200, "crops": _basket_of(100)}})},
-        {"op": "load", "total": 100, "data": v2({"counts": {"keys": 300, "clicks": 0},
+        {"op": "load", "total": 100, "data": marked({"auto": True, "basket": {"cap": 100, "crops": _basket_of(100)}})},
+        {"op": "load", "total": 100, "data": marked({"auto": False, "basket": {"cap": 200, "crops": _basket_of(100)}})},
+        {"op": "load", "total": 100, "data": marked({"counts": {"keys": 300, "clicks": 0},
                                                  "quest": {"day": day, "keys0": 900, "n": {"gacha": 2}, "seen": ["x"]}})},
         {"op": "season", "n": 2},
     ]
@@ -728,7 +733,7 @@ def quest_counters():
     뽑은 횟수(10연속은 10, 보석이 모자라면 세지 않음), 판매 동작(quest false 는 세지 않음), 자동 수확을 사면 seen 'auto',
     바구니가 꽉 차면 seen 'basket_full'(꽉 차서 못 담은 수확은 세지 않음). 하루가 지나면(86400 초) 새로 셈, 같은 날 두 번 roll 은 그대로,
     날짜가 미래인 기록은 그대로 두고 거기에 셈, 전체 초기화로 처음으로"""
-    farm = v2(farm_with(coins=10 ** 7, gems=60, crops=[crop("데이지", 2), crop("쌀")]))
+    farm = marked(farm_with(coins=10 ** 7, gems=60, crops=[crop("데이지", 2), crop("쌀")]))
     plan = [
         (ROLL, []), (ROLL, []),
         (C(5000), []), (H("데이지"), []), (H("쌀"), []),
@@ -737,7 +742,7 @@ def quest_counters():
         (B("auto"), []), (C(3000), []),
         (WAIT(86400), []), (C(1), []), (REMOTE(presses=4000, clicks=3), [0.9] * 3),
         (WAIT(86400), []), (ROLL, []), (ROLL, []),
-        ({"op": "load", "total": 0, "data": v2({"coins": 50, "auto": True, "counts": {"keys": 10, "clicks": 0},
+        ({"op": "load", "total": 0, "data": marked({"coins": 50, "auto": True, "counts": {"keys": 10, "clicks": 0},
                                                  "crops": [crop("데이지", 1, 3)],
                                                  "basket": {"cap": 100, "crops": _basket_of(99)},
                                                  "quest": {"day": "2099-01-01", "keys0": 4, "n": {"sell": 2}}})}, []),

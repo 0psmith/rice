@@ -130,7 +130,7 @@ const COUNT_MAX = FARM.COUNT_MAX
 const COIN_MAX = FARM.COIN_MAX // 코인 값 상한 (바구니 작물마다의 coins, life.coins)
 const LIFE_MAX: Record<string, number> = { coins: COIN_MAX, gems: COUNT_MAX }
 export const TABLE_VERSION = FARM.TABLE_VERSION
-// 옮길 때 보는 새 표 (앱에 든 v2 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
+// 옮길 때 보는 새 표 (앱에 든 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
 const TABLE_CROPS = new Map(CROPS.map((c) => [c.name, c]))
 const LEGACY_BY_NAME = new Map(LEGACY_CROPS.map((c) => [c.name, c]))
 const LIFE_MAPS = FARM.LIFE_MAPS as ['harvest', 'animals']
@@ -427,12 +427,15 @@ export function tableOf(farm: unknown): number {
   return v
 }
 
-/** v1 표 기록(table 표시 없음)을 v2 표로 한 번 옮깁니다 (파이썬 core/farm.py 의 fit_table 그대로). farm 을 그 자리에서 고칩니다.
- * 새 표로 센 플레이어 레벨이 새 해금 레벨보다 낮은 작물(예전 표에도 있던 것만, 처음부터 주는 작물은 빼고)을 회수하고
- * 예전 구입가 + 그 레벨까지 올리는 데 쓴 예전 비용을 코인으로 돌려줍니다 (life.coins 에는 더하지 않음).
+/** 예전 레벨디자인 표 기록을 지금 표(v3)로 한 번 옮깁니다 (파이썬 core/farm.py 의 fit_table 그대로). farm 을 그 자리에서 고칩니다.
+ * v1 표 기록(table 표시 없음): 새 표로 센 플레이어 레벨이 새 해금 레벨보다 낮은 작물(예전 표에도 있던 것만, 처음부터 주는 작물은 빼고)을
+ * 회수하고 예전 구입가 + 그 레벨까지 올리는 데 쓴 예전 비용을 코인으로 돌려줍니다 (life.coins 에는 더하지 않음).
+ * v2 표 기록(table 2): 회수·환불 없음 (v3 게시와 함께 관리자 전체 초기화, 이슈 #216).
+ * 작물 레벨(v2 만렙 50)은 여기서 고치지 않음: 부르는 곳(Game·동기화 normalize)이 먼저 cleanFarm 을 거치고 cleanFarm 이 표의 만렙(20) 안으로 맞춤.
  * 바구니·바구니 칸·자동 수확·예전 표에 없는 작물은 그대로. 옮겼으면 결과, 이미 옮긴 기록이면 null */
 export function fitTable(farm: { crops?: unknown; exp?: unknown; coins?: unknown; table?: unknown }): TableMoved | null {
-  if (tableOf(farm) >= TABLE_VERSION) return null
+  const old = tableOf(farm)
+  if (old >= TABLE_VERSION) return null
   const exp = typeof farm.exp === 'number' && Number.isFinite(farm.exp) ? farm.exp : 0
   const level = levelOf(exp)
   const crops = Array.isArray(farm.crops) ? (farm.crops as unknown[]) : []
@@ -443,6 +446,7 @@ export function fitTable(farm: { crops?: unknown; exp?: unknown; coins?: unknown
     const name = isDict(st) ? dget(st, 'id') : undefined
     const row = typeof name === 'string' ? TABLE_CROPS.get(name) : undefined
     if (
+      old >= 2 || // v2 기록은 회수·환불 없음 (이슈 #216)
       row === undefined ||
       !LEGACY_BY_NAME.has(name as string) ||
       (row.price === 0 && row.unlock <= 1) ||

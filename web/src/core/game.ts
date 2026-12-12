@@ -199,7 +199,7 @@ export class Game {
   private coinFrac = new Map<string, number>()
   /** 작물 이름 -> 자동 수확한 횟수 (저장 안 함, replace 해도 그대로). 화면이 늘어난 것을 보고 수확 그림을 잠깐 보입니다 */
   autoCount: Record<string, number> = {}
-  /** 레벨디자인 v1 기록을 v2 로 옮긴 결과 (farm.ts 의 fitTable, 이슈 #153). 만들 때·replace 때 채우고, 화면이 안내한 뒤 null 로 */
+  /** 레벨디자인 v1·v2 기록을 v3 로 옮긴 결과 (farm.ts 의 fitTable, 이슈 #153·#216). 만들 때·replace 때 채우고, 화면이 안내한 뒤 null 로 */
   tableMoved: TableMoved | null = null
 
   constructor(farm: Farm, opts: GameOptions) {
@@ -223,7 +223,7 @@ export class Game {
     fitRent(this.farm) // 기간제 스킨·효과: 없으면 빈 것 (이슈 #159)
     this.watchRent()
     this.loadBoosts() // 농장에 남은 부스트를 남은 시간만큼 이어 켬 (이슈 #179)
-    this.tableMoved = fitTable(this.farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (이슈 #153)
+    this.tableMoved = fitTable(this.farm) // 레벨디자인 v1·v2 기록이면 v3 로 옮김 (이슈 #153·#216)
   }
 
   // ----- 자주 쓰는 값 -----
@@ -990,7 +990,7 @@ export class Game {
     fitBoosts(farm)
     fitRent(farm)
     this.watchRent() // 새 농장에서 기간 중인 기간제만 지켜봄 (끝난 것은 칸 그대로, 화면만 기본)
-    this.tableMoved = fitTable(farm) // 레벨디자인 v1 기록이면 v2 로 옮김 (불러오기·서버 기록 받기)
+    this.tableMoved = fitTable(farm) // 레벨디자인 v1·v2 기록이면 v3 로 옮김 (불러오기·서버 기록 받기)
     this.best = 0
     this.curCps = 0
     this.recent = []

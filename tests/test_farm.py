@@ -47,7 +47,7 @@ class CleanFarmTest(unittest.TestCase):
         c = clean_farm(f)
         self.assertEqual(c["crops"], [
             {"id": "없는 작물", "level": 1, "stage": 0, "progress": 0.0},  # 표에 없는 작물도 지우지 않음 (서버 콘텐츠)
-            {"id": "쌀", "level": 50, "stage": 3, "progress": 0.0},       # 최고 레벨로, 다 자랐으면 진행 0
+            {"id": "쌀", "level": 20, "stage": 3, "progress": 0.0},       # 최고 레벨로, 다 자랐으면 진행 0
             {"id": "호두", "level": 1, "stage": 0, "progress": 0.0},
             {"id": "데이지", "level": 1, "stage": 0, "progress": 0.0},    # 빠진 기본 작물은 뒤에 채움
         ])

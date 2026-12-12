@@ -1,4 +1,6 @@
-"""쌀먹 Qt - 창 바탕: 바탕색·테두리, 스킨 배경 그림(애니메이션), 모든 위젯 위에 겹치는 효과(비, 눈).
+"""쌀먹 Qt - 창 바탕: 바탕색·테두리, 스킨 배경 그림(애니메이션), 그 바로 위에 깔리는 효과(비, 눈).
+그리는 순서는 배경 < 효과 < 상단 바·작물·동물 (이슈 #223): 효과 위젯을 창의 맨 아래 자식으로 두어, 배경 위에 깔리고
+카드·버튼·동물 같은 위젯이 효과를 덮습니다 (기본·미니 모두).
 MainWindow 가 paintEvent 에서 paint()를 부르고, 스킨·설정·창 상태가 바뀌면 sync()를 부릅니다.
 어떤 효과를 보일지와 프레임 번호는 view/effects.py 가 계산하고, 켜 둔 효과·미리보기는 controller 가 압니다.
 배경과 효과는 타이머 하나(둘 중 빠른 쪽 간격)로 움직이고, 어느 한쪽 프레임이 실제로 바뀐 때만 창을 다시 그립니다.
@@ -34,7 +36,7 @@ class Backdrop(QObject):
         self.fx_seen = ()                            # 지난번에 본 효과 프레임 번호들 (바뀐 때만 다시 그림)
         self.timer = QTimer(self)                    # 배경·효과 공용 타이머
         self.timer.timeout.connect(self.tick)
-        self.fx = EffectOverlay(win, self)          # 모든 위젯 위에 겹치는 효과 (비, 눈)
+        self.fx = EffectOverlay(win, self)          # 배경 바로 위, 다른 위젯 아래에 깔리는 효과 (비, 눈)
         self.place()
 
     @property
@@ -175,13 +177,13 @@ class Backdrop(QObject):
 
     # ----- 효과 -----
     def place(self):
-        """효과 위젯을 창 안쪽(기본: 테두리 1px 안, 미니: 창 전체)에 맞추고 맨 위로 올립니다."""
+        """효과 위젯을 창 안쪽(기본: 테두리 1px 안, 미니: 창 전체)에 맞추고 맨 아래(배경 바로 위)로 내립니다."""
         w, h = self.win.width(), self.win.height()
         if self.win.mini:
             self.fx.setGeometry(0, 0, w, h)
         else:
             self.fx.setGeometry(1, 1, max(0, w - 2), max(0, h - 2))
-        self.fx.raise_()
+        self.fx.lower()
 
     def fx_pixmaps(self):
         """지금 그릴 효과 그림들 (보이는 효과마다 현재 프레임 한 장, 창 크기에 맞춤)"""
