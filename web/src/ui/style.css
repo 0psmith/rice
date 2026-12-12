@@ -669,6 +669,34 @@ body {
   font-size: 0.85em;
   white-space: nowrap;
 }
+/* 밭 고르기 (이슈 #217) */
+.basket-actions {
+  align-items: center;
+  gap: 8px;
+}
+.basket-field-head {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--HOT);
+  font-weight: 700;
+  font-size: 0.9em;
+}
+.basket-section {
+  margin: 6px 2px 0;
+  font-size: 0.9em;
+  color: var(--TEXT);
+}
+.field-check {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--HOT);
+  cursor: pointer;
+}
+.field-check:disabled {
+  cursor: default;
+}
 
 /* 터치 영역 (배경: 고른 스킨의 미니 시트) */
 .touch {

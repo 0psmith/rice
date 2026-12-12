@@ -265,7 +265,7 @@ export class FarmTab implements TabDef {
     const g = app.game
     const all = kinds.has('all')
     if (all || kinds.has('money') || kinds.has('rates') || kinds.has('suspect')) {
-      const crops = g.crops()
+      const crops = g.fieldCrops() // 밭 작물만, 밭 순서 (이슈 #217)
       const order = crops.map((c) => c.id).join('|')
       if (order !== this.order) {
         this.order = order

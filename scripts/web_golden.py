@@ -47,6 +47,8 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
                             {"crops": [회수한 작물], "coins": 환불} / null (이미 옮긴 기록). 웹은 game.tableMoved
   rent{kind, id}         -> Game.rent(kind, id)                     결과: 기간제로 샀으면 true (이슈 #159)
   rent_end               -> Game.pop_ended_rent()                   결과: 끝나서 칸에서 뺀 [[종류, id]]
+  field{name}            -> Game.toggle_field(name)              결과: "on" / "off" / "full" / "last" / null (밭 고르기, 이슈 #217)
+  income                 -> Game.income_per_1000()              결과: 밭 작물의 1,000타당 코인 (소수, 값으로 비교)
   look{kind, id}         -> 기간제 상태                              결과: {"owns", "rented", "left", "price", "ids", "skin"}
                             (Game.owns / rented / rent_left / rent_price / owned_ids / skin_id)
 
@@ -133,8 +135,11 @@ def crop(name, level=1, stage=0, progress=0.0):
 
 
 def farm_with(**kw):
+    """새 농장에 kw 를 덮어씀. 작물을 주고 밭(field)은 안 주면 밭 칸을 빼서 Game 이 기본값(가진 작물 중 표 순서로 앞의 6개)으로 채우게 함"""
     f = new_farm()
     f.update(kw)
+    if "crops" in kw and "field" not in kw:
+        del f["field"]
     return f
 
 
@@ -211,6 +216,11 @@ def SELL(name, quest=None):
 ROLL = {"op": "quest_roll"}
 
 
+def FIELD(name):
+    return {"op": "field", "name": name}
+
+
+INCOME = {"op": "income"}
 BASKET = {"op": "basket"}
 MOVED = {"op": "table_moved"}
 
@@ -797,6 +807,37 @@ def farm_rent():
     return scene(farm_with(**copy.deepcopy(base)), steps)
 
 
+def field_scene():
+    """밭 6칸 (이슈 #217): 밭 칸이 없는 기록은 가진 작물 중 표 순서로 앞의 6개, 밭 작물만 자라고(키 입력·자동 수확·같이 치는 기기),
+    밭에서 뺀 작물은 레벨·진행도·바구니가 그대로. 넣고 빼기(가득 참·마지막 한 칸), 새로 산 작물은 밭이 6개보다 적을 때만 자동으로,
+    1,000타당 코인과 뽑기 코인은 밭 작물로만. 불러오기 정리(목록이 아님·글자가 아님·7개·겹침·가지지 않은 작물·표에 없는 작물·빈 목록)"""
+    names = ["데이지", "쌀", "보리", "감자", "고구마", "옥수수", "콩", "당근"]
+    farm = farm_with(coins=10 ** 7, exp=60000, auto=True,      # 레벨 10 남짓
+                     crops=[crop(n, 2 if i % 2 else 1, 1 if i == 3 else 0, 5.0 if i == 3 else 0.0)
+                            for i, n in enumerate(reversed(names))])
+    few = marked({"coins": 10 ** 6, "exp": 10 ** 6, "crops": [crop("데이지"), crop("쌀"), crop("보리")], "field": ["보리", "데이지"]})
+    full = marked({"coins": 10 ** 7, "exp": 10 ** 7, "crops": [crop(n) for n in names[:6]], "field": names[:6]})
+    one = marked({"coins": 0, "crops": [crop("데이지"), crop("쌀")], "field": ["쌀"]})
+    steps = [
+        INCOME, GCOINS(), C(80), C(200), AUTO,
+        FIELD("콩"), FIELD("데이지"), FIELD("콩"), FIELD("감자"), FIELD("당근"), FIELD("무"), FIELD("구아바"),
+        C(150), INCOME, GCOINS(), REMOTE(presses=333), BASKET,
+        {"op": "load", "total": 0, "data": few}, B("crop", "감자"), INCOME,
+        {"op": "load", "total": 0, "data": full}, B("crop", "콩"), INCOME, C(90),
+        {"op": "load", "total": 0, "data": one}, FIELD("쌀"), FIELD("데이지"), FIELD("쌀"), FIELD("쌀"),
+        {"op": "load", "total": 0, "data": marked({"crops": [crop("데이지"), crop("쌀")], "field": "x"})},
+        {"op": "clean", "data": {"crops": [crop("데이지"), crop("쌀")], "field": "x"}},
+        {"op": "clean", "data": {"crops": [crop("데이지"), crop("쌀")], "field": [1, "쌀", None]}},
+        {"op": "clean", "data": {"crops": [crop(n) for n in names], "field": list(reversed(names))[:7]}},
+        {"op": "clean", "data": {"crops": [crop(n) for n in names], "field": ["쌀", "쌀", "콩", "무", "쌀"]}},
+        {"op": "clean", "data": {"crops": [crop("데이지"), crop("구아바"), crop("쌀")], "field": ["구아바"]}},
+        {"op": "clean", "data": {"crops": [crop("구아바"), crop("쌀"), crop("데이지")], "field": []}},
+        {"op": "clean", "data": {"crops": [crop(n) for n in reversed(names)]}},
+        {"op": "season", "n": 2},
+    ]
+    return scene(farm, steps)
+
+
 SCENARIOS = {
     "crops_grow_harvest": crops_grow_harvest,
     "macro_cap": macro_cap,
@@ -819,6 +860,7 @@ SCENARIOS = {
     "farm_quest": farm_quest,
     "quest_counters": quest_counters,
     "farm_rent": farm_rent,
+    "field": field_scene,
 }
 
 
@@ -895,6 +937,10 @@ def apply(game, clock, step):
         return game.rent(step["kind"], step["id"])
     if op == "rent_end":
         return [list(x) for x in game.pop_ended_rent()]
+    if op == "field":
+        return game.toggle_field(step["name"])
+    if op == "income":
+        return game.income_per_1000()
     if op == "look":
         k, i = step["kind"], step["id"]
         return {"owns": game.owns(k, i), "rented": game.rented(k, i), "left": game.rent_left(k, i),

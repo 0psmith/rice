@@ -59,8 +59,8 @@ import uuid
 from dataclasses import dataclass
 
 from ssalmeok.core.balance.levels import level_of
-from ssalmeok.core.farm import (clean_farm_report, fit_counts, fit_life, fit_quest, fit_table, new_arcade, new_basket, new_counts,
-                                new_life, season_of, season_reset)
+from ssalmeok.core.farm import (clean_farm_report, default_field, fit_counts, fit_field, fit_life, fit_quest, fit_table,
+                                new_arcade, new_basket, new_counts, new_life, season_of, season_reset)
 from ssalmeok.core.game import REMOTE_MAX_CLICKS, REMOTE_MAX_GEMS, REMOTE_MAX_PRESSES
 from ssalmeok.net.client import ApiError, AuthError, NetError, OnlineError, eq
 from ssalmeok.net.game import current_season
@@ -166,6 +166,7 @@ def normalize(total, farm):
     fit_life(farm)                              # 평생 누적: 동물은 가진 수 이상 (Game 과 같은 규칙)
     fit_quest(farm)                             # 퀘스트 진행도: 평생 표시는 지금 농장에서 (Game 과 같은 규칙)
     fit_table(farm)                             # 레벨디자인 v1 기록이면 v2 로 옮김 (Game 과 같은 규칙, 이슈 #153)
+    fit_field(farm)                             # 밭: 회수한 작물은 빼고, 없으면 기본값 (Game 과 같은 규칙, 이슈 #217)
     return total, farm
 
 
@@ -187,7 +188,8 @@ def record_hash(total, farm):
     레벨디자인 표 판 번호(table)는 넣지 않습니다: normalize 가 예전 기록을 지금 표로 옮기고 번호를 적으므로 늘 같은 값이고,
     옮기며 회수·환불한 것이 없으면 예전 앱이 만든 해시와 같게 봅니다 (업데이트만 했는데 바뀐 것으로 보지 않게).
     퀘스트 진행도(quest)도 '항목이 없던 기록을 읽은 값'(아직 센 날이 없음 day "", 평생 표시는 지금 농장에서 나온 것뿐)이면 넣지 않습니다.
-    기간제 스킨·효과(rent)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로)."""
+    기간제 스킨·효과(rent)도 비어 있으면 넣지 않습니다 (끝나는 시각이라 시간이 지나도 값은 그대로).
+    밭(field)도 '항목이 없던 기록을 읽은 값'(가진 작물 중 표 순서로 앞의 6개, default_field)이면 넣지 않습니다."""
     total, farm = normalize(total, farm)
     if farm["counts"] == dict(new_counts(), keys=total):
         del farm["counts"]
@@ -204,6 +206,8 @@ def record_hash(total, farm):
         del farm["quest"]
     if not any(farm["rent"].values()):          # 기간제 스킨·효과도 같은 까닭: 비어 있으면 (항목을 모르는 예전 앱과) 같게 봄
         del farm["rent"]
+    if farm["field"] == default_field(farm):    # 밭도 같은 까닭: 기본값이면 (항목을 모르는 예전 앱과) 같게 봄
+        del farm["field"]
     farm.pop("table", None)                     # 표 판 번호: normalize 뒤에는 늘 지금 판이라 뜻이 없음 (예전 앱 해시와 같게)
     text = json.dumps({"total": total, "farm": farm}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

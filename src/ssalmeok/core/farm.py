@@ -76,6 +76,14 @@ id 는 콘텐츠 id 모양, 끝나는 시각은 boost_until 과 같은 규칙. �
 기본으로 돌립니다(Game.pop_ended_rent). 예전 저장 파일(항목 없음)은 빈 것.
 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (boosts 와 같은 알고 있는 빈틈: 기간제로 산 것이 그 앱에서는 사라짐).
 
+'field' [작물 이름, ...] (최대 FIELD_MAX(6)개, 순서 = 밭 순서): 밭에 심은 작물 (이슈 #217). 키 입력·자동 수확·같이 치는 기기 입력은
+밭 작물만 키우고, '1,000타당 코인'(Game.income_per_1000)과 그것으로 정하는 가격(작물 부스트·뽑기 코인)도 밭 작물로만 셉니다.
+밭에서 뺀 작물은 레벨·자라던 진행도·바구니에 담긴 수가 모두 그대로이고 자라지만 않습니다. 가진 작물 이름만 남기고(표에 없는 작물도
+가졌으면 남김: 산 것이 사라지지 않게), 겹친 이름은 빼고, FIELD_MAX 개까지만. 비었거나 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록)
+가진 작물 중 표(CROPS) 순서로 앞의 FIELD_MAX 개입니다 (default_field, fit_field). 밭이 FIELD_MAX 개보다 적으면 새로 얻은 작물이
+자동으로 뒤에 들어갑니다 (Game._give). 전체 초기화(new_farm)는 처음 작물. 이 항목을 모르는 예전 앱은 읽을 때 버립니다
+(알고 있는 빈틈: 그 앱이 다시 올린 기록은 밭이 기본값으로 돌아감).
+
 
 예전 항목 'prestige'(프레스티지 회차·보상, 이슈 #191)는 없앴습니다(이슈 #219). 예전 기록에 있으면 모르는 항목처럼 조용히 버립니다."""
 import math
@@ -114,6 +122,7 @@ RENT_UNTIL_MAX = BOOST_UNTIL_MAX    # 'rent' 끝나는 시각(epoch 초)의 상�
 RENT_LIST = {"skin": "skins", "effect": "effects"}   # 'rent' 의 종류 -> 영구로 가진 목록 칸
 LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 상한은 coins 가 COIN_MAX, gems 가 COUNT_MAX
 LIFE_MAX = {"coins": COIN_MAX, "gems": COUNT_MAX}
+FIELD_MAX = 6                       # 농장 'field': 밭 칸 수 (이슈 #217)
 TABLE_VERSION = 3                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v3, 이슈 #216). 없거나 더 작으면 fit_table 이 옮김
 TABLE_MAX = 10 ** 6                 # 'table' 로 받아 두는 가장 큰 번호 (더 새 판을 쓰는 앱의 기록도 지우지 않게)
 # 옮길 때 보는 새 표 (앱에 든 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
@@ -152,6 +161,26 @@ def fit_crops(farm):
     return changed
 
 
+def default_field(farm):
+    """밭 칸이 없거나 빈 기록의 밭: 가진 작물 중 지금 표(CROPS) 순서로 앞의 FIELD_MAX 개 (표에 없는 작물은 넣지 않음)"""
+    owned = {st.get("id") for st in farm.get("crops", ()) if isinstance(st, dict)}
+    return [c["name"] for c in CROPS if c["name"] in owned][:FIELD_MAX]
+
+
+def fit_field(farm):
+    """농장 'field'(밭)를 지금 작물에 맞춥니다: 가진 작물 이름만, 겹친 것은 빼고, FIELD_MAX 개까지. 비었거나 없으면 default_field.
+    (작물을 회수한 뒤(fit_table)나 불러온 뒤에도 밭이 가진 작물만 가리키게.) farm 을 그 자리에서 고치고 밭 목록을 돌려줍니다."""
+    owned = {st.get("id") for st in farm.get("crops", ()) if isinstance(st, dict)}
+    out = []
+    f = farm.get("field")
+    for name in f if isinstance(f, list) else ():
+        if isinstance(name, str) and name in owned and name not in out:
+            out.append(name)
+    out = out[:FIELD_MAX] or default_field(farm)
+    farm["field"] = out
+    return out
+
+
 def starter_names():
     return [c["name"] for c in CROPS if c["price"] == 0 and c["unlock"] <= 1]
 
@@ -163,7 +192,7 @@ def new_farm():
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
             "arcade": new_arcade(), "basket": new_basket(), "life": new_life(), "boosts": new_boosts(), "quest": new_quest(),
-            "table": TABLE_VERSION, "rent": new_rent()}
+            "table": TABLE_VERSION, "rent": new_rent(), "field": starter_names()[:FIELD_MAX]}
 
 
 def new_boosts():
@@ -782,6 +811,21 @@ def _read_boosts(d, problems):
     return out
 
 
+def _read_field(d, problems):
+    """밭 (이슈 #217). 목록이 아니면 문제 'field' 로 빈 것, 글자가 아닌 칸이 있거나 FIELD_MAX 개를 넘으면 문제 'field'
+    (글자만 남김). 가진 작물인지·겹침·FIELD_MAX 개로 자르기·빈 밭의 기본값은 fit_field 가 맞춥니다."""
+    if "field" not in d:
+        return []
+    v = d["field"]
+    if not isinstance(v, list):
+        problems.append("field")
+        return []
+    names = [x for x in v if isinstance(x, str)]
+    if len(names) != len(v) or len(names) > FIELD_MAX:
+        problems.append("field")
+    return names
+
+
 def _read_rent(d, problems):
     """기간제 {"skin": {id: 끝나는 시각}, "effect": {...}}. 없으면(예전 저장 파일) 빈 것. dict 가 아니면 빈 것으로 하고 problems 에 'rent'.
     종류 칸이 dict 가 아니면 그 칸만 빈 것('rent.<종류>', null 은 없는 것과 같음). id 는 콘텐츠 id 모양(ID_RE)의 글자, 끝나는 시각은
@@ -854,6 +898,8 @@ def clean_farm_report(d):
     farm["boosts"] = _read_boosts(d, problems)      # 진행 중인 부스트 (예전 저장 파일에는 없음: 빈 것)
     farm["quest"] = _read_quest(d, problems)        # 퀘스트 진행도 (예전 저장 파일에는 없음: 기본값. seen 은 fit_quest 가 채움)
     farm["rent"] = rent                             # 기간제 스킨·효과 (이슈 #159)
+    farm["field"] = _read_field(d, problems)        # 밭 (이슈 #217, 예전 저장 파일에는 없음: 가진 작물 중 표 순서로 앞의 6개)
+    fit_field(farm)
     if "table" in d:                                # 레벨디자인 표 판 번호. 없으면(예전 기록) 그대로 없게 둠: fit_table 이 옮김
         t = _whole(d["table"], 1, TABLE_MAX)
         if t is None:

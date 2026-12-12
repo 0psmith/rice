@@ -77,7 +77,7 @@ describe('newFarm', () => {
     expect(Object.keys(f)).toEqual([
       'coins', 'crops', 'auto', 'skins', 'skin', 'effects', 'fonts', 'font', 'gems', 'exp',
       'animals', 'animal_slots', 'animal_on', 'walk_slots', 'walk_on', 'season', 'counts', 'arcade', 'basket', 'life', 'boosts',
-      'quest', 'table', 'rent',
+      'quest', 'table', 'rent', 'field',
     ])
     expect(f).toEqual({
       coins: 0,
@@ -104,6 +104,7 @@ describe('newFarm', () => {
       quest: { day: '', keys0: 0, n: {}, seen: [] },
       table: FARM.TABLE_VERSION,
       rent: { skin: {}, effect: {} },
+      field: [DAISY],
     })
   })
 

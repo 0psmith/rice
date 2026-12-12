@@ -429,6 +429,7 @@ class GachaRatesTest(unittest.TestCase):
         double = self.game(gacha_animal=0.01, gacha_coin=2)
         for g in (base, double):                        # 새 농장 수입 x 1/3 은 최소 10 에 걸리므로 수입을 늘림
             g.farm["crops"].append(dict(new_crop("국화"), level=20))
+            g.farm["field"].append("국화")                  # 밭 작물만 수입에 셈 (이슈 #217)
         self.assertGreater(base.gacha_coins(), 0)
         self.assertAlmostEqual(double.gacha_coins() / base.gacha_coins(), 2, delta=0.2)
         double.gems = 100
@@ -445,6 +446,7 @@ class GachaRatesTest(unittest.TestCase):
         g = self.game()
         self.assertEqual(g.gacha_coins(), 10)                                      # 데이지 1레벨 수입 13.3 x 1/3 = 4.4
         g.farm["crops"].append(dict(new_crop("국화"), level=20))
+        g.farm["field"].append("국화")                      # 밭 작물만 수입에 셈 (이슈 #217)
         self.assertGreater(g.income_per_1000(), 1000)
         self.assertEqual(g.gacha_coins(), round_price(g.income_per_1000() * (1 / 3)))
         self.assertEqual(g.gacha_coins(), 530)                                     # (13.3 + 1,570) / 3 = 527.8

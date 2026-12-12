@@ -38,7 +38,7 @@ def topbar_labels(win):
 
 def mini_labels(win):
     mp = win.mini_page
-    return [mp.total_lbl, mp.lvl_lbl, mp.clock_lbl, mp.up, mp.down]
+    return [mp.total_lbl, mp.lvl_lbl, mp.clock_lbl]
 
 
 class Case(WindowCase):

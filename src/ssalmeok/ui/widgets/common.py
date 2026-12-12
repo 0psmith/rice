@@ -1,8 +1,7 @@
-"""쌀먹 Qt - 작은 공용 부품: 글자·버튼 만들기, 누르는 카드(ClickCard), 색 견본, 숫자 글자, 클릭 가능 표시, 가는 가로 막대"""
+"""쌀먹 Qt - 작은 공용 부품: 글자·버튼 만들기, 누르는 카드(ClickCard), 색 견본, 숫자 글자, 클릭 가능 표시"""
 import math
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QWidget
 
 from ssalmeok.core.fmt import fmt
@@ -234,48 +233,3 @@ class MoneyBox(QWidget):
         text = fmt(n) if self.icon else f"{fmt(n)} {MONEY_NAME[self.kind]}"
         self.label.setText(text + tail)
         set_tip(self.label, full_text(n, " " + MONEY_NAME[self.kind]))
-
-
-class HBar(QWidget):
-    """작물 카드 영역 아래의 가는 가로 막대. 카드가 다 보이면 아무것도 안 그립니다. 끌어서 카드 영역을 움직임."""
-
-    def __init__(self, scrollbar, parent=None):
-        super().__init__(parent)
-        self.sb = scrollbar
-        self.line = QColor("#2f3d27")
-        self.hot = QColor("#9ccc5a")
-        self._grab = 0.0
-        self.setFixedHeight(8)
-        self.setCursor(Qt.PointingHandCursor)
-        scrollbar.valueChanged.connect(self.update)
-        scrollbar.rangeChanged.connect(self.update)
-
-    def set_colors(self, line, hot):
-        self.line = QColor(line)
-        self.hot = QColor(hot)
-        self.update()
-
-    def lohi(self):
-        total = max(1, self.sb.maximum() + self.sb.pageStep())
-        return self.sb.value() / total, (self.sb.value() + self.sb.pageStep()) / total
-
-    def paintEvent(self, e):
-        lo, hi = self.lohi()
-        if hi - lo >= 0.999:
-            return
-        w = max(1, self.width())
-        p = QPainter(self)
-        p.fillRect(0, 2, w, 4, self.line)
-        p.fillRect(int(lo * w), 1, max(1, int((hi - lo) * w)), 6, self.hot)
-        p.end()
-
-    def mousePressEvent(self, e):
-        lo, hi = self.lohi()
-        f = e.position().x() / max(1, self.width())
-        self._grab = (f - lo) if lo <= f <= hi else (hi - lo) / 2      # 막대를 잡았으면 잡은 자리 유지
-        self.mouseMoveEvent(e)
-
-    def mouseMoveEvent(self, e):
-        total = self.sb.maximum() + self.sb.pageStep()
-        f = e.position().x() / max(1, self.width()) - self._grab
-        self.sb.setValue(int(f * total))

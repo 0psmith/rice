@@ -1,4 +1,5 @@
-"""쌀먹 Qt - 작물 카드와 카드 영역(휠/아래 가는 막대로 좌우로 넘김). Tk 버전의 build_cards / refresh_cards 자리입니다.
+"""쌀먹 Qt - 작물 카드와 카드 영역. Tk 버전의 build_cards / refresh_cards 자리입니다.
+카드는 밭 작물(Game.field_crops, 이슈 #217)만 밭 순서로 6장까지 보이고, 6장이 영역에 꼭 맞아 넘기지 않습니다 (휠·가로 막대 없음).
 설정 '작물 칸 투명도'(card_clear, view/cards.py)는 카드 줄 안쪽 판에 따로 입힌 스타일시트(ui.theme.style.card_rule)로
 배경 그림이 있는 스킨에서 카드 바탕을 그만큼 비치게 합니다. 설정 창 슬라이더를 끄는 동안은 저장하지 않고 미리 보여 줍니다(preview_clear).
 매크로 의심 중에는 카드마다 경고 모양(ui/main/macro.py 의 CardOverlay)을 겹치고, 카드 줄의 CardFx 가 흔들림·땀방울을 움직입니다.
@@ -10,7 +11,8 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar, QScrol
 
 from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.fmt import fmt
-from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W, WHEEL_STEP
+from ssalmeok.core.farm import FIELD_MAX
+from ssalmeok.ui.theme.consts import CARD_H, CARD_IMG, CARD_W
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.style import card_rule
 from ssalmeok.ui.main.basket_fx import BasketPop, FullOverlay
@@ -154,7 +156,7 @@ class CropCard(QFrame):
 
 
 class CardStrip(QScrollArea):
-    """작물 카드를 가로로 늘어놓은 영역. 마우스 휠 / 아래 가는 막대로 좌우로 넘깁니다.
+    """작물 카드를 가로로 늘어놓은 영역. 밭 작물 FIELD_MAX(6)장까지라 넘기지 않습니다 (휠은 받아서 버림, 이슈 #217).
     보이는 너비는 NORMAL_W(1008) - 창 테두리 2 - 좌우 여백 24 = 982이고, 카드 6장(6 x 156 + 간격 5 x 8 = 976)에
     좌우 둘레 3씩을 더하면 딱 982라서 6장이 넘치지 않고 정확히 보입니다."""
 
@@ -165,7 +167,7 @@ class CardStrip(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFixedHeight(CARD_H + 8)
-        self.setFocusPolicy(Qt.NoFocus)           # 방향키로 넘기지 않음 (휠·막대로만)
+        self.setFocusPolicy(Qt.NoFocus)           # 방향키로 넘기지 않음
         self.inner = QWidget()
         self.inner.setObjectName("clear")
         self.viewport().setAutoFillBackground(False)
@@ -263,7 +265,7 @@ class CardStrip(QScrollArea):
             c.setParent(None)
             c.deleteLater()
         self.cards = []
-        for st in crops:
+        for st in crops[:FIELD_MAX]:
             card = CropCard(st["id"], on_name_click)
             card.harvest_clicked.connect(on_harvest)
             card.overlay.set_look(*self.look)
@@ -294,11 +296,5 @@ class CardStrip(QScrollArea):
         self._stored = dict(stored)
         return new
 
-    def scroll_units(self, direction):
-        """휠 한 칸: direction -1(왼쪽) / +1(오른쪽)"""
-        sb = self.horizontalScrollBar()
-        sb.setValue(sb.value() + direction * WHEEL_STEP)
-
     def wheelEvent(self, e):
-        self.scroll_units(-1 if e.angleDelta().y() > 0 else 1)
-        e.accept()
+        e.accept()                                # 휠로 넘기지 않음 (밭 6칸이 다 보임, 이슈 #217)

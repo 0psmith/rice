@@ -19,7 +19,7 @@ TABLE_VERSION = wg.TABLE_VERSION
 NAMES = ["crops_grow_harvest", "macro_cap", "suspect", "rates_fraction", "shop_all",
          "round_price_half_even", "gacha", "remote_gems", "season_reset", "unknown_ids",
          "gacha_multi", "gacha_empty_pool", "farm_arcade", "basket_rules", "farm_basket",
-         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent"]
+         "farm_life", "farm_boosts", "farm_table", "farm_quest", "quest_counters", "farm_rent", "field"]
 
 
 def load(name):

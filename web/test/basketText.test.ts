@@ -7,11 +7,15 @@ import { ContentTables, HIDDEN, bundled } from '../src/core/content'
 import { Game } from '../src/core/game'
 import {
   EMPTY_DETAIL,
+  FIELD_EMPTY,
   FULL_NOTE,
   basketHeader,
   basketImage,
   basketRows,
   basketStage,
+  checkState,
+  fieldHead,
+  fieldRows,
   harvestTip,
   levelText,
   rowsSig,
@@ -29,6 +33,9 @@ interface FarmCase {
   stage: string
   rows: unknown[]
   sig: unknown[]
+  field_head: string
+  field_rows: string[]
+  checks: Record<string, unknown>
 }
 
 /** 내장 작물 id 들을 서버에서 숨긴 것처럼 (내장 정보 그대로, status hidden) 합친 표 */
@@ -56,6 +63,7 @@ describe('바구니 글자 (basket.json)', () => {
   it('상수', () => {
     expect(FULL_NOTE).toBe(g.consts.FULL_NOTE)
     expect(EMPTY_DETAIL).toBe(g.consts.EMPTY_DETAIL)
+    expect(FIELD_EMPTY).toBe(g.consts.FIELD_EMPTY)
   })
 
   it('그림 단계', () => {
@@ -88,6 +96,9 @@ describe('바구니 글자 (basket.json)', () => {
       const rows = basketRows(game)
       expect(rows).toEqual(cs.rows)
       expect(rowsSig(rows)).toEqual(cs.sig)
+      expect(fieldHead(game)).toBe(cs.field_head) // 밭 고르기 (이슈 #217)
+      expect(fieldRows(game, rows).map((r) => r.name)).toEqual(cs.field_rows)
+      for (const r of rows) expect(checkState(game, r.name), r.name).toEqual(cs.checks[r.name])
     })
   }
 
