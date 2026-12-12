@@ -376,11 +376,11 @@ export class App {
     this.toastTimer = setTimeout(() => this.toastEl.classList.remove('on'), ms)
   }
 
-  /** 온라인 서비스가 묻는 것 (충돌 고르기 / 새 시즌 안내 / 같이 치는 중 막힌 동작) */
+  /** 온라인 서비스가 묻는 것 (충돌 고르기 / 전체 초기화 안내 / 같이 치는 중 막힌 동작) */
   private ask(kind: AskKind, info: AskInfo): Promise<string | null> {
     if (kind === 'conflict') return this.askConflict(info as ConflictInfo)
     if (kind === 'blocked') return this.askBlocked(info as BlockedInfo)
-    return this.modal({ title: '새 시즌', text: (info as { text: string }).text, buttons: [{ label: '확인', value: 'ok', kind: 'primary' }] })
+    return this.modal({ title: '기록 초기화', text: (info as { text: string }).text, buttons: [{ label: '확인', value: 'ok', kind: 'primary' }] })
   }
 
   private askConflict(info: ConflictInfo): Promise<string | null> {

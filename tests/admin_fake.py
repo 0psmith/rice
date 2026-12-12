@@ -1,7 +1,7 @@
 """관리자 기능 테스트용 가짜 서버: online_fake.FakeCloud 에 관리 RPC 길을 더합니다 (supabase/migrations/20261211000000_admin.sql,
 20261214000000_policy.sql 흉내). game_rates / admin_set_rates(예약: p_at, 90초~30일, 남은 예약 바꾸기, 보내지 않은 칸은 가장 늦은
-예약에서) / admin_policy_status / current_season / admin_start_season / admin_flagged / admin_clear_flag, set_role 의 권한 확인,
-기간 순위의 'season', 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
+예약에서) / admin_policy_status / current_season / admin_full_reset(20270101000000_full_reset.sql) / admin_flagged /
+admin_clear_flag, set_role 의 권한 확인, 기간 순위의 'season'(예전 앱용), 오락실 관리(supabase/migrations/20261216000000_arcade.sql 의 admin_arcade_config / admin_arcade_top /
 admin_arcade_void, 사람별 최고 판 p_per_user 는 20261221000000_arcade_top_per_user.sql.
 사용자용 arcade_* 는 online_fake.FakeCloud), 운영 우편 관리(supabase/migrations/20261222000000_mail.sql 의
 admin_mail_recipients / admin_send_mail / admin_mail_list. 사용자용 mail_inbox / mail_claim 은 online_fake.FakeCloud),
@@ -33,7 +33,7 @@ class AdminCloud(FakeCloud):
         s.on("POST", "/rest/v1/rpc/admin_set_rates", self._set_rates)
         s.on("POST", "/rest/v1/rpc/admin_policy_status", self._policy_status)
         s.on("POST", "/rest/v1/rpc/current_season", self._current_season)
-        s.on("POST", "/rest/v1/rpc/admin_start_season", self._start_season)
+        s.on("POST", "/rest/v1/rpc/admin_full_reset", self._full_reset)
         s.on("POST", "/rest/v1/rpc/admin_flagged", self._flagged)
         s.on("POST", "/rest/v1/rpc/admin_clear_flag", self._clear_flag)
         s.on("POST", "/rest/v1/rpc/set_role", self._set_role_checked)
@@ -170,22 +170,22 @@ class AdminCloud(FakeCloud):
             return 500, {"message": "서버 오류 흉내"}
         return 200, [dict(self.seasons[-1])]
 
-    def _start_season(self, req):
+    def _full_reset(self, req):
+        """admin_full_reset: 관리자·주인, 확인 문구 '전체 초기화', 앱 버전. FakeCloud.full_reset 으로 모두 새로"""
         bad = self._guard(req)
         if bad:
             return bad
         b = req.json() or {}
-        name = str(b.get("p_name") or "").strip()
-        if not 1 <= len(name) <= 40:
-            return err("season_name_invalid")
-        if str(b.get("p_confirm") or "").strip() != name:
-            return err("season_confirm_mismatch")
+        if str(b.get("p_confirm") or "").strip() != "전체 초기화":
+            return err("reset_confirm_mismatch")
         if not b.get("p_min_version"):
             return err("version_invalid")
-        archived = sum(1 for u in self.users.values() if u.get("save"))
-        self.seasons.append({"id": self.seasons[-1]["id"] + 1, "name": name, "started_at": iso()})
-        self.min_version = b["p_min_version"]
-        return 200, {"season": self.seasons[-1]["id"], "name": name, "archived": archived}
+        with self.lock:
+            saves = sum(1 for u in self.users.values() if u.get("save"))
+            sid = self.full_reset()
+            self.min_version = b["p_min_version"]
+            welcome = sum(1 for u in self.users.values() if u.get("profile"))
+        return 200, {"season": sid, "archived": saves, "saves": saves, "welcome": welcome}
 
     def _flagged(self, req):
         bad = self._guard(req)

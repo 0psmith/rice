@@ -1,10 +1,10 @@
-// 서버 정책 맞추기: 배율·예약, 서버 펫, 지금 시즌, 서버 콘텐츠 (파이썬 ui/pet_sync.py 의 PetSync). 로그인과 상관없이 익명으로 읽습니다.
+// 서버 정책 맞추기: 배율·예약, 서버 펫, 지금 초기화 번호, 서버 콘텐츠 (파이썬 ui/pet_sync.py 의 PetSync). 로그인과 상관없이 익명으로 읽습니다.
 // 설계: docs/plans/2026-12-04-정책-예약-적용.md, docs/plans/2026-12-05-웹-버전.md "정책·펫·콘텐츠·배율".
 //
 // 확인:
 //  - start(): 받아 둔 배율·펫·콘텐츠를 바로 반영하고(applyCached) 곧바로 전체를 받습니다. 그 뒤 POLICY_CHECK_MS(1분)마다 정책 번호만
 //    묻고(policy_head), 마지막으로 다 받아 적용한 번호와 다를 때만 전체를 다시 받습니다. 1분 확인 때 새 웹 버전(version.json)도 봅니다.
-//  - 전체: game_policy(지금 배율 + 다음 예약 + 번호 + 서버 시각) -> 펫 행 -> 지금 시즌 -> 콘텐츠 행. 모두 잘 받았을 때만 그 번호를 적습니다.
+//  - 전체: game_policy(지금 배율 + 다음 예약 + 번호 + 서버 시각) -> 펫 행 -> 지금 초기화 번호 -> 콘텐츠 행. 모두 잘 받았을 때만 그 번호를 적습니다.
 //  - 예전 서버(policy_head·game_policy 가 없음, 404 / PGRST202): PET_SYNC_EVERY_MS(5분)마다 전체를 받고 배율은 game_rates 로.
 // 예약 적용 (서버를 부르지 않음): 배율 예약(next.at)과 콘텐츠의 가장 이른 미래 effective_at 중 이른 때에 타이머를 걸고(길어도 DUE_MAX_MS 마다
 //    다시 계산), 그때 받아 둔 값으로 다시 합칩니다. 어느 값을 쓸지는 늘 서버 시각 추정(CLOCK)으로 정합니다.
@@ -53,7 +53,7 @@ export type PolicyChange = 'rates' | 'animals' | 'content' | 'season' | 'version
 export interface PolicyListener {
   /** 로그인했으면 policy_seen(번호) 를 보내고 서버 답, 로그인하지 않았거나 실패하면 null */
   reportPolicy?(version: number): Promise<PolicyHead | null>
-  /** 지금 시즌 번호를 알게 됨 */
+  /** 지금 초기화 번호 번호를 알게 됨 */
   seasonSeen?(season: number): void
   /** 이 웹보다 새 버전이 올라와 있음 */
   newVersion?(version: string): void
@@ -115,7 +115,7 @@ export class PolicySync {
   mode: Mode = 'policy'
   /** 지금 펫 목록 (내장 + 서버). 게임이 있으면 game.animals 도 이것 */
   animals: Animal[] = builtinAnimals()
-  /** 지금 시즌 (모르면 null) */
+  /** 지금 초기화 번호 (모르면 null) */
   season: Season | null = null
   /** 찾은 새 웹 버전 (없으면 null) */
   newVersion: string | null = null
@@ -237,8 +237,8 @@ export class PolicySync {
     return ratesAt(this.policy, this.clock.now())
   }
 
-  /** localStorage 에 받아 둔 배율·예약·서버 시각 차이·펫·콘텐츠를 반영합니다 (네트워크 없음). 시즌 번호는 알리지 않음
-   * (지난번 값이라 지금과 다를 수 있음: 시즌은 로그인한 동기화가 서버에서 직접 봄) */
+  /** localStorage 에 받아 둔 배율·예약·서버 시각 차이·펫·콘텐츠를 반영합니다 (네트워크 없음). 초기화 번호는 알리지 않음
+   * (지난번 값이라 지금과 다를 수 있음: 번호는 로그인한 동기화가 서버에서 직접 봄) */
   applyCached(): void {
     const c = this.loadCache()
     if (c === null) {
@@ -391,7 +391,7 @@ export class PolicySync {
     try {
       season = await currentSeason(this.api)
     } catch {
-      season = null // 시즌을 모르는 서버·이상한 답: 조용히
+      season = null // 번호를 모르는 서버·이상한 답: 조용히
     }
     let content: unknown[] | null = null
     try {

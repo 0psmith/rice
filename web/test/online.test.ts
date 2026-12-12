@@ -313,7 +313,7 @@ describe('고른 답 잃지 않기', () => {
     expect(c.save()?.device_id).toBe('web-1')
   })
 
-  it('새 시즌 안내는 다른 상자(충돌 고르기) 위에 겹쳐 띄우지 않음', async () => {
+  it('초기화 안내는 다른 상자(충돌 고르기) 위에 겹쳐 띄우지 않음', async () => {
     c.srv.users.get('u1')!.save = pcRow(200, { ...newFarm(), coins: 9 }, c.sched.now - LEASE_MS - 60_000)
     c.tab.game.replace(50, { ...newFarm(), coins: 3 })
     let close: (v: string | null) => void = () => {}
@@ -335,10 +335,10 @@ describe('고른 답 잃지 않기', () => {
     // 충돌 상자가 떠 있음 (답을 기다림). 테스트를 한꺼번에 돌려 느릴 때도 있어 뜰 때까지 (최대 2초) 기다림
     for (let i = 0; i < 200 && kinds.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
     expect(kinds).toEqual(['conflict'])
-    // 그 사이 새 시즌 안내가 생김
+    // 그 사이 초기화 안내가 생김
     ;(c.tab.online as unknown as { seasonNotice(d: unknown, reset: boolean): void }).seasonNotice({ season: 2, backup: null }, true)
     expect(kinds).toEqual(['conflict'])
-    expect(c.tab.online.notice).toContain('새 시즌')
+    expect(c.tab.online.notice).toContain('초기화')
     close(null)
     await c.tab.online.idle()
     expect(most).toBe(1)

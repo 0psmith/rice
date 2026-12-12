@@ -429,11 +429,11 @@ def write_export(path, total, settings, farm):
         return f"파일을 쓰지 못했어요 ({e.__class__.__name__})"
 
 
-SEASON_BACKUP = "data.json.season-{}"       # 시즌 초기화 전 기록 (save_dir 안, 끝에 .bak)
+SEASON_BACKUP = "data.json.season-{}"       # 전체 초기화 전 기록 (save_dir 안, 끝에 .bak, 예전 이름 그대로)
 
 
 def season_backup_path(save_dir, season):
-    """시즌 초기화 전 기록을 남길 새 경로: data.json.season-<번호>.bak, 이미 있으면 -2, -3 ... (덮어쓰지 않음)"""
+    """전체 초기화 전 기록을 남길 새 경로: data.json.season-<번호>.bak, 이미 있으면 -2, -3 ... (덮어쓰지 않음)"""
     base = os.path.join(save_dir, SEASON_BACKUP.format(int(season)))
     path, i = base + ".bak", 1
     while os.path.exists(path):
@@ -443,7 +443,7 @@ def season_backup_path(save_dir, season):
 
 
 def write_season_backup(save_dir, season, total, settings, farm):
-    """지난 시즌(season)의 기록을 저장 폴더에 내보내기 모양(설정 > 기록 > 불러오기로 다시 쓸 수 있음)으로 남깁니다.
+    """초기화 번호 season 의 (초기화 전) 기록을 저장 폴더에 내보내기 모양(설정 > 기록 > 불러오기로 다시 쓸 수 있음)으로 남깁니다.
     창 위치 같은 컴퓨터별 설정은 뺍니다. 남긴 경로 (실패하면 OSError)"""
     os.makedirs(save_dir, exist_ok=True)
     path = season_backup_path(save_dir, season)

@@ -77,15 +77,16 @@ update public.saves set total = 2000, farm = '{"coins": 3, "counts": {"keys": "�
 select results_eq($$ select keys_all, clicks_all from public.stats where user_id = 'a1400000-0000-0000-0000-00000000000a' $$,
                   $$ values (2000::bigint, 50000020::bigint) $$, '이상한 counts: 지난 값, 키 입력은 total 이상');
 
--- ---------- 시즌 ----------
--- 새 시즌으로 처음 올린 기록: presses 는 새 total 전부, 클릭은 평생 횟수라 늘어난 만큼만
+-- ---------- 번호가 바뀜 (예전 시즌) ----------
+-- 새 번호로 처음 올린 기록: presses 는 새 total 전부, 클릭은 평생 횟수라 늘어난 만큼만
 update public.saves set farm = '{"coins": 3, "counts": {"keys": 2000, "clicks": 15}}'
  where user_id = 'a1400000-0000-0000-0000-00000000000a';
-select set_config('request.jwt.claims', '{"sub":"a1400000-0000-0000-0000-00000000000a","role":"authenticated"}', true);
-set local role authenticated;
-select is(public.admin_start_season('겨울', '겨울', '2.8.0') ->> 'season', '2', '새 시즌 시작');
-reset role;
-delete from public.app_config where key = 'min_app_version';     -- 시즌 시작이 다시 켠 최소 버전 (이 파일은 버전 없이 올림)
+-- 예전 admin_start_season(20270101000000_full_reset.sql 에서 없앰)이 하던 일을 그대로 흉내 냄: 번호를 올리고 순위 요약의
+-- total 만 0 으로. (전체 초기화는 stats 를 지우므로 30_full_reset 에서 봄. 여기서는 번호가 바뀐 기록의 평생 횟수 셈만 봄)
+insert into public.seasons (id, name) values (2, '초기화 2');
+update public.stats set total = 0, level = 1, updated_at = now(),
+       day_start = (now() at time zone 'Asia/Seoul')::date, day_base = 0, day_allow = 500000;
+select is(private.season_now(), 2, '새 번호 2');
 select results_eq($$ select total, keys_all, clicks_all from public.stats
                      where user_id = 'a1400000-0000-0000-0000-00000000000a' $$,
                   $$ values (0::bigint, 2000::bigint, 50000020::bigint) $$, '새 시즌: total 만 0, 평생 횟수는 그대로');

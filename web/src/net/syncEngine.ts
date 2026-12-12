@@ -146,14 +146,14 @@ export class StoreError extends OnlineError {
   }
 }
 
-/** 새 시즌이 시작돼 서버가 지난 시즌 기록 올리기를 거절함 ('season_changed', 번호가 더 크면 'season_invalid').
- * season: 서버의 지금 시즌 번호 (모르면 null). 부르는 쪽은 켤 때 판단(checkStart)을 한 번 다시 합니다 */
+/** 관리자가 전체 초기화를 해 서버가 지난 번호 기록 올리기를 거절함 ('season_changed', 번호가 더 크면 'season_invalid').
+ * season: 서버의 지금 초기화 번호 번호 (모르면 null). 부르는 쪽은 켤 때 판단(checkStart)을 한 번 다시 합니다 */
 export class SeasonChangedError extends OnlineError {
   constructor(
     readonly season: number | null = null,
     readonly invalid = false,
   ) {
-    super('새 시즌이 시작됐어요. 기록을 새 시즌으로 바꿔서 다시 올릴게요.')
+    super('기록이 초기화됐어요. 새 농장으로 바꿔서 다시 올릴게요.')
   }
 }
 
@@ -202,7 +202,7 @@ export class SyncEngine {
   lastUpload: number | null = null
   /** 마지막으로 '켜 있음'을 새로 한 시각 */
   lastTouch: number | null = null
-  /** 서버의 지금 시즌 번호 (fetchSeason / 거절 응답으로 앎, 모르면 null) */
+  /** 서버의 지금 초기화 번호 번호 (fetchSeason / 거절 응답으로 앎, 모르면 null) */
   season: number | null = null
   /** 서버에 보석 칸(absorbed_gems, 우편함 gems)이 없음 (예전 서버, 한 번 알면 기억) */
   oldGems = false
@@ -516,7 +516,7 @@ export class SyncEngine {
     return isDict(r) ? r : null
   }
 
-  /** 서버의 지금 시즌 번호 (this.season 에도 적음). 시즌을 모르는 서버·이상한 답이면 지난번에 안 값(없으면 null).
+  /** 서버의 지금 초기화 번호 번호 (this.season 에도 적음). 번호를 모르는 서버·이상한 답이면 지난번에 안 값(없으면 null).
    * 서버에 닿지 않으면 NetError 그대로 */
   async fetchSeason(): Promise<number | null> {
     let info = null
@@ -530,7 +530,7 @@ export class SyncEngine {
     return this.season
   }
 
-  /** 지난 시즌 기록을 'season-<번호>' 백업으로 남깁니다. 남긴 이름 (못 남기면 StoreError: 초기화하기 전에 멈춤) */
+  /** 지난 번호 기록을 'season-<번호>' 백업으로 남깁니다. 남긴 이름 (못 남기면 StoreError: 초기화하기 전에 멈춤) */
   seasonBackup(oldSeason: number, total: unknown, farm: unknown): string {
     const [t, f] = this.normalize(total, farm)
     return this.backupOrThrow(`season-${oldSeason}`, t, f)
@@ -541,7 +541,7 @@ export class SyncEngine {
     return this.store.backups()
   }
 
-  /** 새 시즌 안내를 보여 줄지: 이 시즌을 처음 보면 적고 true, 이미 안내했으면 false */
+  /** 초기화 안내를 보여 줄지: 이 번호를 처음 보면 적고 true, 이미 안내했으면 false */
   noteSeason(season: number): boolean {
     if (countOf(this.state.season_notice) >= season) return false
     this.state.season_notice = season
@@ -569,7 +569,7 @@ export class SyncEngine {
 
   // ----- 판단 -----
   /** 켤 때·로그인 직후: [Decision, 서버 행]. 서버 행은 DOWNLOAD/CONFLICT 처리에 그대로 넘깁니다.
-   * 지금 시즌도 읽어 seasonPlan 으로 맞춥니다 (그때 서버 행은 지금 시즌 것으로 바꾼 복사본일 수 있음) */
+   * 지금 초기화 번호도 읽어 seasonPlan 으로 맞춥니다 (그때 서버 행은 지금 초기화 번호 것으로 바꾼 복사본일 수 있음) */
   async checkStart(total: number, farm: unknown, localTime: unknown = null): Promise<[Decision, SyncRow | null]> {
     const uid = this.user()
     this.checkOwner(uid)
@@ -697,7 +697,7 @@ export class SyncEngine {
       absorbed: this.absorbed(),
     }
     if (!this.oldGems) row.absorbed_gems = this.absorbedGems()
-    if (this.season !== null || f.season !== 1) row.season = f.season // 시즌을 아는 서버에만 (예전 서버에는 이 칸이 없음)
+    if (this.season !== null || f.season !== 1) row.season = f.season // 초기화 번호를 아는 서버에만 (예전 서버에는 이 칸이 없음)
     let rows: unknown[]
     try {
       try {
@@ -720,7 +720,7 @@ export class SyncEngine {
         throw this.halted
       }
       if (e instanceof ApiError && e.matches('season_changed', 'season_invalid')) {
-        const cur = countOf(e.details) || null // detail = 지금 시즌 번호
+        const cur = countOf(e.details) || null // detail = 지금 초기화 번호 번호
         if (cur) this.season = cur
         throw new SeasonChangedError(cur, e.matches('season_invalid'))
       }
@@ -755,7 +755,7 @@ export class SyncEngine {
 
   /** 서버 기록을 [total, farm] 으로 받아 동기화 상태를 고칩니다 (화면은 Game.replace 와 저장을 함).
    * server 를 주면 다시 받지 않고 그 행을 씀. 서버 기록이 없으면 null. 반영 위치도 그 기록의 것으로 바꾸고 밀린 몫은 지웁니다.
-   * server 가 seasonPlan 이 지금 시즌으로 바꾼 행(STALE)이면 받은 기록을 바로 다시 올립니다.
+   * server 가 seasonPlan 이 지금 초기화 번호으로 바꾼 행(STALE)이면 받은 기록을 바로 다시 올립니다.
    * 부르는 쪽의 약속: 받은 기록으로 바꿔 끼운 뒤 appliedGems() 를 약속대로 더함 (다시 올릴 때 넣은 밀린 보석, 없으면 0). */
   async download(server?: SyncRow | null): Promise<SyncRecord | null> {
     const uid = this.user()
@@ -772,8 +772,9 @@ export class SyncEngine {
     delete this.state.gems_owed // 부르는 쪽이 서버 기록(그 보석이 들어 있음)으로 바꿔 끼우므로 더할 것이 없음
     this.save()
     this.lastUpload = this.now()
-    // 지난 시즌 기록이면 새 시즌으로 다시 올림 (예전 서버면 밀린 보석은 upload 가 넣음: 부르는 쪽은 appliedGems 를 약속대로 더함)
-    if (row[STALE]) await this.upload(t, f, { checked: row })
+    // 지난 번호 기록이면 새 번호로 다시 올림 (예전 서버면 밀린 보석은 upload 가 넣음: 부르는 쪽은 appliedGems 를 약속대로 더함).
+    // 주 기기가 없는 행(device_id 없음: 관리자 전체 초기화가 비움)도 바로 올려 이 기기를 주 기기로 적음 (파이썬 download 와 같음)
+    if (row[STALE] || !row.device_id) await this.upload(t, f, { checked: row })
     return [t, f]
   }
 
