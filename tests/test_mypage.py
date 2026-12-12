@@ -3,10 +3,12 @@
 친구 농장 보기의 대표 작물·동물(5마리). 내동물·도감·친구 탭은 tests/test_mypage_tabs.py. 가짜 서버(online_fake.FakeCloud)와 임시 저장 폴더만 씁니다.
 환경 변수 SSALMEOK_SHOTS 에 폴더를 주면 창 그림(156-mypage.png, 156-other.png 등)을 저장합니다 (예: .ai/shots)."""
 import os
+import time
 import unittest
 from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from PySide6.QtWidgets import QFrame, QLabel
 from online_fake import KEY, FakeCloud
 from test_net_account import FakeAuth
 from test_online_ui import OnlineUICase, buttons, texts
@@ -17,6 +19,7 @@ from ssalmeok.core.farm import new_crop, new_farm
 from ssalmeok.net.client import ApiError, Client, OnlineError
 from ssalmeok.net.showcase import ANIMALS_MAX, Showcase, check_pick, clean_showcase
 from ssalmeok.ui.theme.consts import MYPAGE_TABS, PICK_TABS
+from ssalmeok.ui.windows.farm_card import FarmCard
 from ssalmeok.view import mypage as M
 from ssalmeok.view.menu import menu_entries
 
@@ -53,15 +56,14 @@ class ViewTest(unittest.TestCase):
 
     def test_stats(self):
         rows = M.stat_rows(rich_farm(), 1234567, 8901)
-        self.assertEqual([r[0] for r in rows], ["총 타자수", "총 마우스 입력", "작물", "동물", "보유 스킨", "보유 효과",
-                                                 "총 코인", "총 보석"])
+        self.assertEqual([r[0] for r in rows], ["총 타자수", "총 마우스 입력", "작물", "동물", "보유 스킨", "보유 효과"])
+        # 총 코인·총 보석은 없앰 (이슈 #220)
         vals = {r[0]: r[1] for r in rows}
         self.assertEqual(vals["총 타자수"], "1.23M회")
         self.assertEqual(vals["총 마우스 입력"], "8,901회")
         self.assertEqual((vals["작물"], vals["동물"], vals["보유 스킨"], vals["보유 효과"]), ("4종", "7종", "3개", "1개"))
-        self.assertEqual((vals["총 코인"], vals["총 보석"]), ("98.77M", "4,321"))
         self.assertIn("1,234,567회", rows[0][2])               # 줄인 숫자는 말풍선에 전체
-        self.assertIn("여태까지 얻은", rows[6][2])
+        self.assertEqual(rows[1][2], "평생 센 클릭")            # 줄이지 않은 숫자는 설명만
 
     def test_max_crops(self):
         f = rich_farm(maxed=2)
@@ -190,8 +192,11 @@ class MyPageWindowTest(OnlineUICase):
         win.menu_panel.buttons["account"].click()
         APP.processEvents()
         self.assertTrue(win.mypage_win is not None and win.mypage_win.isVisible())
-        self.assertIsNone(win.account_win)                       # 계정 창은 [계정]으로
-        buttons(win.mypage_win, "계정")[0].click()
+        self.assertIsNone(win.account_win)
+        self.assertFalse(buttons(win.mypage_win, "계정"))        # 계정은 설정 > 일반으로 옮김 (이슈 #208)
+        win.open_settings()
+        self.assertEqual(win.settings_win.tab, 0)
+        buttons(win.settings_win, "계정")[0].click()
         APP.processEvents()
         self.assertTrue(win.account_win.isVisible())
 
@@ -204,7 +209,7 @@ class MyPageWindowTest(OnlineUICase):
         self.assertIn("내 농장", t)
         self.assertIn(M.level_text(win.game.exp), t)
         self.assertIn("총 타자수 1.23M회", t)
-        self.assertIn("총 보석 4,321", t)
+        self.assertFalse(any(x.startswith(("총 코인", "총 보석")) for x in t))     # 이슈 #220
         self.assertIn(M.LOGIN_NOTE, t)
         self.assertTrue(buttons(w, "계정 창 열기"))
         self.assertFalse(buttons(w, "저장"))
@@ -269,6 +274,35 @@ class MyPageWindowTest(OnlineUICase):
         w.on_changed(frozenset({"money"}))
         self.assertIs(w.stat_lbls["총 타자수"], lbl)
         self.assertEqual(lbl.text(), "총 타자수 22.22M회")
+
+    def test_card_slots_and_zones(self):
+        """내 농장 카드: 대표 동물 5칸이 고르게 나뉘고(빈 칸은 비움, 이슈 #220), 두 구역은 바탕 없이 투명(이슈 #208)"""
+        crop = CROPS[0]["name"]
+        self.cloud.showcases["u1"] = {"crop": crop, "animals": ["tiger", "fox"]}
+        win = self.login_window(rich_farm())
+        win.open_mypage()
+        self.idle()
+        APP.processEvents()
+        card = win.mypage_win.scroll.widget().findChildren(FarmCard)[0]
+        self.assertEqual(len(card.slots), ANIMALS_MAX)
+        filled = [s for s in card.slots if s.findChildren(QLabel)]
+        self.assertEqual(filled, card.slots[:2])               # 고른 2마리는 앞 두 칸, 나머지 셋은 비움
+        widths = {s.width() for s in card.slots}
+        self.assertLessEqual(max(widths) - min(widths), 1)      # 칸 너비가 같음
+        xs = [s.x() for s in card.slots]
+        steps = [b - a for a, b in zip(xs, xs[1:])]
+        self.assertLessEqual(max(steps) - min(steps), 1)        # 간격이 고름
+        for name in ("animalzone", "badgezone"):
+            fr = next(f for f in card.findChildren(QFrame) if f.property("zone") == name)
+            self.assertEqual(fr.objectName(), "clear")          # 바탕 없음 (스타일시트 #clear)
+            self.assertEqual(fr.styleSheet(), "")
+        if SHOTS:                                               # 배경 그림은 백그라운드로 만들어짐 (그림에만 필요)
+            for _ in range(100):
+                if card.background() is not None:
+                    break
+                APP.processEvents()
+                time.sleep(0.02)
+        self.shot(win.mypage_win, "220-card-two-animals")
 
     def test_no_max_crop(self):
         win = self.login_window(rich_farm(maxed=0))

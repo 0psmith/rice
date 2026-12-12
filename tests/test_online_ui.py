@@ -109,9 +109,9 @@ class AccountWindowTest(OnlineUICase):
         self.assertIn(V.PRIVACY_NOTE, t)
         self.assertTrue(any("키를 누른 횟수" in x for x in t))
         self.shot(acc, "account_logged_out")
-        win.open_settings()                                          # 설정 창 일반 탭의 온라인 줄
-        self.assertTrue(buttons(win.settings_win, "계정 창 열기"))
-        self.shot(win.settings_win, "settings_online_row")
+        win.open_settings()                                          # 설정 창 일반 탭 맨 위의 계정 구역 (이슈 #208)
+        self.assertTrue(buttons(win.settings_win, "계정"))
+        self.shot(win.settings_win, "settings_account_section")
 
     def test_login_waiting_and_cancel(self):
         win = self.window()

@@ -63,27 +63,20 @@ def max_crops(farm):
 
 
 def stat_rows(farm, keys, clicks):
-    """통계 줄: [(이름, 보이는 값, 말풍선)]. 말풍선은 줄인 숫자(1.2M 등)의 전체 값이나 설명"""
-    life = farm.get("life") if isinstance(farm.get("life"), dict) else {}
-
-    def num(n, unit=""):
-        n = max(0, int(n or 0))
-        return fmt(n) + unit, (f"{n:,}{unit}" if fmt(n) != f"{n:,}" else "")
-
+    """통계 줄 (두 열로 세 줄): [(이름, 보이는 값, 말풍선)]. 말풍선은 줄인 숫자(1.2M 등)의 전체 값이나 설명.
+    총 코인·총 보석은 없앰 (이슈 #220)"""
     rows = []
-    for name, n, unit, tip in (("총 타자수", keys, "회", "평생 센 키 입력"),
-                               ("총 마우스 입력", clicks, "회", "평생 센 클릭"),
-                               ("총 코인", life.get("coins"), "", "여태까지 얻은 코인 (쓴 것도 셈해요)"),
-                               ("총 보석", life.get("gems"), "", "여태까지 얻은 보석 (쓴 것도 셈해요)")):
-        text, full = num(n, unit)
-        rows.append((name, text, f"{full} · {tip}" if full else tip))
+    for name, n, tip in (("총 타자수", keys, "평생 센 키 입력"), ("총 마우스 입력", clicks, "평생 센 클릭")):
+        n = max(0, int(n or 0))
+        text, full = fmt(n) + "회", f"{n:,}회"
+        rows.append((name, text, f"{full} · {tip}" if fmt(n) != f"{n:,}" else tip))
     crops = len(known_crops(farm))
     skins = len(set(farm.get("skins") or []))
     effects = len(set(farm.get("effects") or []))
-    rows[2:2] = [("작물", f"{crops}종", "가진 작물 수"),
-                 ("동물", f"{len(owned_animals(farm))}종", "가진 동물 종류 수"),
-                 ("보유 스킨", f"{skins}개", "가진 스킨 수 (기본 스킨 포함)"),
-                 ("보유 효과", f"{effects}개", "상점에서 산 효과 수")]
+    rows += [("작물", f"{crops}종", "가진 작물 수"),
+             ("동물", f"{len(owned_animals(farm))}종", "가진 동물 종류 수"),
+             ("보유 스킨", f"{skins}개", "가진 스킨 수 (기본 스킨 포함)"),
+             ("보유 효과", f"{effects}개", "상점에서 산 효과 수")]
     return rows
 
 
