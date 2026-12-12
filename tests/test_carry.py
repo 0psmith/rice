@@ -10,6 +10,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import ssalmeok.storage.save as store  # noqa: E402
+from ssalmeok.core.balance.boosts import RETIRED_LEVEL_BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
@@ -140,7 +141,7 @@ class ControllerCarryTest(CarryBase):
     def test_round_trip_through_files(self):
         old, oc = self.make_ctl(start=100.0)
         old.buy("boost", "b2")                                  # 30분
-        old.buy_level_boost(2)                                  # 5분
+        old.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])                                  # 5분
         oc.t += 600                                             # 10분 뒤: 작물 20분, 레벨은 이미 끝남
         self.assertTrue(old.write_carry())
         self.assertEqual(old.game.carry_state().keys(), {"crop"})
@@ -161,7 +162,7 @@ class ControllerCarryTest(CarryBase):
     def test_both_boosts_restored(self):
         old, oc = self.make_ctl()
         old.buy("boost", "b2")
-        old.buy_level_boost(2)
+        old.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         self.assertTrue(old.write_carry())
         new, _ = self.make_ctl()
         self.assertEqual(sorted(new.restore_carry(os.getpid())), ["crop", "level"])
@@ -173,10 +174,8 @@ class ControllerCarryTest(CarryBase):
         new, nc = self.make_ctl(start=500.0)
         self.assertEqual(sorted(new.restore_carry(os.getpid())), ["crop", "level"])
         self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (5, 5))
-        self.assertEqual(new.buy_level_boost(2), "blocked")                # 켜진 5배가 끝날 때까지는 2배 못 삼
         nc.t += 150
         self.assertEqual((new.game.boost_mult(), new.game.lvl_mult()), (1, 1))
-        self.assertEqual(new.buy_level_boost(2), "ok")
         self.assertFalse(new.buy("boost", "b5"))                           # 다시 살 수는 없음
 
     def test_pid_mismatch_gives_no_boost(self):

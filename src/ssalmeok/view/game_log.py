@@ -32,7 +32,7 @@ ITEM_NAMES = {
     "crop": "작물", "level": "레벨업", "auto": "자동 수확", "basket": "바구니 칸", "skin": "스킨", "effect": "효과", "font": "글꼴",
     "boost": "작물 부스트", "lboost": "레벨 부스터", "slot": "동물 칸", "walk_slot": "걷는 동물 칸", "nickname": "닉네임 바꾸기",
 }
-WHY_NAMES = {"owned": "이미 가짐", "max": "최대", "unknown": "모르는 물건"}
+WHY_NAMES = {"owned": "이미 가짐", "max": "최대", "unknown": "모르는 물건", "retired": "받을 수 없음"}
 
 
 def device_text(r):

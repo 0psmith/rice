@@ -12,7 +12,7 @@ from test_net_account import FakeAuth
 from ssalmeok.core.animals import ANIMALS
 from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
 from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_STEP
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.crops import CROPS
 from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 from ssalmeok.core.farm import new_farm
@@ -94,14 +94,14 @@ class GrantTest(unittest.TestCase):
 
     def test_boosts_start_extend_and_busy(self):
         b = BOOSTS[0]
-        res = self.g.grant([it("boost", b["id"], 2), it("lboost", str(LEVEL_BOOSTS[0]["mult"]), 3)])
-        self.assertEqual([r["got"] for r in res], [2, 3])
+        res = self.g.grant([it("boost", b["id"], 2), it("lboost", str(RETIRED_LEVEL_BOOSTS[0]["mult"]), 3)])
+        self.assertEqual([(r["got"], r["why"]) for r in res], [(2, None), (0, "retired")])   # 레벨 부스터는 더 주지 않음 (이슈 #215)
         self.assertAlmostEqual(self.g.boost_left("crop"), 2 * b["secs"], delta=1)
-        self.assertAlmostEqual(self.g.boost_left("level"), 3 * LEVEL_BOOSTS[0]["secs"], delta=1)
+        self.assertEqual(self.g.boost_left("level"), 0)
         self.g.boost = {"id": "other", "mult": 3, "until": self.g.mono() + 60}   # 다른 부스트가 켜져 있으면
         self.assertEqual(self.g.grant([it("boost", b["id"])])[0]["why"], "busy")
         self.assertEqual(self.g.grant([it("boost", "b5")])[0]["why"], "unknown")     # 없앤 부스트는 못 줌
-        self.assertEqual(self.g.grant([it("lboost", "5")])[0]["why"], "unknown")
+        self.assertEqual(self.g.grant([it("lboost", "5")])[0]["why"], "retired")           # 레벨 부스터는 어느 배수든 받을 수 없음 (이슈 #215)
 
     def test_bad_rows(self):
         res = self.g.grant([it("car", "x"), it("animal", "cat", 0), it("animal", "cat", 101), it("animal", "Bad Id"),

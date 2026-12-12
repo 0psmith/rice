@@ -4,7 +4,7 @@
 import copy
 import unittest
 
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.farm import clean_farm_report, new_farm, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net.sync import record_hash
@@ -42,8 +42,8 @@ class BoostFarmTest(unittest.TestCase):
         b = BOOSTS[0]
         self.assertTrue(g.buy("boost", b["id"]))
         self.assertEqual(g.farm["boosts"], {"crop": {"id": b["id"], "until": int(T0 + b["secs"])}})
-        lb = LEVEL_BOOSTS[0]
-        self.assertEqual(g.buy_level_boost(lb["mult"]), "ok")
+        lb = RETIRED_LEVEL_BOOSTS[0]
+        g.start_level_boost(lb)                          # 레벨 부스터는 팔지 않음 (이슈 #215): 켜 두면 같은 칸에 적힘
         self.assertEqual(g.farm["boosts"]["level"], {"mult": lb["mult"], "until": int(T0 + lb["secs"])})
 
     def test_field_stable_while_running(self):
