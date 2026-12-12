@@ -336,6 +336,9 @@ SHOP_CASES = [
     # 기간이 끝난 기록을 읽음: 칸은 남아도 안 가진 것, 고른 스킨은 화면에서 기본
     ("rent_ended", _farm(coins=20000, skin="pink", rent={"skin": {"pink": 5}, "effect": {"rain": 5}}), 0,
      [{"op": "wait", "secs": 60.0}], [], None),
+    # 얻은 순서가 표와 다른 기록 (이슈 #212): 고구마를 감자보다 먼저 얻어도 레벨업 탭은 감자 다음 고구마
+    ("crop_order", _farm(coins=10 ** 6, exp=LEVELS[29], crops=[_crop("데이지", 2), _crop("고구마", 1), _crop("감자", 3)]),
+     LEVELS[29], [], [], None),
 ]
 
 

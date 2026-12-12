@@ -389,10 +389,13 @@ export function markDev(farm: Farm, kind: DevMark): boolean {
 
 // ---------- 작물 표 ----------
 
-/** 농장 작물 중 지금 표에 있는 것만 (보이고 자라는 작물). 표에 없는 작물은 기록에만 남아 있음 */
+/** 농장 작물 중 지금 표에 있는 것만 (보이고 자라는 작물), 작물 표 순서. 표에 없는 작물은 기록에만 남아 있음.
+ * 얻은 순서(farm.crops, 저장 형식)는 그대로 두고 보여 주는 순서만 표 순서로 (이슈 #212, 파이썬 known_crops) */
 export function knownCrops(farm: { crops: CropState[] }, crops: readonly CropLike[] = CROPS): CropState[] {
-  const names = new Set(crops.map((c) => c.name))
-  return farm.crops.filter((st) => names.has(st.id))
+  const order = new Map(crops.map((c, i) => [c.name, i]))
+  return farm.crops
+    .filter((st) => order.has(st.id))
+    .sort((a, b) => (order.get(a.id) as number) - (order.get(b.id) as number))
 }
 
 /** 표가 바뀐 뒤(서버 콘텐츠) 작물 레벨을 표의 최고 레벨 안으로 맞춥니다. 바꾼 게 있으면 true */

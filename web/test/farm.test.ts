@@ -678,6 +678,13 @@ describe('작물 표 (knownCrops / fitCrops)', () => {
     expect(knownCrops(f, [CROPS[0]]).map((c) => c.id)).toEqual([DAISY])
   })
 
+  it('knownCrops: 얻은 순서가 아니라 표 순서, 저장 순서는 그대로 (이슈 #212)', () => {
+    const f = newFarm()
+    f.crops.push(newCrop('고구마'), newCrop('감자'))
+    expect(knownCrops(f, CROPS).map((c) => c.id)).toEqual([DAISY, '감자', '고구마'])
+    expect(f.crops.map((c) => c.id)).toEqual([DAISY, '고구마', '감자'])
+  })
+
   it('fitCrops: 표의 최고 레벨 위는 잘라 맞추고 바뀌었으면 true, 표에 없는 작물은 건드리지 않는다', () => {
     const f = newFarm()
     const rice = CROPS.find((x) => x.name === RICE)!
