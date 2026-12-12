@@ -36,7 +36,7 @@ from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
 from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.cosmetics import EFFECTS, EFFECT_BY_ID, FONTS, FONT_BY_ID, RENT_DAYS, SKINS, SKIN_BY_ID
-from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
+from ssalmeok.core.farm import fit_crops, give_animal, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
 from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
@@ -54,6 +54,7 @@ KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online
 ONLINE = frozenset({"online"})
 PET_PREVIEW = frozenset({"pet_preview"})
 ALL = frozenset({"all"})
+STARTER_ANIMAL = "snail"                    # 기본 동물 달팽이: 서버 펫이라 앱에 없을 수 있어도 id 로 기록에 넣음 (환영 우편과 같은 id)
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
              "boost": {"money"}, "basket": {"money"}}
@@ -723,6 +724,7 @@ class Controller(QObject):
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
+        give_animal(farm, STARTER_ANIMAL)            # 기본 동물 달팽이는 환영 우편으로만 받아 초기화하면 사라졌음 (이슈 #213)
         self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(0, farm, "reset")
         return True

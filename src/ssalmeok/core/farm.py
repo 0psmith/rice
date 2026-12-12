@@ -315,6 +315,16 @@ def fit_life(farm):
     return life
 
 
+def give_animal(farm, aid):
+    """동물 aid 를 한 마리 넣음: 가진 수 +1, 평생 얻은 수(life.animals)도 +1 (늘 가진 수 이상). 새 가진 수.
+    Game.gain_animal 과 기록 초기화 때 기본 동물을 넣는 길(Controller.reset)이 같이 씀. 그림을 아직 못 받은 서버 펫도 id 만 남김"""
+    n = farm["animals"].get(aid, 0) + 1
+    farm["animals"][aid] = n
+    got = farm.setdefault("life", new_life())["animals"]
+    got[aid] = max(got.get(aid, 0) + 1, n)
+    return n
+
+
 def new_basket():
     return {"cap": BASKET_START, "crops": {}}
 

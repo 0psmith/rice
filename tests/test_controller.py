@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QPushButton  # noqa: E402
 import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
-from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.core.farm import clean_farm, give_animal, new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
 from ssalmeok.ui.theme.consts import MYPAGE_TABS, SETTINGS_TABS  # noqa: E402
@@ -162,7 +162,9 @@ class ControllerTest(unittest.TestCase):
         self.take()
         self.ctl.reset()
         self.check({"all"})
-        self.assertEqual(self.game.farm, new_farm())
+        want = new_farm()
+        give_animal(want, "snail")                                   # 초기화한 농장에는 기본 동물 달팽이가 있음 (이슈 #213)
+        self.assertEqual(self.game.farm, want)
         self.assertNotIn("mini_crops", self.settings)
         self.assertIsNone(self.ctl.pv["skin"])
         same = self.settings
@@ -173,6 +175,22 @@ class ControllerTest(unittest.TestCase):
         self.assertIs(self.ctl.settings, same)                       # 같은 dict 를 그대로 씀
         self.assertEqual((self.game.total, self.game.farm["coins"]), (321, 55))
         self.assertEqual((self.settings["show_strip"], self.settings["topmost"]), (False, True))   # 항상 위는 지금 값
+
+    def test_reset_gives_starter_snail(self):
+        """개인 초기화 뒤에도 기본 동물 달팽이 1마리가 남음 (이슈 #213). 그림을 아직 못 받은 서버 펫이어도 id 로 남고,
+        평생 얻은 수에도 세며, 켜 두지는 않음. new_farm() 기본값은 그대로 (새 계정은 환영 우편으로 받음)"""
+        self.assertNotIn("snail", new_farm()["animals"])
+        self.game.farm["animals"].update({"cat": 3, "snail": 2})
+        self.game.farm["animal_on"] = ["cat"]
+        self.ctl.reset()
+        farm = self.game.farm
+        self.assertEqual(farm["animals"], {"snail": 1})
+        self.assertEqual(farm["life"]["animals"], {"snail": 1})
+        self.assertEqual(farm["animal_on"], [])
+        self.assertEqual(clean_farm(farm), farm)                     # 저장 파일 정리가 달팽이를 지우지 않음
+        self.ctl.reset()                                             # 다시 초기화해도 늘 1마리 (쌓이지 않음)
+        self.assertEqual(self.game.farm["animals"], {"snail": 1})
+        self.assertEqual(self.game.farm["life"]["animals"], {"snail": 1})
 
     def test_press_is_batched(self):
         self.ctl.press(5)
