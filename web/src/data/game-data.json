@@ -25552,12 +25552,8 @@
   ],
   "BASKET_STAGES": [
    [
-    0.6,
-    "two_thirds"
-   ],
-   [
-    0.3,
-    "third"
+    0.5,
+    "half"
    ]
   ],
   "BASKET_FULL": "full",
