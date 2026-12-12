@@ -20,7 +20,7 @@ from ssalmeok.core.balance.macro import CLEAR_SECONDS, FAST_RATE, PRESS_CAP, SUS
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates
 from ssalmeok.core.content import ID_RE as _ID_RE, rent_price_of, sellable
 from ssalmeok.core.farm import (RENT_LIST, RENT_UNTIL_MAX, boost_until, fit_arcade, fit_basket, fit_boosts, fit_counts,
-                                fit_life, fit_quest, fit_rent, fit_table, known_crops, look_skin, new_crop, new_farm,
+                                fit_life, fit_quest, fit_rent, fit_table, give_animal, known_crops, look_skin, new_crop, new_farm,
                                 owned_looks, rent_active, rent_until)
 from ssalmeok.core.fmt import round_price
 
@@ -202,11 +202,7 @@ class Game:
 
     def gain_animal(self, aid):
         """동물 aid 를 한 마리 얻음 (뽑기·우편·디버그): 가진 수 +1, 평생 얻은 수(life.animals)도 +1 (늘 가진 수 이상). 새 가진 수"""
-        n = self.farm["animals"].get(aid, 0) + 1
-        self.farm["animals"][aid] = n
-        got = self.farm["life"]["animals"]
-        got[aid] = max(got.get(aid, 0) + 1, n)
-        return n
+        return give_animal(self.farm, aid)
 
     # ----- 퀘스트 진행도 (농장 'quest', core/farm.py·core/quest.py) -----
     def quest_today(self):
