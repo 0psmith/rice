@@ -31,7 +31,9 @@ mail_old = True 면 mail_inbox / mail_claim 이 없는 예전 서버 (404).
 p_before, more). log_old / my_log_old = True 면 그 함수가 없는 예전 서버 (404), my_log_fail = (상태, 본문) 이면 my_game_log 를 그 답으로.
 일일 퀘스트·도전과제 (20261231000000_quests.sql 흉내): quest_config / quest_state / quest_claim / quest_ack. 상태: quests (정리한 설정),
 quest_daily {(사용자, 퀘스트 id, 한국 날짜): 받은 줄}, quest_ach {(사용자, 과제 id): upto}, quest_grants [grant 줄], quest_calls (받은 요청 차례),
-quest_fail {RPC 이름: (상태, 본문)}. drop_quests() 는 퀘스트 함수가 없는 예전 서버."""
+quest_fail {RPC 이름: (상태, 본문)}. drop_quests() 는 퀘스트 함수가 없는 예전 서버.
+quest_claim 은 20261231000010_quest_stage.sql 처럼 도전과제를 과제마다 한 단계, p_all 이 참이면 쌓인 단계를 모두 줍니다.
+quest_stage_old = True 면 그 전 서버: p_all 을 보내면 함수를 못 찾고(404 PGRST202), 늘 쌓인 단계를 모두 줌."""
 import datetime
 import hashlib
 import math
@@ -221,6 +223,7 @@ class FakeCloud:
         self.quest_grants = []      # [{id, user_id, gems, detail, delivered_at}]
         self.quest_calls = []       # 받은 요청 (RPC 이름, uid, 본문) 차례대로
         self.quest_fail = {}        # RPC 이름 -> (상태, 본문): 그 답으로 (서버 오류·응답 잃음 흉내)
+        self.quest_stage_old = False    # p_all 이 없는 예전 quest_claim (20261231000010 전)
         for name in ("config", "state", "claim", "ack"):
             s.on("POST", f"/rest/v1/rpc/quest_{name}", getattr(self, f"_quest_{name}"))
         # 서버 콘텐츠 (표 content, 버킷 content)
@@ -1262,10 +1265,10 @@ class FakeCloud:
 
     @staticmethod
     def quest_ach_progress(kind, farm, hint=None):
-        """private.ach_progress: 배경 모음은 least(앱 값, 기본 스킨을 뺀 가진 스킨 수)"""
+        """private.ach_progress: 배경 모음·만렙 찍은 작물 개수는 least(앱 값, 서버가 센 수)"""
         from ssalmeok.core.quest import ach_progress
         p = ach_progress(kind, farm)
-        if kind == "backgrounds" and hint is not None:
+        if kind in ("backgrounds", "crop_max") and hint is not None:
             p = min(int(hint), p)
         return p
 
@@ -1315,6 +1318,9 @@ class FakeCloud:
         a_ids = list(dict.fromkeys(x for x in b.get("p_ach") or [] if x is not None))
         if len(d_ids) + len(a_ids) > 64:
             return err("quest_invalid")
+        if self.quest_stage_old and "p_all" in b:
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.quest_claim"}
+        whole = self.quest_stage_old or b.get("p_all") is True   # 20261231000010_quest_stage.sql: 아니면 과제마다 한 단계
         with self.lock:
             farm, today = self.quest_farm(uid), self.quest_today()
             if farm is None:
@@ -1358,7 +1364,9 @@ class FakeCloud:
                 if ready == 0:
                     refused.append({"id": qid, "why": "claimed" if mx is not None and have >= mx else "not_done"})
                     continue
-                new = max(cur, top * step)
+                if not whole:
+                    ready = 1
+                new = max(cur, (have + ready) * step)
                 self.quest_ach[(uid, qid)] = new
                 total += ready * line["gems"]
                 a_got[qid] = [cur, new]

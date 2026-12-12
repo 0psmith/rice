@@ -150,10 +150,10 @@ reset role;
 select is((select count(*) from public.quest_daily_claims where user_id = 'a2700000-0000-0000-0000-00000000000a'
               and grant_id = current_setting('q.g1')::bigint and day = private.kst_today()), 6::bigint, '받은 일일 줄마다 grant 번호');
 
--- ---------- A: 도전과제 받기 ----------
+-- ---------- A: 도전과제 받기 ([모두 받기]: p_all 참이면 쌓인 단계를 모두, 한 단계씩은 29_quest_stage) ----------
 set local role authenticated;
 select set_config('q.c2', public.quest_claim(null, array['animals', 'backgrounds', 'level', 'auto', 'basket', 'basket_full', 'crop_levels',
-                                                         'zzz'], '{"backgrounds": 1}')::text, true);
+                                                         'zzz'], '{"backgrounds": 1}', true)::text, true);
 select is(current_setting('q.c2')::jsonb -> 'done', '["animals", "level", "basket", "basket_full", "crop_levels"]'::jsonb,
           '동물 12 (10마다), 레벨 25 (10마다), 바구니 2칸, 꽉 채움, 작물 레벨업 6');
 select is(current_setting('q.c2')::jsonb -> 'refused',
