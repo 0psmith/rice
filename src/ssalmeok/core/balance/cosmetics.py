@@ -75,6 +75,7 @@ SKINS = [
 # 코인으로 사면 기본·미니 화면 모두에 적용되고, 설정에서 효과마다 켜고 끕니다. fps = 초당 프레임 수.
 # group = 같이 켤 수 없는 묶음 (같은 group은 하나만 켜짐. 저장된 선택과 이어지도록 이름은 "weather" 그대로 모든 효과가 씀),
 # folder = 그림 폴더 이름 (effects\<folder>, 없으면 group)
+# thumb_frame = 목록·도감 썸네일에 쓸 시트 프레임 번호 (선택, 1부터, 없으면 1. core/content.py)
 EFFECT_PRICE = 5000
 EFFECTS = [
     {"id": "rain", "name": "비 효과", "group": "weather", "price": EFFECT_PRICE, "fps": 8},

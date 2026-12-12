@@ -23278,6 +23278,7 @@
     "name": "기본 녹색",
     "price": 0,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#141a10",
      "PANEL": "#1d2618",
@@ -23301,6 +23302,7 @@
     "name": "바다 파랑",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#0f1722",
      "PANEL": "#172236",
@@ -23324,6 +23326,7 @@
     "name": "벚꽃 분홍",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#22141b",
      "PANEL": "#321d28",
@@ -23347,6 +23350,7 @@
     "name": "밝은 바다 파랑",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#eef4fb",
      "PANEL": "#ffffff",
@@ -23370,6 +23374,7 @@
     "name": "밝은 종이",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#f4f1e8",
      "PANEL": "#ffffff",
@@ -23393,6 +23398,7 @@
     "name": "밝은 벚꽃 분홍",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#fbeef2",
      "PANEL": "#ffffff",
@@ -23416,6 +23422,7 @@
     "name": "병아리 노랑",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#1c1708",
      "PANEL": "#2a2310",
@@ -23439,6 +23446,7 @@
     "name": "레몬",
     "price": 1000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#fff9d6",
      "PANEL": "#fffdf0",
@@ -23462,6 +23470,7 @@
     "name": "봄 들판",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#e9f6e2",
      "PANEL": "#ffffff",
@@ -23485,6 +23494,7 @@
     "name": "여름 들판",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#e3f3fb",
      "PANEL": "#ffffff",
@@ -23508,6 +23518,7 @@
     "name": "가을 들판",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#f8ecd4",
      "PANEL": "#fffaf0",
@@ -23531,6 +23542,7 @@
     "name": "겨울 들판",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#eaf1f8",
      "PANEL": "#ffffff",
@@ -23554,6 +23566,7 @@
     "name": "봄 들판 (밤)",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#1b2142",
      "PANEL": "#262f58",
@@ -23577,6 +23590,7 @@
     "name": "여름 들판 (밤)",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#181f3d",
      "PANEL": "#232d56",
@@ -23600,6 +23614,7 @@
     "name": "가을 들판 (밤)",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#1d2140",
      "PANEL": "#292e55",
@@ -23623,6 +23638,7 @@
     "name": "겨울 들판 (밤)",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#1f2845",
      "PANEL": "#2b3760",
@@ -23646,6 +23662,7 @@
     "name": "크리스마스 실외",
     "price": 3000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#141a3a",
      "PANEL": "#1f2a52",
@@ -23669,6 +23686,7 @@
     "name": "크리스마스 실내",
     "price": 3000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#3a1218",
      "PANEL": "#52202a",
@@ -23692,6 +23710,7 @@
     "name": "서재",
     "price": 2000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "colors": {
      "BG": "#f3e6cc",
      "PANEL": "#fffaf0",
@@ -23717,6 +23736,7 @@
     "name": "비 효과",
     "price": 5000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "fps": 8,
     "group": "weather"
    },
@@ -23731,6 +23751,7 @@
     "name": "눈 효과",
     "price": 5000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "fps": 4,
     "group": "weather"
    },
@@ -23745,6 +23766,7 @@
     "name": "큰 광원 효과",
     "price": 5000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "fps": 4,
     "group": "weather"
    },
@@ -23759,6 +23781,7 @@
     "name": "작은 광원 효과",
     "price": 5000,
     "rent_price": 10000,
+    "thumb_frame": 1,
     "fps": 4,
     "group": "weather"
    },
