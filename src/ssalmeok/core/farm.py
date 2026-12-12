@@ -146,8 +146,11 @@ def new_crop(name):
 
 
 def known_crops(farm):
-    """농장 작물 중 지금 표(CROP_BY_NAME)에 있는 것만 (보이고 자라는 작물). 표에 없는 작물은 기록에만 남아 있음"""
-    return [st for st in farm["crops"] if st.get("id") in CROP_BY_NAME]
+    """농장 작물 중 지금 표(CROP_BY_NAME)에 있는 것만 (보이고 자라는 작물), 작물 표(CROPS) 순서. 표에 없는 작물은 기록에만 남아 있음.
+    얻은 순서(농장 'crops' 목록 순서, 저장 형식)는 그대로 두고 보여 주는 순서만 표 순서로 맞춥니다 (이슈 #212: 우편으로 먼저 받은
+    작물·예전 기록·서버 콘텐츠 작물로 얻은 순서가 표 순서와 다를 수 있음)."""
+    order = {c["name"]: i for i, c in enumerate(CROPS)}
+    return sorted((st for st in farm["crops"] if st.get("id") in order), key=lambda st: order[st["id"]])
 
 
 def fit_crops(farm):
