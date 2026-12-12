@@ -1,7 +1,7 @@
 """쌀먹 Qt - 상점 창. 별도 창의 공통 틀(ui.widgets.popup.PopupWindow)을 씁니다.
 탭(새 작물 / 레벨업 / 기능 / 색상 / 배경 / 효과 / 글꼴) 아래에 줄이 카드 모양으로 늘어서고 마우스 휠로 스크롤합니다.
 무엇을 보여 줄지는 view.shop(계산만), 사고 파는 일은 controller(buy / preview / set_skin / set_font,
-기능 탭의 보석 줄은 buy_level_boost / buy_slot)가 맡고,
+기능 탭의 보석 줄은 buy_slot)가 맡고,
 이 창은 controller.changed 를 받아 다시 그립니다.
 배경 탭의 스킨 썸네일은 백그라운드에서 만들고(ui/theme/thumbs.py), 처음 만드는 동안은 그 자리에 스피너를 보입니다 (이슈 #198).
 스킨·효과 줄의 [구매]는 기간제로도 살 수 있으면(줄의 rent) 기간제(7일)/영구 고르기 상자(ask_term)를 먼저 띄웁니다 (이슈 #159)."""
@@ -35,7 +35,7 @@ class ShopWindow(PopupWindow):
         self._flash_token = 0
         self._to_top = False
         self.head_lay.setContentsMargins(14, 12, 10, 8)
-        self.gem_box = MoneyBox("gem", "gem")       # 기능 탭의 레벨 부스터·동물 칸은 보석으로 삼
+        self.gem_box = MoneyBox("gem", "gem")       # 기능 탭의 동물 칸은 보석으로 삼
         self.add_head_widget(self.gem_box)
         self.coin_box = MoneyBox("coin", "coin")
         self.add_head_widget(self.coin_box)
@@ -213,9 +213,7 @@ class ShopWindow(PopupWindow):
     def press_buy(self, act, arg):
         """구매 버튼: 반짝일 줄을 먼저 적어 두고 삽니다 (산 뒤 한 번 다시 그릴 때 반짝임)."""
         self.bought(act, arg)
-        if act == "lboost":                          # 보석 줄은 예전 뽑기 > 기능 탭과 같은 controller 동작
-            ok = self.ctl.buy_level_boost(arg) == "ok"    # 'blocked' 다른 배수가 켜져 있음
-        elif act in ("slot", "walk_slot"):
+        if act in ("slot", "walk_slot"):
             ok = self.ctl.buy_slot(act == "walk_slot")
         elif act in ("skin", "effect") and self.game.rent_price(act, arg) is not None:
             term = self.ask_term(act, arg)           # 기간제(7일) / 영구 고르기 (이슈 #159)

@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { webLock } from '../src/app/online'
 import { Session } from '../src/app/session'
 import { type Farm, newFarm } from '../src/core/farm'
-import { LEVEL_BOOSTS } from '../src/core/game'
 import { ServerClock } from '../src/net/clock'
 import {
   GAME_LOG,
@@ -247,11 +246,10 @@ describe('주 기기면', () => {
     const g = t.s.game
     g.farm.coins = 1_000_000
     g.gems = 1000
-    // 사기: 코인 (자동 수확), 보석 (레벨 부스터, 동물 칸)
+    // 사기: 코인 (자동 수확), 보석 (동물 칸 두 가지)
     expect(t.s.buy('auto', null)).toBe(true)
-    const lb = LEVEL_BOOSTS[0]
-    expect(t.s.buy('lboost', lb.mult)).toBe(true)
     expect(t.s.buy('slot', null)).toBe(true)
+    expect(t.s.buy('walk_slot', null)).toBe(true)
     // 뽑기 1회, 10연속
     const one = t.s.pull(1)
     const ten = t.s.pull(10)
@@ -289,8 +287,8 @@ describe('주 기기면', () => {
     }
     expect(new Set(rows.map((r) => r.cid)).size).toBe(rows.length)
     expect(rows[0].data).toEqual({ item: 'auto', id: null, price: expect.any(Number), cur: 'coin', gems: [1000, 1000], coins: [1_000_000, expect.any(Number)] })
-    expect(rows[1].data).toMatchObject({ item: 'lboost', id: String(lb.mult), cur: 'gem', price: lb.gems })
-    expect(rows[2].data).toMatchObject({ item: 'slot', id: '', cur: 'gem' })
+    expect(rows[1].data).toMatchObject({ item: 'slot', id: '', cur: 'gem' })
+    expect(rows[2].data).toMatchObject({ item: 'walk_slot', id: '', cur: 'gem' })
     expect(rows[3].data).toMatchObject({ batch: 1, cost: g.gachaCost() })
     expect((rows[3].data as Row).results).toHaveLength(1)
     expect(rows[4].data).toMatchObject({ batch: 10, cost: g.gachaCost() * 10 })
