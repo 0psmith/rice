@@ -4,14 +4,19 @@
 (총 타자수 | 총 마우스 입력, 작물 | 동물, 보유 스킨 | 보유 효과, 글자는 view.mypage.stat_rows),
 아래 왼쪽 대표 동물 구역(5칸 고정, 고르게 나눔, 빈 칸은 비움), 아래 오른쪽 대표 작물 칸(그림을 크게).
 두 구역은 바탕 없이 투명합니다(배경 그림이 보이게, 이슈 #208). 글자는 테두리 글자(OutlineLabel).
+테두리(이슈 #222): 고른 테두리 그림(서버 콘텐츠 'frame', 462x240 의 정수 배)을 배경 위에 카드 크기로 늘여(가까운 픽셀) 덮어 그립니다.
+테두리가 있으면 글자·그림을 테두리 장식 자리 밖으로 옮깁니다: 위쪽 띠(core/content.py 의 FRAME_BAND, 왼쪽 위 왕관·칭호 자리)에는
+오른쪽 끝 위젯(친구 카드의 [닫기])만 두고 제목 줄은 그 아래로, 둘레는 FRAME_BORDER 만큼 안쪽으로. 테두리 파일이 없으면(모르는 id,
+아직 못 받음) 테두리 없는 카드 그대로입니다.
 글자·숫자는 부른 쪽이 정해서 넘기고, 이 파일은 그리기만 합니다."""
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from ssalmeok.core.content import FRAME_BAND, FRAME_BORDER, FRAME_H
 from ssalmeok.net.showcase import ANIMALS_MAX
 from ssalmeok.ui.theme.consts import HERO_ANIMAL, HERO_BADGE, HERO_H
-from ssalmeok.ui.theme.images import crop_pixmap
+from ssalmeok.ui.theme.images import crop_pixmap, frame_pixmap
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.theme.thumbs import LOADING
@@ -20,6 +25,7 @@ from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.view.online import animal_name
 
 HERO_RADIUS = 8
+FRAME_TOP = 6                           # 테두리가 있을 때 카드 위 여백 (띠는 FRAME_BAND 까지)
 
 
 def animal_still(win, aid, size):
@@ -59,11 +65,20 @@ def zone(name):
 class FarmHero(QFrame):
     """카드 바탕: 스킨 배경 첫 프레임(없으면 바탕색) + 둥근 테두리. 안의 글자·그림은 layout 으로 얹음"""
 
-    def __init__(self, skin_id):
+    def __init__(self, skin_id, frame=None):
         super().__init__()
         self.setObjectName("farmhero")
         self.skin = skin_id
+        self.frame = frame if isinstance(frame, str) and frame else None
         self.setFixedHeight(HERO_H)
+
+    def framed(self):
+        """그릴 테두리 그림이 있는지 (테두리를 골랐고 그 파일이 있음)"""
+        return self.frame is not None and frame_pixmap(self.frame, 1, 1) is not None
+
+    def band(self):
+        """카드 위쪽 띠(테두리 장식 자리)의 화면 높이: 테두리 그림 세로를 카드 높이에 맞춘 비율"""
+        return round(FRAME_BAND * HERO_H / FRAME_H)
 
     def background(self):
         """지금 크기에 맞춘 배경 그림 (첫 프레임만, ART 가 캐시). 없거나 아직 만드는 중이면 None (바탕색으로 그리고,
@@ -93,25 +108,45 @@ class FarmHero(QFrame):
                 p.drawPixmap(0, 0, pm)
             else:
                 p.fillRect(self.rect(), QColor(c["BG"]))
+            fr = frame_pixmap(self.frame, self.width(), self.height()) if self.frame else None
+            if fr is not None:
+                p.drawPixmap(0, 0, fr)              # 테두리: 카드 크기로 늘인 그림 (가까운 픽셀)
             p.setClipping(False)
-            p.setPen(QPen(QColor(c["LINE"]), 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path)
+            if fr is None:                          # 테두리 그림이 있으면 둥근 선은 그리지 않음 (그림이 테두리)
+                p.setPen(QPen(QColor(c["LINE"]), 1))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
         finally:
             p.end()
 
 
 class FarmCard(FarmHero):
     """농장 카드 하나. stats: [(이름, 보이는 값, 말풍선)] (두 열로), animals: 대표 동물 id (5마리까지),
-    crop: 대표 작물 이름(없으면 None), empty: 동물이 없을 때 구역에 보일 글, head: 첫 줄 오른쪽 끝에 넣을 위젯.
-    stat_lbls(이름 -> 글자)·lv_lbl 로 키를 칠 때 글자만 고칠 수 있습니다."""
+    crop: 대표 작물 이름(없으면 None), empty: 동물이 없을 때 구역에 보일 글, head: 첫 줄 오른쪽 끝에 넣을 위젯,
+    frame: 고른 테두리 id (없으면 None). stat_lbls(이름 -> 글자)·lv_lbl 로 키를 칠 때 글자만 고칠 수 있습니다."""
 
-    def __init__(self, win, skin_id, title, level, stats, animals=(), crop=None, crop_tip="", empty="", head=None):
-        super().__init__(skin_id)
+    def __init__(self, win, skin_id, title, level, stats, animals=(), crop=None, crop_tip="", empty="", head=None,
+                 frame=None):
+        super().__init__(skin_id, frame)
         self.stat_lbls = {}
         vl = QVBoxLayout(self)
-        vl.setContentsMargins(14, 10, 14, 10)
         vl.setSpacing(6)
+        if self.framed():                           # 테두리: 위쪽 띠는 장식 자리, 글자는 그 아래·둘레 안쪽 (이슈 #222)
+            side = FRAME_BORDER + 2
+            vl.setContentsMargins(side, FRAME_TOP, side, FRAME_BORDER)
+            strip = clear(QWidget())
+            strip.setFixedHeight(max(0, self.band() - FRAME_TOP - vl.spacing()))
+            sl = QHBoxLayout(strip)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.addStretch(1)
+            if head is not None:
+                sl.addWidget(head, 0, Qt.AlignRight | Qt.AlignTop)
+                head = None
+            vl.addWidget(strip)
+            self.strip = strip
+        else:
+            vl.setContentsMargins(14, 10, 14, 10)
+            self.strip = None
         top = clear(QWidget())
         tl = QHBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)

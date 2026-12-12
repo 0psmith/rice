@@ -1,5 +1,6 @@
 -- 마이페이지 대표 작물·동물 (20261230000000_showcase.sql, 이슈 #156): set_showcase 검사(모양·가진 것), my_showcase,
 -- friend_farm 의 동물 5마리·대표 칸, 권한. 실행: npx supabase test db
+-- 돌려주는 값의 frame 칸은 20270101000030_frame.sql 에서 더함 (테두리, 이슈 #222. 자세한 검사는 33_frame.test.sql)
 begin;
 create extension if not exists pgtap with schema extensions;
 select plan(27);
@@ -36,7 +37,7 @@ set local role authenticated;
 select throws_ok($$ select * from public.showcase $$, '42501', null, '표를 직접 읽을 수 없음 (RPC 로만)');
 
 -- ---------- 대표를 정하기 전 ----------
-select is(public.my_showcase(), '{"crop": null, "animals": []}'::jsonb, '정하지 않았으면 빈 대표');
+select is(public.my_showcase(), '{"crop": null, "animals": [], "frame": null}'::jsonb, '정하지 않았으면 빈 대표');
 select is(jsonb_array_length(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'animals'), 5,
           '대표가 없으면 동물은 앞 5마리만');
 select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'animals', '["ant", "bee", "cat", "dog", "eel"]'::jsonb,
@@ -58,9 +59,9 @@ select throws_ok($$ select public.set_showcase(null, array['old']) $$, 'P0001', 
 select throws_ok($$ select public.set_showcase('딸기', '{}') $$, 'P0001', 'showcase_not_owned', '없는 작물');
 
 -- ---------- 저장·읽기 ----------
-select is(public.set_showcase('쌀', array['fox', 'gnu', 'cat']), '{"crop": "쌀", "animals": ["fox", "gnu", "cat"]}'::jsonb,
+select is(public.set_showcase('쌀', array['fox', 'gnu', 'cat']), '{"crop": "쌀", "animals": ["fox", "gnu", "cat"], "frame": null}'::jsonb,
           '저장하면 저장한 값을 돌려줌');
-select is(public.my_showcase(), '{"crop": "쌀", "animals": ["fox", "gnu", "cat"]}'::jsonb, 'my_showcase 로 읽음');
+select is(public.my_showcase(), '{"crop": "쌀", "animals": ["fox", "gnu", "cat"], "frame": null}'::jsonb, 'my_showcase 로 읽음');
 select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'animals', '["fox", "gnu", "cat"]'::jsonb,
           '대표 동물을 고른 순서로');
 select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'showcase',
@@ -85,7 +86,7 @@ select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'showcas
           '{"crop": null, "crop_level": null, "animals": []}'::jsonb, '없어진 대표는 빼고 보임');
 
 -- ---------- 비우기 ----------
-select is(public.set_showcase(null, '{}'), '{"crop": null, "animals": []}'::jsonb, '둘 다 비우면 정하지 않은 사람');
+select is(public.set_showcase(null, '{}'), '{"crop": null, "animals": [], "frame": null}'::jsonb, '둘 다 비우면 정하지 않은 사람');
 select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'showcase', 'null'::jsonb, '비우면 대표 칸이 다시 null');
 
 -- ---------- 서버 기록 없음 ----------

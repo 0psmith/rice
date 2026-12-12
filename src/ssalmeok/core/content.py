@@ -1,4 +1,4 @@
-"""쌀먹 - 서버 콘텐츠 규칙 (스킨·효과·글꼴·작물, Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
+"""쌀먹 - 서버 콘텐츠 규칙 (스킨·효과·글꼴·작물·테두리, Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
 콘텐츠 규칙은 모두 여기 한 곳에 있습니다. 서버 캐시(net/content.py), 서버에 저장하기(net/content.py 의 ServerContentStore),
 관리 화면, 그림을 불러오는 화면 쪽(ui/theme)이 같이 씁니다.
 
@@ -14,6 +14,10 @@
   숨길 수 없음, 작물 이름(농장 저장 키)은 한 번 정하면 못 바꿈. 서버 값이 이것을 어겨도 합칠 때 지킵니다.
 - 스킨·효과의 선택 칸 thumb_frame(1부터, 없으면 1): 목록·도감 썸네일을 시트의 몇 번째 프레임으로 그릴지 (이슈 #209).
   시트보다 크면 마지막 프레임. 이 칸을 모르는 예전 앱은 validate 가 아는 칸만 읽어서 그냥 무시함.
+- 테두리(frame, 이슈 #222): 마이페이지 내 농장 카드에 덮어 그리는 그림 한 장(칸 'frame'). 내장 테두리는 없고 서버에만 있으며
+  상점에서 팔지 않아 정보는 이름뿐입니다. 그림은 PNG, 가로·세로가 카드 크기 FRAME_W x FRAME_H 의 같은 정수 배(1~FRAME_SCALE_MAX).
+  화면은 그 그림을 지금 카드 크기에 맞춰 도트가 흐려지지 않게(가까운 픽셀) 늘이거나 줄여 그립니다 (ui/windows/farm_card.py).
+  이 kind 를 모르는 예전 앱은 서버 행을 읽지 않고 건너뜁니다 (net/content.py parse_row).
 - 모든 검사 글은 화면에 그대로 보여 줄 수 있는 한국어입니다."""
 import copy
 import json
@@ -28,13 +32,15 @@ from ssalmeok.core.balance.levels import LEVELS
 from ssalmeok.core.petfiles import PetError, gif_info_bytes, png_info_bytes
 from ssalmeok.paths import resource_path
 
-KINDS = ("skin", "effect", "font", "crop")
-KIND_NAMES = {"skin": "스킨", "effect": "효과", "font": "글꼴", "crop": "작물"}
+KINDS = ("skin", "effect", "font", "crop", "frame")
+KIND_NAMES = {"skin": "스킨", "effect": "효과", "font": "글꼴", "crop": "작물", "frame": "테두리"}
 SLOTS = {"skin": ("normal", "mini"), "effect": ("normal", "mini"), "font": ("font",),
-         "crop": ("seed", "growing", "harvest")}
-REQUIRED = {"skin": (), "effect": ("normal", "mini"), "font": ("font",), "crop": ("seed", "growing", "harvest")}
+         "crop": ("seed", "growing", "harvest"), "frame": ("frame",)}
+REQUIRED = {"skin": (), "effect": ("normal", "mini"), "font": ("font",), "crop": ("seed", "growing", "harvest"),
+            "frame": ("frame",)}
 SLOT_NAMES = {"normal": "기본 화면 그림", "mini": "미니 화면 그림", "font": "글꼴 파일",
-              "seed": "씨앗 그림", "growing": "자라는 중 그림", "harvest": "수확 가능 그림"}
+              "seed": "씨앗 그림", "growing": "자라는 중 그림", "harvest": "수확 가능 그림", "frame": "테두리 그림"}
+UNSOLD = ("frame",)                     # 상점에서 팔지 않는 종류: 정보에 가격이 없음 (얻는 길은 도전과제 보상·운영 우편)
 COLOR_KEYS = ("BG", "PANEL", "LINE", "TEXT", "SUB", "GOLD", "HOT", "HOT_HOVER", "ON_HOT")
 PROTECTED = {("skin", _cos.DEFAULT_SKIN), ("font", _cos.DEFAULT_FONT)}     # 숨길 수 없고 가격은 0
 ACTIVE, HIDDEN = "active", "hidden"
@@ -45,6 +51,12 @@ COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 NORMAL_W, NORMAL_H = 1008, 400          # 기본 화면 그림 프레임 (시트는 가로로 이어 붙임)
 MINI_W = MINI_H = 216                   # 미니 화면 그림 프레임
 CROP_IMG_MIN, CROP_IMG_MAX = 16, 128    # 작물 그림 한 변 (정사각형)
+FRAME_W, FRAME_H = 462, 240             # 테두리 그림 한 배 크기 = 마이페이지 내 농장 카드의 설계 크기 (기획 예시 그림과 같음)
+FRAME_SCALE_MAX = 4                     # 테두리 그림은 FRAME_W x FRAME_H 의 1~4 배 (가로·세로 같은 배)
+# 테두리 그림 안의 자리 (한 배 크기 기준). 카드 글자는 이 자리를 피해서 놓입니다 (ui/windows/farm_card.py):
+# 위쪽 FRAME_BAND px 띠는 왼쪽 위 장식(왕관·칭호)이 쓰고, 둘레 FRAME_BORDER px 안쪽에는 글자·그림을 놓지 않습니다.
+FRAME_BAND = 44
+FRAME_BORDER = 14
 MAX_FILE_BYTES = 10 * 1024 * 1024       # 파일 하나 (서버 버킷 한도와 같음)
 MAX_PRICE = 10 ** 12
 MAX_NAME = 40                           # 스킨·효과·글꼴 이름 길이
@@ -77,9 +89,10 @@ SKINS, SKIN_BY_ID = _cos.SKINS, _cos.SKIN_BY_ID
 EFFECTS, EFFECT_BY_ID = _cos.EFFECTS, _cos.EFFECT_BY_ID
 FONTS, FONT_BY_ID = _cos.FONTS, _cos.FONT_BY_ID
 CROPS, CROP_BY_NAME = _crops.CROPS, _crops.CROP_BY_NAME
+FRAMES, FRAME_BY_ID = _cos.FRAMES, _cos.FRAME_BY_ID
 
 _BUILTIN = {"skin": copy.deepcopy(SKINS), "effect": copy.deepcopy(EFFECTS),
-            "font": copy.deepcopy(FONTS), "crop": copy.deepcopy(CROPS)}
+            "font": copy.deepcopy(FONTS), "crop": copy.deepcopy(CROPS), "frame": copy.deepcopy(FRAMES)}
 _server = []                            # 마지막으로 합친 서버 항목 (apply_server 의 인자 모양)
 _generation = 0
 
@@ -180,6 +193,8 @@ def validate(kind, data, id=None):
         return {}, ["정보가 비어 있어요"]
     if kind == "crop":
         clean = _validate_crop(data, errors)
+    elif kind in UNSOLD:                            # 테두리: 이름만 (팔지 않음)
+        clean = {"name": _name(data.get("name"), MAX_NAME, errors)}
     else:
         clean = {"name": _name(data.get("name"), MAX_NAME, errors), "price": _price(data.get("price"), errors)}
         if kind in _cos.RENT_KINDS:                 # 기간제 값 (이슈 #159): 없으면 기본값, 0 이면 기간제로 팔지 않음
@@ -421,6 +436,12 @@ def check_file(kind, slot, info):
         return None if fmt in ("ttf", "otf") else f"{what}: TTF 또는 OTF 글꼴 파일만 쓸 수 있어요"
     if fmt != "png":
         return f"{what}: PNG 파일만 쓸 수 있어요"
+    if kind == "frame":
+        k = w // FRAME_W if w > 0 and w % FRAME_W == 0 else 0
+        if not (1 <= k <= FRAME_SCALE_MAX and h == k * FRAME_H):
+            return (f"{what}: {FRAME_W}x{FRAME_H}px 이거나 그 정수 배(가로·세로 같은 배, {FRAME_SCALE_MAX}배까지)여야 해요 "
+                    f"(지금 {w}x{h}px)")
+        return None
     if kind == "crop":
         if w != h:
             return f"{what}: 정사각형이어야 해요 (지금 {w}x{h}px)"
@@ -464,6 +485,8 @@ def _builtin_files(kind, entry):
     if kind == "font":
         f = entry.get("file")
         return {"font": _first_existing([resource_path(os.path.join(FONT_DIR, f))]) if f else None}
+    if kind == "frame":
+        return {"frame": None}                      # 내장 테두리는 없음 (자리만)
     return {s: _first_existing([resource_path(os.path.join(IMG_DIR, CROP_SLOT_FILE[s].format(c=iid) + ".png"))])
             for s in SLOTS[kind]}
 
@@ -479,6 +502,8 @@ def _entry_data(kind, e):
     if kind == "crop":
         return {"name": e["name"], "unlock": e["unlock"], "price": e["price"], "steps": list(e["steps"]),
                 "levels": [list(x) for x in e["levels"]]}
+    if kind in UNSOLD:
+        return {"name": e["name"]}
     out = {"name": e["name"], "price": e["price"]}
     if kind in _cos.RENT_KINDS:
         out["rent_price"] = e.get("rent_price", _cos.RENT_PRICE)
@@ -592,6 +617,8 @@ def _tables(kind):
         return EFFECTS, EFFECT_BY_ID, "id"
     if kind == "font":
         return FONTS, FONT_BY_ID, "id"
+    if kind == "frame":
+        return FRAMES, FRAME_BY_ID, "id"
     return CROPS, CROP_BY_NAME, "name"
 
 
@@ -683,7 +710,9 @@ def known(kind, id):
 
 
 def sellable(kind, id):
-    """상점에서 팔 수 있는지 (표에 있고 숨기지 않음). 작물은 이름으로 봄"""
+    """상점에서 팔 수 있는지 (표에 있고 숨기지 않음). 작물은 이름으로 봄. 테두리는 팔지 않음"""
+    if kind in UNSOLD:
+        return False
     e = CROP_BY_NAME.get(id) if kind == "crop" else get(kind, id)
     return e is not None and not e.get("hidden")
 

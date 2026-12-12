@@ -84,6 +84,13 @@ id 는 콘텐츠 id 모양, 끝나는 시각은 boost_until 과 같은 규칙. �
 자동으로 뒤에 들어갑니다 (Game._give). 전체 초기화(new_farm)는 처음 작물. 이 항목을 모르는 예전 앱은 읽을 때 버립니다
 (알고 있는 빈틈: 그 앱이 다시 올린 기록은 밭이 기본값으로 돌아감).
 
+'frames' [테두리 id, ...]: 가진 테두리 (이슈 #222, 서버 콘텐츠 kind 'frame'). 상점에서 팔지 않고 운영 우편·도전과제 보상으로만
+얻습니다(Game.grant). 스킨·효과 목록과 같은 규칙(_read_ids): 표에 없는 id 도 콘텐츠 id 모양이면 남기고(서버 테두리를 아직 못 받았어도
+받은 것이 사라지지 않게), 같은 id 는 한 번. 고른 테두리는 농장이 아니라 서버 대표(showcase.frame, net/showcase.py)에 둡니다:
+친구 카드에 보이는 '대표'이고, 서버가 저장할 때 이 목록(saves.farm)으로 가졌는지 확인합니다. 예전 저장 파일(항목 없음)은 빈 목록이고,
+빈 목록이면 동기화 해시(net/sync.py record_hash)에서 뺍니다. 이 항목을 모르는 예전 앱은 읽을 때 버립니다
+(알고 있는 빈틈: 그 앱이 다시 올린 기록에서는 받은 테두리가 사라짐, 게시 뒤 min_app_version 을 올려 막음).
+
 
 예전 항목 'prestige'(프레스티지 회차·보상, 이슈 #191)는 없앴습니다(이슈 #219). 예전 기록에 있으면 모르는 항목처럼 조용히 버립니다."""
 import math
@@ -92,7 +99,8 @@ import re
 from ssalmeok.core.balance import level_design as _design
 from ssalmeok.core.balance.arcade import ARCADE_GEMS_MAX, CLAIMED_KEEP
 from ssalmeok.core.balance.basket import BASKET_LEVEL_MAX, BASKET_MAX, BASKET_SANE_MAX, BASKET_START, BASKET_STEP
-from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, RENT_KINDS, SKIN_BY_ID
+from ssalmeok.core.balance.cosmetics import (DEFAULT_FONT, DEFAULT_SKIN, EFFECT_BY_ID, FONT_BY_ID, FRAME_BY_ID, RENT_KINDS,
+                                             SKIN_BY_ID)
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.gacha import SLOT_MAX, SLOT_START, WALK_SLOT_MAX, WALK_SLOT_START
 from ssalmeok.core.balance.legacy_v1 import LEGACY_BY_NAME, refund_of
@@ -190,7 +198,7 @@ def starter_names():
 
 def new_farm():
     return {"coins": 0, "crops": [new_crop(n) for n in starter_names()], "auto": False,
-            "skins": [DEFAULT_SKIN], "skin": DEFAULT_SKIN, "effects": [],
+            "skins": [DEFAULT_SKIN], "skin": DEFAULT_SKIN, "effects": [], "frames": [],
             "fonts": [DEFAULT_FONT], "font": DEFAULT_FONT, "gems": 0, "exp": 0,
             "animals": {}, "animal_slots": SLOT_START, "animal_on": [],
             "walk_slots": WALK_SLOT_START, "walk_on": [], "season": 1, "counts": new_counts(),
@@ -869,6 +877,7 @@ def clean_farm_report(d):
     fonts = _read_ids(d, "fonts", FONT_BY_ID, [DEFAULT_FONT], problems)   # 예전 저장 파일에는 글꼴 항목이 없어도 됨
     font = d.get("font") if d.get("font") in fonts else DEFAULT_FONT
     effects = _read_ids(d, "effects", EFFECT_BY_ID, [], problems)        # 산 효과 (예전 저장 파일에는 없어도 됨)
+    frames = _read_ids(d, "frames", FRAME_BY_ID, [], problems)           # 받은 테두리 (이슈 #222, 예전 저장 파일에는 없음)
     rent = _read_rent(d, problems)                  # 기간제 스킨·효과 (예전 저장 파일에는 없음: 빈 것)
     for kind, have in (("skin", skins), ("effect", effects)):
         for i in [i for i in rent[kind] if i in have]:
@@ -884,7 +893,7 @@ def clean_farm_report(d):
         problems.append("auto")
         auto = False
     farm = {"coins": read_count(d.get("coins", 0), 0, problems, "coins"), "crops": crops,
-            "auto": bool(auto), "skins": skins, "skin": skin, "effects": effects,
+            "auto": bool(auto), "skins": skins, "skin": skin, "effects": effects, "frames": frames,
             "fonts": fonts, "font": font,
             "gems": read_count(d.get("gems", 0), 0, problems, "gems"),     # 보석 (희귀 재료)
             "exp": read_count(d.get("exp", 0), 0, problems, "exp"),        # 레벨 경험치 (레벨 부스터 때문에 총 타자 수와 따로)

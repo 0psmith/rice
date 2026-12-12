@@ -116,7 +116,8 @@ export interface ParsedRow extends Look {
 
 // ---------- 규칙 (game-data.json 에서) ----------
 
-const KINDS = Object.keys(CONTENT.SLOTS) as Kind[]
+// 웹이 쓰는 종류만 (파이썬의 테두리 'frame' 은 웹이 그리지 않으므로 서버 행을 읽지 않고 건너뜀, 이슈 #222)
+const KINDS: Kind[] = ['skin', 'effect', 'font', 'crop']
 const KIND_NAMES: Record<Kind, string> = { skin: '스킨', effect: '효과', font: '글꼴', crop: '작물' }
 const SLOTS = CONTENT.SLOTS as Record<Kind, readonly string[]>
 const REQUIRED = CONTENT.REQUIRED as Record<Kind, readonly string[]>

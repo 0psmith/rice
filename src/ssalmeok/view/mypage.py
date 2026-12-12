@@ -1,21 +1,25 @@
 """쌀먹 - 마이페이지 창 글자와 고르기 규칙 (화면 없이 계산만, 이슈 #156). 창은 ui/windows/mypage.py.
 - 내 농장 탭: 위 카드의 'Lv.17'·'<닉네임>님의 농장', 통계 줄(my_stats),
-  대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지). (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
+  대표 작물(최고 레벨 작물 중 1개)·대표 동물(가진 것 중 5마리까지)·테두리(가진 것 중 1개, 이슈 #222).
+  (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
 - 대표 선택은 서버에만 저장합니다 (net/showcase.py). 여기서는 고를 수 있는 것과 켜고 끄는 규칙만 정합니다.
 - 다른 사람 농장 보기(순위 창·마이페이지 친구 탭)의 대표 작물·동물 (other_farm, friend_farm 의 showcase 칸)과
   친구 농장 카드(friend_card: 친구의 내 농장 카드와 같은 모양, 이슈 #210).
 - 친구 탭(이슈 #158)의 로그인 안내 글. 도감 탭(이슈 #157)의 칸·글자는 view/collection.py."""
 from ssalmeok.core import animals as animal_list
-from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
+from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN, FRAMES
 from ssalmeok.core.balance.crops import CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.farm import known_crops
 from ssalmeok.core.fmt import fmt
+from ssalmeok.core.content import ID_RE
 from ssalmeok.net.showcase import ANIMALS_MAX, clean_showcase
 from ssalmeok.net.social import clean_card
 
 CROP_NONE = "만렙 작물이 생기면 고를 수 있어요"
 ANIMAL_NONE = "동물이 생기면 고를 수 있어요"
+FRAME_NONE = "테두리를 받으면 고를 수 있어요 (도전과제 보상·운영 우편으로 받아요)"
+FRAME_HEAD = "테두리 1개를 고를 수 있어요"
 LOGIN_NOTE = "로그인하면 대표 작물·동물을 골라 친구에게 보여 줄 수 있어요."
 NEED_PROFILE_NOTE = "닉네임을 정하면 대표 작물·동물을 고를 수 있어요."
 OFFLINE_NOTE = "온라인 기능을 쓸 수 없어서 대표 작물·동물은 고를 수 없어요."
@@ -52,6 +56,19 @@ def owned_animals(farm):
            if isinstance(a, str) and isinstance(n, int) and not isinstance(n, bool) and n >= 1}
     known = [a["id"] for a in animal_list.ANIMALS if a["id"] in ids]
     return known + sorted(ids - set(known))
+
+
+def owned_frames(farm):
+    """가진 테두리 id: 테두리 표(FRAMES) 순서, 표에 없는 id(아직 못 받은 서버 테두리)는 뒤에 id 순"""
+    have = {f for f in farm.get("frames") or [] if isinstance(f, str) and ID_RE.match(f)}
+    known = [f["id"] for f in FRAMES if f["id"] in have]
+    return known + sorted(have - set(known))
+
+
+def frame_name(fid):
+    """테두리 이름 (표에 없으면 id 그대로)"""
+    e = next((f for f in FRAMES if f["id"] == fid), None)
+    return (e or {}).get("name") or str(fid)
 
 
 def crop_top(name):
@@ -97,12 +114,12 @@ def my_stats(game):
 
 
 def empty_pick():
-    return {"crop": None, "animals": []}
+    return {"crop": None, "animals": [], "frame": None}
 
 
 def fit_pick(pick, farm):
-    """대표 선택을 지금 농장에 맞춥니다: 작물은 최고 레벨 작물일 때만, 동물은 가진 것만 (순서 그대로, 5마리까지).
-    pick 이 None 이면 빈 선택"""
+    """대표 선택을 지금 농장에 맞춥니다: 작물은 최고 레벨 작물일 때만, 동물은 가진 것만 (순서 그대로, 5마리까지),
+    테두리는 가진 것일 때만. pick 이 None 이면 빈 선택"""
     pick = pick or {}
     crops = {name for name, _ in max_crops(farm)}
     owned = set(owned_animals(farm))
@@ -111,24 +128,37 @@ def fit_pick(pick, farm):
     for a in pick.get("animals") or []:
         if a in owned and a not in animals:
             animals.append(a)
-    return {"crop": crop, "animals": animals[:ANIMALS_MAX]}
+    frame = pick.get("frame") if pick.get("frame") in set(owned_frames(farm)) else None
+    return {"crop": crop, "animals": animals[:ANIMALS_MAX], "frame": frame}
 
 
 def same_pick(a, b):
     a, b = a or empty_pick(), b or empty_pick()
-    return (a.get("crop") or None) == (b.get("crop") or None) and list(a.get("animals") or []) == list(b.get("animals") or [])
+    return ((a.get("crop") or None) == (b.get("crop") or None) and list(a.get("animals") or []) == list(b.get("animals") or [])
+            and (a.get("frame") or None) == (b.get("frame") or None))
+
+
+def _copy_pick(pick):
+    return {"crop": pick.get("crop"), "animals": list(pick.get("animals") or []), "frame": pick.get("frame")}
 
 
 def toggle_crop(pick, name):
     """대표 작물 칸을 누름: 같은 작물이면 끄고, 아니면 그 작물로 (하나만) -> 새 선택"""
-    out = {"crop": pick.get("crop"), "animals": list(pick.get("animals") or [])}
+    out = _copy_pick(pick)
     out["crop"] = None if out["crop"] == name else name
+    return out
+
+
+def toggle_frame(pick, fid):
+    """테두리 칸을 누름: 같은 테두리면 끄고(테두리 없음), 아니면 그 테두리로 (하나만) -> 새 선택"""
+    out = _copy_pick(pick)
+    out["frame"] = None if out["frame"] == fid else fid
     return out
 
 
 def toggle_animal(pick, aid, limit=ANIMALS_MAX):
     """대표 동물 칸을 누름: 골랐으면 빼고, 아니면 뒤에 더함 -> (새 선택, 안내 글). 이미 limit 마리면 그대로 두고 FULL_NOTE"""
-    out = {"crop": pick.get("crop"), "animals": list(pick.get("animals") or [])}
+    out = _copy_pick(pick)
     if aid in out["animals"]:
         out["animals"].remove(aid)
         return out, ""
@@ -173,14 +203,16 @@ def other_farm(data):
 
 def friend_card(data, nickname):
     """친구 농장 카드(그 친구의 '내 농장' 카드와 같은 모양, 이슈 #210)에 넣을 것 -> {"skin", "title", "level", "stats",
-    "animals", "crop", "crop_tip"}. 서버에 카드 칸이 없으면(예전 서버, net.social.clean_card) None: 화면은 예전 카드.
-    동물은 대표를 정했으면 대표, 아니면 가진 동물 앞 5마리 (other_farm)"""
+    "animals", "crop", "crop_tip", "frame"}. 서버에 카드 칸이 없으면(예전 서버, net.social.clean_card) None: 화면은 예전 카드.
+    동물은 대표를 정했으면 대표, 아니면 가진 동물 앞 5마리 (other_farm). frame 은 그 친구가 고른 테두리 id (지금도 가진 것,
+    서버 friend_farm 의 'frame' 칸, 이슈 #222). 칸이 없는 예전 서버·이상한 값이면 None (테두리 없음)"""
     card = clean_card(data)
     if card is None:
         return None
     show = other_farm(data)
     crop = show["crop"]
     skin = data.get("skin")
+    frame = data.get("frame")
     return {"skin": skin if isinstance(skin, str) and skin else DEFAULT_SKIN,     # 모르는 스킨은 그림 없이 기본 색
             "title": farm_title(nickname or "?"),
             "level": level_label(data.get("level")),
@@ -188,7 +220,8 @@ def friend_card(data, nickname):
                                card["skin_count"], card["effect_count"]),
             "animals": show["animals"],
             "crop": crop,
-            "crop_tip": f"대표 작물: {crop_label(crop, show['crop_level'])}" if crop else ""}
+            "crop_tip": f"대표 작물: {crop_label(crop, show['crop_level'])}" if crop else "",
+            "frame": frame if isinstance(frame, str) and ID_RE.match(frame) else None}
 
 
 def other_animal_head(view):

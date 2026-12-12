@@ -2,7 +2,7 @@
 친구 탭: 닉네임으로 찾아 친구 요청(자동완성), 받은 요청 수락·거절, 보낸 요청 취소, 친구 목록(농장 보기, 끊기).
 예전 친구·순위 창의 '친구' 탭을 옮긴 것이고, 순위 창(ui/windows/social.py)에는 순위만 남았습니다.
 농장 보기는 그 사람이 마이페이지 '내 농장'에서 보는 카드 그대로입니다 (ui/windows/farm_card.py 의 FarmCard, 이슈 #210:
-스킨 배경, 두 칸 요약, 대표 동물·대표 작물. 글자는 view.mypage.friend_card). 대표 동물을 정하지 않았으면 가진 동물 앞 5마리
+스킨 배경, 두 칸 요약, 대표 동물·대표 작물, 고른 테두리(이슈 #222). 글자는 view.mypage.friend_card). 대표 동물을 정하지 않았으면 가진 동물 앞 5마리
 (view.mypage.other_farm). 서버에 카드 칸이 없으면(예전 서버) 예전 요약(레벨·총 입력·스킨·동물 줄, legacy_card).
 로그인 전·온라인 꺼짐·닉네임 전이면 안내와 [계정 창 열기]만. 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
 from PySide6.QtCore import Qt
@@ -37,7 +37,7 @@ def farm_card(win, farm, on_close):
     card = friend_card(farm["data"], farm["nickname"]) if farm["data"] else None
     if card is not None:
         return FarmCard(win, card["skin"], card["title"], card["level"], card["stats"], card["animals"], card["crop"],
-                        card["crop_tip"], head=button("닫기", "ghost", lambda _=False: on_close()))
+                        card["crop_tip"], head=button("닫기", "ghost", lambda _=False: on_close()), frame=card["frame"])
     return legacy_card(win, farm, on_close)
 
 

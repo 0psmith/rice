@@ -5,14 +5,16 @@ from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.arcade import MAIL_ITEM_KINDS, MAIL_ITEM_N_MAX, MAIL_ITEM_NO_ID, MAIL_ITEM_ONE
 from ssalmeok.core.balance.basket import BASKET_STEP
 from ssalmeok.core.balance.boosts import BOOST_BY_ID, BOOSTS, LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
-from ssalmeok.core.balance.cosmetics import EFFECT_BY_ID, EFFECTS, FONT_BY_ID, FONTS, SKIN_BY_ID, SKINS
+from ssalmeok.core.balance.cosmetics import (EFFECT_BY_ID, EFFECTS, FONT_BY_ID, FONTS, FRAME_BY_ID, FRAMES, SKIN_BY_ID,
+                                             SKINS)
 from ssalmeok.core.balance.crops import CROPS
 
 # 종류 이름 (관리 창 고르기 칸 순서도 이 순서)
 KIND_NAMES = {"animal": "동물", "skin": "스킨", "effect": "효과", "font": "글꼴", "crop": "작물", "level": "작물 레벨업",
               "boost": "작물 부스트", "lboost": "레벨 부스터", "auto": "자동 수확", "basket": "바구니 확장",
-              "slot": "화면 안 동물 칸", "walk_slot": "작업표시줄 동물 칸"}
-KIND_ORDER = ["animal", "skin", "effect", "font", "crop", "level", "boost", "lboost", "auto", "basket", "slot", "walk_slot"]
+              "slot": "화면 안 동물 칸", "walk_slot": "작업표시줄 동물 칸", "frame": "테두리"}
+KIND_ORDER = ["animal", "skin", "effect", "frame", "font", "crop", "level", "boost", "lboost", "auto", "basket", "slot",
+              "walk_slot"]
 assert sorted(KIND_ORDER) == sorted(MAIL_ITEM_KINDS)
 # 관리 창에서 새로 고를 수 있는 종류: 없앤 레벨 부스터(이슈 #215)는 뺌. 이미 보낸 우편의 글자·받기 결과에만 남음
 PICK_KINDS = [k for k in KIND_ORDER if k != "lboost"]
@@ -40,6 +42,8 @@ def item_name(kind, id):
         a = EFFECT_BY_ID.get(id)
     elif kind == "font":
         a = FONT_BY_ID.get(id)
+    elif kind == "frame":
+        a = FRAME_BY_ID.get(id)
     elif kind in ("crop", "level"):
         a = _crop(id)
     elif kind == "boost":
@@ -110,6 +114,8 @@ def item_choices(kind):
         return named(EFFECTS)
     if kind == "font":
         return named(FONTS)
+    if kind == "frame":
+        return named(FRAMES)
     if kind in ("crop", "level"):
         return named(CROPS)
     if kind == "boost":
@@ -118,7 +124,7 @@ def item_choices(kind):
 
 
 def has_count(kind):
-    """개수 칸이 의미가 있는 종류인지 (스킨·효과·글꼴·작물·자동 수확은 한 번뿐)"""
+    """개수 칸이 의미가 있는 종류인지 (스킨·효과·글꼴·테두리·작물·자동 수확은 한 번뿐)"""
     return kind in MAIL_ITEM_KINDS and kind not in MAIL_ITEM_ONE
 
 

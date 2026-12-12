@@ -1,5 +1,5 @@
 """쌀먹 - 콘텐츠 관리 창(ui/windows/content/)에 보일 글자와 규칙 (Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
-탭: 스킨 / 효과 / 글꼴 / 작물, 그리고 펫 (펫 탭 화면은 ui/windows/pets 의 것을 그대로 쓰고 여기는 탭 이름과 안내 글만).
+탭: 스킨 / 효과 / 글꼴 / 작물 / 테두리(이슈 #222, 팔지 않아 가격 칸 없음), 그리고 펫 (펫 탭 화면은 ui/windows/pets 의 것을 그대로 쓰고 여기는 탭 이름과 안내 글만).
 목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
 편집기 입력 칸 <-> 종류별 정보(data) 바꾸기, 저장 전 검사(core.content.validate·check_file·missing_slots),
 서버에 보낼 파일 고르기, [저장]·[숨기기] 버튼을 켤지와 그 까닭, 오류를 화면 글로 바꾸기.
@@ -16,10 +16,10 @@ from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
 from ssalmeok.net.content import ContentInvalidError, ContentPermissionError
 from ssalmeok.view.admin import at_text as admin_at_text
 
-TABS = C.KINDS                                          # 콘텐츠 탭 순서 (skin, effect, font, crop)
+TABS = C.KINDS                                          # 콘텐츠 탭 순서 (skin, effect, font, crop, frame)
 TAB_NAMES = [C.KIND_NAMES[k] for k in TABS]
-PET_TAB = "pet"                                         # 다섯째 탭: 펫 (서버 pets 표·버킷, net/pet_store.py. 화면은 ui/windows/pets)
-WINDOW_TABS = tuple(TABS) + (PET_TAB,)                  # 창의 탭 순서 (콘텐츠 넷 + 펫)
+PET_TAB = "pet"                                         # 마지막 탭: 펫 (서버 pets 표·버킷, net/pet_store.py. 화면은 ui/windows/pets)
+WINDOW_TABS = tuple(TABS) + (PET_TAB,)                  # 창의 탭 순서 (콘텐츠 다섯 + 펫)
 WINDOW_TAB_NAMES = TAB_NAMES + ["펫"]
 BUNDLED, SERVER, HIDDEN, PENDING = "내장", "서버", "숨김", "예약"
 
@@ -108,6 +108,7 @@ def price_text(price):
 
 THUMB_HINT = f"1~{C.THUMB_FRAME_MAX} · 목록·도감 작은 그림에 쓸 시트의 몇 번째 프레임 (시트보다 크면 마지막)"   # 편집기 '썸네일 프레임' 칸 옆 글
 RENT_HINT = f"코인 · {RENT_DAYS}일 동안 쓰는 값 (0 이면 기간제로 팔지 않아요)"   # 편집기 '기간제 가격' 칸 옆 글
+FRAME_HOW = "상점에서 팔지 않음 (운영 우편·도전과제 보상으로만)"                  # 테두리 줄 설명
 
 
 def rent_price_text(data):
@@ -144,6 +145,8 @@ def entry_data(kind, e):
     if kind == "crop":
         return {"name": e.get("name", ""), "unlock": e.get("unlock", 1), "price": e.get("price", 0),
                 "steps": list(e.get("steps") or []), "levels": [list(x) for x in e.get("levels") or []]}
+    if kind in C.UNSOLD:                            # 테두리: 이름만
+        return {"name": e.get("name", "")}
     out = {"name": e.get("name", ""), "price": e.get("price", 0)}
     if kind in RENT_KINDS:                          # 기간제 값 (이슈 #159)
         out["rent_price"] = e.get("rent_price", RENT_PRICE)
@@ -231,6 +234,8 @@ def row_title(row):
 def row_desc(row):
     """줄 설명: 'neon · 500코인 · 배경 그림' / 'blueberry · 100코인 · Lv.1 해금 · 레벨 2단계'"""
     kind, d = row["kind"], row["data"]
+    if kind in C.UNSOLD:                            # 테두리: 'gold_rainbow · 우편·도전과제 보상으로만'
+        return " · ".join([row["id"], FRAME_HOW])
     parts = [row["id"], price_text(d.get("price", 0))]
     if kind in RENT_KINDS:
         parts.append(rent_price_text(d))
@@ -268,6 +273,8 @@ def count_text(kind, rows):
 # ---------- 편집기 입력 칸 <-> 정보 ----------
 def new_data(kind):
     """새 항목의 처음 값. 스킨 색은 기본 스킨 색"""
+    if kind in C.UNSOLD:
+        return {"name": ""}
     d = {"name": "", "price": 0}
     if kind in RENT_KINDS:
         d["rent_price"] = RENT_PRICE
@@ -294,6 +301,8 @@ def _s(v):
 def form_from_data(kind, data):
     """정보 -> 편집기 칸 값 (글자 칸은 str, fps·해금 레벨은 int, 배율은 float, 굵게는 bool)"""
     data = data or {}
+    if kind in C.UNSOLD:                            # 테두리: 이름 칸만
+        return {"name": _s(data.get("name"))}
     f = {"name": _s(data.get("name")), "price": _s(data.get("price", 0))}
     if kind in RENT_KINDS:
         f["rent_price"] = _s(data.get("rent_price", RENT_PRICE))
@@ -335,6 +344,8 @@ def parse_int(s):
 
 def data_from_form(kind, f):
     """편집기 칸 값 -> 정보 (검사 전, core.content.validate 에 넘김)"""
+    if kind in C.UNSOLD:
+        return {"name": (f.get("name") or "").strip()}
     d = {"name": (f.get("name") or "").strip(), "price": parse_int(f.get("price"))}
     if kind in RENT_KINDS:
         d["rent_price"] = parse_int(f.get("rent_price"))
@@ -384,9 +395,18 @@ def slot_rule(kind, slot):
         return "TTF 또는 OTF 글꼴 파일"
     if kind == "crop":
         return f"PNG, 정사각형 {C.CROP_IMG_MIN}~{C.CROP_IMG_MAX}px"
+    if kind == "frame":
+        return frame_rule()
     if slot == "normal":
         return f"PNG, 세로 {C.NORMAL_H}px · 가로 {C.NORMAL_W}px의 배수 (프레임을 가로로 이어 붙임)"
     return f"PNG, 세로 {C.MINI_H}px · 가로 {C.MINI_W}px의 배수 (프레임을 가로로 이어 붙임)"
+
+
+def frame_rule():
+    """테두리 그림 칸 아래 안내: 크기와 글자 자리 (이슈 #222)"""
+    return (f"PNG, {C.FRAME_W}×{C.FRAME_H}px 또는 그 정수 배({C.FRAME_SCALE_MAX}배까지, 가로·세로 같은 배). 내 농장 카드에 맞춰 "
+            f"늘여 그려요. 왼쪽 위 장식(왕관·칭호)은 위쪽 {C.FRAME_BAND}px 띠 안에, 테두리는 둘레 {C.FRAME_BORDER}px 안에 그려 주세요 "
+            "(카드 글자는 그 아래·안쪽에 놓여요).")
 
 
 def slot_title(kind, slot):

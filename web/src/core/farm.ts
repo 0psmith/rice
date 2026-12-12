@@ -94,6 +94,8 @@ export interface Farm {
   skins: string[]
   skin: string
   effects: string[]
+  /** 받은 테두리 id (이슈 #222, 파이썬 'frames'). 웹은 테두리를 그리지 않고 기록만 지킴 (지우지 않게) */
+  frames: string[]
   fonts: string[]
   font: string
   gems: number
@@ -298,6 +300,7 @@ export function newFarm(crops: readonly CropLike[] = CROPS): Farm {
     skins: [DEFAULTS.DEFAULT_SKIN],
     skin: DEFAULTS.DEFAULT_SKIN,
     effects: [],
+    frames: [],
     fonts: [DEFAULTS.DEFAULT_FONT],
     font: DEFAULTS.DEFAULT_FONT,
     gems: 0,
@@ -1002,6 +1005,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
   const wantFont = dget(d, 'font')
   const font = typeof wantFont === 'string' && fonts.includes(wantFont) ? wantFont : DEFAULTS.DEFAULT_FONT
   const effects = readIds(d, 'effects', [], problems) // 산 효과 (예전 저장 파일에는 없어도 됨)
+  const frames = readIds(d, 'frames', [], problems) // 받은 테두리 (이슈 #222, 예전 저장 파일에는 없음)
   const rent = readRent(d, problems) // 기간제 스킨·효과 (예전 저장 파일에는 없음: 빈 것)
   for (const k of RENT_KINDS) {
     const perm = k === 'skin' ? skins : effects
@@ -1037,6 +1041,7 @@ export function cleanFarmReport(d: unknown, crops: readonly CropLike[] = CROPS):
     skins,
     skin,
     effects,
+    frames,
     fonts,
     font,
     gems: readCount(dget(d, 'gems', 0), 0, problems, 'gems'), // 보석 (희귀 재료)

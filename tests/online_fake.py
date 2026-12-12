@@ -187,6 +187,7 @@ class FakeCloud:
         # 마이페이지 대표 작물·동물 (supabase/migrations/20261230000000_showcase.sql)
         self.showcases = {}         # uid -> {"crop", "animals"}
         self.showcase_old = False   # 참이면 my_showcase / set_showcase 가 없고 friend_farm 이 예전 모양인 서버
+        self.frame_old = False      # 참이면 테두리(20270101000030_frame.sql) 전 서버: my_showcase 에 frame 칸이 없고 p_frame 을 모름
         self.showcase_calls = []    # 받은 set_showcase 인자
         s.on("POST", "/rest/v1/rpc/my_showcase", self._my_showcase)
         s.on("POST", "/rest/v1/rpc/set_showcase", self._set_showcase)
@@ -689,8 +690,8 @@ class FakeCloud:
 
     # ----- 서버 콘텐츠 -----
     CONTENT_SLOTS = {"skin": ("normal", "mini"), "effect": ("normal", "mini"), "font": ("font",),
-                     "crop": ("seed", "growing", "harvest")}
-    CONTENT_PATH = re.compile(r"^(skin|effect|font|crop)/[a-z0-9_]{1,32}/[a-z0-9_.-]{1,80}\.(png|gif|ttf|otf)$")
+                     "crop": ("seed", "growing", "harvest"), "frame": ("frame",)}
+    CONTENT_PATH = re.compile(r"^(skin|effect|font|crop|frame)/[a-z0-9_]{1,32}/[a-z0-9_.-]{1,80}\.(png|gif|ttf|otf)$")
 
     def content_admin(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -1427,7 +1428,8 @@ class FakeCloud:
         """friend_farm: self.farms 에 넣은 사람만 (아니면 not_friend). showcase_old 가 아니면 20261230000000_showcase.sql 처럼
         동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이).
         회차 prestige 칸은 예전 앱을 위해 서버가 계속 주지만 프레스티지를 없앴으므로 늘 0 (이 앱은 읽지 않음).
-        농장 카드 칸(keys_all·crop_count 등, 20270101000020_friend_card.sql)은 self.farms 에 넣은 그대로 (넣지 않으면 예전 서버)"""
+        농장 카드 칸(keys_all·crop_count 등, 20270101000020_friend_card.sql)은 self.farms 에 넣은 그대로 (넣지 않으면 예전 서버).
+        테두리 frame 칸(20270101000030_frame.sql)은 frame_old 가 아니면 고른 테두리 중 그 사람 서버 기록 frames 에 있는 것"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
@@ -1446,6 +1448,10 @@ class FakeCloud:
             st = next((c for c in farm.get("crops") or [] if isinstance(c, dict) and c.get("id") == sc["crop"]), None)
             out["showcase"] = {"crop": sc["crop"] if st else None, "crop_level": st.get("level") if st else None,
                                "animals": pick}
+        if not self.frame_old:
+            farm = ((self.users.get(other) or {}).get("save") or {}).get("farm") or {}
+            fid = (sc or {}).get("frame")
+            out["frame"] = fid if fid and fid in (farm.get("frames") or []) else None
         out.setdefault("prestige", 0)
         return 200, out
 
@@ -1464,31 +1470,47 @@ class FakeCloud:
         if bad:
             return bad
         sc = self.showcases.get(uid)
-        return 200, {"crop": sc["crop"], "animals": list(sc["animals"])} if sc else {"crop": None, "animals": []}
+        out = {"crop": sc["crop"], "animals": list(sc["animals"])} if sc else {"crop": None, "animals": []}
+        if not self.frame_old:
+            out["frame"] = (sc or {}).get("frame")
+        return 200, out
 
     def _set_showcase(self, req):
-        """set_showcase: 모양(5마리까지, 겹침 없음, id 모양, 작물 1~40자) -> 내 서버 기록(saves.farm)에 있는지 -> 저장. 둘 다 비면 지움"""
+        """set_showcase: 모양(5마리까지, 겹침 없음, id 모양, 작물 1~40자) -> 내 서버 기록(saves.farm)에 있는지 -> 저장. 모두 비면 지움.
+        테두리 p_frame(20270101000030_frame.sql): 보내지 않으면 저장된 것 그대로, '' 이면 없음, 그 밖에는 서버 기록 frames 에 있어야 함.
+        showcases 줄에는 테두리가 있을 때만 "frame" 을 넣음 (테두리를 모르는 테스트가 줄을 그대로 비교하게)"""
         uid, bad = self._showcase_user(req)
         if bad:
             return bad
         b = req.json() or {}
+        if self.frame_old and "p_frame" in b:
+            return 404, {"code": "PGRST202", "message": "Could not find the function public.set_showcase(p_animals, p_crop, p_frame)"}
         crop, animals = b.get("p_crop") or None, list(b.get("p_animals") or [])
-        self.showcase_calls.append({"crop": crop, "animals": animals})
+        call = {"crop": crop, "animals": animals}
+        if "p_frame" in b:
+            call["frame"] = b["p_frame"]
+        self.showcase_calls.append(call)
+        sent = b.get("p_frame")
         if (len(animals) > 5 or len(set(animals)) != len(animals)
                 or any(not isinstance(a, str) or not re.fullmatch(r"[a-z0-9_]{1,32}", a) for a in animals)
-                or (crop is not None and (len(crop) > 40 or not crop.strip()))):
+                or (crop is not None and (len(crop) > 40 or not crop.strip()))
+                or (sent not in (None, "") and not (isinstance(sent, str) and re.fullmatch(r"[a-z0-9_]{1,32}", sent)))):
             return err("showcase_invalid")
-        if crop is None and not animals:
+        frame = (self.showcases.get(uid) or {}).get("frame") if sent is None else (sent or None)
+        tail = {} if self.frame_old else {"frame": frame}
+        if crop is None and not animals and frame is None:
             self.showcases.pop(uid, None)
-            return 200, {"crop": None, "animals": []}
+            return 200, {"crop": None, "animals": [], **tail}
         farm = ((self.users.get(uid) or {}).get("save") or {}).get("farm") or {}
         have = farm.get("animals") or {}
         if any(not isinstance(have.get(a), int) or have.get(a) < 1 for a in animals):
             return err("showcase_not_owned")
         if crop is not None and not any(isinstance(c, dict) and c.get("id") == crop for c in farm.get("crops") or []):
             return err("showcase_not_owned")
-        self.showcases[uid] = {"crop": crop, "animals": animals}
-        return 200, {"crop": crop, "animals": animals}
+        if sent and sent not in (farm.get("frames") or []):
+            return err("showcase_not_owned")
+        self.showcases[uid] = {"crop": crop, "animals": animals, **({"frame": frame} if frame else {})}
+        return 200, {"crop": crop, "animals": animals, **tail}
 
     def _find(self, req):
         q = (req.json() or {}).get("query", "").lower()

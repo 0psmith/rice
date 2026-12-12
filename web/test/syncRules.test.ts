@@ -79,6 +79,14 @@ describe('해시와 요약', () => {
     expect(await recordHash(50, farm({ exp: 50, counts: { keys: 50, clicks: 3 } }))).not.toBe(await recordHash(50, plain))
   })
 
+  it('받은 테두리가 없으면(빈 frames) 해시에 넣지 않음 (파이썬 record_hash, 이슈 #222)', async () => {
+    const f = farm({ exp: 5 })
+    const noFrames = structuredClone(f) as unknown as Record<string, unknown>
+    delete noFrames.frames
+    expect(await recordHash(5, f)).toBe(await recordHash(5, noFrames))
+    expect(await recordHash(5, { ...f, frames: ['rainbow'] })).not.toBe(await recordHash(5, f))
+  })
+
   it('오락실 게임별 셈(by_game)은 해시에서 뺀다 (파이썬 record_hash, test_by_game_not_in_hash)', async () => {
     const f = farm()
     const h = await recordHash(10, f)

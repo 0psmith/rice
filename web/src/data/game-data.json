@@ -6307,6 +6307,9 @@
     "seed",
     "growing",
     "harvest"
+   ],
+   "frame": [
+    "frame"
    ]
   },
   "REQUIRED": {
@@ -6322,6 +6325,9 @@
     "seed",
     "growing",
     "harvest"
+   ],
+   "frame": [
+    "frame"
    ]
   },
   "COLOR_KEYS": [
