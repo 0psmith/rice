@@ -212,9 +212,9 @@ def countdown_text(seconds):
 
 def rules_text(cfg):
     """명예의 전당 안내 한 줄: 주간 1~3등 보상은 게임마다 따로 (서버 설정 값)
-    '주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요'"""
-    prizes = "·".join(_n(cfg.get(k, DEFAULT_CONFIG[k])) for k in BONUS_KEYS)
-    return f"주간 1~3등 보상(보석 {prizes})은 게임마다 따로예요"
+    '매주 1~3등은 게임마다 보상(보석 50/30/15)을 받아요'"""
+    prizes = "/".join(_n(cfg.get(k, DEFAULT_CONFIG[k])) for k in BONUS_KEYS)
+    return f"매주 1~3등은 게임마다 보상(보석 {prizes})을 받아요"
 
 
 def podium_rows(board, nickname=None):

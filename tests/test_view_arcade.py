@@ -131,10 +131,10 @@ class FameTextTest(unittest.TestCase):
 
     def test_rules_text(self):
         cfg = {"daily_cap": 30, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15}     # 예전 칸이 있어도 하루 상한은 말하지 않음
-        self.assertEqual(arcade.rules_text(cfg), "주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요")
+        self.assertEqual(arcade.rules_text(cfg), "매주 1~3등은 게임마다 보상(보석 50/30/15)을 받아요")
         self.assertEqual(arcade.rules_text({"weekly_bonus": 1000, "weekly_bonus_2": 0, "weekly_bonus_3": 0}),
-                         "주간 1~3등 보상(보석 1,000·0·0)은 게임마다 따로예요")
-        self.assertEqual(arcade.rules_text({}), "주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요")
+                         "매주 1~3등은 게임마다 보상(보석 1,000/0/0)을 받아요")
+        self.assertEqual(arcade.rules_text({}), "매주 1~3등은 게임마다 보상(보석 50/30/15)을 받아요")
 
     def test_podium_rows(self):
         board = {"top": [{"rank": 1, "nickname": "가", "score": 500}, {"rank": 2, "nickname": "나", "score": 400},
