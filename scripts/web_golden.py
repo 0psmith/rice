@@ -33,7 +33,7 @@ Game 규칙이나 숫자·표를 바꾸면 이 스크립트를 다시 돌려 파
   rates{rates}           -> Game.set_rates(rates)                   결과: 바뀌었으면 true
   remote{presses, clicks, gems} -> Game.remote_input(...)           결과: {"presses","clicks","gems","harvested"} (그대로)
   wait{secs}             -> 가짜 시계를 secs 만큼 앞으로              결과: null
-  season{n}              -> Game.replace(0, farm.season_reset(farm, n))   결과: null
+  season{n}              -> Game.replace(0, farm.season_reset(farm, n))   결과: null (전체 초기화: 새 농장 + 번호)
   clean{data}            -> farm.clean_farm_report(data)            결과: {"farm": 정리한 농장, "problems": [문제 이름]} (Game 은 그대로)
   load{total, data}      -> Game.replace(total, farm.clean_farm(data))    결과: null (저장 파일·서버 기록을 읽어 들이는 것과 같음)
   pay_gems{n}            -> Game.pay_gems(n)                        결과: 실제로 뺀 보석 수 (n 은 정수·글자·참거짓만, 5.0 같은 소수는 넣지 않음)
@@ -398,13 +398,15 @@ def remote_gems():
 
 
 def season_reset_scene():
-    """시즌 초기화: 성장(코인·작물·자동 수확·경험치)만 처음으로, 보석·동물·스킨·글꼴·효과·평생 횟수·dev 는 남음. 총 횟수·부스트·모은 소수점은 0"""
+    """관리자 전체 초기화(ADR 0007): 농장이 통째로 새 농장(new_farm)이 되고 번호(season)만 남음. 보석·동물·스킨·평생 횟수·dev 도 처음으로,
+    총 횟수·부스트·모은 소수점은 0. 예전 기록의 프레스티지 칸(prestige)은 문제 없이 빠짐"""
     farm = farm_with(coins=12345, gems=9, exp=777, auto=True, skins=["green", "blue", "neon_x"], skin="blue", effects=["rain", "hail"],
                      fonts=["default", "galmuri"], font="galmuri", animals={"cat": 2, "dog": 1}, animal_slots=5,
                      animal_on=["cat"], walk_slots=2, walk_on=["dog"], season=3, dev="debug",
                      crops=[crop("데이지", 5, 2, 10.0), crop("쌀", 2), crop("호두", 3, 1, 40.0)],
                      counts={"keys": 5000, "clicks": 321})
-    steps = [C(100), B("boost", "b2"), LB(2),
+    steps = [{"op": "clean", "data": dict(farm, prestige={"n": 4, "last": {"season": 3, "level": 412, "coins": 6003240, "gems": 0}})},
+             C(100), B("boost", "b2"), LB(2),
              {"op": "season", "n": 4},
              C(50), C(10), {"op": "season", "n": 4}, {"op": "season", "n": 0}, C(30), {"op": "season", "n": 2}, REMOTE(presses=10)]
     return scene(farm, steps, rates={"exp": 1.3})
@@ -475,7 +477,7 @@ def farm_arcade():
     """농장 오락실 셈의 게임별 칸(arcade.by_game) 정리와 유지, 보석 쓰기(pay_gems).
     by_game 이 있을 때(그대로), 없을 때(예전 기록: word_rain 이 gems 만큼 번 것으로 채움, 문제 아님), 망가졌을 때(채우고 문제),
     gems 보다 클 때(gems 로 줄임, 문제 아님), 이상한 키·값(그 칸만 빼고 문제). 웹이 이 칸을 지우면 웹이 올린 기록이 PC 의 셈을 지우므로
-    읽어 들인 뒤 규칙을 돌리고 시즌을 넘겨도 그대로 남는지 봄"""
+    읽어 들인 뒤 규칙을 돌려도 그대로 남는지, 전체 초기화로 처음이 되는지 봄"""
     day = "2026-12-05"
     ok = {"day": day, "gems": 12, "claimed": [3], "by_game": {"whack": 7, "word_rain": 5}}
     cases = [
@@ -499,9 +501,10 @@ def farm_arcade():
     old = {"coins": 100, "gems": 40, "arcade": {"day": day, "gems": 12, "claimed": [1]}}
     steps = [{"op": "clean", "data": c} for c in cases] + [
         {"op": "load", "total": 30, "data": old}, C(20), {"op": "pay_gems", "n": 10},
-        {"op": "load", "total": 0, "data": {"gems": 9, "arcade": ok}}, C(5), {"op": "season", "n": 2},
+        {"op": "load", "total": 0, "data": {"gems": 9, "arcade": ok}}, C(5),
         {"op": "pay_gems", "n": 3}, {"op": "pay_gems", "n": 0}, {"op": "pay_gems", "n": -2}, {"op": "pay_gems", "n": True},
         {"op": "pay_gems", "n": "3"}, {"op": "pay_gems", "n": None}, {"op": "pay_gems", "n": 100}, {"op": "pay_gems", "n": 1},
+        {"op": "season", "n": 2},
     ]
     return scene(new_farm(), steps)
 
@@ -515,7 +518,7 @@ def basket_rules():
     """바구니 (이슈 #31): 손으로 수확하면 코인이 아니라 바구니에 담기고(값은 수확할 때의 레벨 x 수확 코인 배율), 꽉 차면 'full' 로
     작물은 다 자란 채 남음. 자동 수확(grow: 키 한 번씩 / remote_input: 한꺼번에 계산)도 꽉 차면 멈추고, 칸이 모자라면 (입력 번호, 작물 순서)
     차례로 앞의 것만 담음(처음부터 다 자란 작물끼리 같은 때면 작물 순서). 팔기(작물마다 한꺼번에, 표에 없는 작물도), 칸 늘리기(가격표 끝까지,
-    최대에서 못 삼), 레벨을 올려도 이미 담긴 값은 그대로, 수확 코인 배율의 소수점 아래는 작물마다 따로 모음, 시즌 초기화로 바구니가 처음으로"""
+    최대에서 못 삼), 레벨을 올려도 이미 담긴 값은 그대로, 수확 코인 배율의 소수점 아래는 작물마다 따로 모음, 전체 초기화로 바구니가 처음으로"""
     farm = farm_with(coins=10 ** 6, crops=[crop("데이지", 3), crop("쌀", 1), crop("호두", 2)])
     near_full = v2({"coins": 3 * 10 ** 8, "auto": False, "exp": 50000,   # 바구니 칸을 끝까지 늘릴 코인 (합 206,369,300)
                     "crops": [crop("데이지", 3), crop("쌀", 1, 2, 5.0), crop("호두", 2)],
@@ -552,14 +555,14 @@ def basket_rules():
         {"op": "load", "total": 0, "data": v2({"coins": 0, "auto": True, "crops": [crop("데이지", 4), crop("쌀", 3)]})},
         RATES(coin=0.7), C(1), C(25), C(300), BASKET, H("쌀"), RATES(coin=1.3), C(500), BASKET,
         REMOTE(presses=777), BASKET, SELL("데이지"), BASKET,
-        {"op": "season", "n": 5}, BASKET, C(100), BASKET,             # 시즌 초기화: 바구니 내용·칸 모두 처음으로
+        {"op": "season", "n": 5}, BASKET, C(100), BASKET,             # 전체 초기화: 바구니 내용·칸 모두 처음으로
     ]
     return scene(farm, steps, rates=None)
 
 
 def farm_basket():
     """농장 바구니(basket) 정리: 없음·망가짐·칸(배수가 아님, 최대보다 큼, 처음보다 작음, 정수가 아님)·작물 이름·n 의 레벨 열쇠와 개수·coins
-    범위·담긴 수 합이 BASKET_SANE_MAX 를 넘으면 비움, 표에 없는 작물 이름은 남김. 그 뒤 불러온 기록으로 규칙을 돌리고 시즌을 넘김"""
+    범위·담긴 수 합이 BASKET_SANE_MAX 를 넘으면 비움, 표에 없는 작물 이름은 남김. 그 뒤 불러온 기록으로 규칙을 돌리고 전체 초기화"""
     k = lambda n, coins=10: {"n": n, "coins": coins}        # noqa: E731
     long40 = "가" * 40
     emoji40 = "\U0001f600" * 40
@@ -600,7 +603,7 @@ def farm_basket():
 def farm_life():
     """평생 누적(life, 이슈 #152): 정리 규칙(없음·망가짐·칸마다 이상한 값·모르는 칸·표에 없는 이름은 남김·0 은 뺌), 예전 기록(항목 없음)을
     읽으면 동물은 지금 가진 수부터(fit_life), 그 뒤 손·자동·같이 치는 기기 수확(바구니에 담은 것만, 꽉 차면 세지 않음), 판매 코인,
-    뽑기(동물·코인·보석), 중복 교환 보석, 같이 치는 기기 보석이 쌓이고, 쓴 것은 빼지 않으며 시즌 초기화에도 남음"""
+    뽑기(동물·코인·보석), 중복 교환 보석, 같이 치는 기기 보석이 쌓이고, 쓴 것은 빼지 않으며 전체 초기화로 처음으로"""
     long40 = "가" * 40
     cases = [{}, {"life": None}, {"life": "x"}, {"life": [1]}, {"life": {}},
              {"life": {"harvest": "x", "animals": [], "coins": -1, "gems": 1.5}},
@@ -633,7 +636,7 @@ def farm_boosts():
     """진행 중인 부스트(boosts, 이슈 #179): 정리 규칙(없음·망가짐·칸마다 이상한 값·모르는 칸, 모르는 id·끝난 것도 모양이 맞으면 남김),
     사면 끝나는 시각(정수 초)이 적히고 레벨 부스터를 늘리면 그만큼 늘어남, 같은 칸으로 다시 읽으면(새로 고침·서버 기록 받기) 남은 시간만큼
     이어 켜지고 끝나면 칸에서 빠짐, 없앤 부스트(b5·레벨 5배)도 남은 시간까지, 레벨 부스터 남은 시간은 하루까지, 모르는 id·배수는 켜지 않고
-    칸은 그대로, 다시 사면 덮어씀, 시즌 초기화에도 남음"""
+    칸은 그대로, 다시 사면 덮어씀, 전체 초기화로 처음으로"""
     cases = [{}, {"boosts": None}, {"boosts": "x"}, {"boosts": []}, {"boosts": {}},
              {"boosts": {"crop": {"id": "b2", "until": 1800}, "level": {"mult": 2, "until": 300.7}, "junk": 1}},
              {"boosts": {"crop": {"id": "B2!", "until": 1}, "level": {"mult": 0, "until": 1}}},
@@ -665,7 +668,7 @@ def farm_table():
     """레벨디자인 v2 로 옮기기 (이슈 #153, core/farm.py 의 fit_table): 표시(table) 정리 규칙, 표시가 없거나 이상한 기록을 불러오면
     새 표로 센 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 것, 처음부터 주는 데이지는 빼고)을 회수하고 예전 구입가 + 예전 레벨업 비용을
     돌려줌 (레벨은 예전 표 최고 20 까지로 셈). 해금 레벨에 닿은 작물·예전 표에 없는 작물(보리·감자·모르는 작물)·바구니·칸·자동 수확·평생 코인은
-    그대로. 한 번만 (표시가 있으면 그대로), 해금 레벨 경계, 시즌 초기화 뒤에도 표시가 남음"""
+    그대로. 한 번만 (표시가 있으면 그대로), 해금 레벨 경계, 전체 초기화 뒤에도 표시가 있음(새 농장)"""
     lv10 = 2430                                   # 레벨 10 이 되는 경험치 (쌀 해금)
     cases = [{}, {"table": 2}, {"table": 1}, {"table": 3}, {"table": 10 ** 6}, {"table": 10 ** 6 + 1}, {"table": 0},
              {"table": -1}, {"table": 2.0}, {"table": 2.5}, {"table": "2"}, {"table": True}, {"table": None}, {"table": [2]}]
@@ -679,7 +682,7 @@ def farm_table():
         {"op": "load", "total": 100, "data": v2(old)}, MOVED,                 # 표시가 있으면 옮기지 않음
         {"op": "load", "total": 100, "data": dict(old, table="x")}, MOVED,     # 이상한 표시는 없는 것으로
         {"op": "load", "total": 100, "data": dict(old, table=1)}, MOVED,
-        {"op": "season", "n": 2}, MOVED,                                     # 시즌 초기화: 새 농장이라 표시가 있음
+        {"op": "season", "n": 2}, MOVED,                                     # 전체 초기화: 새 농장이라 표시가 있음
         {"op": "load", "total": 0, "data": {"exp": 30000000, "crops": [crop("별", 20), crop("인삼", 3)]}}, MOVED,
         {"op": "load", "total": 0, "data": {}}, MOVED,                         # 옮길 것이 없어도 표시는 남음
         {"op": "load", "total": 0, "data": {"exp": lv10, "crops": [crop("쌀", 4)]}}, MOVED,          # 해금 레벨 그대로: 둠
@@ -693,7 +696,7 @@ def farm_table():
 def farm_quest():
     """퀘스트 진행도(quest, 이슈 #160·#161) 정리 규칙: 없음·망가짐·칸마다 이상한 값·모르는 칸 이름도 모양이 맞으면 남김·0 은 뺌·
     seen 은 같은 값 한 번·SEEN_MAX 까지, 예전 기록(항목 없음)을 읽으면 지금 농장에서 seen 을 채움(fit_quest: 자동 수확, 꽉 찬 바구니),
-    keys0 가 평생 키 입력보다 크면 내림, 시즌 초기화에 남음"""
+    keys0 가 평생 키 입력보다 크면 내림, 전체 초기화로 처음으로"""
     day = "2026-12-08"
     many = [f"s{i}" for i in range(70)]
     cases = [{}, {"quest": None}, {"quest": "x"}, {"quest": [1]}, {"quest": {}},
@@ -722,7 +725,7 @@ def quest_counters():
     """퀘스트 일일 카운터 (Game.quest_roll 과 세는 곳): 첫 입력에 날짜·keys0 를 적고, 손·자동·같이 치는 기기 수확(바구니에 담은 수),
     뽑은 횟수(10연속은 10, 보석이 모자라면 세지 않음), 판매 동작(quest false 는 세지 않음), 자동 수확을 사면 seen 'auto',
     바구니가 꽉 차면 seen 'basket_full'(꽉 차서 못 담은 수확은 세지 않음). 하루가 지나면(86400 초) 새로 셈, 같은 날 두 번 roll 은 그대로,
-    날짜가 미래인 기록은 그대로 두고 거기에 셈, 시즌 초기화에도 남음"""
+    날짜가 미래인 기록은 그대로 두고 거기에 셈, 전체 초기화로 처음으로"""
     farm = v2(farm_with(coins=10 ** 7, gems=60, crops=[crop("데이지", 2), crop("쌀")]))
     plan = [
         (ROLL, []), (ROLL, []),
@@ -756,38 +759,11 @@ def LOOK(kind, iid):
 RENT_END = {"op": "rent_end"}
 
 
-def farm_prestige():
-    """프레스티지(prestige, 이슈 #191): 정리 규칙(없음·null·망가짐·n 이 이상함·last 가 이상함·모르는 칸), 시즌 초기화 보상
-    (9·10·19·1000레벨 경계, 회차 +1, last, life.coins·life.gems 에도 더하고 상한까지, 보상 0 이어도 회차는 오름),
-    두 시즌을 건너뛰어도 초기화는 한 번, 초기화한 뒤 읽어도 그대로"""
-    last = {"season": 3, "level": 412, "coins": 6003240, "gems": 0}
-    cases = [{}, {"prestige": None}, {"prestige": "x"}, {"prestige": []}, {"prestige": {}},
-             {"prestige": {"n": 4, "last": last, "junk": 1}}, {"prestige": {"n": 4, "last": None}},
-             {"prestige": {"n": -1}}, {"prestige": {"n": 1.5}}, {"prestige": {"n": "3"}}, {"prestige": {"n": True}},
-             {"prestige": {"n": 10 ** 4 + 1}}, {"prestige": {"n": 10 ** 4}},
-             {"prestige": {"n": 2, "last": "x"}}, {"prestige": {"n": 2, "last": dict(last, season=0)}},
-             {"prestige": {"n": 2, "last": dict(last, coins=-5)}}, {"prestige": {"n": 2, "last": {"season": 3}}},
-             {"prestige": {"n": 2, "last": dict(last, gems=1.5, extra=9)}}, {"prestige": {"n": 2, "last": dict(last, junk=1)}}]
-    lv = LEVELS
-    steps = [{"op": "clean", "data": c} for c in cases] + [
-        {"op": "load", "total": 0, "data": farm_with(exp=lv[8], coins=99, season=1)}, {"op": "season", "n": 2},   # 9레벨: 보상 없음, 회차 1
-        {"op": "load", "total": 0, "data": farm_with(exp=lv[9], gems=5, season=2,
-                                                     prestige={"n": 1, "last": dict(last, season=2)})},
-        {"op": "season", "n": 3},                                                                                     # 10레벨: 15코인, 회차 2
-        {"op": "load", "total": 0, "data": farm_with(exp=lv[19] - 1, season=1)}, {"op": "season", "n": 3},     # 19레벨: 10레벨 보상, 두 시즌 건너뜀
-        {"op": "load", "total": 0, "data": farm_with(exp=lv[999] + 12345, season=7, prestige={"n": 9},
-                                                     life={"harvest": {}, "animals": {}, "coins": 10 ** 15 - 5, "gems": 3})},
-        {"op": "season", "n": 8},                                                                                     # 1000레벨: 최고 보상, life.coins 는 상한까지
-        C(50), {"op": "season", "n": 9},                                                                              # 처음부터 다시 친 기록: 보상 없이 회차만
-    ]
-    return scene(farm_with(), steps)
-
-
 def farm_rent():
     """기간제 스킨·효과(rent, 이슈 #159): 정리 규칙(없음·망가짐·종류마다·줄마다 이상한 값·모르는 칸, 끝난 것·모르는 id 도 남김,
     영구로 가진 id 는 뺌, 고른 스킨은 기간제 칸에 있으면 남김), 사기(코인, 7일, 정수 초)·연장(남은 기간에 더함)·영구로 사면 칸에서 뺌·
     코인 부족·값 0 인 기본 스킨·글꼴은 기간제 없음, 기간 중에는 가진 것으로 보이고 끝나면 켜 있던 동안 본 것만 칸에서 빠지며 고른 스킨은 기본으로,
-    끝난 칸을 읽으면(다시 켬) 칸은 그대로 두고 화면 스킨만 기본, 시즌 초기화에도 남음"""
+    끝난 칸을 읽으면(다시 켬) 칸은 그대로 두고 화면 스킨만 기본, 전체 초기화로 처음으로"""
     cases = [{}, {"rent": None}, {"rent": "x"}, {"rent": []}, {"rent": {}},
              {"rent": {"skin": {"pink": 604800, "neon_x": 5}, "effect": {"snow": 100.9}, "junk": 1}},
              {"rent": {"skin": "x", "effect": None}},
@@ -836,7 +812,6 @@ SCENARIOS = {
     "farm_quest": farm_quest,
     "quest_counters": quest_counters,
     "farm_rent": farm_rent,
-    "farm_prestige": farm_prestige,
 }
 
 

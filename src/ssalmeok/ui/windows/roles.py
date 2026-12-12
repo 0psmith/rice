@@ -13,7 +13,7 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.view.online import known_role, role_name
 
-ADMIN_NOTE = "관리자: 콘텐츠 관리(스킨·효과·글꼴·작물·펫)와 배율·시즌·매크로 의심 풀기를 할 수 있어요."
+ADMIN_NOTE = "관리자: 콘텐츠 관리(스킨·효과·글꼴·작물·펫)와 배율·전체 초기화·매크로 의심 풀기를 할 수 있어요."
 # 지금 권한 -> 보여 줄 버튼 [(글, 바꿀 권한, 모양)]. 주인은 버튼 없이 '주인'
 ROLE_BUTTONS = {"user": (("관리자로", "admin", "buy"),),
                 "admin": (("일반으로", "user", "ghost"),)}

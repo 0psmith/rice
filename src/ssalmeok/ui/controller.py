@@ -87,7 +87,7 @@ class Controller(QObject):
         self.guard = None                       # () -> 농장을 바꾸지 못하게 막는 이유 글 또는 None (같이 치기 중)
         self._clicks = deque()                  # 최근 1초 안에 센 클릭 시각 (같이 치기로 보낼 클릭도 초당 CLICK_CAP 까지)
         self.suspect = bool(game.suspect)       # 마지막으로 알린 매크로 의심 상태
-        self.server_season = None               # 서버 펫 확인이 알려 준 지금 시즌 {id, name, started_at} (모르면 None)
+        self.server_season = None               # 정책 확인이 알려 준 지금 초기화 번호 {id, name, started_at} (모르면 None)
         self.arcade = None                      # 오락실 판 흐름 (ui/arcade.py 의 ArcadeService, start_arcade 가 만듦)
         self.game_log = None                    # 플레이 기록 (ui/game_log.py 의 GameLogService, start_game_log 가 만듦. 없으면 남기지 않음)
         self.quest = None                       # 일일 퀘스트·도전과제 받기 (ui/quest.py 의 QuestService, start_quest 가 만듦)
@@ -382,7 +382,7 @@ class Controller(QObject):
             self.game_log.record(kind, data)
 
     def _snap(self):
-        """기록이 통째로 바뀔 때 앞뒤를 견줄 요약: 레벨, 총 입력, 보석, 코인, 가진 동물 종류·마릿수, 바구니에 담긴 수, 시즌"""
+        """기록이 통째로 바뀔 때 앞뒤를 견줄 요약: 레벨, 총 입력, 보석, 코인, 가진 동물 종류·마릿수, 바구니에 담긴 수, 초기화 번호"""
         g = self.game
         pets = [v for v in g.farm["animals"].values() if isinstance(v, int) and v > 0]
         return {"lv": level_of(g.exp), "total": g.total, "gems": g.gems, "coins": g.farm["coins"], "animals": len(pets),
@@ -710,7 +710,7 @@ class Controller(QObject):
 
     # ----- 기록: 초기화 / 불러오기 / 내보내기 -----
     def _replace(self, total, farm, why=None):
-        """기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기·시즌 초기화가 같이 씀). why 는 플레이 기록의 종류
+        """기록을 통째로 바꿉니다 (초기화·불러오기·서버 기록 받기·전체 초기화가 같이 씀). why 는 플레이 기록의 종류
         (reset / import / sync / season): 주면 바뀌기 전후 요약과 줄거나 사라진 동물·새로 생긴 동물을 남깁니다."""
         before = (self._snap(), dict(self.game.farm["animals"])) if why and self.game_log is not None else None
         self.game.replace(total, farm)
@@ -735,7 +735,7 @@ class Controller(QObject):
         self.settings.pop("mini_crops", None)        # 자동 수확이 없어지므로 미니 작물 칸은 다시 보임 (기본값)
         self.settings.pop("hide_crops", None)        # 기본 화면 작물 칸도
         farm = new_farm()
-        farm["season"] = season_of(self.game.farm)   # 시즌 번호는 그대로 (지난 시즌으로 돌아가 서버에서 다시 초기화되지 않게)
+        farm["season"] = season_of(self.game.farm)   # 초기화 번호는 그대로 (지난 번호로 돌아가 서버에서 다시 초기화되지 않게)
         self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(0, farm, "reset")
         return True
@@ -783,7 +783,7 @@ class Controller(QObject):
         self._replace(int(total), farm, "sync")
 
     def apply_season(self, total, farm):
-        """새 시즌으로 성장만 초기화한 기록(core.farm.season_reset)으로 바꿉니다. apply_synced 와 같은 길이고,
+        """관리자 전체 초기화로 만든 새 농장(core.farm.season_reset)으로 바꿉니다. apply_synced 와 같은 길이고,
         자동 수확이 없어지므로 미니 작물 칸 설정은 기본(보임)으로 돌립니다 (초기화 reset 과 같음)."""
         if not farm.get("auto"):
             self.settings.pop("mini_crops", None)
@@ -791,12 +791,12 @@ class Controller(QObject):
         self._replace(int(total), farm, "season")
 
     def set_farm_season(self, season):
-        """농장의 시즌 번호만 바꿉니다 (성장은 그대로: 새 계정 첫 올리기, 새로 시작한 기록). 다음 자동 저장에서 저장"""
+        """농장의 초기화 번호만 바꿉니다 (기록은 그대로: 새 계정 첫 올리기, 새로 시작한 기록). 다음 자동 저장에서 저장"""
         if self.game.farm.get("season") != season:
             self.game.farm["season"] = season
             self.unsaved = True
 
-    # ----- 서버 배율·시즌 (ui/pet_sync.py 가 켤 때 받아 둔 값과 5분마다 받은 값을 넣음) -----
+    # ----- 서버 배율·초기화 번호 (ui/pet_sync.py 가 켤 때 받아 둔 값과 정책이 바뀔 때 받은 값을 넣음) -----
     def set_rates(self, rates):
         """서버 배율을 게임에 넣습니다 (core/balance/rates.py). 바뀌었으면 화면을 고치게 알리고 True (저장할 것은 없음)."""
         if not self.game.set_rates(rates):
@@ -808,7 +808,7 @@ class Controller(QObject):
         return True
 
     def set_server_season(self, season):
-        """지금 시즌 {id, name, started_at} 을 알게 됨. 번호가 바뀌었으면 온라인 쪽에 알려 기록을 새 시즌으로 맞추게 합니다."""
+        """지금 초기화 번호 {id, name, started_at} 를 알게 됨. 번호가 바뀌었으면 온라인 쪽에 알려 기록을 새 농장으로 맞추게 합니다."""
         old = (self.server_season or {}).get("id")
         self.server_season = season
         sid = (season or {}).get("id")

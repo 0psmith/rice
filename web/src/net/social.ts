@@ -1,8 +1,9 @@
-// 순위 (파이썬 net/social.py 의 leaderboard / period_leaderboard / my_periods / current_season 과 정리 함수).
-// 서버 약속은 파이썬과 같습니다: RPC leaderboard(scope, lim), period_leaderboard(scope, period, back, lim), my_periods(), current_season().
+// 순위 (파이썬 net/social.py 의 leaderboard / period_leaderboard / my_periods 와 정리 함수).
+// 서버 약속은 파이썬과 같습니다: RPC leaderboard(scope, lim), period_leaderboard(scope, period, back, lim), my_periods().
+// 서버의 'season' 기간은 예전 앱을 위해 남아 있지만 시즌을 없앴으므로(ADR 0007) 묻지 않습니다.
 // 전체 순위는 서버에 'global' 로 보냅니다. 기간 날짜는 한국 시각, 주는 월요일 시작, 기간은 [d_from, d_to).
 // 파이썬과 다른 점: 날짜는 date 객체 대신 'YYYY-MM-DD' 글자로 둡니다 (브라우저 시간대에 흔들리지 않게). 친구 기능(찾기·요청)은 웹에 없습니다.
-import { isDict, pyInt, pyStrip } from '../core/farm'
+import { isDict, pyInt } from '../core/farm'
 import { parseTime } from '../core/time'
 import { type Api, AuthError } from './api'
 
@@ -11,10 +12,6 @@ export type Scope = (typeof SCOPES)[number]
 /** 기간 순위: 오늘 / 이번 주 / 이번 달 (my_periods 도 이 셋) */
 export const PERIODS = ['day', 'week', 'month'] as const
 export type Period = (typeof PERIODS)[number]
-/** 기간 순위: 이번 시즌 (지난 시즌은 보지 않음: back 은 0만) */
-export const SEASON = 'season'
-export const RANK_PERIODS = [...PERIODS, SEASON] as const
-export type RankPeriod = (typeof RANK_PERIODS)[number]
 /** 기간 순위 back(몇 번 전 기간)의 서버 한도 */
 export const BACK_MAX = 366
 export const LEADERBOARD_LIMIT = 50
@@ -28,14 +25,6 @@ export interface MyPeriod {
   d_from: string | null
   d_to: string | null
 }
-export interface SeasonInfo {
-  id: number
-  name: string
-  started_at: unknown
-  /** 시작한 날 (한국 시각, 'YYYY-MM-DD') */
-  start_day: string | null
-}
-
 // ---------- 날짜 ----------
 /** 'YYYY-MM-DD' 가 있는 날짜인지 보고 그대로, 아니면 null */
 export function validDay(s: string): string | null {
@@ -101,18 +90,6 @@ export function cleanMyPeriods(rows: unknown): Partial<Record<Period, MyPeriod>>
   return out
 }
 
-/** current_season 결과 -> {id, name, started_at, start_day}. 줄 목록이어도 첫 줄. 없거나 이상하면 null */
-export function cleanSeason(rows: unknown): SeasonInfo | null {
-  const r = Array.isArray(rows) ? (rows.length ? rows[0] : null) : rows
-  if (!isDict(r)) return null
-  const raw = r.id
-  if (typeof raw === 'boolean') return null
-  const sid = typeof raw === 'number' || typeof raw === 'string' ? pyInt(raw) : null
-  if (sid === null || sid < 1) return null
-  const name = typeof r.name === 'string' ? pyStrip(r.name) : ''
-  return { id: sid, name: name || `시즌 ${sid}`, started_at: r.started_at ?? null, start_day: kstDay(r.started_at) }
-}
-
 // ---------- 서버 ----------
 /** 순위 묻기. userId: 지금 로그인한 사람 (없으면 로그인 필요 오류) */
 export class Social {
@@ -133,12 +110,11 @@ export class Social {
     return (Array.isArray(rows) ? rows : []).filter(isDict)
   }
 
-  /** 기간 순위표 (그 기간에 친 수 순, 0 인 사람은 빠짐). back: 0 = 이번, 1 = 지난번 (시즌은 0만) */
-  async periodLeaderboard(scope: Scope = 'all', period: RankPeriod = 'day', back = 0, limit = LEADERBOARD_LIMIT): Promise<PeriodRow[]> {
+  /** 기간 순위표 (그 기간에 친 수 순, 0 인 사람은 빠짐). back: 0 = 이번, 1 = 지난번 */
+  async periodLeaderboard(scope: Scope = 'all', period: Period = 'day', back = 0, limit = LEADERBOARD_LIMIT): Promise<PeriodRow[]> {
     if (!SCOPES.includes(scope)) throw new Error(`scope 는 ${SCOPES.join(', ')} 중 하나예요`)
-    if (!(RANK_PERIODS as readonly string[]).includes(period)) throw new Error(`period 는 ${RANK_PERIODS.join(', ')} 중 하나예요`)
+    if (!(PERIODS as readonly string[]).includes(period)) throw new Error(`period 는 ${PERIODS.join(', ')} 중 하나예요`)
     if (!Number.isInteger(back) || back < 0 || back > BACK_MAX) throw new Error(`back 은 0~${BACK_MAX} 정수예요`)
-    if (period === SEASON && back !== 0) throw new Error('시즌 순위는 이번 시즌(back 0)만 볼 수 있어요')
     this.needLogin()
     const rows = await this.api.rpc('period_leaderboard', {
       scope: scope === 'all' ? 'global' : scope,
@@ -153,10 +129,5 @@ export class Social {
   async myPeriods(): Promise<Partial<Record<Period, MyPeriod>>> {
     this.needLogin()
     return cleanMyPeriods(await this.api.rpc('my_periods'))
-  }
-
-  /** 지금 시즌 (로그인하지 않아도 됨). 시즌을 모르는 예전 서버면 ApiError */
-  async currentSeason(): Promise<SeasonInfo | null> {
-    return cleanSeason(await this.api.rpc('current_season'))
   }
 }
