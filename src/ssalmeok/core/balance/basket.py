@@ -9,7 +9,7 @@ BASKET_MAX = 2000                   # 최대 칸 수
 BASKET_CURRENCY = "coin"            # 확장에 드는 재화 (D5: 코인. 시즌 초기화 때 칸도 처음으로 돌아감, D4)
 
 # 확장 가격 (코인): BASKET_PRICES[i] 는 (BASKET_START + i x BASKET_STEP)칸에서 다음 칸으로 늘리는 값.
-# 레벨디자인 v2 (이슈 #153, xlsx '상점 가격' 시트): 100 -> 200칸 1,800 ... 1900 -> 2000칸 110,000,000 (누적 206,369,300).
+# 레벨디자인 v3 (이슈 #216, xlsx '상점 가격' 시트): 100 -> 200칸 1,100 ... 1900 -> 2000칸 78,000 (누적 758,300).
 # 이미 넓힌 칸은 그대로이고 남은 확장만 새 가격입니다.
 BASKET_PRICES = tuple(_design.BASKET_PRICES)
 assert len(BASKET_PRICES) == (BASKET_MAX - BASKET_START) // BASKET_STEP

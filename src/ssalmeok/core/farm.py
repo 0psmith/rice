@@ -50,8 +50,10 @@ Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)�
 남은 시간은 그 부스트 시간까지만). 여기서는 모양만 보고(_read_boosts), 이미 끝났거나 이 앱이 모르는 부스트도 지우지 않습니다
 (시각을 모르고, 켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김). 시즌 초기화에도 남습니다(SEASON_KEEP, 값을 내고 산
 짧은 효과). 예전 저장 파일(항목 없음)은 빈 것. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·basket 과 같은 알고 있는 빈틈).
-'table' (정수): 이 기록이 어느 레벨디자인 표에 맞춰져 있는지 (이슈 #153, docs/plans/2026-12-08-레벨디자인-v2.md). 새 농장은 TABLE_VERSION(2).
-항목이 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록) v1 표 기록이라 fit_table 이 한 번 v2 로 옮기고 표시를 적습니다:
+'table' (정수): 이 기록이 어느 레벨디자인 표에 맞춰져 있는지 (이슈 #153·#216, docs/plans/2026-12-08-레벨디자인-v2.md·2026-12-12-레벨디자인-v3.md).
+새 농장은 TABLE_VERSION(3). v2(2) 기록은 fit_table 이 작물 레벨만 새 표의 만렙(20) 안으로 맞추고 3 을 적습니다 (v2 -> v3 환불은 없음:
+v3 게시와 함께 관리자 전체 초기화를 하므로, 주인 결정 2026-12-12).
+항목이 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록) v1 표 기록이라 fit_table 이 한 번 지금 표로 옮기고 표시를 적습니다:
 새 표로 계산한 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 작물만, 처음부터 주는 작물은 빼고)을 회수하고,
 예전 표의 구입가 + 그 작물 레벨까지 올리는 데 쓴 비용을 코인으로 돌려줍니다. 그 밖의 작물·바구니·칸·자동 수확은 그대로.
 시즌 초기화(new_farm 의 값)에도 TABLE_VERSION 입니다. 이 항목을 모르는 예전 앱은 읽을 때 버리므로, 그 앱이 다시 올린 기록은
@@ -118,13 +120,13 @@ RENT_UNTIL_MAX = BOOST_UNTIL_MAX    # 'rent' 끝나는 시각(epoch 초)의 상�
 RENT_LIST = {"skin": "skins", "effect": "effects"}   # 'rent' 의 종류 -> 영구로 가진 목록 칸
 LIFE_SUMS = ("coins", "gems")       # 농장 'life' 의 정수 칸 (얻은 코인·보석 합). 상한은 coins 가 COIN_MAX, gems 가 COUNT_MAX
 LIFE_MAX = {"coins": COIN_MAX, "gems": COUNT_MAX}
-TABLE_VERSION = 2                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v2, 이슈 #153). 없거나 더 작으면 fit_table 이 옮김
+TABLE_VERSION = 3                   # 농장 'table': 지금 레벨디자인 표의 판 번호 (v3, 이슈 #216). 없거나 더 작으면 fit_table 이 옮김
 TABLE_MAX = 10 ** 6                 # 'table' 로 받아 두는 가장 큰 번호 (더 새 판을 쓰는 앱의 기록도 지우지 않게)
 PRESTIGE_N_MAX = 10 ** 4            # 'prestige' 회차 n 의 상한 (서버도 0~10,000 정수만 믿음)
 PRESTIGE_SEASON_MAX = 10 ** 6       # 'prestige' last.season 의 상한 (모양 확인용)
 PRESTIGE_LEVEL_MAX = 10 ** 6        # 'prestige' last.level 의 상한 (모양 확인용: 앞으로 레벨이 늘어도 지우지 않게)
 PRESTIGE_LAST_KEYS = ("season", "level", "coins", "gems")   # 'prestige' last 의 칸
-# 옮길 때 보는 새 표 (앱에 든 v2 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
+# 옮길 때 보는 새 표 (앱에 든 표 그대로: 서버 콘텐츠가 값을 바꿔도 앱·웹·서버 기록이 같은 결과가 나오게)
 _TABLE_CROPS = {c["name"]: c for c in _design.CROPS}
 
 
@@ -256,16 +258,21 @@ def table_of(farm):
 
 
 def fit_table(farm):
-    """v1 표 기록(table 표시 없음)을 v2 표로 한 번 옮깁니다 (이슈 #153, 주인 결정 2026-12-07). farm 을 그 자리에서 고칩니다.
-    - 플레이어 레벨은 새 표로 셉니다 (level_of(exp)).
-    - 가진 작물 중 예전 표(legacy_v1)에도 있고 새 표(앱에 든 v2 표)에도 있는 작물만 봅니다. 새 표에서 처음부터 주는 작물(가격 0·해금 1)은
+    """예전 레벨디자인 표 기록을 지금 표(v3)로 한 번 옮깁니다 (이슈 #153·#216). farm 을 그 자리에서 고칩니다.
+    v1 표 기록(table 표시 없음, 주인 결정 2026-12-07):
+    - 플레이어 레벨은 지금 표로 셉니다 (level_of(exp)).
+    - 가진 작물 중 예전 표(legacy_v1)에도 있고 지금 표(앱에 든 표)에도 있는 작물만 봅니다. 지금 표에서 처음부터 주는 작물(가격 0·해금 1)은
       두고, 플레이어 레벨이 새 해금 레벨보다 낮은 작물은 농장에서 빼고(회수), 예전 구입가 + 그 작물 레벨까지 올리는 데 쓴 예전 비용을
       코인으로 돌려줍니다(refund_of). 해금 레벨에 닿은 작물은 레벨·자람 그대로 두고 값만 새 표를 씁니다.
     - 예전 표에 없는 작물(서버 콘텐츠로만 있던 작물 등)은 건드리지 않습니다. 바구니(회수한 작물이 담긴 것 포함)·바구니 칸·자동 수확도 그대로.
     - 환불 코인은 번 코인이 아니라 평생 얻은 코인(life.coins)에 더하지 않습니다.
-    - 끝나면 table 을 TABLE_VERSION 으로 적습니다 (회수한 것이 없어도). 이미 TABLE_VERSION 이상이면 아무것도 하지 않습니다.
+    v2 표 기록(table 2): 회수·환불 없음 (v3 게시와 함께 관리자 전체 초기화를 함, 주인 결정 2026-12-12).
+    v1·v2 모두 남은 작물의 레벨을 지금 표의 만렙(앱에 든 표의 레벨표 길이, v3 은 20) 안으로 내립니다 (v2 는 만렙 50).
+    지금 표에 없는 작물은 그대로 둡니다 (기록에만 남는 작물, known_crops).
+    끝나면 table 을 TABLE_VERSION 으로 적습니다 (회수한 것이 없어도). 이미 TABLE_VERSION 이상이면 아무것도 하지 않습니다.
     옮겼으면 {"crops": [회수한 작물 이름, 농장 순서], "coins": 환불 코인}, 이미 옮긴 기록이면 None."""
-    if table_of(farm) >= TABLE_VERSION:
+    old = table_of(farm)
+    if old >= TABLE_VERSION:
         return None
     exp = farm.get("exp", 0)
     level = level_of(exp if isinstance(exp, (int, float)) and not isinstance(exp, bool) else 0)
@@ -274,12 +281,16 @@ def fit_table(farm):
     for st in crops:
         name = st.get("id") if isinstance(st, dict) else None
         new = _TABLE_CROPS.get(name) if isinstance(name, str) else None
-        if new is None or name not in LEGACY_BY_NAME or (new["price"] == 0 and new["unlock"] <= 1) or level >= new["unlock"]:
-            keep.append(st)
+        lv = st.get("level", 1) if new is not None else None
+        lv = lv if isinstance(lv, int) and not isinstance(lv, bool) else 1
+        if old < 2 and new is not None and name in LEGACY_BY_NAME and not (new["price"] == 0 and new["unlock"] <= 1) \
+                and level < new["unlock"]:
+            refund += refund_of(name, lv)
+            taken.append(name)
             continue
-        lv = st.get("level", 1)
-        refund += refund_of(name, lv if isinstance(lv, int) and not isinstance(lv, bool) else 1)
-        taken.append(name)
+        if new is not None and lv > len(new["levels"]):         # 지금 표의 만렙 안으로 (v2 50 -> v3 20)
+            st["level"] = len(new["levels"])
+        keep.append(st)
     if taken:
         farm["crops"] = keep
         farm["coins"] = farm.get("coins", 0) + refund
