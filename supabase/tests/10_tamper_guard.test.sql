@@ -20,9 +20,9 @@ insert into public.profiles (user_id, nickname, public_rank) values
 
 -- ---------- 레벨 표 ----------
 select is(private.level_of(0), 1, '경험치 0 = 레벨 1');
-select is(private.level_of(5000), 13, '5000 = 레벨 13 (레벨디자인 v2, 앱의 level_of 와 같음)');
-select is(private.level_of(999999999), 1000, '끝을 넘으면 최고 레벨');
-select is(private.level_cap(1000), 13, '총 1000번이면 경험치 최대 5000 → 레벨 13까지 (v1 표로는 10)');
+select is(private.level_of(5000), 3, '5000 = 레벨 3 (레벨디자인 v3, 앱의 level_of 와 같음)');
+select is(private.level_of(999999999), 500, '끝을 넘으면 최고 레벨');
+select is(private.level_cap(1000), 13, '총 1000번이면 경험치 최대 5000 → 레벨 13까지 (v2 표, v3 표로는 3·v1 표로는 10)');
 
 -- ---------- 처음 올린 기록 ----------
 insert into public.saves (user_id, farm, level, total) values

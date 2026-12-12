@@ -500,7 +500,7 @@ class CropTest(ContentAdminCase):
         with mock.patch.object(cw, "confirm", return_value=True) as ask:
             self.assertTrue(ed.save())
             self.idle()
-        self.assertIn("1,700,000코인에서 450코인(으)로", ask.call_args[0][1])
+        self.assertIn("47,000코인에서 450코인(으)로", ask.call_args[0][1])
         row = self.cloud.content[("crop", "walnut")]
         self.assertEqual((row["data"]["name"], row["data"]["price"]), ("호두", 450))
         self.assertEqual(set(row["files"]), {"seed", "growing", "harvest"})   # 처음 올릴 때 내장 그림째

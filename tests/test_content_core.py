@@ -90,8 +90,8 @@ class ValidateTest(unittest.TestCase):
 
     def test_crop(self):
         self.assertEqual(C.validate("crop", crop_data())[1], [])
-        self.assertEqual(C.validate("crop", crop_data(unlock=1000))[1], [])      # 레벨디자인 v2: 1~1,000레벨
-        for bad in (crop_data(unlock=0), crop_data(unlock=1001), crop_data(price=-5), crop_data(steps=(1, 2)),
+        self.assertEqual(C.validate("crop", crop_data(unlock=500))[1], [])       # 레벨디자인 v3: 1~500레벨
+        for bad in (crop_data(unlock=0), crop_data(unlock=501), crop_data(price=-5), crop_data(steps=(1, 2)),
                     crop_data(steps=(1, 0, 3)), crop_data(levels=()), crop_data(levels=((10, 5),)),
                     crop_data(levels=((10, 0), (0, 5))), crop_data(levels=((10, 0), (11, -1))),
                     crop_data(levels=[(i + 1, 0 if i == 0 else 1) for i in range(51)]), crop_data(name=""),
@@ -176,7 +176,7 @@ class BundledTest(unittest.TestCase):
         self.assertEqual([b["id"] for b in C.bundled("effect")], [e["id"] for e in C._BUILTIN["effect"]])
         self.assertEqual([b["id"] for b in C.bundled("font")], [f["id"] for f in C._BUILTIN["font"]])
         self.assertEqual([b["data"]["name"] for b in C.bundled("crop")], [c["name"] for c in C._BUILTIN["crop"]])
-        self.assertEqual(len(C.bundled("crop")), 101)                # 레벨디자인 v2
+        self.assertEqual(len(C.bundled("crop")), 51)                 # 레벨디자인 v3
         art = {"spring", "summer", "autumn", "winter", "spring_night", "summer_night", "autumn_night", "winter_night",
                "xmas_outdoor", "xmas_indoor", "study"}
         for b in C.bundled("skin"):
@@ -204,7 +204,7 @@ class BundledTest(unittest.TestCase):
         self.assertTrue(C.file_of("effect", "glow_large", "mini").endswith(os.path.join("light", "glow_large_mini_sheet.png")))
         self.assertTrue(C.crop_file("쌀", 0).endswith("rice_1_seed.png"))
         self.assertTrue(C.crop_file("쌀", 1).endswith("sprout.png"))
-        self.assertTrue(C.crop_file("별", 3).endswith("star_4_harvest.png"))
+        self.assertTrue(C.crop_file("국화", 3).endswith("chrysanthemum_4_harvest.png"))
         self.assertIsNone(C.crop_file("없는 작물", 1))
         self.assertEqual(crops.CROP_BY_NAME["쌀"]["id"], "rice")
         self.assertIs(C.SKINS, cosmetics.SKINS)

@@ -1,6 +1,6 @@
 """쌀먹 - 작물 표 (이름, 해금 레벨, 가격, 자라는 데 필요한 타자 수, 작물 레벨표)와 자동 수확 가격.
-숫자는 레벨디자인 v2 (이슈 #153): scripts/import_level_design.py 가 xlsx 에서 만든 level_design.py 를 읽습니다.
-숫자를 바꾸려면 docs/design/level-design-v2.xlsx 를 고치고 스크립트를 다시 돌립니다 (이 파일의 표를 손으로 고치지 않음)."""
+숫자는 레벨디자인 v3 (이슈 #216, 작물 51종·1~20레벨): scripts/import_level_design.py 가 xlsx 에서 만든 level_design.py 를 읽습니다.
+숫자를 바꾸려면 docs/design/level-design-v3.xlsx 를 고치고 스크립트를 다시 돌립니다 (이 파일의 표를 손으로 고치지 않음)."""
 from ssalmeok.core.balance import level_design as _design
 
 # 작물 (앱에 들어 있는 기본값. 실제로 쓰는 표는 이것과 서버 콘텐츠를 합친 것: core/content.py)

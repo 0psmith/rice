@@ -21,7 +21,7 @@ from test_season_online import FakeOnline, wait_until
 from ssalmeok.core import animals  # noqa: E402
 from ssalmeok.core.balance.gacha import GACHA_COST  # noqa: E402
 from ssalmeok.core.balance.rates import DEFAULT_RATES  # noqa: E402
-from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.core.farm import new_crop, new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.net import game as net_game  # noqa: E402
 from ssalmeok.net import policy as P  # noqa: E402
@@ -427,6 +427,8 @@ class GachaRatesTest(unittest.TestCase):
     def test_coin_multiplier(self):
         base = self.game(gacha_animal=0.01)
         double = self.game(gacha_animal=0.01, gacha_coin=2)
+        for g in (base, double):                        # 새 농장 수입 x 1/3 은 최소 10 에 걸리므로 수입을 늘림
+            g.farm["crops"].append(dict(new_crop("국화"), level=20))
         self.assertGreater(base.gacha_coins(), 0)
         self.assertAlmostEqual(double.gacha_coins() / base.gacha_coins(), 2, delta=0.2)
         double.gems = 100
@@ -437,13 +439,17 @@ class GachaRatesTest(unittest.TestCase):
         self.assertGreaterEqual(double.farm["coins"], coins + res["amount"])
 
     def test_coin_reward_is_income_per_1000(self):
-        """이슈 #5: 배율 1이면 뽑기 코인 = 1,000타당 수입 그대로 (2.9 전에는 x3). rate 를 주면 그 배율로 셈"""
+        """배율 1이면 뽑기 코인 = 1,000타당 수입 x 1/3 (레벨디자인 v3 이슈 #216. 2.9 ~ v2 는 수입 그대로, 2.9 전에는 x3).
+        rate 를 주면 그 배율로 셈. 읽기 쉬운 값으로 반올림하고 최소 10"""
         from ssalmeok.core.fmt import round_price
         g = self.game()
-        self.assertGreater(g.income_per_1000(), 10)
-        self.assertEqual(g.gacha_coins(), round_price(g.income_per_1000()))
-        self.assertEqual(g.gacha_coins(2.5), round_price(g.income_per_1000() * 2.5))
-        self.assertEqual(self.game(gacha_coin=3).gacha_coins(), g.gacha_coins(3))
+        self.assertEqual(g.gacha_coins(), 10)                                      # 데이지 1레벨 수입 13.3 x 1/3 = 4.4
+        g.farm["crops"].append(dict(new_crop("국화"), level=20))
+        self.assertGreater(g.income_per_1000(), 1000)
+        self.assertEqual(g.gacha_coins(), round_price(g.income_per_1000() * (1 / 3)))
+        self.assertEqual(g.gacha_coins(), 530)                                     # (13.3 + 1,570) / 3 = 527.8
+        self.assertEqual(g.gacha_coins(2.5), round_price(g.income_per_1000() * (1 / 3) * 2.5))
+        self.assertEqual(self.game(gacha_coin=3).gacha_coins(), self.game().gacha_coins(3))
 
     def test_defaults_unchanged(self):
         g = Game(new_farm(), clock=lambda: 1000.0)

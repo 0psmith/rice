@@ -77,25 +77,25 @@ class HarvestTest(unittest.TestCase):
     def test_harvest_goes_to_basket(self):
         g = make()
         ripe(g, "데이지")
-        self.assertEqual(g.harvest("데이지"), 10)
+        self.assertEqual(g.harvest("데이지"), 4)
         self.assertEqual(g.farm["coins"], 0)                          # 코인은 팔 때
-        self.assertEqual(g.farm["basket"]["crops"], {"데이지": {"n": {"1": 1}, "coins": 10}})
-        self.assertEqual((g.basket_used(), g.basket_cap(), g.basket_free(), g.basket_value()), (1, 100, 99, 10))
+        self.assertEqual(g.farm["basket"]["crops"], {"데이지": {"n": {"1": 1}, "coins": 4}})
+        self.assertEqual((g.basket_used(), g.basket_cap(), g.basket_free(), g.basket_value()), (1, 100, 99, 4))
         self.assertEqual(g.crop_state("데이지")["stage"], 0)
 
     def test_value_fixed_at_harvest(self):
         """레벨을 올려도 이미 담긴 값은 그대로, 새로 담는 것만 새 레벨 값"""
         g = make(coins=10 ** 6)
         ripe(g, "쌀")
-        g.harvest("쌀")                                                # Lv1 12
+        g.harvest("쌀")                                                # Lv1 19
         self.assertTrue(g.buy("level", "쌀"))
-        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1}, "coins": 12})
+        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1}, "coins": 19})
         ripe(g, "쌀")
-        self.assertEqual(g.harvest("쌀"), 13)                         # Lv2 13
-        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1, "2": 1}, "coins": 25})
+        self.assertEqual(g.harvest("쌀"), 20)                         # Lv2 20
+        self.assertEqual(g.farm["basket"]["crops"]["쌀"], {"n": {"1": 1, "2": 1}, "coins": 39})
 
     def test_rates_at_harvest(self):
-        for rate, want in ((1, 10), (2, 20), (0.1, 1)):
+        for rate, want in ((1, 4), (2, 8), (0.25, 1)):
             g = make({"coin": rate})
             ripe(g, "데이지")
             self.assertEqual(g.harvest("데이지"), want, rate)
@@ -113,8 +113,8 @@ class HarvestTest(unittest.TestCase):
                 ripe(g, "쌀")
                 g.harvest("쌀")
             got = g.farm["basket"]["crops"]
-            self.assertEqual(got["데이지"]["coins"], int(10 * rate * 7 + 1e-9), rate)
-            self.assertEqual(got["쌀"]["coins"], int(12 * rate * 7 + 1e-9), rate)
+            self.assertEqual(got["데이지"]["coins"], int(4 * rate * 7 + 1e-9), rate)
+            self.assertEqual(got["쌀"]["coins"], int(19 * rate * 7 + 1e-9), rate)
 
     def test_full_blocks_manual_harvest(self):
         g = make()
@@ -124,7 +124,7 @@ class HarvestTest(unittest.TestCase):
         self.assertEqual(g.crop_state("데이지")["stage"], 3)        # 다 자란 채 그대로
         self.assertEqual(g.basket_used(), BASKET_START)
         g.sell("데이지")
-        self.assertEqual(g.harvest("데이지"), 10)
+        self.assertEqual(g.harvest("데이지"), 4)
 
     def test_overfull_basket_kept(self):
         """담긴 수가 칸보다 많은 기록도 지우지 않고, 수확만 막힘"""
@@ -216,14 +216,14 @@ class SellAndExpandTest(unittest.TestCase):
 
     def test_price_table(self):
         self.assertEqual(len(BASKET_PRICES), 19)
-        self.assertEqual(sum(BASKET_PRICES), 206_369_300)              # 레벨디자인 v2
+        self.assertEqual(sum(BASKET_PRICES), 758_300)                  # 레벨디자인 v3
         g = make(coins=sum(BASKET_PRICES))
         seen = []
         while g.price_for("basket") is not None:
             seen.append((g.basket_cap(), g.price_for("basket")))
             self.assertTrue(g.buy("basket"))
-        self.assertEqual(seen[0], (100, 1800))
-        self.assertEqual(seen[-1], (1900, 110_000_000))
+        self.assertEqual(seen[0], (100, 1100))
+        self.assertEqual(seen[-1], (1900, 78_000))
         self.assertEqual((g.basket_cap(), g.farm["coins"]), (BASKET_MAX, 0))
         self.assertFalse(g.buy("basket"))                             # 최대
 
@@ -339,7 +339,7 @@ class ViewTest(unittest.TestCase):
         rows = {r["name"]: r for r in V.basket_rows(g)}
         self.assertEqual([r["name"] for r in V.basket_rows(g)], [c["name"] for c in CROPS])   # 표 순서로 모두
         s = rows["딸기"]
-        self.assertEqual(s["top"], "딸기  Lv5  1,340코인")
+        self.assertEqual(s["top"], "딸기  Lv5  513코인")
         self.assertEqual(s["sell"], "판매 시 5,989")
         self.assertEqual(s["detail"], "Lv5 1개, Lv4 4개, Lv3 2개 소지중")
         self.assertTrue(s["can_sell"] and s["owned"] and not s["locked"])
@@ -348,7 +348,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(rows["호두"]["top"], "호두  -  잠김")
         self.assertTrue(rows["호두"]["locked"] and not rows["호두"]["can_sell"])
         g.set_rates({"coin": 2})
-        self.assertEqual(V.basket_rows(g)[0]["top"], "데이지  Lv1  20코인")      # 카드와 같은 값 (배율 포함, D7)
+        self.assertEqual(V.basket_rows(g)[0]["top"], "데이지  Lv1  8코인")      # 카드와 같은 값 (배율 포함, D7)
 
     def test_hidden_and_unknown(self):
         hidden = "호두"
@@ -376,11 +376,11 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(V.sell_all_tip(0, 0), "바구니에 담긴 것이 없어요")
 
     def test_shop_feature_row(self):
-        g = make(coins=1800)
+        g = make(coins=1100)
         rows = {r["key"]: r for kind, r in tab_items(g, FEATURE, lambda _sid: False) if kind == "row"}
         r = rows[("basket", None)]
         self.assertEqual((r["name"], r["desc"], r["price"], r["can_buy"], r["cur"]),
-                         ("바구니 확장", "바구니를 확장합니다.(100칸→200칸)", 1800, True, "coin"))
+                         ("바구니 확장", "바구니를 확장합니다.(100칸→200칸)", 1100, True, "coin"))
         g.farm["basket"]["cap"] = BASKET_MAX
         r = {r["key"]: r for kind, r in tab_items(g, FEATURE, lambda _sid: False) if kind == "row"}[("basket", None)]
         self.assertEqual((r["note"], r["price"]), ("최대", None))
@@ -411,10 +411,10 @@ class ControllerTest(unittest.TestCase):
         ripe(self.game, "데이지")
         self.assertTrue(self.ctl.harvest("데이지"))
         self.got.clear()
-        self.assertEqual(self.ctl.sell("데이지"), 10)
+        self.assertEqual(self.ctl.sell("데이지"), 4)
         self.assertEqual(self.got, [frozenset({"money"})])
         self.assertEqual(self.save.call_count, 1)
-        self.assertEqual(self.game.farm["coins"], 5010)
+        self.assertEqual(self.game.farm["coins"], 5004)
         self.assertIsNone(self.ctl.sell("데이지"))
 
     def test_sell_all(self):
@@ -442,7 +442,7 @@ class ControllerTest(unittest.TestCase):
     def test_buy_basket(self):
         self.assertTrue(self.ctl.buy("basket"))
         self.assertEqual(self.got, [frozenset({"money"})])
-        self.assertEqual((self.game.basket_cap(), self.game.farm["coins"]), (200, 3200))
+        self.assertEqual((self.game.basket_cap(), self.game.farm["coins"]), (200, 3900))
 
     def test_mirror_and_remote_input(self):
         """같이 치는 기기는 서버 기록의 바구니를 그대로 보고, 주 기기는 받은 입력을 바구니에 담음"""
@@ -453,7 +453,7 @@ class ControllerTest(unittest.TestCase):
         self.game.farm["auto"] = True
         res = self.ctl.remote_input(300, 0)
         self.assertEqual(res["harvested"], 1)
-        self.assertEqual(self.game.farm["basket"]["crops"]["데이지"], {"n": {"1": 1}, "coins": 10})
+        self.assertEqual(self.game.farm["basket"]["crops"]["데이지"], {"n": {"1": 1}, "coins": 4})
 
     def test_debug_fill_and_empty(self):
         self.assertEqual(self.ctl.debug_fill_basket(), BASKET_START)
@@ -494,7 +494,7 @@ class BasketWindowTest(WindowCase):
         self.assertEqual(w._stage, "empty")
         self.assertEqual(list(w._rows), [c["name"] for c in content.items("crop")])
         row = w._rows["딸기"]
-        self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  1,340코인", "판매 시 5,989"))
+        self.assertEqual((row.top_lbl.text(), row.sell_lbl.text()), ("딸기  Lv5  513코인", "판매 시 5,989"))
         self.assertGreater(w.scroll.verticalScrollBar().maximum(), 0)   # 휠로 스크롤
         # 줄에는 판매 버튼이 없고 (일괄 판매만, 이슈 #166), 레벨별 개수는 늘 보임
         self.assertFalse(hasattr(row, "sell_btn"))
@@ -554,7 +554,7 @@ class BasketWindowTest(WindowCase):
         ripe(win.game, "데이지")
         win.refresh_all()
         self.assertEqual(card.btn.text(), "수확")                       # '수확 +10' 이 아님
-        self.assertEqual(card.btn.toolTip(), "수확하면 바구니에 1개 (10코인)")
+        self.assertEqual(card.btn.toolTip(), "수확하면 바구니에 1개 (4코인)")
         card.btn.click()
         APP.processEvents()
         self.assertEqual(w.count_lbl.text(), "1/100")
