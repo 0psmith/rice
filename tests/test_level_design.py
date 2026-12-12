@@ -65,7 +65,7 @@ class TablesTest(unittest.TestCase):
         self.assertEqual(sorted(levels.LEVELS), levels.LEVELS)
         self.assertEqual((levels.level_of(-5), levels.level_of(1299), levels.level_of(1300), levels.level_of(10 ** 12)), (1, 1, 2, 500))
         self.assertEqual(len(crops.CROPS), 51)
-        self.assertTrue(all(len(c["levels"]) == 20 <= content.MAX_LEVELS for c in crops.CROPS))
+        self.assertTrue(all(len(c["levels"]) == 20 == content.MAX_LEVELS for c in crops.CROPS))
         self.assertEqual([c["name"] for c in crops.CROPS if c["price"] == 0 and c["unlock"] <= 1], ["데이지"])
         last = crops.CROPS[-1]
         self.assertEqual((last["name"], last["unlock"], last["price"]), ("국화", 500, 94_000))     # 엑셀 94,199.99 -> round_price
