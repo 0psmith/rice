@@ -50,8 +50,8 @@ Game 은 만들 때와 replace 때 이 칸에서 남은 시간(until - 지금)�
 (시각을 모르고, 켤 때 지우면 껐다 켠 것만으로 기록이 바뀌어 동기화 충돌이 생김).
 예전 저장 파일(항목 없음)은 빈 것. 이 항목을 모르는 예전 앱은 읽을 때 버립니다 (counts·basket 과 같은 알고 있는 빈틈).
 'table' (정수): 이 기록이 어느 레벨디자인 표에 맞춰져 있는지 (이슈 #153·#216, docs/plans/2026-12-08-레벨디자인-v2.md·2026-12-12-레벨디자인-v3.md).
-새 농장은 TABLE_VERSION(3). v2(2) 기록은 fit_table 이 작물 레벨만 새 표의 만렙(20) 안으로 맞추고 3 을 적습니다 (v2 -> v3 환불은 없음:
-v3 게시와 함께 관리자 전체 초기화를 하므로, 주인 결정 2026-12-12).
+새 농장은 TABLE_VERSION(3). v2(2) 기록은 fit_table 이 3 만 적습니다 (v2 -> v3 회수·환불은 없음: v3 게시와 함께 관리자 전체 초기화를
+하므로, 주인 결정 2026-12-12. 작물 레벨은 clean_farm 이 새 표의 만렙 20 안으로 맞춤).
 항목이 없으면(예전 기록, 이 항목을 모르는 예전 앱이 쓴 기록) v1 표 기록이라 fit_table 이 한 번 지금 표로 옮기고 표시를 적습니다:
 새 표로 계산한 플레이어 레벨이 새 해금 레벨에 못 미치는 작물(예전 표에도 있던 작물만, 처음부터 주는 작물은 빼고)을 회수하고,
 예전 표의 구입가 + 그 작물 레벨까지 올리는 데 쓴 비용을 코인으로 돌려줍니다. 그 밖의 작물·바구니·칸·자동 수확은 그대로.
@@ -246,8 +246,8 @@ def fit_table(farm):
     - 예전 표에 없는 작물(서버 콘텐츠로만 있던 작물 등)은 건드리지 않습니다. 바구니(회수한 작물이 담긴 것 포함)·바구니 칸·자동 수확도 그대로.
     - 환불 코인은 번 코인이 아니라 평생 얻은 코인(life.coins)에 더하지 않습니다.
     v2 표 기록(table 2): 회수·환불 없음 (v3 게시와 함께 관리자 전체 초기화를 함, 주인 결정 2026-12-12).
-    v1·v2 모두 남은 작물의 레벨을 지금 표의 만렙(앱에 든 표의 레벨표 길이, v3 은 20) 안으로 내립니다 (v2 는 만렙 50).
-    지금 표에 없는 작물은 그대로 둡니다 (기록에만 남는 작물, known_crops).
+    작물 레벨(v2 만렙 50)은 여기서 고치지 않습니다: fit_table 을 부르는 곳(Game·동기화 normalize)은 모두 먼저 clean_farm 을 거치고,
+    clean_farm 이 표에 있는 작물의 레벨을 그 표의 만렙(v3 은 20) 안으로 맞춥니다.
     끝나면 table 을 TABLE_VERSION 으로 적습니다 (회수한 것이 없어도). 이미 TABLE_VERSION 이상이면 아무것도 하지 않습니다.
     옮겼으면 {"crops": [회수한 작물 이름, 농장 순서], "coins": 환불 코인}, 이미 옮긴 기록이면 None."""
     old = table_of(farm)
@@ -260,16 +260,13 @@ def fit_table(farm):
     for st in crops:
         name = st.get("id") if isinstance(st, dict) else None
         new = _TABLE_CROPS.get(name) if isinstance(name, str) else None
-        lv = st.get("level", 1) if new is not None else None
-        lv = lv if isinstance(lv, int) and not isinstance(lv, bool) else 1
-        if old < 2 and new is not None and name in LEGACY_BY_NAME and not (new["price"] == 0 and new["unlock"] <= 1) \
-                and level < new["unlock"]:
-            refund += refund_of(name, lv)
-            taken.append(name)
+        if old >= 2 or new is None or name not in LEGACY_BY_NAME or (new["price"] == 0 and new["unlock"] <= 1) \
+                or level >= new["unlock"]:              # v2 기록은 회수·환불 없음 (이슈 #216)
+            keep.append(st)
             continue
-        if new is not None and lv > len(new["levels"]):         # 지금 표의 만렙 안으로 (v2 50 -> v3 20)
-            st["level"] = len(new["levels"])
-        keep.append(st)
+        lv = st.get("level", 1)
+        refund += refund_of(name, lv if isinstance(lv, int) and not isinstance(lv, bool) else 1)
+        taken.append(name)
     if taken:
         farm["crops"] = keep
         farm["coins"] = farm.get("coins", 0) + refund

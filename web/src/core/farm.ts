@@ -431,7 +431,7 @@ export function tableOf(farm: unknown): number {
  * v1 표 기록(table 표시 없음): 새 표로 센 플레이어 레벨이 새 해금 레벨보다 낮은 작물(예전 표에도 있던 것만, 처음부터 주는 작물은 빼고)을
  * 회수하고 예전 구입가 + 그 레벨까지 올리는 데 쓴 예전 비용을 코인으로 돌려줍니다 (life.coins 에는 더하지 않음).
  * v2 표 기록(table 2): 회수·환불 없음 (v3 게시와 함께 관리자 전체 초기화, 이슈 #216).
- * v1·v2 모두 남은 작물의 레벨을 지금 표(앱에 든 표)의 만렙 안으로 내립니다 (v2 50 -> v3 20). 지금 표에 없는 작물은 그대로.
+ * 작물 레벨(v2 만렙 50)은 여기서 고치지 않음: 부르는 곳(Game·동기화 normalize)이 먼저 cleanFarm 을 거치고 cleanFarm 이 표의 만렙(20) 안으로 맞춤.
  * 바구니·바구니 칸·자동 수확·예전 표에 없는 작물은 그대로. 옮겼으면 결과, 이미 옮긴 기록이면 null */
 export function fitTable(farm: { crops?: unknown; exp?: unknown; coins?: unknown; table?: unknown }): TableMoved | null {
   const old = tableOf(farm)
@@ -445,21 +445,19 @@ export function fitTable(farm: { crops?: unknown; exp?: unknown; coins?: unknown
   for (const st of crops) {
     const name = isDict(st) ? dget(st, 'id') : undefined
     const row = typeof name === 'string' ? TABLE_CROPS.get(name) : undefined
-    const raw = row !== undefined ? dget(st as Dict, 'level', 1) : 1
-    const lv = typeof raw === 'number' && Number.isInteger(raw) ? raw : 1
     if (
-      old < 2 &&
-      row !== undefined &&
-      LEGACY_BY_NAME.has(name as string) &&
-      !(row.price === 0 && row.unlock <= 1) &&
-      level < row.unlock
+      old >= 2 || // v2 기록은 회수·환불 없음 (이슈 #216)
+      row === undefined ||
+      !LEGACY_BY_NAME.has(name as string) ||
+      (row.price === 0 && row.unlock <= 1) ||
+      level >= row.unlock
     ) {
-      refund += refundOf(name as string, lv) ?? 0
-      taken.push(name as string)
+      keep.push(st)
       continue
     }
-    if (row !== undefined && lv > row.levels.length) (st as Dict).level = row.levels.length // 지금 표의 만렙 안으로 (v2 50 -> v3 20)
-    keep.push(st)
+    const lv = dget(st as Dict, 'level', 1)
+    refund += refundOf(name as string, typeof lv === 'number' && Number.isInteger(lv) ? lv : 1) ?? 0
+    taken.push(name as string)
   }
   if (taken.length) {
     farm.crops = keep
