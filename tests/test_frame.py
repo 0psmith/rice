@@ -173,6 +173,11 @@ class MailTest(FrameFiles):
         self.assertEqual(MAIL.item_choices("frame"), [("rainbow", "무지개"), ("gold", "금빛 (숨김)")])
         self.assertFalse(MAIL.has_count("frame"))
 
+    def test_grant_kinds(self):
+        """우편으로 테두리를 받으면 꾸미기 화면도 다시 그림 (Controller.GRANT_KINDS)"""
+        from ssalmeok.ui.controller import Controller
+        self.assertEqual(Controller.GRANT_KINDS["frame"], "cosmetics")
+
 
 # ---------- view/mypage.py, view/collection.py ----------
 class ViewTest(FrameFiles):
