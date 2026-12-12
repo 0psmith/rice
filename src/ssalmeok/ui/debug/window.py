@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QStackedWidget, QVBoxLay
 
 import ssalmeok.storage.save as store
 from ssalmeok.core import animals
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import BOOSTS
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
 from ssalmeok.devtools.pets import json_path
@@ -71,8 +71,7 @@ class GameTab(QWidget):
         row("작물", [("모두 다 자라게", lambda: ctl.debug_grow_all())])
         row("바구니", [("바구니 채우기", lambda: f"바구니에 {ctl.debug_fill_basket():,}개를 담았어요"),
                      ("바구니 비우기", lambda: ctl.debug_empty_basket() or "바구니를 비웠어요")])
-        row("부스트 (값 없이 켬)", [(f"작물 {b['name']}", lambda b=b: ctl.debug_boost("crop", b["id"])) for b in BOOSTS]
-            + [(lb["name"], lambda lb=lb: ctl.debug_boost("level", lb["mult"])) for lb in LEVEL_BOOSTS])
+        row("부스트 (값 없이 켬)", [(f"작물 {b['name']}", lambda b=b: ctl.debug_boost("crop", b["id"])) for b in BOOSTS])
         row("동물", [("모든 동물 주기", self.grant_animals)])
         row("매크로", [("매크로 경고 보기", self.toggle_macro)])
         row("창", [("가짜 업데이트 창", self.fake_update), ("지금 저장", self.save_now)])

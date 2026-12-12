@@ -12,7 +12,7 @@ import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QAppli
 from test_window import APP, WindowCase
 from test_farm import rich_farm
 
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS  # noqa: E402
+from ssalmeok.core.balance.boosts import BOOSTS, RETIRED_LEVEL_BOOSTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.main.mini import BoostIcon  # noqa: E402
@@ -63,12 +63,12 @@ class MiniViewTest(unittest.TestCase):
         self.assertFalse(game_boost_view(g, "crop").on)
         self.assertFalse(game_boost_view(g, "level").on)
         g.start_boost(BOOSTS[0]["id"])
-        g.start_level_boost(LEVEL_BOOSTS[0])
+        g.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         clock.t += 48
         crop, level = game_boost_view(g, "crop"), game_boost_view(g, "level")
         self.assertIn(f"x{BOOSTS[0]['mult']}\n{left_text(BOOSTS[0]['secs'] - 48)} 남음", crop.tip)
-        self.assertIn(f"x{LEVEL_BOOSTS[0]['mult']}\n{left_text(LEVEL_BOOSTS[0]['secs'] - 48)} 남음", level.tip)
-        clock.t += LEVEL_BOOSTS[0]["secs"]                 # 레벨 부스터만 끝남
+        self.assertIn(f"x{RETIRED_LEVEL_BOOSTS[0]['mult']}\n{left_text(RETIRED_LEVEL_BOOSTS[0]['secs'] - 48)} 남음", level.tip)
+        clock.t += RETIRED_LEVEL_BOOSTS[0]["secs"]                 # 레벨 부스터만 끝남
         self.assertFalse(game_boost_view(g, "level").on)
         self.assertTrue(game_boost_view(g, "crop").on)
 
@@ -114,7 +114,7 @@ class MiniWatchTest(WindowCase):
         """위 줄 왼쪽 레벨·오른쪽 시계, 그 아래 가운데 총 횟수, 작물 칸, 맨 아래 왼쪽 마우스·오른쪽 불타는 시계"""
         win = self.window()
         self.assertTrue(win.ctl.buy("boost", BOOSTS[0]["id"]))
-        self.assertEqual(win.ctl.buy_level_boost(LEVEL_BOOSTS[0]["mult"]), "ok")
+        win.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         self.refresh(win)
         mp = win.mini_page
         self.assertEqual(win.width(), MINI_W)
@@ -165,14 +165,14 @@ class MiniWatchTest(WindowCase):
 
     def test_level_boost(self):
         win = self.window()
-        self.assertEqual(win.ctl.buy_level_boost(LEVEL_BOOSTS[0]["mult"]), "ok")
+        win.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         self.refresh(win)
         self.check_icons(win, {"level"})
 
     def test_both_then_end(self):
         win = self.window()
         self.assertTrue(win.ctl.buy("boost", BOOSTS[0]["id"]))
-        self.assertEqual(win.ctl.buy_level_boost(LEVEL_BOOSTS[0]["mult"]), "ok")
+        win.game.start_level_boost(RETIRED_LEVEL_BOOSTS[0])
         self.refresh(win)
         self.check_icons(win, {"crop", "level"})
         win.grab()                                                        # 켜진 그림(GIF 프레임)으로 그려도 오류 없음

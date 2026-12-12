@@ -33,10 +33,10 @@ import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
 from ssalmeok.core.balance.account import NICK_GEMS
 from ssalmeok.core.balance.arcade import MAIL_KEY_BASE
-from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import CLICK_CAP, LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.cosmetics import EFFECTS, EFFECT_BY_ID, FONTS, FONT_BY_ID, RENT_DAYS, SKINS, SKIN_BY_ID
-from ssalmeok.core.farm import fit_crops, mark_dev, new_farm, season_of
+from ssalmeok.core.farm import fit_crops, give_animal, mark_dev, new_farm, season_of
 from ssalmeok.core.game import Game
 from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
@@ -55,6 +55,7 @@ KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online
 ONLINE = frozenset({"online"})
 PET_PREVIEW = frozenset({"pet_preview"})
 ALL = frozenset({"all"})
+STARTER_ANIMAL = "snail"                    # 기본 동물 달팽이: 서버 펫이라 앱에 없을 수 있어도 id 로 기록에 넣음 (환영 우편과 같은 id)
 BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"money", "crops"},
              "skin": {"money", "cosmetics"}, "font": {"money", "cosmetics"}, "effect": {"money", "cosmetics", "settings"},
              "boost": {"money"}, "basket": {"money"}}
@@ -547,19 +548,7 @@ class Controller(QObject):
         self._store_effect(eid, bool(on))
         self.emit({"cosmetics", "settings"}, save_now=True)
 
-    # ----- 뽑기 창 (보석) -----
-    def buy_level_boost(self, mult):
-        """'ok' 샀음 / 'blocked' 다른 배수가 켜져 있음 / None 살 수 없음 (같이 치기 중이어도 None)"""
-        if self._blocked():
-            return None
-        coins0, gems0 = self.game.farm["coins"], self.game.gems
-        res = self.game.buy_level_boost(mult)
-        self.check_expired()
-        if res == "ok":
-            self.emit({"money"}, save_now=True)
-            self._log_spend("lboost", str(mult), coins0, gems0)
-        return res
-
+    # ----- 상점 (보석) -----
     def buy_slot(self, walk=False):
         if self._blocked():
             return False
@@ -736,6 +725,7 @@ class Controller(QObject):
         self.settings.pop("hide_crops", None)        # 기본 화면 작물 칸도
         farm = new_farm()
         farm["season"] = season_of(self.game.farm)   # 초기화 번호는 그대로 (지난 번호로 돌아가 서버에서 다시 초기화되지 않게)
+        give_animal(farm, STARTER_ANIMAL)            # 기본 동물 달팽이는 환영 우편으로만 받아 초기화하면 사라졌음 (이슈 #213)
         self.drop_prefer_server()                    # 바뀐 저장 파일의 기록은 더 쓰지 않음
         self._replace(0, farm, "reset")
         return True
@@ -963,7 +953,7 @@ class Controller(QObject):
         if kind == "crop":
             self.game.start_boost(arg)
         else:
-            lb = next((b for b in LEVEL_BOOSTS if b["mult"] == arg), None)
+            lb = next((b for b in LEVEL_BOOSTS + RETIRED_LEVEL_BOOSTS if b["mult"] == arg), None)
             if lb is None:
                 return
             if self.game.lboost_active() and self.game.lboost["mult"] != arg:
