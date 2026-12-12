@@ -94,7 +94,7 @@ class ValidateTest(unittest.TestCase):
         for bad in (crop_data(unlock=0), crop_data(unlock=501), crop_data(price=-5), crop_data(steps=(1, 2)),
                     crop_data(steps=(1, 0, 3)), crop_data(levels=()), crop_data(levels=((10, 5),)),
                     crop_data(levels=((10, 0), (0, 5))), crop_data(levels=((10, 0), (11, -1))),
-                    crop_data(levels=[(i + 1, 0 if i == 0 else 1) for i in range(51)]), crop_data(name=""),
+                    crop_data(levels=[(i + 1, 0 if i == 0 else 1) for i in range(21)]), crop_data(name=""),
                     crop_data(name="가" * 21)):
             self.assertTrue(C.validate("crop", bad)[1], bad)
 
@@ -389,6 +389,17 @@ class FarmSafetyTest(unittest.TestCase):
         self.assertEqual(g.crop_state("쌀")["level"], 2)
         self.assertFalse(fit_crops(f))
         shop_entries(g, lambda s: False)                              # 레벨업 줄도 오류 없음
+
+    def test_server_crop_over_max_levels_ignored(self):
+        """작물 만렙(20)보다 긴 레벨표를 가진 서버 행(예전 v2 50줄 고구마)은 쓰지 않고 내장 모습 (이슈 #243)"""
+        self.assertEqual(C.MAX_LEVELS, 20)
+        base = C.bundled_item("crop", "rice")
+        long = dict(base["data"], levels=[[i + 1, 0 if i == 0 else 1] for i in range(50)])
+        files = dict(base["files"])
+        C.apply_server([{"kind": "crop", "id": "rice", "data": long, "files": files, "rev": 3}])
+        rice = crops.CROP_BY_NAME["쌀"]
+        self.assertFalse(rice["server"])
+        self.assertEqual(len(rice["levels"]), 20)
 
 
 class ShopViewTest(unittest.TestCase):

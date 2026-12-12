@@ -49,7 +49,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024       # 파일 하나 (서버 버킷 한도와
 MAX_PRICE = 10 ** 12
 MAX_NAME = 40                           # 스킨·효과·글꼴 이름 길이
 MAX_CROP_NAME = 20                      # 작물 이름 길이 (서버 검사와 같음)
-MAX_LEVELS = 50
+MAX_LEVELS = max(len(c["levels"]) for c in _design.CROPS)  # 작물 레벨표 줄 수 상한 = 작물 만렙 (v3 20, 이슈 #243). 넘는 서버 행은 쓰지 않음
 MAX_STEP = 10 ** 9
 FPS_RANGE = (1, 30)
 THUMB_KINDS = ("skin", "effect")        # 목록 썸네일을 시트의 몇 번째 프레임으로 그릴지 고를 수 있는 종류 (이슈 #209)
