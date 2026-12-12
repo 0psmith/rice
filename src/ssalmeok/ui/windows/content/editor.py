@@ -198,7 +198,7 @@ class SlotBox(QFrame):
                 pm = image_fit(path, CROP_PREVIEW)
             else:
                 w, h = self.preview.width(), self.preview.height()
-                pm = sheet_thumb(path, self.slot, w, h, ed.host.win.bg)
+                pm = sheet_thumb(path, self.slot, w, h, ed.host.win.bg, ed.form.get("thumb_frame", 1))
         if pm is None:
             self.preview.clear()
             self.preview.setText("그림 없음")
@@ -439,6 +439,11 @@ class ContentEditor(QWidget):
             rent = self.line("rent_price", self.form["rent_price"], "0 이면 기간제 없음", NUM_W)
             rent.setAlignment(Qt.AlignRight)
             self.add_field("기간제 가격", rent, A.RENT_HINT, inline=True)
+        if "thumb_frame" in self.form:                      # 스킨·효과: 목록·도감 썸네일에 쓸 시트 프레임 (이슈 #209)
+            thumb = NumBox(1, C.THUMB_FRAME_MAX, self.form["thumb_frame"])
+            thumb.valueChanged.connect(lambda v: self.set_form("thumb_frame", v))
+            self.fields["thumb_frame"] = thumb
+            self.add_field("썸네일 프레임", thumb, A.THUMB_HINT, inline=True)
         if kind == "effect":
             fps = NumBox(*C.FPS_RANGE, self.form["fps"])
             fps.valueChanged.connect(lambda v: self.set_form("fps", v))
@@ -584,6 +589,10 @@ class ContentEditor(QWidget):
         self.form[key] = value
         if key in ("pixel", "scale"):
             self.update_previews()
+        elif key == "thumb_frame":                          # 시트 그림 미리보기와 스킨 견본이 그 프레임으로 바뀜
+            for box in self.boxes.values():
+                box.refresh()
+            self.update_previews()
         self.changed()
 
     def set_step(self, i, text):
@@ -651,7 +660,8 @@ class ContentEditor(QWidget):
         if self.kind == "skin" and hasattr(self, "sample"):
             st = self.slots.get("normal") or {}
             path = None if st.get("error") else A.slot_file(st)
-            self.sample.setPixmap(skin_thumb(self.form["colors"], path, *NORMAL_PREVIEW))
+            self.sample.setPixmap(skin_thumb(self.form["colors"], path, *NORMAL_PREVIEW,
+                                             frame=self.form.get("thumb_frame", 1)))
         elif self.kind == "font" and hasattr(self, "sample"):
             fam = self.form.get("family") or ""
             spec = A.font_preview_spec(fam, self.form.get("pixel"), self.form.get("scale"), self.form.get("bold"), 16)

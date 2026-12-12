@@ -68,7 +68,7 @@ class SkinArt:
         self.max_bytes = max_bytes      # 이보다 커지면 오래 안 쓴 것부터 지움 (pin 한 것과 방금 만든 것은 빼고)
         self.pinned = {}                # 이름 -> 지금 그리는 그림의 열쇠들 (예: 'backdrop' -> 배경 + 효과)
         self.counts = {}     # (폴더, id, 종류) -> 프레임 수 (0이면 그림 없음)
-        self.thumbs = {}     # (스킨, 너비, 높이) 또는 (폴더, id, 너비, 높이, 종류들) -> 첫 프레임 QPixmap 또는 None
+        self.thumbs = {}     # (스킨, 너비, 높이, 프레임) 또는 (폴더, id, 너비, 높이, 종류들, 프레임) -> 썸네일 QPixmap 또는 None
         self.gen = 0         # 캐시를 비울 때마다 올림 (그 전에 시작한 썸네일은 캐시에 넣지 않음)
         self._loader = None  # 썸네일을 백그라운드로 만드는 thumbs.Loader (처음 쓸 때 만듦)
 
@@ -100,7 +100,7 @@ class SkinArt:
         for k in [k for k in self.counts if hit(k[0], k[1])]:
             del self.counts[k]
             gone += 1
-        for k in [k for k in self.thumbs if (hit(SKIN_DIR, k[0]) if len(k) == 3 else hit(k[0], k[1]))]:
+        for k in [k for k in self.thumbs if (hit(SKIN_DIR, k[0]) if len(k) == 4 else hit(k[0], k[1]))]:
             del self.thumbs[k]
             gone += 1
         self.gen += 1
@@ -174,13 +174,18 @@ class SkinArt:
             out = []
         return out
 
-    # ----- 썸네일 (첫 프레임, ui/theme/thumbs.py: 디스크 캐시와 백그라운드) -----
+    # ----- 썸네일 (항목의 thumb_frame 번째 프레임, 기본 첫 프레임. ui/theme/thumbs.py: 디스크 캐시와 백그라운드) -----
+    @staticmethod
+    def thumb_frame(item_id, folder=SKIN_DIR):
+        """그 스킨·효과가 썸네일로 쓸 프레임 번호 (1부터, 이슈 #209). 시트보다 크면 thumbs 가 마지막 프레임을 씀"""
+        return content.thumb_frame_of("skin" if folder == SKIN_DIR else "effect", item_id)
+
     def thumb(self, skin_id, w, h):
-        """상점 목록용 썸네일 (기본 화면 그림의 첫 프레임, 없으면 미니). 그림이 없으면 None. 기다려서 만듦"""
+        """상점 목록용 썸네일 (기본 화면 그림의 thumb_frame 번째 프레임, 없으면 미니). 그림이 없으면 None. 기다려서 만듦"""
         return self.first_frame(skin_id, w, h)
 
     def mini_thumb(self, item_id, size, folder=SKIN_DIR):
-        """도감 칸용 그림 (미니 화면 그림의 첫 프레임, 없으면 기본 화면 그림, size x size). 효과면 folder 에 effect_folder. 없으면 None"""
+        """도감 칸용 그림 (미니 화면 그림의 thumb_frame 번째 프레임, 없으면 기본 화면 그림, size x size). 효과면 folder 에 effect_folder. 없으면 None"""
         return self.first_frame(item_id, size, size, folder, ("mini", "normal"))
 
     def thumb_async(self, skin_id, w, h, callback):
@@ -192,8 +197,9 @@ class SkinArt:
         return self.first_frame_async(item_id, size, size, callback, folder, ("mini", "normal"))
 
     @staticmethod
-    def thumb_key(skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):
-        return (skin_id, w, h) if folder == SKIN_DIR and kinds == KINDS else (folder, skin_id, w, h, tuple(kinds))
+    def thumb_key(skin_id, w, h, folder=SKIN_DIR, kinds=KINDS, frame=1):
+        """썸네일 캐시 열쇠. 프레임 번호가 들어 있어서 thumb_frame 이 바뀌면 다른 그림으로 침"""
+        return (skin_id, w, h, frame) if folder == SKIN_DIR and kinds == KINDS else (folder, skin_id, w, h, tuple(kinds), frame)
 
     @staticmethod
     def sources(skin_id, folder=SKIN_DIR, kinds=KINDS):
@@ -206,14 +212,15 @@ class SkinArt:
         return out
 
     def first_frame(self, skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):
-        """시트의 첫 프레임만 읽어 w x h 로 맞춘 그림 (kinds 순서로 있는 시트). 그림이 없으면 None. 캐시는 clear() 가 비움"""
+        """시트의 thumb_frame 번째 프레임만 읽어 w x h 로 맞춘 그림 (kinds 순서로 있는 시트). 그림이 없으면 None. 캐시는 clear() 가 비움"""
         from ssalmeok.ui.theme import thumbs
-        key = self.thumb_key(skin_id, w, h, folder, kinds)
+        frame = self.thumb_frame(skin_id, folder)
+        key = self.thumb_key(skin_id, w, h, folder, kinds, frame)
         if key in self.thumbs:
             return self.thumbs[key]
         pm = None
         try:
-            img = thumbs.render(self.sources(skin_id, folder, kinds), w, h, thumb_dir())
+            img = thumbs.render(self.sources(skin_id, folder, kinds), w, h, thumb_dir(), frame)
             pm = QPixmap.fromImage(img) if img is not None else None
         except Exception:
             pm = None
@@ -224,7 +231,8 @@ class SkinArt:
         """first_frame 을 워커 쓰레드에서. 캐시에 있으면 그림(또는 None), 그림이 없으면 None,
         만드는 중이면 thumbs.LOADING 을 돌려주고 끝나면 화면 쓰레드에서 callback(그림 또는 None)"""
         from ssalmeok.ui.theme import thumbs
-        key = self.thumb_key(skin_id, w, h, folder, kinds)
+        frame = self.thumb_frame(skin_id, folder)
+        key = self.thumb_key(skin_id, w, h, folder, kinds, frame)
         if key in self.thumbs:
             return self.thumbs[key]
         try:
@@ -236,7 +244,7 @@ class SkinArt:
             return None
         if QCoreApplication.instance() is None:         # 화면이 없으면(일부 테스트) 기다려서 만듦
             return self.first_frame(skin_id, w, h, folder, kinds)
-        self.loader.submit((self.gen, key), sources, w, h, thumb_dir(), callback)
+        self.loader.submit((self.gen, key), sources, w, h, thumb_dir(), callback, frame)
         return thumbs.LOADING
 
     @property

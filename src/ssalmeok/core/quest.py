@@ -6,12 +6,15 @@
 - 진행도는 농장 값에서 셉니다. 일일 카운터(뽑기·수확·판매, 하루 시작 때의 counts.keys)는 농장 'quest' 칸(core/farm.py)에 있고
   Game 이 셉니다(core/game.py 의 quest_roll). 오락실 판 수는 서버(arcade_runs)가 진실이라 부르는 쪽이 넘깁니다.
 - 받은 기록(오늘 받은 일일 id, 도전과제마다 받은 데까지의 진행도 upto)과 보석 수는 서버가 정합니다(quest_state·quest_claim).
-  여기서는 화면에 보일 진행도·받을 단계와 빨간 점만 계산합니다. 서버 확인은 같은 규칙을 SQL 로 합니다(private.ach_progress)."""
+  여기서는 화면에 보일 진행도·받을 단계와 빨간 점만 계산합니다. 서버 확인은 같은 규칙을 SQL 로 합니다(private.ach_progress).
+- 도전과제 [수령]은 한 번에 한 단계, [모두 받기]는 과제마다 쌓인 단계를 모두 한 번에 받습니다(이슈 #207). ach_steps 의 gems·upto 가
+  한 단계, gems_all·upto_all 이 쌓인 단계 전부이고, 서버 quest_claim 의 p_all 이 같은 차이입니다."""
 import copy
 import re
 
 from ssalmeok.core.balance.basket import BASKET_START, BASKET_STEP
 from ssalmeok.core.balance.cosmetics import DEFAULT_SKIN
+from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX,
                                           MAX_RANGE, NAME_MAX)
@@ -163,10 +166,36 @@ def daily_rows(cfg, farm, today, claimed=(), logged_in=False, arcade_today=0):
 
 
 # ---------- 도전과제 ----------
+def crop_top(name):
+    """작물의 만렙 (지금 작물 표의 레벨표 길이, 표에 없으면 None). 작물 표(내장 + 서버 콘텐츠)에서 읽으므로 레벨디자인이 바뀌어도 그대로 맞음"""
+    c = CROP_BY_NAME.get(name)
+    return len(c["levels"]) if c is not None else None
+
+
+def maxed_crops(farm):
+    """만렙에 닿은 작물 이름 모음 (지금 작물 표에 있는 것만, 같은 이름은 한 번)"""
+    out = set()
+    for st in farm.get("crops", []):
+        if not isinstance(st, dict):
+            continue
+        top, lvl = crop_top(st.get("id")), st.get("level", 1)
+        if top is not None and isinstance(lvl, int) and not isinstance(lvl, bool) and lvl >= top:
+            out.add(st["id"])
+    return out
+
+
+def crop_count(farm):
+    """만렙 찍은 작물 개수 과제의 최대 단계 (max 를 적지 않았을 때): 지금 작물 표의 작물 수.
+    숨긴 작물은 가졌을 때만 셉니다 (마이페이지 도감과 같은 기준: 못 사는 작물로 끝나지 않는 과제가 되지 않게)."""
+    owned = {st.get("id") for st in farm.get("crops", []) if isinstance(st, dict)}
+    return sum(1 for c in CROPS if not c.get("hidden") or c["name"] in owned)
+
+
 def ach_progress(kind, farm, has_art=None):
     """도전과제 종류의 진행도 (농장 값에서). 서버 private.ach_progress 와 같은 계산이고, 다른 곳은:
     backgrounds 는 has_art(스킨 id -> 배경 그림이 있는지, 화면이 줌)가 있으면 가진 스킨 중 배경이 있는 것만 셉니다(설정 창 배경 탭과 같은 기준).
-    없으면 기본 스킨을 뺀 가진 스킨 수(서버가 보는 상한과 같음). 모르는 종류는 0."""
+    없으면 기본 스킨을 뺀 가진 스킨 수(서버가 보는 상한과 같음).
+    crop_max 는 지금 작물 표의 만렙(레벨표 길이)에 닿은 작물 수 (서버는 앱이 보낸 수와 서버가 센 수 중 작은 쪽). 모르는 종류는 0."""
     if kind == "animals":
         return sum(1 for n in farm.get("animals", {}).values() if isinstance(n, int) and n >= 1)
     if kind == "backgrounds":
@@ -187,6 +216,8 @@ def ach_progress(kind, farm, has_art=None):
         return max(0, (cap - BASKET_START) // BASKET_STEP)
     if kind == "crop_levels":
         return sum(max(0, st.get("level", 1) - 1) for st in farm.get("crops", []) if isinstance(st, dict))
+    if kind == "crop_max":
+        return len(maxed_crops(farm))
     if kind in ("auto", "basket_full"):
         seen = quest_of(farm).get("seen", [])
         return 1 if kind in seen or (kind == "auto" and farm.get("auto")) else 0
@@ -194,9 +225,10 @@ def ach_progress(kind, farm, has_art=None):
 
 
 def ach_steps(line, progress, upto=0):
-    """도전과제 한 줄의 단계: {"have": 받은 단계 수, "top": 진행도로 닿은 단계 수, "ready": 지금 받을 단계 수,
-    "stage": 다음 단계 번호, "next": 다음 문턱(진행도 값, 끝났으면 None), "done": 최대 단계까지 받음, "gems": 지금 받을 보석,
-    "upto": 지금 받으면 새로 적힐 받은 데까지의 값}.
+    """도전과제 한 줄의 단계: {"have": 받은 단계 수, "top": 진행도로 닿은 단계 수, "ready": 쌓여서 받을 수 있는 단계 수,
+    "stage": 다음 단계 번호, "next": 다음 문턱(진행도 값, 끝났으면 None), "done": 최대 단계까지 받음,
+    "gems": [수령] 한 번(한 단계)에 받을 보석, "upto": [수령]하면 새로 적힐 받은 데까지의 값,
+    "gems_all"·"upto_all": [모두 받기]처럼 쌓인 단계를 모두 받을 때의 보석·받은 데까지}. 받을 것이 없으면 보석 0, upto 그대로.
     받은 기록은 단계 번호가 아니라 진행도 값(upto)이라 step 을 바꿔도 흔들리지 않습니다 (예: upto 30, step 5 이면 다음 문턱 35).
     시즌 초기화로 진행도가 내려가면 지난 upto 를 넘어야 다음 단계 (ready 는 0 아래로 내려가지 않음)."""
     step, top_max = line["step"], line.get("max")
@@ -206,19 +238,26 @@ def ach_steps(line, progress, upto=0):
         have, top = min(have, top_max), min(top, top_max)
     ready = max(0, top - have)
     done = top_max is not None and have >= top_max
+    one = min(ready, 1)
     return {"have": have, "top": top, "ready": ready, "stage": have + 1, "next": None if done else (have + 1) * step,
-            "done": done, "gems": ready * line["gems"], "upto": max(upto, top * step) if ready else upto}
+            "done": done, "gems": one * line["gems"], "upto": max(upto, (have + one) * step) if ready else upto,
+            "gems_all": ready * line["gems"], "upto_all": max(upto, top * step) if ready else upto}
 
 
 def ach_rows(cfg, farm, upto=None, has_art=None):
     """화면에 보일 도전과제 줄 (숨긴 줄은 뺌): {"id", "type", "name", "step", "gems", "max", "progress"} + ach_steps 의 값.
-    upto: 과제 id -> 받은 데까지의 진행도 (서버 quest_state 의 ach, 없으면 0)."""
+    upto: 과제 id -> 받은 데까지의 진행도 (서버 quest_state 의 ach, 없으면 0).
+    만렙 찍은 작물 개수(crop_max)는 max 를 적지 않았으면 지금 작물 표의 작물 수(crop_count) // step 을 최대 단계로 씁니다."""
     upto = upto or {}
     out = []
     for line in cfg.get("achievements", []):
         if line.get("hidden"):
             continue
         p = ach_progress(line["type"], farm, has_art)
+        if line["type"] == "crop_max" and line.get("max") is None:
+            line = dict(line, max=crop_count(farm) // line["step"])    # 단계 간격이 2 면 작물 수의 절반 단계
+            if line["max"] < 1:                 # 작물 수가 단계 간격보다 적음 (있을 수 없지만): 끝없음과 같게
+                line.pop("max")
         row = {"id": line["id"], "type": line["type"], "name": line["name"], "step": line["step"], "gems": line["gems"],
                "max": line.get("max"), "progress": p}
         row.update(ach_steps(line, p, max(0, int(upto.get(line["id"], 0) or 0))))
