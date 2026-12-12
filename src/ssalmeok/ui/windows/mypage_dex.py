@@ -1,5 +1,5 @@
 """쌀먹 Qt - 마이페이지 '도감' 탭 (이슈 #157). 작은 탭 작물 / 배경 / 동물 / 효과(COLLECTION_TABS)마다
-맨 위 '동물 12 / 75'(모은 수 / 전체) 한 줄과 칸 격자: 가진 것은 그림, 없는 것은 '?'. 작물 칸 구석에 평생 수확 수,
+맨 위 '동물 12 / 75'(모은 수 / 전체) 한 줄과 칸 격자(COLL_COLS 열, 칸 너비를 고르게 나눠 창 너비를 채움, 이슈 #208): 가진 것은 그림, 없는 것은 '?'. 작물 칸 구석에 평생 수확 수,
 동물 칸 구석에 평생 얻은 수 (농장 life, 이슈 #152). 칸 목록·글자는 view/collection.py (Qt 없음).
 그림: 작물은 수확 그림(images.crop_pixmap), 동물은 멈춤 첫 장(AnimalStills), 배경(배경 그림이 있는 스킨)·효과는
 미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb_async: 백그라운드로 만들고 그동안 스피너, 이슈 #198). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
@@ -135,8 +135,10 @@ class CollectionTab:
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(8)
         for i, cell in enumerate(cells):
-            grid.addWidget(self.cell(cell), i // COLL_COLS, i % COLL_COLS, Qt.AlignTop)
-        lay.addWidget(grid_box, 0, Qt.AlignHCenter)
+            grid.addWidget(self.cell(cell), i // COLL_COLS, i % COLL_COLS, Qt.AlignTop | Qt.AlignHCenter)
+        for col in range(COLL_COLS):                        # 칸 너비를 고르게 나눠 창 너비를 꽉 채움 (네 탭 같은 격자, 이슈 #208)
+            grid.setColumnStretch(col, 1)
+        lay.addWidget(grid_box)
         lay.addStretch(1)
         return content_w
 

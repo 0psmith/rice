@@ -4,34 +4,29 @@
 - 내동물: 예전 뽑기 창 '내 동물' 탭 (ui/windows/mypage_animals.py, 이슈 #158)
 - 도감: 작물 / 배경 / 동물 / 효과 칸 (ui/windows/mypage_dex.py, 이슈 #157)
 - 친구: 예전 친구·순위 창 '친구' 탭 (ui/windows/friends.py, 이슈 #158)
-제목줄의 [계정]은 계정 창(로그인·닉네임·연결·삭제)을 엽니다. MainWindow.open_mypage(tab) 로 탭을 골라 엽니다.
+계정 창은 설정 > 일반의 '계정' 구역에서 엽니다(이슈 #208). MainWindow.open_mypage(tab) 로 탭을 골라 엽니다.
 
 내 농장 탭 (기획 시안 배치):
-- 위 카드(FarmHero): 지금 스킨의 배경 그림 첫 프레임만(재생하지 않음, 그림이 없는 스킨이면 스킨 바탕색) 위에
+- 위 카드(ui/windows/farm_card.py 의 FarmCard): 지금 스킨의 배경 그림 첫 프레임 위에
   첫 줄 '<닉네임>님의 농장'(로그인 전이면 '내 농장') 옆에 'Lv.17', 그 아래 통계 두 열
-  (총 타자수 | 총 마우스 입력, 작물 | 동물, 보유 스킨 | 보유 효과, 총 코인 | 총 보석, 글자는 view.mypage.my_stats),
-  아래 왼쪽 대표동물존(대표 동물 5마리까지 한 줄), 아래 오른쪽 뱃지존(대표 작물 그림을 크게). 글자는 테두리 글자(OutlineLabel).
+  (총 타자수 | 총 마우스 입력, 작물 | 동물, 보유 스킨 | 보유 효과, 글자는 view.mypage.my_stats. 총 코인·보석은 없앰, 이슈 #220),
+  아래 왼쪽 대표 동물 5칸(고르게 나눈 고정 칸), 아래 오른쪽 대표 작물 칸. 두 구역은 바탕 없이 투명(이슈 #208).
   키를 칠 때(money)는 통계·레벨 글자만 고칩니다. (예전 회차·다음 시즌 보상 미리보기는 없앰, 이슈 #219)
 - 대표선택: 작은 탭 작물 / 동물 아래 고를 수 있는 것(그림 + 이름) 격자. 작물은 최고 레벨인 것 중 1개, 동물은 가진 것 중 5마리까지
   (칸을 눌러 켜고 끔) -> [저장]. 서버에만 저장합니다 (net/showcase.py, 농장 기록을 바꾸지 않으므로 같이 치는 기기에서도 고름).
   로그인 전·온라인 꺼짐·예전 서버면 안내만.
 통신은 ctl.online(OnlineService)의 call 로 스레드에서 합니다."""
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from ssalmeok.net.showcase import Showcase
-from ssalmeok.ui.theme.consts import (HERO_ANIMAL, HERO_BADGE, HERO_H, MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_H,
-                                      PICK_IMG, PICK_TABS, PICK_W)
+from ssalmeok.ui.theme.consts import MYPAGE_LIST_H, MYPAGE_TABS, PICK_COLS, PICK_H, PICK_IMG, PICK_TABS, PICK_W
 from ssalmeok.ui.theme.images import crop_pixmap
-from ssalmeok.ui.theme.skinart import ART
-from ssalmeok.ui.theme.thumbs import LOADING
-from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.dialog import confirm
-from ssalmeok.ui.widgets.outline import OutlineLabel
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.farm_card import FarmCard, animal_still
 from ssalmeok.ui.windows.friends import FriendsTab
 from ssalmeok.ui.windows.mypage_animals import MyAnimalsTab
 from ssalmeok.ui.windows.mypage_dex import CollectionTab
@@ -43,88 +38,6 @@ from ssalmeok.view.online import animal_name
 
 FARM_TAB, ANIMALS_TAB, DEX_TAB, FRIENDS_TAB = (MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "도감", "친구"))
 FARM_KINDS = frozenset({"online", "money", "crops", "animals", "cosmetics"})     # 내 농장 탭을 다시 그릴 바뀜
-HERO_RADIUS = 8
-ZONE_CSS = "background: rgba(0, 0, 0, 90); border-radius: 6px;"     # 대표동물존·뱃지존 바탕 (배경 그림 위에서 보이게)
-
-
-def animal_still(win, aid, size):
-    """동물 그림 한 장 (서 있는 첫 장, size 안에 맞춤). 없으면 None"""
-    try:
-        assets = win.assets
-        frames = assets.frames(aid, "idle", False) or assets.frames(aid, "walk", False)
-    except Exception:
-        frames = None
-    if not frames:
-        return None
-    return frames[0].scaled(size, size, Qt.KeepAspectRatio, Qt.FastTransformation)
-
-
-def picture(pm, size, text=""):
-    """그림 칸 (그림이 없으면 작은 테두리 글자)"""
-    if pm is None:
-        lb = OutlineLabel(text)
-        lb.setObjectName("tiny")
-        lb.setAlignment(Qt.AlignCenter)
-        lb.setFixedWidth(size + 8)
-        return lb
-    pic = clear(QLabel())
-    pic.setPixmap(pm)
-    pic.setFixedSize(size + 4, size + 4)
-    pic.setAlignment(Qt.AlignCenter)
-    return pic
-
-
-def zone(name):
-    """위 카드 안의 반투명 구역 (대표동물존·뱃지존)"""
-    fr = QFrame()
-    fr.setObjectName(name)
-    fr.setStyleSheet(f"QFrame#{name} {{ {ZONE_CSS} }}")
-    return fr
-
-
-class FarmHero(QFrame):
-    """위 카드: 스킨 배경 첫 프레임(없으면 바탕색) + 둥근 테두리. 안의 글자·그림은 layout 으로 얹음"""
-
-    def __init__(self, skin_id):
-        super().__init__()
-        self.setObjectName("farmhero")
-        self.skin = skin_id
-        self.setFixedHeight(HERO_H)
-
-    def background(self):
-        """지금 크기에 맞춘 배경 그림 (첫 프레임만, ART 가 캐시). 없거나 아직 만드는 중이면 None (바탕색으로 그리고,
-        다 되면 다시 그림: 처음 만들 때 화면을 멈추지 않게, 이슈 #198)"""
-        if self.width() <= 0:
-            return None
-        pm = ART.thumb_async(self.skin, self.width(), self.height(), self._ready)
-        return None if pm is LOADING else pm
-
-    def _ready(self, _pm):
-        try:
-            self.update()
-        except RuntimeError:            # 그새 지워진 카드
-            pass
-
-    def paintEvent(self, e):
-        c = skin_colors(self.skin)
-        p = QPainter(self)
-        try:
-            p.setRenderHint(QPainter.Antialiasing)
-            rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
-            path = QPainterPath()
-            path.addRoundedRect(rect, HERO_RADIUS, HERO_RADIUS)
-            p.setClipPath(path)
-            pm = self.background()
-            if pm is not None:
-                p.drawPixmap(0, 0, pm)
-            else:
-                p.fillRect(self.rect(), QColor(c["BG"]))
-            p.setClipping(False)
-            p.setPen(QPen(QColor(c["LINE"]), 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(path)
-        finally:
-            p.end()
 
 
 class PickBox(ClickCard):
@@ -170,7 +83,6 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.stat_lbls = {}             # 통계 이름 -> 글자 (키를 칠 때 글자만 고침)
         self.lv_lbl = None
         self.save_btn = None
-        self.add_head_widget(button("계정", "ghost", lambda _=False: self.win.open_account()))
         self.tab_btns = self.make_tabs(MYPAGE_TABS, self.select_tab)
         self.stack = QStackedWidget()               # 탭마다 목록 하나 (다른 탭을 다녀와도 다시 만들지 않음)
         self.scrolls = []
@@ -359,17 +271,13 @@ class MyPageWindow(RowsMixin, PopupWindow):
             return                                  # 도감 칸 모양이 그대로: 구석의 수만 고침
         self.refresh()
 
-    @staticmethod
-    def stat_text(name, value):
-        return f"{name} {value}"
-
     def update_stats(self):
         """키 입력·코인 등 숫자만 바뀜: 통계 글자와 레벨만 고침"""
         for name, value, tip in my_stats(self.game):
             lb = self.stat_lbls.get(name)
             if lb is None:
                 continue
-            text = self.stat_text(name, value)
+            text = FarmCard.stat_text(name, value)
             if lb.text() != text:
                 lb.setText(text)
             set_tip(lb, tip)
@@ -410,70 +318,13 @@ class MyPageWindow(RowsMixin, PopupWindow):
         self.fill_pick(lay, pick)
 
     def hero(self, pick):
-        """위 카드: 제목 + Lv, 통계 두 열, 아래 왼쪽 대표동물존 / 오른쪽 뱃지존(대표 작물)"""
-        hero = FarmHero(self.ctl.look_ids()[0])
-        vl = QVBoxLayout(hero)
-        vl.setContentsMargins(14, 10, 14, 10)
-        vl.setSpacing(6)
-        top = clear(QWidget())
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(14)
-        title = OutlineLabel(farm_title(self.nickname()))
-        title.setObjectName("ghead")
-        tl.addWidget(title)
-        self.lv_lbl = OutlineLabel(level_text(self.game.exp))
-        self.lv_lbl.setObjectName("lvl")
-        tl.addWidget(self.lv_lbl)
-        tl.addStretch(1)
-        vl.addWidget(top)
-        stats = clear(QWidget())
-        gl = QGridLayout(stats)
-        gl.setContentsMargins(2, 0, 0, 0)
-        gl.setHorizontalSpacing(16)
-        gl.setVerticalSpacing(1)
-        for i, (name, value, tip) in enumerate(my_stats(self.game)):
-            lb = OutlineLabel(self.stat_text(name, value))
-            lb.setObjectName("tbold")
-            set_tip(lb, tip)
-            gl.addWidget(lb, i // 2, i % 2)
-            self.stat_lbls[name] = lb
-        gl.setColumnStretch(0, 1)
-        gl.setColumnStretch(1, 1)
-        vl.addWidget(stats)
-        vl.addStretch(1)
-        bottom = clear(QWidget())
-        bl = QHBoxLayout(bottom)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(8)
-        animals_zone = zone("animalzone")           # 대표동물존: 대표 동물 5마리까지 한 줄
-        al = QHBoxLayout(animals_zone)
-        al.setContentsMargins(8, 4, 8, 4)
-        al.setSpacing(4)
-        animals = (pick or {}).get("animals") or []
-        for aid in animals:
-            pic = picture(animal_still(self.win, aid, HERO_ANIMAL), HERO_ANIMAL, animal_name(aid))
-            set_tip(pic, f"대표 동물: {animal_name(aid)}")
-            al.addWidget(pic)
-        if not animals:
-            empty = OutlineLabel(ZONE_EMPTY if pick is not None else "")
-            empty.setObjectName("sub")
-            al.addWidget(empty)
-        al.addStretch(1)
-        animals_zone.setFixedHeight(HERO_ANIMAL + 12)
-        bl.addWidget(animals_zone, 1, Qt.AlignBottom)
-        badge = zone("badgezone")                   # 뱃지존: 대표 작물을 크게
-        badge.setFixedSize(HERO_BADGE + 16, HERO_BADGE + 16)
-        gl2 = QVBoxLayout(badge)
-        gl2.setContentsMargins(4, 4, 4, 4)
+        """위 카드 (ui/windows/farm_card.py): 제목 + Lv, 통계 두 열, 아래 왼쪽 대표 동물 5칸 / 오른쪽 대표 작물"""
         crop = (pick or {}).get("crop")
-        if crop:
-            pic = picture(crop_pixmap(crop, 3, HERO_BADGE), HERO_BADGE, crop)
-            set_tip(pic, f"대표 작물: {crop}")
-            gl2.addWidget(pic, 0, Qt.AlignCenter)
-        bl.addWidget(badge, 0, Qt.AlignBottom)
-        vl.addWidget(bottom)
-        return hero
+        card = FarmCard(self.win, self.ctl.look_ids()[0], farm_title(self.nickname()), level_text(self.game.exp),
+                        my_stats(self.game), (pick or {}).get("animals") or [], crop,
+                        f"대표 작물: {crop}" if crop else "", ZONE_EMPTY if pick is not None else "")
+        self.stat_lbls, self.lv_lbl = card.stat_lbls, card.lv_lbl
+        return card
 
     def note(self, lay, text):
         lb = label(text, "lsub")

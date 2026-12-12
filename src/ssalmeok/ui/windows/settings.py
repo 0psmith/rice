@@ -96,8 +96,9 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.swap(self.scroll, content, keep)
 
     def fill_general(self, lay):
-        """일반: 창(작물 칸 투명도·화면 크기 포함), 작업표시줄 동물이 걷는 모니터"""
+        """일반: 계정(맨 위), 창(작물 칸 투명도·화면 크기 포함), 작업표시줄 동물이 걷는 모니터"""
         ctl = self.ctl
+        self.fill_account(lay)
         self.section(lay, "창")
         self.switch(lay, "topmost", "항상 위에 표시", "다른 창 위에 항상 떠 있어요")
         self.switch(lay, "mini", "미니 버전", "작은 창으로 바꿔요 (우클릭 메뉴에서도 바꿀 수 있어요)")
@@ -116,7 +117,6 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.fill_walk_taskbar(lay)
         self.fill_monitors(lay)
         self.fill_update(lay)
-        self.fill_online(lay)
 
     def fill_hide(self, lay):
         """기본 화면 숨기기 (view/hide.py, 이슈 #223): 작물 칸(자동 수확을 산 뒤에만)과 상단 메뉴 줄"""
@@ -206,13 +206,14 @@ class SettingsWindow(RowsMixin, PopupWindow):
         for v, b in self.scale_btns.items():
             b.setChecked(v == cur)
 
-    def fill_online(self, lay):
-        """온라인: 지금 로그인 상태를 한 줄로 보여 주고 계정 창을 엶 (ui/online.py, ui/windows/account.py)"""
+    def fill_account(self, lay):
+        """계정 (일반 탭 맨 위, 이슈 #208): 지금 로그인 상태를 한 줄로 보여 주고 [계정]으로 계정 창을 엶
+        (ui/online.py, ui/windows/account.py). 예전 마이페이지 머리의 [계정]을 옮김. 온라인 기능이 없으면 구역 없음"""
         svc = self.ctl.online
         if svc is None or not svc.enabled:
             return
-        self.section(lay, "온라인")
-        self.action(lay, "계정", account_line(svc.view_state()), "계정 창 열기",
+        self.section(lay, "계정")
+        self.action(lay, "로그인 상태", account_line(svc.view_state()), "계정",
                     lambda _=False: self.win.open_account())
 
     def fill_autostart(self, lay):
