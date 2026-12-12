@@ -20,7 +20,7 @@ import ssalmeok.storage.save as store  # noqa: E402
 from ssalmeok.update import updater  # noqa: E402
 from ssalmeok.net import policy as net_policy  # noqa: E402
 from ssalmeok.core.animals import ANIMALS  # noqa: E402
-from ssalmeok.core.farm import new_farm  # noqa: E402
+from ssalmeok.core.farm import give_animal, new_farm  # noqa: E402
 from ssalmeok.ui.main_window import MainWindow  # noqa: E402
 from ssalmeok.ui import gc_guard  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART  # noqa: E402
@@ -204,7 +204,9 @@ class SmokeTest(WindowCase):
         self.assertFalse(win.mini)
 
         win.ctl.reset()
-        self.assertEqual(win.game.farm, new_farm())
+        farm = new_farm()
+        give_animal(farm, "snail")                                    # 초기화한 농장에는 기본 동물 달팽이가 있음 (이슈 #213)
+        self.assertEqual(win.game.farm, farm)
         win.close()
         APP.processEvents()
         self.assertEqual(self.read_save()["total"], 0)
