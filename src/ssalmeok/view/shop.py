@@ -2,7 +2,7 @@
 game 은 core.game.Game 이고, 읽기만 합니다. 스킨에 배경 그림이 있는지(has_art)는 그림 파일을 아는 화면 쪽이 넘겨 줍니다.
 작물·스킨·효과·글꼴은 지금 표(내장 + 서버 콘텐츠, core/content.py)를 씁니다. 숨긴 것은 이미 가진 것만 보입니다(새로 팔지 않음)."""
 from ssalmeok.core.balance.basket import BASKET_MAX, BASKET_STEP
-from ssalmeok.core.balance.boosts import BOOSTS, LEVEL_BOOSTS
+from ssalmeok.core.balance.boosts import BOOSTS
 from ssalmeok.core.balance.gacha import SLOT_MAX, WALK_SLOT_MAX
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
 from ssalmeok.core.content import listed
@@ -13,7 +13,7 @@ from ssalmeok.view.cosmetics import effect_owned, font_state, rent_desc, rent_ta
 SHOP_TAB_SECTIONS = ["crop_new", "crop_level", "feature", "color", "background", "effect", "font"]
 
 # 줄의 act -> 산 뒤에도 같은 줄을 찾는 열쇠의 종류 (사면 act 가 skin -> equip 처럼 바뀌어도 같은 줄)
-ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "basket": "basket", "boost": "boost", "lboost": "lboost",
+ITEM_OF_ACT = {"crop": "crop", "level": "level", "auto": "auto", "basket": "basket", "boost": "boost",
                "slot": "slot", "walk_slot": "walk_slot",
                "skin": "skin", "equip": "skin", "font": "font", "equip_font": "font", "font_missing": "font",
                "effect": "effect", "effect_have": "effect"}
@@ -75,18 +75,6 @@ def shop_entries(game, has_art):
         row(b["name"],
             f"{b['secs'] // 60}분 동안 작물이 {b['mult']}배 빨리 자라요",
             "boost", b["id"], note)
-    out.append(("sub", "레벨 부스터"))               # 여기부터 보석으로 삼 (예전 뽑기 > 기능 탭)
-    on_mult = game.lboost["mult"] if game.lboost_active() else 0
-    for lb in LEVEL_BOOSTS:
-        mins, sec = divmod(lb["secs"], 60)
-        span = f"{mins}분" + (f" {sec}초" if sec else "")
-        note, tag = "", ""
-        if on_mult == lb["mult"]:
-            tag = f"사용 중 (사면 {span} 추가)"
-        elif on_mult:
-            note = "다른 부스터 사용 중"
-        row(lb["name"], f"{span} 동안 레벨이 {lb['mult']}배로 올라요", "lboost", lb["mult"], note,
-            cur="gem", tag=tag)
     out.append(("sub", "동물 칸"))
     n, price = farm["animal_slots"], game.slot_price()
     row("화면 안 동물 칸 늘리기",
@@ -156,10 +144,8 @@ def shop_entries(game, has_art):
 
 
 def row_price(game, act, arg):
-    """줄의 값 (살 수 없으면 None). 보석 줄(lboost / slot / walk_slot, 줄의 cur 'gem')은 보석 수,
-    나머지는 Game.price_for 의 코인. 보석 줄은 controller.buy_level_boost / buy_slot 으로 삽니다 (코인 buy 아님)."""
-    if act == "lboost":
-        return next((lb["gems"] for lb in LEVEL_BOOSTS if lb["mult"] == arg), None)
+    """줄의 값 (살 수 없으면 None). 보석 줄(slot / walk_slot, 줄의 cur 'gem')은 보석 수,
+    나머지는 Game.price_for 의 코인. 보석 줄은 controller.buy_slot 으로 삽니다 (코인 buy 아님)."""
     if act == "slot":
         return game.slot_price()
     if act == "walk_slot":
