@@ -510,7 +510,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                     bl.addSpacing(FAME_GAME_GAP)
                 bl.addWidget(label(g["name"], "rname"))
                 self.fame_game(bl, g["id"], nick, note)
-            bl.addSpacing(FAME_GAME_GAP // 2)                  # 마지막 게임과 아래 안내 줄 사이
+            bl.addSpacing(FAME_GAME_GAP)                       # 마지막 게임과 아래 안내 줄 사이도 같은 여백
         note(rules_text(self.arcade.cfg))
 
     def fame_game(self, bl, game_id, nick, note):

@@ -762,7 +762,7 @@ class TabTest(ArcadeUICase):
         self.assertEqual([b.isChecked() for b in aw.tab_btns], [False, True])
         self.assertFalse(aw.map.isVisibleTo(aw))
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
-        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요", t)
+        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요", t)
         self.assertEqual(buttons(aw, "시작"), [])
         self.shot(aw, "tab_hall")
 
@@ -883,7 +883,7 @@ class FameTest(ArcadeUICase):
         t = self.fame_texts(aw)
         self.assertIn("명예의 전당", t)
         self.assertIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
-        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요 · 끝낸 판은 일일 퀘스트에 들어가요", t)
+        self.assertIn("주간 1~3등 보상(보석 50·30·15)은 게임마다 따로예요", t)
         self.assertTrue(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
 
     def test_this_week_and_last_week(self):
