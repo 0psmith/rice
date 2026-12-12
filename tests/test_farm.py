@@ -18,6 +18,7 @@ def rich_farm():
     f["crops"] = [{"id": "데이지", "level": 20, "stage": 3, "progress": 0.0},
                   {"id": "쌀", "level": 4, "stage": 1, "progress": 12.0},
                   {"id": "호두", "level": 1, "stage": 2, "progress": 7.5}]
+    f["field"] = ["데이지", "쌀", "호두"]      # 밭 (이슈 #217): 가진 작물 모두 (농장 순서 그대로)
     return f
 
 
@@ -123,7 +124,8 @@ class FieldDefenseTest(unittest.TestCase):
         for key in ("skins", "fonts", "effects", "animal_on", "walk_on", "crops"):
             c = self.clean(lambda d: d.update({key: None}))
             self.assertEqual(c[key], new_farm()[key], key)
-            changed = {"skins": ("skins", "skin"), "fonts": ("fonts", "font")}.get(key, (key,))
+            changed = {"skins": ("skins", "skin"), "fonts": ("fonts", "font"),
+                       "crops": ("crops", "field")}.get(key, (key,))   # 작물이 처음으로 돌아가면 밭도 (이슈 #217)
             self.assert_rest_kept(c, *changed)
 
     def test_animals_not_dict(self):

@@ -51,6 +51,8 @@ def make(rates=None, auto=False, crops=None, basket=None, **farm):
     f = new_farm()
     f.update(farm, auto=auto)
     f["crops"] = crops if crops is not None else [new_crop("데이지"), new_crop("쌀")]   # 데이지 + 산 쌀 (레벨디자인 v2)
+    if "field" not in farm:
+        f["field"] = [st["id"] for st in f["crops"]][:6]           # 가진 작물을 모두 밭에 (이슈 #217)
     if basket is not None:
         f["basket"] = basket
     g = Game(f, clock=Clock(), rng=FakeRng(0.99))
@@ -156,7 +158,7 @@ class GrowManyTest(unittest.TestCase):
     def farm(self):
         crops = [dict(new_crop("데이지"), stage=3), dict(new_crop("쌀"), stage=1, progress=40.0, level=3),
                  dict(new_crop("호두"), stage=2, progress=100.0, level=2)]
-        return dict(new_farm(), auto=True, crops=crops, coins=0)
+        return dict(new_farm(), auto=True, crops=crops, coins=0, field=["데이지", "쌀", "호두"])
 
     @staticmethod
     def state(g):

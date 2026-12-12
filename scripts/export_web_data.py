@@ -117,6 +117,7 @@ def build():
                  "BOOST_MULT_MAX": farm.BOOST_MULT_MAX,
                  "RENT_KINDS": list(farm.RENT_KINDS), "RENT_UNTIL_MAX": farm.RENT_UNTIL_MAX,
                  "COIN_MAX": farm.COIN_MAX, "TABLE_VERSION": farm.TABLE_VERSION, "TABLE_MAX": farm.TABLE_MAX,
+                 "FIELD_MAX": farm.FIELD_MAX,      # 밭 칸 수 (이슈 #217)
                  # 퀘스트 진행도 'quest' (이슈 #160·#161): n 의 칸·seen 의 값 모양, seen 수 한도, 앱이 세는 카운터·평생 표시 이름
                  "QUEST_NAME_RE": farm.QUEST_NAME_RE.pattern, "SEEN_MAX": quests.SEEN_MAX,
                  "QUEST_COUNTERS": list(quests.QUEST_COUNTERS), "SEEN_KEYS": list(quests.SEEN_KEYS)},

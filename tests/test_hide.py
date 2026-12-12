@@ -63,7 +63,7 @@ class HideWindowTest(Case):
         APP.processEvents()
         self.assertTrue(win.ctl.crops_hidden())
         self.assertFalse(win.strip.isVisible())
-        self.assertFalse(win.hbar.isVisible())
+        self.assertFalse(win.strip_gap.isVisible())
         self.assertEqual((win.width(), win.height()), (w, h))        # 창 크기는 그대로
         self.assertTrue(win.topbar.isVisible())
         self.shot(win, "crops_hidden")

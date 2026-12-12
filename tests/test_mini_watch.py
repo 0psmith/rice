@@ -132,7 +132,7 @@ class MiniWatchTest(WindowCase):
         self.assertLess(pos["level"].x(), 16)                             # 마우스는 왼쪽 아래
         self.assertGreater(pos["crop"].x() + 24, MINI_W - 16)             # 불타는 시계는 오른쪽 아래
         self.assertEqual(pos["level"].y(), pos["crop"].y())
-        self.assertGreater(pos["level"].y(), cells + mp.view_box.height())   # 작물 칸보다 아래
+        self.assertGreaterEqual(pos["level"].y(), cells + mp.view_box.height())   # 작물 칸보다 아래
         self.assertLessEqual(pos["level"].y() + 24, mp.height())
         self.shot(win, "mini_boost_on.png")
 

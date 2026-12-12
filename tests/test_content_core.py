@@ -335,6 +335,7 @@ class FarmSafetyTest(unittest.TestCase):
         f = new_farm()
         f["crops"].append(new_crop("쌀"))
         f["crops"].append({"id": "구스베리", "level": 2, "stage": 1, "progress": 3.0})
+        f["field"] = ["데이지", "쌀", "구스베리"]       # 표에 없는 작물도 밭 칸은 남음 (이슈 #217)
         f["skins"].append("neon")
         f["skin"] = "neon"
         f["effects"] = ["srvrain"]

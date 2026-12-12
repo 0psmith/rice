@@ -5,9 +5,13 @@ game 은 core.game.Game 이고 읽기만 합니다. 창(ui/windows/basket.py)과
 - 판매는 창 머리의 [판매] 하나로 담긴 작물을 모두 팝니다 (작물별 판매 없음, 이슈 #166). 담긴 것이 없으면 눌리지 않습니다.
 - 숨긴 작물은 가지고 있거나 바구니에 남아 있을 때만 보입니다.
 - 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)은 바구니에 남아 있을 때만 맨 아래에 이름만 보이고, 값이 적혀 있어 팔 수 있습니다.
-- 줄 위의 'Lv5  915코인' 은 지금 작물 레벨과 지금 수확하면 담기는 값(카드와 같음), '판매 시' 는 담긴 값의 합입니다."""
+- 줄 위의 'Lv5  915코인' 은 지금 작물 레벨과 지금 수확하면 담기는 값(카드와 같음), '판매 시' 는 담긴 값의 합입니다.
+밭 고르기 (이슈 #217): 가진 작물 줄마다 체크 칸이 있고, 목록 맨 위 '밭' 구역에 고른 작물(밭 순서, field_rows)이, 그 아래에 위 순서의
+전체 목록이 옵니다. 머리 글은 '수확할 작물을 골라주세요 (n/6)' (field_head). 밭이 가득 차면 고르지 않은 칸은, 밭에 하나만 남으면
+그 칸은 누를 수 없습니다 (check_state)."""
 from ssalmeok.core.balance.basket import BASKET_EMPTY, BASKET_FULL, BASKET_STAGES
 from ssalmeok.core.balance.crops import CROPS, CROP_BY_NAME
+from ssalmeok.core.farm import FIELD_MAX
 
 FULL_NOTE = "바구니가 꽉 찼어요. 바구니에서 팔아 주세요"       # 꽉 찼을 때 수확하면 잠깐 보이는 안내·카드 말풍선
 EMPTY_DETAIL = "담긴 작물이 없어요"
@@ -43,12 +47,40 @@ def level_text(n):
     return ", ".join(parts) + " 소지중" if parts else EMPTY_DETAIL
 
 
-def _row(name, crop, top, entry, owned, locked, unknown):
+def _row(name, crop, top, entry, owned, locked, unknown, field=None):
     n = entry["n"] if entry else {}
     count = sum(n.values())
     coins = entry["coins"] if entry else 0
     return {"name": name, "crop": crop, "top": top, "sell": f"판매 시 {coins:,}", "detail": level_text(n),
-            "count": count, "coins": coins, "can_sell": count > 0, "owned": owned, "locked": locked, "unknown": unknown}
+            "count": count, "coins": coins, "can_sell": count > 0, "owned": owned, "locked": locked, "unknown": unknown,
+            "field": field}
+
+
+FIELD_HEAD = "수확할 작물을 골라주세요"
+FIELD_FULL_TIP = f"밭이 가득 찼어요 ({FIELD_MAX}칸). 먼저 다른 작물을 빼 주세요"
+FIELD_LAST_TIP = "밭에는 작물이 하나는 있어야 해요"
+FIELD_ON_TIP = "밭에서 빼면 자라지 않아요 (레벨·자라던 정도·바구니는 그대로)"
+FIELD_OFF_TIP = "밭에 심으면 타자를 칠 때 자라요"
+FIELD_EMPTY = "밭에 심은 작물이 없어요"
+
+
+def field_head(game):
+    """밭 고르기 머리 글: '수확할 작물을 골라주세요 (2/6)'"""
+    return f"{FIELD_HEAD} ({len(game.farm['field'])}/{FIELD_MAX})"
+
+
+def check_state(game, name):
+    """작물 줄 체크 칸의 (켜짐, 누를 수 있음, 말풍선). 가지지 않았거나 표에 없는 작물은 None (체크 칸 없음)."""
+    if game.crop_state(name) is None:
+        return None
+    field = game.farm["field"]
+    if name in field:
+        if len(field) <= 1:
+            return True, False, FIELD_LAST_TIP
+        return True, True, FIELD_ON_TIP
+    if len(field) >= FIELD_MAX:
+        return False, False, FIELD_FULL_TIP
+    return False, True, FIELD_OFF_TIP
 
 
 def basket_rows(game):
@@ -58,6 +90,7 @@ def basket_rows(game):
     farm = game.farm
     inside = farm["basket"]["crops"]
     owned = {st.get("id") for st in farm["crops"]}
+    field = set(farm["field"])
     rows = []
     for c in CROPS:
         name = c["name"]
@@ -69,16 +102,24 @@ def basket_rows(game):
             top = f"{name}  Lv{st['level']}  {game.harvest_coins(st):,}코인"
         else:
             top = f"{name}  -  잠김"
-        rows.append(_row(name, name, top, entry, st is not None, st is None, False))
+        rows.append(_row(name, name, top, entry, st is not None, st is None, False,
+                         (name in field) if st is not None else None))
     for name, entry in inside.items():
         if name not in CROP_BY_NAME:
             rows.append(_row(name, None, name, entry, name in owned, False, True))
     return rows
 
 
+def field_rows(game, rows=None):
+    """목록 맨 위 '밭' 구역의 줄: 밭(농장 'field') 순서로, basket_rows 의 줄 중 밭에 있는 것 (rows 를 주면 그 줄에서 고름)"""
+    by = {r["name"]: r for r in (rows if rows is not None else basket_rows(game)) if r["field"]}
+    return [by[n] for n in game.farm["field"] if n in by]
+
+
 def rows_sig(rows):
-    """줄 구성의 '모양' (같으면 줄을 다시 만들지 않고 글자만 고침): 작물 이름·잠김·표에 없음"""
-    return tuple((r["name"], r["locked"], r["unknown"]) for r in rows)
+    """줄 구성의 '모양' (같으면 줄을 다시 만들지 않고 글자만 고침): 작물 이름·잠김·표에 없음·밭에 있는지
+    (밭 순서는 창이 따로 봄)"""
+    return tuple((r["name"], r["locked"], r["unknown"], r["field"]) for r in rows)
 
 
 def _object_particle(name):

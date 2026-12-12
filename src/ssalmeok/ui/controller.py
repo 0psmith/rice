@@ -433,6 +433,17 @@ class Controller(QObject):
         self.emit({"money"}, save_now=True)
         return total
 
+    def toggle_field(self, name):
+        """바구니 창의 체크 칸: 밭에 작물을 넣거나 뺍니다 (Game.toggle_field, 이슈 #217. 같이 치는 기기는 막힘).
+        바뀌면 바로 저장하고 작물 칸·가격(1,000타당 코인이 밭으로 정해짐)을 다시 그립니다. Game 의 결과('on'/'off'/'full'/'last'/None),
+        막혔으면 None."""
+        if self._blocked():
+            return None
+        res = self.game.toggle_field(name)
+        if res in ("on", "off"):
+            self.emit({"money", "crops"}, save_now=True)
+        return res
+
     def _sell_one(self, name, quest=True):
         """작물 하나를 팔고 플레이 기록(sell: 판 수, 받은 코인, 앞뒤 코인)을 남깁니다. 저장·알림은 부른 쪽이 합니다.
         quest: 일일 퀘스트 '판매'를 셀지 (Game.sell)."""

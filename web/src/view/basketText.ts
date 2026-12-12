@@ -6,9 +6,10 @@
 //  - 숨긴 작물은 가지고 있거나 바구니에 남아 있을 때만 보입니다.
 //  - 표에 없는 작물(서버 콘텐츠를 아직 못 받음 등)은 바구니에 남아 있을 때만 맨 아래에 이름만 보이고, 값이 적혀 있어 팔 수 있습니다.
 //  - 줄 위의 'Lv5  915코인' 은 지금 작물 레벨과 지금 수확하면 담기는 값(카드와 같음), '판매 시' 는 담긴 값의 합입니다.
+//  - 밭 고르기 (이슈 #217): 가진 작물 줄마다 체크 칸, 맨 위 '밭' 구역(fieldRows, 밭 순서), 머리 글 '수확할 작물을 골라주세요 (n/6)'.
 // 파이썬과 다른 점: 표에 없는 작물의 이름이 '7' 처럼 숫자뿐이면 자바스크립트 객체가 그 이름을 앞으로 보내 줄 차례가 달라질 수 있습니다.
 import { BASKET } from '../core/data'
-import type { BasketEntry } from '../core/farm'
+import { type BasketEntry, FIELD_MAX } from '../core/farm'
 import type { Game } from '../core/game'
 import { commas } from '../ui/view'
 
@@ -85,13 +86,51 @@ export interface BasketRow {
   locked: boolean
   /** 표에 없는 작물 */
   unknown: boolean
+  /** 밭에 있는지 (가진 작물만 true/false, 체크 칸 없는 줄은 null. 이슈 #217) */
+  field: boolean | null
 }
 
-function row(name: string, crop: string | null, top: string, entry: BasketEntry | undefined, owned: boolean, locked: boolean, unknown: boolean): BasketRow {
+function row(
+  name: string,
+  crop: string | null,
+  top: string,
+  entry: BasketEntry | undefined,
+  owned: boolean,
+  locked: boolean,
+  unknown: boolean,
+  field: boolean | null = null,
+): BasketRow {
   const n = entry ? entry.n : {}
   const count = Object.values(n).reduce((a, b) => a + b, 0)
   const coins = entry ? entry.coins : 0
-  return { name, crop, top, sell: `판매 시 ${commas(coins)}`, detail: levelText(n), count, coins, can_sell: count > 0, owned, locked, unknown }
+  return { name, crop, top, sell: `판매 시 ${commas(coins)}`, detail: levelText(n), count, coins, can_sell: count > 0, owned, locked, unknown, field }
+}
+
+// ----- 밭 고르기 (이슈 #217, 파이썬 view/basket.py 와 같은 글자) -----
+export const FIELD_HEAD = '수확할 작물을 골라주세요'
+export const FIELD_FULL_TIP = `밭이 가득 찼어요 (${FIELD_MAX}칸). 먼저 다른 작물을 빼 주세요`
+export const FIELD_LAST_TIP = '밭에는 작물이 하나는 있어야 해요'
+export const FIELD_ON_TIP = '밭에서 빼면 자라지 않아요 (레벨·자라던 정도·바구니는 그대로)'
+export const FIELD_OFF_TIP = '밭에 심으면 타자를 칠 때 자라요'
+export const FIELD_EMPTY = '밭에 심은 작물이 없어요'
+
+/** 밭 고르기 머리 글: '수확할 작물을 골라주세요 (2/6)' */
+export function fieldHead(game: Game): string {
+  return `${FIELD_HEAD} (${game.farm.field.length}/${FIELD_MAX})`
+}
+
+/** 작물 줄 체크 칸의 [켜짐, 누를 수 있음, 말풍선]. 가지지 않았거나 표에 없는 작물은 null (체크 칸 없음) */
+export function checkState(game: Game, name: string): [boolean, boolean, string] | null {
+  if (game.cropState(name) === null) return null
+  const field = game.farm.field
+  if (field.includes(name)) return field.length <= 1 ? [true, false, FIELD_LAST_TIP] : [true, true, FIELD_ON_TIP]
+  return field.length >= FIELD_MAX ? [false, false, FIELD_FULL_TIP] : [false, true, FIELD_OFF_TIP]
+}
+
+/** 목록 맨 위 '밭' 구역의 줄: 밭 순서로, basketRows 의 줄 중 밭에 있는 것 */
+export function fieldRows(game: Game, rows: readonly BasketRow[] = basketRows(game)): BasketRow[] {
+  const by = new Map(rows.filter((r) => r.field).map((r) => [r.name, r]))
+  return game.farm.field.filter((n) => by.has(n)).map((n) => by.get(n) as BasketRow)
 }
 
 /** 바구니 화면의 줄 목록 (파이썬 basket_rows) */
@@ -100,6 +139,7 @@ export function basketRows(game: Game): BasketRow[] {
   const inside = farm.basket.crops
   const get = (name: string): BasketEntry | undefined => (Object.hasOwn(inside, name) ? inside[name] : undefined)
   const owned = new Set(farm.crops.map((st) => st.id))
+  const field = new Set(farm.field)
   const rows: BasketRow[] = []
   for (const c of game.tables.cropRows()) {
     const name = c.name
@@ -107,7 +147,7 @@ export function basketRows(game: Game): BasketRow[] {
     if (c.hidden && !owned.has(name) && !entry) continue
     const st = game.cropState(name)
     const top = st !== null ? `${name}  Lv${st.level}  ${commas(game.harvestCoins(st))}코인` : `${name}  -  잠김`
-    rows.push(row(name, name, top, entry, st !== null, st === null, false))
+    rows.push(row(name, name, top, entry, st !== null, st === null, false, st !== null ? field.has(name) : null))
   }
   for (const [name, entry] of Object.entries(inside)) {
     if (game.tables.cropByName(name) === undefined) rows.push(row(name, null, name, entry, owned.has(name), false, true))
@@ -115,9 +155,9 @@ export function basketRows(game: Game): BasketRow[] {
   return rows
 }
 
-/** 줄 구성의 '모양' (같으면 줄을 다시 만들지 않고 글자만 고침): 작물 이름·잠김·표에 없음 */
-export function rowsSig(rows: readonly BasketRow[]): [string, boolean, boolean][] {
-  return rows.map((r) => [r.name, r.locked, r.unknown])
+/** 줄 구성의 '모양' (같으면 줄을 다시 만들지 않고 글자만 고침): 작물 이름·잠김·표에 없음·밭에 있는지 (밭 순서는 화면이 따로 봄) */
+export function rowsSig(rows: readonly BasketRow[]): [string, boolean, boolean, boolean | null][] {
+  return rows.map((r) => [r.name, r.locked, r.unknown, r.field])
 }
 
 /** 목적격 조사: 받침이 있으면 '을', 없으면 '를' (한글이 아니면 '을(를)') */

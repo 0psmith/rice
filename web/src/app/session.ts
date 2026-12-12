@@ -320,6 +320,17 @@ export class Session {
     return got
   }
 
+  /** 바구니 판의 체크 칸: 밭에 작물을 넣거나 뺌 (파이썬 Controller.toggle_field, 이슈 #217. 같이 치는 기기면 막고 묻기).
+   * Game.toggleField 의 결과 ('on'/'off'/'full'/'last'/null), 막혔으면 null */
+  toggleField(name: string): 'on' | 'off' | 'full' | 'last' | null {
+    let got: 'on' | 'off' | 'full' | 'last' | null = null
+    this.act('field', () => {
+      got = this.game.toggleField(name)
+      return got === 'on' || got === 'off'
+    })
+    return got
+  }
+
   /** 상점에서 사기 (파이썬 Controller.buy / buy_slot): act 는 상점 줄의 act (slot·walk_slot 은 arg 없음). 스킨·글꼴은 사면 바로 적용. 샀으면 플레이 기록(buy: 값, 재화, 앞뒤 코인·보석)을 남기고 true */
   buy(act: string, arg: string | number | null): boolean {
     const g = this.game

@@ -99,6 +99,8 @@ export interface FarmConsts {
   TABLE_VERSION: number
   /** 'table' 로 받아 두는 가장 큰 번호 (파이썬 farm.TABLE_MAX) */
   TABLE_MAX: number
+  /** 농장 'field': 밭 칸 수 (파이썬 farm.FIELD_MAX, 이슈 #217) */
+  FIELD_MAX: number
   /** 농장 quest.n 의 칸·quest.seen 의 값 모양 (파이썬 farm.QUEST_NAME_RE, fullmatch) */
   QUEST_NAME_RE: string
   /** quest.seen 에 남기는 값 수 (파이썬 balance/quests.py SEEN_MAX) */

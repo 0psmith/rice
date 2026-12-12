@@ -42,6 +42,7 @@ class GrowTest(unittest.TestCase):
     def test_press_counts_and_grows(self):
         g = make()
         g.farm["crops"].append(new_crop("쌀"))         # 레벨디자인 v2·v3: 처음부터 가진 작물은 데이지뿐, 쌀은 산 것
+        g.farm["field"].append("쌀")                   # 밭 작물만 자람 (이슈 #217)
         g.count_presses(69)
         daisy, rice = g.crop_state("데이지"), g.crop_state("쌀")
         self.assertEqual((daisy["stage"], daisy["progress"]), (0, 69))
@@ -117,6 +118,8 @@ class GrowTest(unittest.TestCase):
         g = make()
         self.assertAlmostEqual(g.income_per_1000(), 4 / 300 * 1000)           # 데이지 1레벨만
         g.farm["crops"].append(new_crop("쌀"))
+        self.assertAlmostEqual(g.income_per_1000(), 4 / 300 * 1000)           # 밭 밖 작물은 셈하지 않음 (이슈 #217)
+        g.farm["field"].append("쌀")
         self.assertAlmostEqual(g.income_per_1000(), 4 / 300 * 1000 + 19 / 318 * 1000)
 
 

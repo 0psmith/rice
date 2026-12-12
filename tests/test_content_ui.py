@@ -91,6 +91,7 @@ class StartupTest(ContentUICase):
     def farm(self):
         f = new_farm()
         f["crops"].append({"id": "구스베리", "level": 2, "stage": 3, "progress": 0.0})
+        f["field"] = ["데이지", "구스베리"]
         f["skins"].append("neon")
         f["skin"] = "neon"
         f["coins"] = 5000

@@ -1,24 +1,25 @@
-"""쌀먹 Qt - 미니 화면 (워치 모양, 이슈 #30): 위 줄 왼쪽 레벨·오른쪽 시계, 가운데 총 횟수, 작물 칸(6열 x 2줄, 넘으면 휠로 한 줄씩),
+"""쌀먹 Qt - 미니 화면 (워치 모양, 이슈 #30): 위 줄 왼쪽 레벨·오른쪽 시계, 가운데 총 횟수, 작물 칸(밭 작물 6칸 한 줄, 이슈 #217:
+휠·스크롤 막대·▲▼ 없음. 기본 화면 카드와 같은 밭 작물을 같은 순서로),
 아래 줄 왼쪽 레벨 부스터(마우스 그림)·오른쪽 작물 부스트(불타는 시계 그림). 부스트 그림은 켜져 있을 때만 보이고 배수·남은 시간 글자는 없음
 (이슈 #100, 말풍선에만. 규칙은 view/mini.py). 바구니 표시는 미니에 없음(이슈 #100, 기본 화면 상단 바에만).
-Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / update_mini_arrows / fit_total_font 자리입니다.
+Tk 버전의 build_mini_ui / build_mini_cells / refresh_mini / fit_total_font 자리입니다.
 다 자란 칸을 누르면 수확합니다 (클릭 처리는 MainWindow가 함). 게임 상태는 읽기만 합니다.
-배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨, ▲▼)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리).
+배경 그림 위에 바로 놓이는 글자(시계, 총 횟수, 레벨)는 테두리 글자(OutlineLabel)입니다 (배경 그림 스킨에서만 테두리).
 매크로 의심 중에는 맨 위에 작은 빨간 띠(ui/main/macro.py 의 MacroBand)를 띄우고 작물 칸을 빨갛게 덧칠합니다 (set_suspect)."""
 import os
 import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.balance.crops import STAGE_NAMES
 from ssalmeok.core.balance.levels import level_of
+from ssalmeok.core.farm import FIELD_MAX
 from ssalmeok.core.fmt import fmt
 from ssalmeok.paths import resource_path
-from ssalmeok.ui.theme.consts import (FIRE_GIF, IMG_DIR, MINI_ARROW_H, MINI_CELL, MINI_CLOCK_OVERLAP,
-                       MINI_CLOCK_TOP, MINI_COLS, MINI_GAP, MINI_PAD, MINI_ROW_H, MINI_ROWS, MINI_TOTAL_PAD, MINI_W,
-                       MOUSE_GIF, TABLE_IMG)
+from ssalmeok.ui.theme.consts import (FIRE_GIF, IMG_DIR, MINI_CELL, MINI_CLOCK_OVERLAP, MINI_CLOCK_TOP,
+                       MINI_CROPS_H, MINI_GAP, MINI_PAD, MINI_TOTAL_PAD, MINI_W, MOUSE_GIF, TABLE_IMG)
 from ssalmeok.ui.main.flash import AutoFlash, auto_counts
 from ssalmeok.ui.main.macro import MINI_TINT_ALPHA, MacroBand, red
 from ssalmeok.ui.theme.images import crop_pixmap, get_movie
@@ -131,34 +132,6 @@ class MiniCell(QFrame):
         p.end()
 
 
-class VBar(QWidget):
-    """작물 칸 오른쪽의 가는(2px) 세로 막대. 줄이 다 보이면 아무것도 안 그립니다."""
-
-    def __init__(self, scrollbar, parent=None):
-        super().__init__(parent)
-        self.sb = scrollbar
-        self.line = QColor("#2f3d27")
-        self.hot = QColor("#9ccc5a")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        scrollbar.valueChanged.connect(self.update)
-        scrollbar.rangeChanged.connect(self.update)
-
-    def set_colors(self, line, hot):
-        self.line, self.hot = QColor(line), QColor(hot)
-        self.update()
-
-    def paintEvent(self, e):
-        total = max(1, self.sb.maximum() + self.sb.pageStep())
-        lo, hi = self.sb.value() / total, (self.sb.value() + self.sb.pageStep()) / total
-        if hi - lo >= 0.999:
-            return
-        h = self.height()
-        p = QPainter(self)
-        p.fillRect(0, 0, 2, h, self.line)
-        p.fillRect(0, int(lo * h), 2, max(1, int((hi - lo) * h)), self.hot)
-        p.end()
-
-
 class MiniPage(QWidget):
     def __init__(self, levels_action, harvest_action, parent=None):
         """levels_action(): 레벨 표 열기 / harvest_action(작물 이름): 수확"""
@@ -170,7 +143,6 @@ class MiniPage(QWidget):
         self._full = False             # 바구니가 꽉 찼는지 (다 자란 칸 말풍선이 안내로 바뀜)
         self._last = {}
         self._cells = []
-        self._arrow_sig = None
         self._total_len = -1
         self.font_id = "default"
         self.colors = {}
@@ -186,34 +158,17 @@ class MiniPage(QWidget):
         self.total_lbl.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)    # 글자가 작아져도 아래 칸 위치는 그대로, 글자는 아래쪽에 맞춤
         self.total_lbl.setContentsMargins(MINI_TOTAL_PAD, 0, MINI_TOTAL_PAD, 0)
         lay.addWidget(self.total_lbl)
-        self.up = self._arrow_slot(lay, -1)                  # 위로 가릴 줄이 있으면 ▲
-        grid_wrap = QWidget()
-        gl = QHBoxLayout(grid_wrap)
-        gl.setContentsMargins(MINI_PAD, 0, MINI_PAD, 0)
-        gl.setSpacing(0)
-        cw, ch = MINI_W - 2 * MINI_PAD, MINI_ROWS * MINI_ROW_H
-        self.view_box = QWidget()
-        self.view_box.setFixedSize(cw, ch)
-        gl.addWidget(self.view_box)
-        self.area = QScrollArea(self.view_box)
-        self.area.setFrameShape(QFrame.NoFrame)
-        self.area.setFocusPolicy(Qt.NoFocus)                 # 방향키로 넘기지 않음 (휠·▲▼로만)
-        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.area.setFixedSize(cw, ch)
-        self.inner = QWidget()
-        self.grid = QGridLayout(self.inner)
-        pad = MINI_GAP // 2 + 1                              # 칸 둘레 여백 (칸 사이 간격은 이것의 2배)
-        self.grid.setContentsMargins(pad, pad, pad, pad)
-        self.grid.setSpacing(2 * pad)
-        self.grid.setAlignment(Qt.AlignHCenter | Qt.AlignTop)     # 칸이 적을 때 줄 전체로 퍼지지 않게 가운데로 모음
-        self.area.setWidget(self.inner)
-        self.vbar = VBar(self.area.verticalScrollBar(), self.view_box)
-        self.vbar.setGeometry(cw - 2, 0, 2, ch)
-        lay.addWidget(grid_wrap)
-        self.down = self._arrow_slot(lay, 1)                 # 아래로 가릴 줄이 있으면 ▼
-        lay.addStretch(1)                                    # 창이 더 높으면 남는 자리는 작물 칸 아래로 (작물 칸을 숨겨도 위·아래 줄은 그대로)
-        self.crop_parts = [self.up.parentWidget(), grid_wrap, self.down.parentWidget()]    # 작물 칸 전체 (▲, 칸, ▼)
+        view_box = QWidget()                    # 작물 칸 자리 (높이는 예전 2줄 + ▲▼ 자리 그대로: 창 모양이 바뀌지 않게)
+        view_box.setFixedSize(MINI_W, MINI_CROPS_H)
+        cl = QHBoxLayout(view_box)
+        cl.setContentsMargins(MINI_PAD, 0, MINI_PAD, 0)
+        cl.setSpacing(MINI_GAP + 1)
+        cl.setAlignment(Qt.AlignCenter)          # 밭 6칸 한 줄을 가운데에 (칸이 적어도 가운데로 모음)
+        self.row = cl
+        lay.addWidget(view_box)
+        lay.addStretch(1)                        # 창이 더 높으면 남는 자리는 작물 칸 아래로 (작물 칸을 숨겨도 위·아래 줄은 그대로)
+        self.view_box = view_box
+        self.crop_parts = [view_box]            # 작물 칸 전체
         self.crops_on = True
 
         # 아래 줄: 왼쪽 레벨 부스터, 오른쪽 작물 부스트 (켜져 있을 때만 그림이 보이고, 꺼져도 줄 높이와 자리는 그대로)
@@ -252,22 +207,10 @@ class MiniPage(QWidget):
             c.set_suspect(self.suspect)
 
     def set_crops_shown(self, on):
-        """미니의 작물 칸(▲, 칸, ▼)을 보이거나 숨깁니다. 창 높이는 그대로 (숨기면 아래가 빈 자리로 남음)."""
+        """미니의 작물 칸을 보이거나 숨깁니다. 창 높이는 그대로 (숨기면 아래가 빈 자리로 남음)."""
         self.crops_on = bool(on)
         for w in self.crop_parts:
             w.setVisible(self.crops_on)
-
-    def _arrow_slot(self, lay, direction):
-        slot = QWidget()
-        slot.setFixedHeight(MINI_ARROW_H)
-        sl = QHBoxLayout(slot)
-        sl.setContentsMargins(0, 0, 0, 0)
-        lb = OutlineLabel("")
-        lb.setObjectName("marrow")
-        make_clickable(lb, lambda d=direction: self.scroll(d))
-        sl.addWidget(lb, 0, Qt.AlignCenter)
-        lay.addWidget(slot)
-        return lb
 
     # ----- 스킨 / 글꼴 -----
     def set_look(self, colors, font_id):
@@ -281,12 +224,10 @@ class MiniPage(QWidget):
         self.total_lbl.setFixedHeight(total_h)               # 글자가 작아져도 창 높이가 안 변함
         self.total_lbl.setStyleSheet("")
         self._total_len = -1
-        self.vbar.set_colors(colors["LINE"], colors["HOT"])
         self.band.set_font_id(font_id)
         cell_font = qfont(font_spec(font_id, 9))
         for c in self._cells:
             c.set_colors(colors["PANEL"], colors["LINE"], colors["HOT"], colors["SUB"], cell_font)
-        self._arrow_sig = None
         self.place_top()
 
     # ----- 위 줄 (레벨 왼쪽, 시계 오른쪽) -----
@@ -358,25 +299,22 @@ class MiniPage(QWidget):
             self._text("lvl", self.lvl_lbl, text)
             self.place_top()                                 # 글자 길이가 바뀌면 크기를 다시 맞춤
 
-    # ----- 작물 칸 -----
-    def rows(self, count):
-        return (count + MINI_COLS - 1) // MINI_COLS
-
+    # ----- 작물 칸 (밭 작물 6칸 한 줄, 이슈 #217) -----
     def cell_ids(self):
         return [c.crop_id for c in self._cells]
 
     def rebuild(self, crops):
-        """작물 칸을 처음부터 다시 만듭니다. 작물이 추가되거나 초기화될 때만 호출됩니다."""
+        """작물 칸을 처음부터 다시 만듭니다. 밭이 바뀌거나 초기화될 때만 호출됩니다 (밭 작물 FIELD_MAX 칸까지)."""
+        crops = crops[:FIELD_MAX]
         self._crops = crops
-        hide_if_within(self.inner)
+        hide_if_within(self.view_box)
         for c in self._cells:
-            self.grid.removeWidget(c)
+            self.row.removeWidget(c)
             c.setParent(None)
             c.deleteLater()
         self._cells = []
-        self._arrow_sig = None
         cell_font = qfont(font_spec(self.font_id, 9))
-        for i, st in enumerate(crops):
+        for st in crops:
             cell = MiniCell(st["id"])
             if self.colors:
                 c = self.colors
@@ -384,45 +322,9 @@ class MiniPage(QWidget):
             make_clickable(cell, lambda n=st["id"]: self.harvest_action(n))
             cell.set_suspect(self.suspect)
             cell.flash.ended.connect(self._flash_ended)
-            self.grid.addWidget(cell, i // MINI_COLS, i % MINI_COLS)
+            self.row.addWidget(cell)
             cell.show()                  # 화면에 이미 떠 있는 곳에 새로 넣은 위젯은 직접 보여 줘야 함
             self._cells.append(cell)
-        self.inner.setFixedSize(MINI_W - 2 * MINI_PAD, max(self.rows(len(crops)), MINI_ROWS) * MINI_ROW_H)
-        self.area.verticalScrollBar().setValue(0)
-
-    def top_row(self):
-        return max(0, int(round(self.area.verticalScrollBar().value() / MINI_ROW_H)))
-
-    def scroll(self, delta):
-        """작물 칸을 한 줄씩 위(-1)/아래(1)로. 줄이 다 보이면 아무것도 안 함."""
-        n = len(self._cells)
-        rows = self.rows(n)
-        if rows <= MINI_ROWS:
-            return
-        top = max(0, min(rows - MINI_ROWS, self.top_row() + delta))
-        self.area.verticalScrollBar().setValue(top * MINI_ROW_H)
-        self.update_arrows(self._crops)
-
-    def update_arrows(self, crops):
-        """가려진 줄이 있는 쪽에 ▲/▼를 보입니다. 거기에 다 자란 작물이 있으면 강조색."""
-        rows, top = self.rows(len(crops)), self.top_row()
-        above, below = top > 0, top + MINI_ROWS < rows
-        ripe_up = ripe_down = False
-        for i, st in enumerate(crops):
-            if st["stage"] >= 3:
-                r = i // MINI_COLS
-                if r < top:
-                    ripe_up = True
-                elif r >= top + MINI_ROWS:
-                    ripe_down = True
-        sig = (above, below, ripe_up, ripe_down)
-        if sig == self._arrow_sig:
-            return
-        self._arrow_sig = sig
-        hot, sub = self.colors.get("HOT", "#9ccc5a"), self.colors.get("SUB", "#92a384")
-        for lb, show, text, ripe in ((self.up, above, "▲", ripe_up), (self.down, below, "▼", ripe_down)):
-            lb.setText(text if show else "")
-            lb.setStyleSheet(f"color: {hot if ripe else sub};")
 
     @staticmethod
     def tip_text(st, coins, full=False):
@@ -452,4 +354,3 @@ class MiniPage(QWidget):
                 pm = crop_pixmap(st["id"], shown, TABLE_IMG)
                 cell.set_state(pm, "" if pm else st["id"][:1], shown >= 3)
             set_tip(cell, self.tip_text(st, harvest_coins(st) if stage >= 3 else 0, full))
-        self.update_arrows(crops)
