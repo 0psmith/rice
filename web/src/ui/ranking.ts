@@ -1,10 +1,10 @@
-// 순위 탭 (파이썬 ui/windows/social.py 의 순위 탭 폰판): 위 두 줄로 고르기(기간: 누적·이번 시즌·오늘·이번 주·이번 달 / 범위: 전체·친구).
+// 순위 탭 (파이썬 ui/windows/social.py 의 순위 탭 폰판): 위 두 줄로 고르기(기간: 누적·오늘·이번 주·이번 달 / 범위: 전체·친구).
 // 서버 일은 net/social.ts (파이썬 net/social.py 와 같은 인자·정리), 글자는 view/rankText.ts (파이썬 view/online.py).
 //  - 받은 순위는 고른 것마다 기억하고, 탭을 다시 열 때 1분이 지났으면 새로 받습니다. [새로 고침]은 바로 받음.
 //  - 친구 찾기·요청·농장 보기는 웹에 없습니다 (PC 에서).
 import type { Refresh } from '../app/session'
 import { message } from '../app/online'
-import { type PeriodRow, type Row, SEASON, type Scope, type SeasonInfo, Social, kstToday, type MyPeriod, type Period } from '../net/social'
+import { type PeriodRow, type Row, type Scope, Social, kstToday, type MyPeriod, type Period } from '../net/social'
 import type { App, TabDef } from './app'
 import { h } from './app'
 import { Segments } from './widgets'
@@ -21,7 +21,6 @@ import {
   periodHead,
   periodRange,
   rankCells,
-  seasonHead,
 } from '../view/rankText'
 
 /** 이만큼 지난 순위는 탭을 다시 열 때 새로 받음 */
@@ -48,7 +47,6 @@ export class RankingTab implements TabDef {
   private back = 0
   private readonly got = new Map<string, Got<Row[] | PeriodRow[]>>()
   private mine: Partial<Record<Period, MyPeriod>> | null = null
-  private season: SeasonInfo | null = null
   private user: string | null = null
 
   constructor(private readonly app: App) {
@@ -102,10 +100,10 @@ export class RankingTab implements TabDef {
   }
 
   private key(): string {
-    return `${this.scope}|${this.period}|${this.period === TOTAL || this.period === SEASON ? 0 : this.back}`
+    return `${this.scope}|${this.period}|${this.period === TOTAL ? 0 : this.back}`
   }
 
-  /** 고른 순위를 받음 (기간 순위면 내 기록 줄·시즌 정보도). force 가 아니면 1분 안에 받은 것은 그대로 */
+  /** 고른 순위를 받음 (기간 순위면 내 기록 줄도). force 가 아니면 1분 안에 받은 것은 그대로 */
   private load(force: boolean): void {
     const key = this.key()
     const cur = this.got.get(key)
@@ -117,7 +115,7 @@ export class RankingTab implements TabDef {
       const period = this.period
       const back = this.back
       const work: Promise<Row[] | PeriodRow[]> =
-        period === TOTAL ? this.social.leaderboard(scope) : this.social.periodLeaderboard(scope, period, period === SEASON ? 0 : back)
+        period === TOTAL ? this.social.leaderboard(scope) : this.social.periodLeaderboard(scope, period, back)
       work.then(
         (rows) => {
           entry.rows = rows
@@ -132,15 +130,7 @@ export class RankingTab implements TabDef {
         },
       )
     }
-    if (this.period === SEASON && (force || this.season === null)) {
-      this.social.currentSeason().then(
-        (s) => {
-          this.season = s
-          this.render()
-        },
-        () => {}, // 시즌 이름을 못 받으면 '이번 시즌'
-      )
-    } else if (this.period !== TOTAL && this.period !== SEASON && (force || this.mine === null)) {
+    if (this.period !== TOTAL && (force || this.mine === null)) {
       this.social.myPeriods().then(
         (m) => {
           this.mine = m
@@ -195,15 +185,10 @@ export class RankingTab implements TabDef {
   /** 기간 순위 위의 줄: 기간 글, 내 기록, 지난번 보기 */
   private renderHead(rows: PeriodRow[] | null): void {
     const info = h('div', { class: 'rank-info' })
-    if (this.period === SEASON) {
-      const dFrom = rows?.find((r) => r.d_from)?.d_from ?? null
-      info.append(h('strong', { text: seasonHead(this.season, dFrom) }))
-    } else {
-      const [a, b] = this.dates(rows)
-      info.append(h('strong', { text: periodHead(this.period, this.back, a, b) }))
-      const mine = myPeriodsText(this.mine)
-      if (mine) info.append(h('span', { class: 'muted small', text: `내 기록: ${mine}` }))
-    }
+    const [a, b] = this.dates(rows)
+    info.append(h('strong', { text: periodHead(this.period, this.back, a, b) }))
+    const mine = myPeriodsText(this.mine)
+    if (mine) info.append(h('span', { class: 'muted small', text: `내 기록: ${mine}` }))
     this.head.append(info)
     if (hasBack(this.period)) {
       this.head.append(

@@ -1,6 +1,7 @@
-"""서버 배율과 시즌의 규칙 테스트 (화면 없이): Game 의 배율(경험치·작물 자람·수확 코인·클릭 보석), 시즌 초기화(season_reset)와
-농장 시즌 번호, 배율 표시 글자, 배율·시즌 받기와 rates.json, 시즌 백업 파일 이름, 동기화의 시즌 판단(season_plan).
-설계: docs/plans/2026-12-04-관리자-기능.md. 진짜 저장 폴더와 네트워크는 쓰지 않습니다."""
+"""서버 배율과 관리자 전체 초기화의 규칙 테스트 (화면 없이): Game 의 배율(경험치·작물 자람·수확 코인·클릭 보석),
+전체 초기화(season_reset: 통째로 새 농장)와 농장 초기화 번호(season), 배율 표시 글자, 배율·초기화 번호 받기와 rates.json,
+초기화 백업 파일 이름, 동기화의 초기화 판단(season_plan). 설계: docs/adr/0007-전체-초기화.md (예전 이름 '시즌'은 코드에만 남음).
+진짜 저장 폴더와 네트워크는 쓰지 않습니다."""
 import copy
 import json
 import os
@@ -9,7 +10,7 @@ import unittest
 
 from ssalmeok.core.balance.boosts import GEM_CHANCE, LEVEL_BOOSTS
 from ssalmeok.core.balance.rates import DEFAULT_RATES, clean_rates, is_default
-from ssalmeok.core.farm import SEASON_KEEP, clean_farm, clean_farm_report, new_farm, season_of, season_reset
+from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_of, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net import game as G
 from ssalmeok.net import sync as S
@@ -228,37 +229,25 @@ class SeasonFarmTest(unittest.TestCase):
         self.assertEqual(clean_farm(dict(new_farm(), season=0))["season"], 1)
         self.assertEqual([season_of(x) for x in ({}, {"season": 2}, {"season": True}, None)], [1, 2, 1, 1])
 
-    def test_season_reset_field_by_field(self):
+    def test_full_reset_is_new_farm(self):
+        """관리자 전체 초기화(이슈 #219): 아무것도 남기지 않은 새 농장에 번호만. 보석·동물·꾸미기·평생 기록·'dev' 표시도 처음으로"""
         f = rich_farm()
         before = copy.deepcopy(f)
         r = season_reset(f, 2)
         self.assertEqual(f, before)                             # 받은 농장은 그대로
-        fresh = new_farm()
-        # 처음으로: 코인(프레스티지 보상만: 경험치 5000 = 13레벨 -> 10레벨 보상 15), 작물, 자동 수확, 경험치
-        self.assertEqual(r["coins"], 15)
-        self.assertEqual(r["prestige"], {"n": 1, "last": {"season": 2, "level": 13, "coins": 15, "gems": 0}})
-        self.assertEqual(season_reset(f, 2, reward=False)["coins"], 0)
-        self.assertEqual(r["crops"], fresh["crops"])
-        self.assertFalse(r["auto"])
-        self.assertEqual(r["exp"], 0)
-        # 남김: 보석, 동물과 칸·켜 둔 것, 스킨·글꼴·효과, 'dev' 표시
-        for k in ("gems", "animals", "animal_slots", "animal_on", "walk_slots", "walk_on",
-                  "skins", "skin", "fonts", "font", "effects", "dev"):
-            self.assertEqual(r[k], f[k], k)
-        self.assertEqual(r["season"], 2)
-        self.assertEqual(set(r), set(f))                        # 모든 항목을 정함 (새 항목이 생기면 이 테스트가 알려 줌)
-        self.assertEqual(r["basket"], fresh["basket"])         # 바구니는 내용·칸 모두 처음으로 (주인 결정 D4)
-        self.assertEqual(set(SEASON_KEEP) | {"coins", "crops", "auto", "exp", "season", "basket", "table"},
-                         set(new_farm()) | {"dev"})
-        self.assertEqual(r["table"], fresh["table"])           # 새 시즌 농장은 지금 레벨디자인 표 (이슈 #153)
+        self.assertEqual(r, dict(new_farm(), season=2))
+        self.assertNotIn("dev", r)
         self.assertEqual(clean_farm(r), r)
-        r["animals"]["cat"] = 9
-        self.assertEqual(f["animals"]["cat"], 2)                # 복사본
+        self.assertEqual(season_reset(f, 0)["season"], 1)
 
-    def test_reset_without_dev_mark(self):
-        f = rich_farm()
-        del f["dev"]
-        self.assertNotIn("dev", season_reset(f, 2))
+    def test_old_prestige_field_dropped_silently(self):
+        """프레스티지를 없앰(이슈 #219): 예전 기록의 prestige 칸은 문제 없이 빠짐"""
+        old = dict(new_farm(), prestige={"n": 4, "last": {"season": 3, "level": 412, "coins": 6003240, "gems": 0}})
+        farm, problems = clean_farm_report(old)
+        self.assertNotIn("prestige", farm)
+        self.assertEqual(problems, [])
+        self.assertNotIn("prestige", new_farm())
+        self.assertEqual(S.record_hash(0, old), S.record_hash(0, new_farm()))
 
 
 # ---------- 시즌: 백업 파일 ----------
@@ -349,6 +338,7 @@ def plan(state, local, server, season, user="u"):
 
 class SeasonPlanTest(unittest.TestCase):
     synced = {"user_id": "u", "last_synced_local_hash": H_A, "last_synced_server_updated_at": "s1"}
+    conflicted = {"user_id": "u", "last_synced_local_hash": "zzz", "last_synced_server_updated_at": "s0"}
 
     def test_unknown_season_or_same_season_is_unchanged(self):
         d0 = S.decide_start(self.synced, *A, row(A), "me", "u", 0)
@@ -362,7 +352,7 @@ class SeasonPlanTest(unittest.TestCase):
         self.assertTrue(d.local_reset and d.moved and d.stale)
         self.assertEqual(d.old_season, 1)
         total, f = d.record
-        self.assertEqual((total, f["season"], f["coins"], f["exp"], f["gems"], f["animals"]), (0, 2, 0, 0, 3, {"cat": 1}))
+        self.assertEqual((total, f["season"], f["coins"], f["exp"], f["gems"], f["animals"]), (0, 2, 0, 0, 0, {}))
         self.assertEqual((srv["total"], srv["farm"]["season"], srv[S.STALE]), (0, 2, True))
         self.assertEqual(d.local["total"], 0)
 
@@ -373,7 +363,7 @@ class SeasonPlanTest(unittest.TestCase):
         self.assertTrue(d.local_reset)
 
     def test_other_device_already_moved_to_new_season(self):
-        """다른 기기가 먼저 새 시즌으로 올림: 이 컴퓨터는 바뀐 것이 없으면 서버 것을 받음 (이 컴퓨터 기록은 백업 대상)"""
+        """다른 기기가 먼저 새 번호로 올림: 이 컴퓨터는 바뀐 것이 없으면 서버 것을 받음 (이 컴퓨터 기록은 백업 대상)"""
         new = (30, farm(coins=3, exp=30, gems=3, animals={"cat": 1}, season=2))
         d, srv = plan(self.synced, A, row(new, updated="s2"), 2)
         self.assertEqual(d.action, S.DOWNLOAD)
@@ -382,12 +372,12 @@ class SeasonPlanTest(unittest.TestCase):
         self.assertNotIn(S.STALE, srv)
 
     def test_download_old_server_record_for_empty_local(self):
-        """이 기기에서 처음이고 이 컴퓨터 기록이 비었음: 서버의 지난 시즌 기록을 초기화해서 받음 (빈 기록은 백업하지 않음)"""
+        """이 기기에서 처음이고 이 컴퓨터 기록이 비었음: 서버의 지난 번호 기록을 새 농장으로 받음 (빈 기록은 백업하지 않음)"""
         d, srv = plan({}, (0, new_farm()), row(A), 2)
         self.assertEqual(d.action, S.DOWNLOAD)
         self.assertTrue(d.stale)
         self.assertFalse(d.local_reset)
-        self.assertEqual((srv["total"], srv["farm"]["season"], srv["farm"]["animals"]), (0, 2, {"cat": 1}))
+        self.assertEqual((srv["total"], srv["farm"]["season"], srv["farm"]["animals"]), (0, 2, {}))
 
     def test_new_account_keeps_local_progress(self):
         d, srv = plan({}, A, None, 3)
@@ -402,13 +392,24 @@ class SeasonPlanTest(unittest.TestCase):
         self.assertEqual(d.action, S.UPLOAD)
         self.assertTrue(d.local_reset)
 
-    def test_conflict_shows_reset_summaries(self):
+    def test_conflict_of_two_old_records_uploads_new_farm(self):
+        """충돌이었어도 둘 다 지난 번호면 남길 것이 없으므로 묻지 않고 새 농장을 올림"""
         b = (900, farm(coins=90, exp=900, gems=7, animals={"dog": 1}))
-        d, srv = plan({"user_id": "u", "last_synced_local_hash": "zzz", "last_synced_server_updated_at": "s0"},
-                      A, row(b), 2)
-        self.assertEqual(d.action, S.CONFLICT)
-        self.assertEqual((d.local["total"], d.local["gems"], d.server["total"], d.server["gems"]), (0, 3, 0, 7))
+        d, srv = plan(self.conflicted, A, row(b), 2)
+        self.assertEqual(d.action, S.UPLOAD)
+        self.assertEqual((d.local["total"], d.local["gems"], d.server["total"], d.server["gems"]), (0, 0, 0, 0))
         self.assertTrue(srv[S.STALE])
+
+    def test_after_server_reset_old_local_downloads(self):
+        """관리자 초기화 뒤 서버 행은 {season: 새 번호} 농장 (20270101000000_full_reset.sql), 이 기기만 지난 번호:
+        바뀐 것이 있어 충돌이어도 묻지 않고 받음 (이 컴퓨터 기록은 백업)"""
+        reset = dict(row((0, {"season": 2}), updated="s9"))
+        for state in (self.synced, self.conflicted):
+            d, srv = plan(state, A, reset, 2)
+            self.assertEqual(d.action, S.DOWNLOAD, state)
+            self.assertTrue(d.local_reset)
+            self.assertNotIn(S.STALE, srv)
+            self.assertEqual(S.normalize(srv["total"], srv["farm"])[1], dict(new_farm(), season=2))
 
     def test_other_device_and_outdated_untouched(self):
         import time

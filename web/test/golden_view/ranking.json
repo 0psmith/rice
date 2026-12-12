@@ -1,7 +1,6 @@
 {
 "PERIOD_TABS": [
 ["total", "누적"],
-["season", "이번 시즌"],
 ["day", "오늘"],
 ["week", "이번 주"],
 ["month", "이번 달"]
@@ -44,7 +43,7 @@
 {"period": "day", "from": null, "to": "2026-12-05", "text": "", "head0": "오늘", "head1": "어제"},
 {"period": "day", "from": "2026-12-05", "to": "2026-12-05", "text": "", "head0": "오늘", "head1": "어제"},
 {"period": "day", "from": "2026-12-05T10:00:00+09:00", "to": "2026-12-06", "text": "12월 5일", "head0": "오늘 · 12월 5일", "head1": "어제 · 12월 5일"},
-{"period": "season", "from": "2026-11-01", "to": "2026-12-07", "text": "11월 1일 ~ 12월 6일", "head0": "이번 시즌 · 11월 1일 ~ 12월 6일", "head1": " · 11월 1일 ~ 12월 6일"},
+{"period": "season", "from": "2026-11-01", "to": "2026-12-07", "text": "11월 1일 ~ 12월 6일", "head0": " · 11월 1일 ~ 12월 6일", "head1": " · 11월 1일 ~ 12월 6일"},
 {"period": "month", "from": "2026-12-03", "to": "2027-01-01", "text": "12월 3일 ~ 12월 31일", "head0": "이번 달 · 12월 3일 ~ 12월 31일", "head1": "지난달 · 12월 3일 ~ 12월 31일"},
 {"period": "week", "from": "bad", "to": "2026-12-07", "text": "", "head0": "이번 주", "head1": "지난주"},
 {"period": "day", "from": "2026-12-04", "to": "2026-12-04x", "text": "", "head0": "오늘", "head1": "어제"}
@@ -169,18 +168,6 @@
 {"mine": {"day": {"presses": 12}, "week": {"presses": 3456}, "month": {"presses": 78901}}, "text": "오늘 12번 · 이번 주 3,456번 · 이번 달 78,901번"},
 {"mine": {"day": {"presses": 5}}, "text": "오늘 5번 · 이번 주 0번 · 이번 달 0번"}
 ],
-"season_head": [
-{"season": null, "from": null, "text": "이번 시즌"},
-{"season": null, "from": "2026-11-30", "text": "이번 시즌 · 11월 30일부터"},
-{"season": {}, "from": null, "text": "이번 시즌"},
-{"season": {}, "from": "2026-11-30", "text": "이번 시즌 · 11월 30일부터"},
-{"season": {"name": "겨울 시즌", "start_day": "2026-12-01"}, "from": null, "text": "겨울 시즌 · 12월 1일부터"},
-{"season": {"name": "겨울 시즌", "start_day": "2026-12-01"}, "from": "2026-11-30", "text": "겨울 시즌 · 12월 1일부터"},
-{"season": {"name": "", "start_day": null}, "from": null, "text": "이번 시즌"},
-{"season": {"name": "", "start_day": null}, "from": "2026-11-30", "text": "이번 시즌 · 11월 30일부터"},
-{"season": {"name": "봄"}, "from": null, "text": "봄"},
-{"season": {"name": "봄"}, "from": "2026-11-30", "text": "봄 · 11월 30일부터"}
-],
 "back": [
 {"period": "day", "back": 0, "has": true, "text": "◀ 어제"},
 {"period": "day", "back": 1, "has": true, "text": "오늘 ▶"},
@@ -200,20 +187,5 @@
 {"row": {"presses": null, "d_from": null}, "out": {"presses": 0, "d_from": null, "d_to": null}},
 {"row": {"presses": 7.9, "d_from": "2026-13-01", "d_to": "2026-12-01T09:00:00Z"}, "out": {"presses": 7, "d_from": null, "d_to": "2026-12-01"}},
 {"row": "not a row", "out": null}
-],
-"clean_season": [
-{"rows": null, "out": null},
-{"rows": [], "out": null},
-{"rows": {}, "out": null},
-{"rows": [{"id": 2, "name": " 겨울 시즌 ", "started_at": "2026-11-30T15:00:00+00:00"}], "out": {"id": 2, "name": "겨울 시즌", "started_at": "2026-11-30T15:00:00+00:00", "start_day": "2026-12-01"}},
-{"rows": {"id": "3", "name": "", "started_at": "2026-12-01"}, "out": {"id": 3, "name": "시즌 3", "started_at": "2026-12-01", "start_day": "2026-12-01"}},
-{"rows": {"id": 0, "name": "x"}, "out": null},
-{"rows": {"id": true, "name": "x"}, "out": null},
-{"rows": {"id": "x"}, "out": null},
-{"rows": [{"id": 4, "name": null, "started_at": "2026-12-01T05:00:00Z"}], "out": {"id": 4, "name": "시즌 4", "started_at": "2026-12-01T05:00:00Z", "start_day": "2026-12-01"}},
-{"rows": {"id": 5, "name": 7, "started_at": "2026-12-01T23:30:00"}, "out": {"id": 5, "name": "시즌 5", "started_at": "2026-12-01T23:30:00", "start_day": "2026-12-01"}},
-{"rows": {"id": 6, "started_at": "2026-12-01T20:00:00-05:00"}, "out": {"id": 6, "name": "시즌 6", "started_at": "2026-12-01T20:00:00-05:00", "start_day": "2026-12-02"}},
-{"rows": {"id": 7, "started_at": "bad"}, "out": {"id": 7, "name": "시즌 7", "started_at": "bad", "start_day": null}},
-{"rows": {"id": 8, "started_at": 5}, "out": {"id": 8, "name": "시즌 8", "started_at": 5, "start_day": null}}
 ]
 }

@@ -9,17 +9,18 @@ MENU_COLS = 3                        # 펼침 판 한 줄 칸 수 (3 x 3)
 
 # 대메뉴 항목 (화면 순서: 위 줄부터 왼쪽 -> 오른쪽)
 MENU_ITEMS = (
-    {"id": "basket", "name": "바구니", "icon": "basket", "ready": True, "online": False},
+    # 칸 자리는 기획 시안(통합요청 2차 1쪽)대로 (이슈 #206)
     {"id": "shop", "name": "상점", "icon": "shop", "ready": True, "online": False},
     {"id": "gacha", "name": "뽑기", "icon": "gacha", "ready": True, "online": False},
-    # 마이페이지 창 (이슈 #156). 온라인 기능이 없어도 열려 내 통계를 보이므로 online 이 아님 (대표 고르기만 창 안에서 막힘)
-    {"id": "account", "name": "마이페이지", "icon": "friends", "ready": True, "online": False},
+    {"id": "basket", "name": "바구니", "icon": "basket", "ready": True, "online": False},
     {"id": "arcade", "name": "오락실", "icon": "arcade", "ready": True, "online": False},
     # 일일 퀘스트·도전과제 창 (이슈 #160·#161). 진행도는 로그인 없이도 보이고 받기만 로그인 (창 안에서 안내)
     {"id": "achievements", "name": "도전과제", "icon": "trophy", "ready": True, "online": False},
+    # 마이페이지 창 (이슈 #156). 온라인 기능이 없어도 열려 내 통계를 보이므로 online 이 아님 (대표 고르기만 창 안에서 막힘)
+    {"id": "account", "name": "마이페이지", "icon": "friends", "ready": True, "online": False},
     {"id": "ranking", "name": "순위", "icon": "stats", "ready": True, "online": True},
-    {"id": "notice", "name": "공지", "icon": "notice", "ready": True, "online": False},
     {"id": "help", "name": "도움말", "icon": "help", "ready": False, "online": False},
+    {"id": "notice", "name": "공지", "icon": "notice", "ready": True, "online": False},
 )
 
 

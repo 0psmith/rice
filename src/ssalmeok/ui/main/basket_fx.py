@@ -166,7 +166,7 @@ class FullOverlay(QWidget):
 
 
 class BasketBadge(QWidget):
-    """상단 바 바구니 표시: 그림(담긴 정도에 따라 4단계) + '36/100'. 담기면 살짝 튀고, 꽉 차면 글자가 경고색."""
+    """상단 바 바구니 표시: 그림(담긴 정도에 따라 3단계) + '36/100'. 담기면 살짝 튀고, 꽉 차면 글자가 경고색."""
 
     def __init__(self, height, parent=None):
         super().__init__(parent)

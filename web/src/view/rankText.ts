@@ -3,19 +3,18 @@
 // 날짜는 'YYYY-MM-DD' 글자 (net/social.ts).
 import { fmt } from '../core/fmt'
 import { pyInt, pyTruthy } from '../core/farm'
-import { type MyPeriod, type Period, SEASON, type SeasonInfo, dayDate, dayText, parseDay } from '../net/social'
+import { type MyPeriod, type Period, dayDate, dayText, parseDay } from '../net/social'
 
 /** 누적(레벨·총 입력 순위)과 서버 period_leaderboard 의 네 기간 */
 export const TOTAL = 'total'
-export type RankTab = typeof TOTAL | typeof SEASON | Period
+export type RankTab = typeof TOTAL | Period
 export const PERIOD_TABS: readonly [RankTab, string][] = [
   [TOTAL, '누적'],
-  [SEASON, '이번 시즌'],
   ['day', '오늘'],
   ['week', '이번 주'],
   ['month', '이번 달'],
 ]
-export const PERIOD_NAMES: Record<string, string> = { season: '이번 시즌', day: '오늘', week: '이번 주', month: '이번 달' }
+export const PERIOD_NAMES: Record<string, string> = { day: '오늘', week: '이번 주', month: '이번 달' }
 /** back = 1 */
 export const PREV_NAMES: Record<string, string> = { day: '어제', week: '지난주', month: '지난달' }
 export const PERIOD_EMPTY = '아직 이 기간에 친 기록이 없어요.'
@@ -124,14 +123,6 @@ export function periodTitle(period: string, back = 0): string {
 export function periodHead(period: string, back: number, dFrom: unknown, dTo: unknown): string {
   const rng = rangeText(period, dFrom, dTo)
   return rng ? `${periodTitle(period, back)} · ${rng}` : periodTitle(period, back)
-}
-
-/** 이번 시즌 순위표 위의 한 줄: '겨울 시즌 · 12월 1일부터' (시작일은 시즌 정보 > 순위 줄의 d_from) */
-export function seasonHead(season: Partial<SeasonInfo> | null | undefined, dFrom: unknown = null): string {
-  const s = season ?? {}
-  const name = s.name || PERIOD_NAMES[SEASON]
-  const start = asDay(s.start_day) ?? asDay(dFrom)
-  return start ? `${name} · ${dayLabel(start)}부터` : name
 }
 
 /** 지난번 보기 버튼이 있는 기간인지 (오늘·이번 주·이번 달) */

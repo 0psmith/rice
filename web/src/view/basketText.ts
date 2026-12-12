@@ -21,7 +21,7 @@ export function basketHeader(game: Game): string {
   return `${commas(game.basketUsed())}/${commas(game.basketCap())}`
 }
 
-/** 바구니 그림 단계: 담긴 수 / 칸이 30% 미만 'empty', 30% 이상 'third', 60% 이상 'two_thirds', 꽉 차면 'full' */
+/** 바구니 그림 단계: 담긴 수 / 칸이 50% 미만 'empty', 50% 이상 'half', 꽉 차면 'full' */
 export function basketStage(used: number, cap: number): string {
   if (cap <= 0 || used >= cap) return BASKET.BASKET_FULL
   const ratio = used / cap
@@ -31,7 +31,7 @@ export function basketStage(used: number, cap: number): string {
 
 /** 단계의 그림 이름 (resources/images/<이름>.png) */
 export function basketImage(stage: string): string {
-  return `mangtae_${stage}_64px`
+  return `sack_${stage}_64px`
 }
 
 const ND = /\p{Nd}/u

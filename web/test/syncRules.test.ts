@@ -444,7 +444,7 @@ describe('흔들기 보석 우편함 (inboxGemDelta, Task 2 와 같은 값)', ()
   })
 })
 
-describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', () => {
+describe('전체 초기화 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', () => {
   const SA: Rec = [500, farm({ coins: 50, exp: 500, gems: 3, animals: { cat: 1 } })]
   const srow = (rec: Rec, updated = 's1', device = 'other'): SyncRow => ({
     user_id: 'u',
@@ -464,7 +464,7 @@ describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', (
     return seasonPlan(d, state, local[0], local[1], server, season, user)
   }
 
-  it('시즌을 모르거나 같은 시즌이면 그대로', async () => {
+  it('번호를 모르거나 같은 번호면 그대로', async () => {
     const st = await synced()
     const d0 = await decideStart(st, SA[0], SA[1], srow(SA), 'me', 'u', 0)
     expect((await seasonPlan(d0, st, SA[0], SA[1], srow(SA), null, 'u'))[0]).toBe(d0)
@@ -472,13 +472,13 @@ describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', (
     expect([d.action, d.moved, d.localReset, d.stale]).toEqual([NOTHING, false, false, false])
   })
 
-  it('지난 시즌 로컬 -> 초기화 후 UPLOAD (둘 다 지난 시즌이면 NOTHING 이 UPLOAD 로)', async () => {
+  it('지난 번호 로컬 -> 새 농장으로 UPLOAD (둘 다 지난 번호면 NOTHING 이 UPLOAD 로)', async () => {
     const [d, srv] = await plan(await synced(), SA, srow(SA), 2)
     expect(d.action).toBe(UPLOAD)
     expect(d.localReset && d.moved && d.stale).toBe(true)
     expect(d.oldSeason).toBe(1)
     const [total, f] = d.record!
-    expect([total, f.season, f.coins, f.exp, f.gems, f.animals]).toEqual([0, 2, 0, 0, 3, { cat: 1 }])
+    expect([total, f.season, f.coins, f.exp, f.gems, f.animals]).toEqual([0, 2, 0, 0, 0, {}]) // 보석·동물도 처음으로
     expect([srv!.total, (srv!.farm as Farm).season, srv![STALE]]).toEqual([0, 2, true])
     expect(d.local?.total).toBe(0)
   })
@@ -490,7 +490,7 @@ describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', (
     expect(d.localReset).toBe(true)
   })
 
-  it('다른 기기가 먼저 새 시즌으로 올림 -> 받음', async () => {
+  it('다른 기기가 먼저 새 번호로 올림 -> 받음', async () => {
     const nw: Rec = [30, farm({ coins: 3, exp: 30, gems: 3, animals: { cat: 1 }, season: 2 })]
     const [d, srv] = await plan(await synced(), SA, srow(nw, 's2'), 2)
     expect(d.action).toBe(DOWNLOAD)
@@ -499,12 +499,12 @@ describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', (
     expect(srv).not.toHaveProperty(STALE)
   })
 
-  it('이 기기에서 처음이고 빈 기록: 서버의 지난 시즌 기록을 초기화해 받음', async () => {
+  it('이 기기에서 처음이고 빈 기록: 서버의 지난 번호 기록을 새 농장으로 받음', async () => {
     const [d, srv] = await plan({}, [0, newFarm()], srow(SA), 2)
     expect(d.action).toBe(DOWNLOAD)
     expect(d.stale).toBe(true)
     expect(d.localReset).toBe(false)
-    expect([srv!.total, (srv!.farm as Farm).season, (srv!.farm as Farm).animals]).toEqual([0, 2, { cat: 1 }])
+    expect([srv!.total, (srv!.farm as Farm).season, (srv!.farm as Farm).animals]).toEqual([0, 2, {}])
   })
 
   it('새 계정 첫 올리기는 번호만 바꿈 (초기화하지 않음)', async () => {
@@ -522,12 +522,25 @@ describe('시즌 (seasonPlan, 파이썬 tests/test_season.py SeasonPlanTest)', (
     expect(d.localReset).toBe(true)
   })
 
-  it('충돌이면 두 기록 모두 새 시즌 요약으로', async () => {
+  it('충돌이었어도 둘 다 지난 번호면 묻지 않고 새 농장을 올림', async () => {
     const b: Rec = [900, farm({ coins: 90, exp: 900, gems: 7, animals: { dog: 1 } })]
-    const [d, srv] = await plan({ user_id: 'u', last_synced_local_hash: 'zzz', last_synced_server_updated_at: 's0' }, SA, srow(b), 2)
-    expect(d.action).toBe(CONFLICT)
-    expect([d.local?.total, d.local?.gems, d.server?.total, d.server?.gems]).toEqual([0, 3, 0, 7])
+    const conflicted = { user_id: 'u', last_synced_local_hash: 'zzz', last_synced_server_updated_at: 's0' }
+    const [d, srv] = await plan(conflicted, SA, srow(b), 2)
+    expect(d.action).toBe(UPLOAD)
+    expect([d.local?.total, d.local?.gems, d.server?.total, d.server?.gems]).toEqual([0, 0, 0, 0])
     expect(srv![STALE]).toBe(true)
+  })
+
+  it('관리자 초기화 뒤 서버는 새 번호, 이 기기만 지난 번호: 충돌이어도 묻지 않고 받음', async () => {
+    // 서버 초기화는 saves 를 {season: 새 번호} 농장으로 바꿔 둠 (supabase/migrations/20270101000000_full_reset.sql)
+    const reset: SyncRow = { ...srow([0, farm({ season: 2 })], 's9'), farm: { season: 2 } }
+    const conflicted = { user_id: 'u', last_synced_local_hash: 'zzz', last_synced_server_updated_at: 's0' }
+    const [d, srv] = await plan(conflicted, SA, reset, 2)
+    expect(d.action).toBe(DOWNLOAD)
+    expect(d.localReset).toBe(true)
+    expect(srv).not.toHaveProperty(STALE)
+    const [d2] = await plan(await synced(), SA, reset, 2)
+    expect(d2.action).toBe(DOWNLOAD)
   })
 
   it('다른 기기 사용 중·더 새 버전이면 그대로', async () => {

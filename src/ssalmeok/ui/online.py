@@ -22,10 +22,11 @@
 - 매크로 의심 표시(flagged): 서버가 사람이 치기 어려운 속도의 기록에 남긴 표시를 읽기만 합니다(refresh_flag).
   프로필을 받은 뒤와 계정 창·친구·순위 창을 열 때만 읽고, 못 읽으면 표시 없음으로 둡니다. 게임은 막지 않습니다.
   까닭(flag_reason)도 같이 읽어, 디버그 기능·저장 파일 변경('debug' / 'edited')이면 화면이 다른 안내를 보여 줍니다.
-- 시즌 (docs/plans/2026-12-04-관리자-기능.md): 켤 때 판단이 지금 시즌을 같이 읽어(net.sync.season_plan) 이 컴퓨터 기록이
-  지난 시즌이면 data.json.season-<번호>.bak 을 남기고 성장만 초기화한 기록으로 바꿔(Controller.apply_season) 올립니다.
-  서버가 지난 시즌 기록 올리기를 거절하면(SeasonChangedError) 켤 때 판단을 한 번 다시 합니다. 서버 펫 확인(5분)에서 새 시즌을
-  알게 되면(season_seen) 바로 다시 판단합니다. 화면 기록이 새 시즌으로 바뀌면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
+- 관리자 전체 초기화 (이슈 #219, docs/adr/0007-전체-초기화.md, 코드의 season 은 초기화 번호): 켤 때 판단이 지금 번호를 같이
+  읽어(net.sync.season_plan) 이 컴퓨터 기록이 지난 번호면 data.json.season-<번호>.bak 을 남기고 새 농장으로 바꿔
+  (Controller.apply_season) 올리거나 서버의 새 농장을 받습니다. 서버가 지난 번호의 기록 올리기를 거절하면(SeasonChangedError)
+  켤 때 판단을 한 번 다시 합니다. 정책 확인에서 새 번호를 알게 되면(season_seen) 바로 다시 판단합니다.
+  화면 기록이 초기화되면 안내를 한 번 보여 줍니다 (notice + 상자 없는 알림).
   같이 치는 기기는 주 기기가 바꾼 기록을 받아 맞추기만 합니다. 로그인하지 않았으면 아무 일도 없습니다.
 - 앱 밖에서 바뀐 저장 파일 (주인 결정 2026-12-05, Controller.prefer_server): 켤 때 판단이 서버 기록이 있으면 묻지 않고
   받습니다 (net.sync.decide_start 의 prefer_server, 언제인지는 Controller.prefers_server). 바뀐 파일의 기록을 그대로 쓰는 중이면 늘,
@@ -57,7 +58,7 @@ from ssalmeok.net.social import Social
 from ssalmeok.ui import live
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.online import (CONFLICT, HELPER, OFF, OFFLINE, OTHER_DEVICE, OUTDATED, SYNCED, SYNCING,
-                                  helper_block_text, prestige_line)
+                                  helper_block_text)
 
 SYNC_EVERY_MS = 60 * 1000           # 켜 있는 동안 동기화 확인 간격 (바뀐 것이 있을 때만 서버에 감)
 REPORT_EVERY = 60 * 60              # 기기 버전 알리기 간격(초): 로그인한 뒤 한 번, 그 뒤 1시간에 한 번까지 (tick 이 봄)
@@ -70,8 +71,8 @@ SOON_MS = 3 * 1000                 # 주 기기: 사기·팔기·뽑기·우편 
 EXIT_TIMEOUT = 2.5                  # 끌 때 마지막으로 올리기를 기다리는 최대 시간(초). 창 닫기가 3초를 넘지 않게
 LOGIN, LINK, MERGE = "login", "link", "merge"
 EDITED_NOTICE = "저장 파일이 앱 밖에서 바뀌어서 서버에 있는 기록으로 맞췄어요."
-SEASON_NOTICE = "새 시즌이 시작됐어요! 레벨·코인·작물은 처음부터 시작하고, 동물·스킨·보석은 그대로예요."
-SEASON_TRIES = 1                    # 시즌 때문에 올리기를 거절당했을 때 켤 때 판단을 다시 하는 횟수 (성공하면 다시 0)
+RESET_NOTICE = "관리자가 모든 기록을 초기화했어요. 새 농장에서 처음부터 시작해요."
+SEASON_TRIES = 1                    # 전체 초기화 때문에 올리기를 거절당했을 때 켤 때 판단을 다시 하는 횟수 (성공하면 다시 0)
 NORMAL, HELP, RESUME = "normal", "help", "resume"   # 켤 때 판단의 갈래: 평소 / 같이 치기로 / 같이 치던 기기가 이어 받기
 
 
@@ -153,7 +154,7 @@ class OnlineService(QObject):
         self._last_push = self._last_mirror = self._last_absorb = None
         self._flag_busy = False         # 매크로 의심 표시를 읽는 중
         self._reported = None           # 마지막으로 기기 버전을 알린 시각 (time.monotonic, 로그인이 바뀌면 None)
-        self._season_tries = 0          # 시즌 거절 뒤 다시 판단한 횟수 (SEASON_TRIES 까지)
+        self._season_tries = 0          # 초기화 번호 거절 뒤 다시 판단한 횟수 (SEASON_TRIES 까지)
         self._edited_backup = None      # 앱 밖에서 바뀐 저장 파일 때문에 서버 기록을 받기 전에 남긴 이 컴퓨터 기록 (경로)
         self._forced = False            # 이번 켤 때 판단이 바뀐 저장 파일 때문에 서버 기록을 묻지 않고 받음
         self.finished.connect(self._finished)
@@ -460,7 +461,7 @@ class OnlineService(QObject):
         if isinstance(err, S.ServerNewerError):     # 올리기·받기 바로 전에 더 새 버전의 기록을 봄: 아무것도 안 함
             self._outdated(err.version)
             return
-        if isinstance(err, S.SeasonChangedError):   # 새 시즌: 켤 때 판단으로 기록을 새 시즌으로 바꿔 다시 올림
+        if isinstance(err, S.SeasonChangedError):   # 전체 초기화: 켤 때 판단으로 새 농장으로 바꿔 다시 올림
             self._season_refused(err)
             return
         if isinstance(err, S.LeaseLostError):       # 올리는 사이 다른 기기가 씀 (주 기기가 바뀌었을 수 있음): 다시 판단
@@ -501,7 +502,7 @@ class OnlineService(QObject):
             if plan == RESUME:                      # 같이 치던 기기인데 주 기기가 없음: 이어 받기
                 return plan, d, server, self._claim(server, force=False)
             got = None
-            if d.local_reset and not (tainted and d.action == S.DOWNLOAD):   # 지난 시즌 기록: 초기화하기 전에 남김
+            if d.local_reset and not (tainted and d.action == S.DOWNLOAD):   # 초기화 전 기록: 바꾸기 전에 남김
                 d.backup = self.sync.season_backup(d.old_season, total, farm, settings)
             rec = d.record or (total, farm)
             self._forced = prefer and d.action == S.DOWNLOAD
@@ -511,7 +512,7 @@ class OnlineService(QObject):
             if d.action == S.UPLOAD:
                 if self.sync.role == S.HELPER or d.local_reset:
                     # 같이 치던 기기인데 서버 기록이 없음: 이 기록(화면에 더한 몫 포함)을 올림 /
-                    # 새 시즌으로 초기화한 기록: 지난 시즌에 친 밀린 횟수는 더 쓸 데가 없음
+                    # 전체 초기화한 기록: 초기화 전에 친 밀린 횟수는 더 쓸 데가 없음
                     self.sync.drop_unsent()
                     self.sync.upload(*rec)
                 else:
@@ -568,14 +569,14 @@ class OnlineService(QObject):
         if d.action in (S.UPLOAD, S.DOWNLOAD, S.NOTHING):
             if got is not None:
                 self.ctl.apply_synced(*got)
-            elif d.moved:                               # 새 시즌으로 바꾼 이 컴퓨터 기록 (방금 올린 것과 같음)
+            elif d.moved:                               # 초기화 번호를 맞춘 이 컴퓨터 기록 (방금 올린 것과 같음)
                 self._apply_record(d)
             if self._edited_backup is not None or (got is not None and self._forced):
                 self.notice = EDITED_NOTICE + self.edited_backup_text(self._edited_backup)
             self._synced()
             self._season_notice(d, d.local_reset or (got is not None and d.stale))
             return
-        if d.moved:                                     # 고르기 전에 이 컴퓨터 기록부터 새 시즌으로 (고르는 두 기록이 같은 시즌)
+        if d.moved:                                     # 고르기 전에 이 컴퓨터 기록부터 지금 번호로 (고르는 두 기록이 같은 번호)
             self._apply_record(d)
             self._season_notice(d, d.local_reset)
         self.started = False
@@ -585,10 +586,10 @@ class OnlineService(QObject):
         if ask and not self.dismissed:
             self.ask_conflict()
 
-    # ----- 시즌 -----
+    # ----- 전체 초기화 (초기화 번호) -----
     def _apply_record(self, d):
-        """켤 때 판단이 지금 시즌으로 바꾼 이 컴퓨터 기록(d.record)을 화면에 씁니다. 성장을 초기화했으면 불러오기와 같은 길
-        (Controller.apply_season, 지난 시즌에 친 밀린 횟수도 버림), 번호만 바뀌었으면 그 번호만 고칩니다 (부스트 등은 그대로)."""
+        """켤 때 판단이 지금 번호로 바꾼 이 컴퓨터 기록(d.record)을 화면에 씁니다. 새 농장으로 초기화했으면 불러오기와 같은 길
+        (Controller.apply_season, 초기화 전에 친 밀린 횟수도 버림), 번호만 바뀌었으면 그 번호만 고칩니다 (부스트 등은 그대로)."""
         if d.local_reset or d.record[0] != self.ctl.game.total:
             self.ctl.apply_season(*d.record)
             self.sync.drop_unsent()
@@ -596,7 +597,7 @@ class OnlineService(QObject):
             self.ctl.set_farm_season(season_of(d.record[1]))
 
     def _season_refused(self, err):
-        """서버가 지난 시즌 기록 올리기를 거절함: 켤 때 판단을 다시 해 새 시즌 기록으로 바꿔 올립니다 (SEASON_TRIES 번까지)."""
+        """서버가 지난 번호의 기록 올리기를 거절함: 켤 때 판단을 다시 해 새 농장으로 바꿔 올립니다 (SEASON_TRIES 번까지)."""
         if self._season_tries >= SEASON_TRIES:
             self.status = OFFLINE
             self.error = message(err)
@@ -607,8 +608,8 @@ class OnlineService(QObject):
         self.begin_sync(ask=not self.dismissed)
 
     def season_seen(self, season):
-        """서버 펫 확인(익명, 5분마다)에서 지금 시즌 번호를 알게 됨 (Controller.set_server_season 이 부름).
-        주 기기로 동기화 중이고 이 기록이 지난 시즌이면 바로 켤 때 판단을 다시 합니다 (기다리면 올릴 때 거절당해 같은 길로 옴)."""
+        """정책 확인(익명)에서 지금 초기화 번호를 알게 됨 (Controller.set_server_season 이 부름).
+        주 기기로 동기화 중이고 이 기록이 지난 번호면 바로 켤 때 판단을 다시 합니다 (기다리면 올릴 때 거절당해 같은 길로 옴)."""
         if not isinstance(season, int) or season < 1:
             return
         if (not self.enabled or self.closed or not self.logged_in or self.profile is None or not self.started
@@ -620,19 +621,16 @@ class OnlineService(QObject):
         self.begin_sync(ask=not self.dismissed)
 
     def _season_notice(self, d, reset):
-        """화면 기록의 성장이 새 시즌으로 초기화됐으면(reset) 안내를 한 번 보여 줍니다 (시즌마다 한 번, sync.json 에 적음).
+        """화면 기록이 관리자 전체 초기화로 새 농장이 됐으면(reset) 안내를 한 번 보여 줍니다 (번호마다 한 번, sync.json 에 적음).
         번호만 바뀐 것(새 계정 첫 올리기 등)은 알리지 않습니다. 계정 창의 '안내'(notice)에 남기고,
-        asker 가 season_started 를 가지면 상자 없는 알림도 띄웁니다.
-        화면 기록에 이번 초기화의 프레스티지 보상이 적혀 있으면 '지난 시즌 Lv … → 코인 … · N회차' 줄을 붙입니다 (이슈 #191)."""
+        asker 가 season_started 를 가지면 상자 없는 알림도 띄웁니다."""
         if not reset or not d.season or not self.sync.note_season(d.season):
             return
-        line = prestige_line(self.ctl.game.farm, d.season)
-        text = SEASON_NOTICE + ("\n" + line if line else "")
+        text = RESET_NOTICE
         back = ""
         if d.backup:
             import os
-            back = (f" 지난 시즌 기록은 저장 폴더에 {os.path.basename(d.backup)} 로 남겨 두었어요. "
-                    "설정 > 기록 > 불러오기로 볼 수 있어요.")
+            back = f" 초기화 전 기록은 저장 폴더에 {os.path.basename(d.backup)} 로 남겨 두었어요."
         self.notice = text + back
         self.changed()
         show = getattr(self.asker, "season_started", None)
@@ -731,7 +729,7 @@ class OnlineService(QObject):
         if isinstance(err, S.ServerNewerError):
             self._outdated(err.version)
             return
-        if isinstance(err, S.SeasonChangedError):   # 이어 받기·우편함 반영 뒤 올리기가 새 시즌에 막힘
+        if isinstance(err, S.SeasonChangedError):   # 이어 받기·우편함 반영 뒤 올리기가 전체 초기화에 막힘
             self._season_refused(err)
             return
         if isinstance(err, NetError):
