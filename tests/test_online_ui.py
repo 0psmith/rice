@@ -500,6 +500,8 @@ class SocialWindowTest(OnlineUICase):
         self.assertIn(V.skin_name("green"), t)
         self.shot(sw, "social_farm")
         rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
+        self.assertEqual([r.property("sel") for r in rows], [None, "true", None])    # 농장을 보는 줄만 굵은 테두리 (이슈 #258)
+        self.assertEqual(rows[2].property("me"), "true")
         rows[0].clicked.emit()                                     # 친구가 아니면 눌리지 않음 (연결 안 됨)
         self.idle()
         self.assertEqual(sw.windowTitle(), "순위")                 # 친구 탭은 마이페이지로 (이슈 #158)
@@ -720,7 +722,9 @@ class PeriodRanksTest(OnlineUICase):
         rows[0].clicked.emit()                                  # 친구 줄을 누르면 농장 요약 (누적과 같음)
         self.idle()
         self.assertIn("친구1님의 농장", texts(sw))
+        self.assertEqual([r.property("sel") for r in self.rows(sw)], ["true", None, None])   # 기간 순위도 같은 강조
         sw.close_farm()
+        self.assertEqual([r.property("sel") for r in self.rows(sw)], [None, None, None])     # 닫으면 풀림
 
         sw.set_scope("friends")                                 # 전체 / 친구도 기간 순위에 그대로 ('친구'는 창 탭에도 있음)
         self.idle()
