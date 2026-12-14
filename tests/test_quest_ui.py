@@ -55,6 +55,7 @@ class QuestUITest(OnlineUICase):
         return win.quest_win
 
     def test_daily_rows_buttons_and_dot(self):
+        self.cloud.quest_ach[("u1", "crops")] = 1                   # 처음 작물(데이지)로 받는 '작물 모으기'는 이미 받음
         win, q = self.logged_in_window()
         # 대메뉴 빨간 점: 로그인하기를 받을 수 있음
         self.assertEqual(win.topbar.buttons["menu"].badge, BASKET_FULL_RED)
@@ -129,7 +130,7 @@ class QuestUITest(OnlineUICase):
         self.assertEqual(claim_buttons(qw), {})
         qw.select_tab(W.ACH_TAB)
         t = texts(qw)
-        self.assertIn("동물 모음(1) (12/10)", t)
+        self.assertIn("동물 모으기(1) (12/10)", t)
         self.assertIn("보석 5개", t)
         self.assertIn(V.ACH_HINT, t)
         btns = claim_buttons(qw)
@@ -139,8 +140,8 @@ class QuestUITest(OnlineUICase):
         gems = win.ctl.game.gems
         buttons(qw, V.CLAIM_ALL)[0].click()                         # 이 탭의 것만 (일일 로그인하기는 그대로)
         self.settle(q)
-        self.assertEqual(win.ctl.game.gems, gems + 5)
-        self.assertIn("동물 모음(2) (12/20)", texts(qw))
+        self.assertEqual(win.ctl.game.gems, gems + 5 + 10)          # 동물 모으기 + 처음 작물로 받는 작물 모으기
+        self.assertIn("동물 모으기(2) (12/20)", texts(qw))
         self.assertIn("login", q.ready()[0])
         qw.close()
 

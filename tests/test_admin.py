@@ -1228,18 +1228,19 @@ class ViewQuestAdminTest(unittest.TestCase):
     def test_draft_payload_round_trip(self):
         d = A.quest_draft(self.cfg)
         self.assertTrue(all(r["hidden"] is False for r in d["daily"]))
-        self.assertEqual(d["achievements"][0]["max"], 0)                 # 끝없음
+        animals = next(i for i, r in enumerate(d["achievements"]) if r["type"] == "animals")
+        self.assertEqual(d["achievements"][animals]["max"], 0)           # 끝없음
         self.assertFalse(A.quest_changed(d, A.quest_draft(self.cfg)))
         p = A.quest_payload(d)
         self.assertEqual(p["daily"], self.cfg["daily"])                  # 숨김 거짓·최대 0 은 보내지 않음
         self.assertEqual(p["achievements"], self.cfg["achievements"])
         self.assertNotIn("weekly", p)                                    # 주간은 보내지 않아 서버가 그대로 둠
         d["daily"][0]["name"] = "  접속하기 "
-        d["achievements"][0]["hidden"] = True
+        d["achievements"][animals]["hidden"] = True
         self.assertTrue(A.quest_changed(d, A.quest_draft(self.cfg)))
         p = A.quest_payload(d)
         self.assertEqual(p["daily"][0]["name"], "접속하기")
-        self.assertIs(p["achievements"][0]["hidden"], True)
+        self.assertIs(p["achievements"][animals]["hidden"], True)
 
     def test_new_line_and_limit(self):
         d = A.quest_draft(self.cfg)
@@ -1262,12 +1263,13 @@ class ViewQuestAdminTest(unittest.TestCase):
         self.assertEqual(A.quest_problems(d), [])
         d["daily"][2]["target"] = 5                                     # 타자 목표는 1,000 부터
         d["daily"][0]["name"] = " "
-        d["achievements"][0]["gems"] = 5000
-        d["achievements"][1]["max"] = 200000
+        animals = next(i for i, r in enumerate(d["achievements"]) if r["type"] == "animals")
+        d["achievements"][animals]["gems"] = 5000
+        d["achievements"][animals + 1]["max"] = 200000
         probs = A.quest_problems(d)
         self.assertIn("일일 3번째 줄(타자치기 (1)): 목표는 1,000~1,000,000이에요.", probs)
         self.assertIn("일일 1번째 줄: 이름은 1~20자예요.", probs)
-        self.assertIn("도전과제 1번째 줄(동물 모음): 보석은 0~1,000이에요.", probs)
+        self.assertIn(f"도전과제 {animals + 1}번째 줄(동물 모으기): 보석은 0~1,000이에요.", probs)
         self.assertTrue(any("최대 단계" in p for p in probs))
         self.assertIn("오늘 타자 수", A.quest_type_line("daily", d["daily"][2]))
 
@@ -1279,11 +1281,11 @@ class ViewQuestAdminTest(unittest.TestCase):
         line = A.quest_type_line("achievements", row)
         self.assertIn("만렙 작물 수", line)
         self.assertIn(A.QUEST_TABLE_MAX["crop_max"], line)
-        self.assertNotIn(A.QUEST_TABLE_MAX["crop_max"], A.quest_type_line("achievements", d["achievements"][0]))
+        self.assertNotIn(A.QUEST_TABLE_MAX["crop_max"], A.quest_type_line("achievements", next(r for r in d["achievements"] if r["type"] == "animals")))
         self.assertNotIn("max", next(x for x in A.quest_payload(d)["achievements"] if x["type"] == "crop_max"))
         self.assertEqual(A.quest_problems(d), [])
         row["step"], row["max"] = 101, 51
-        self.assertTrue(any("만렙 찍은 작물 개수" in p and "단계" in p for p in A.quest_problems(d)))
+        self.assertTrue(any("작물 만렙까지 키우기" in p and "단계" in p for p in A.quest_problems(d)))
         row["step"] = 1
         self.assertEqual(A.quest_problems(d), [])
         self.assertEqual(next(x for x in A.quest_payload(d)["achievements"] if x["type"] == "crop_max")["max"], 51)
@@ -1308,8 +1310,8 @@ class AdminQuestTest(AdminUICase):
             self.assertIn(s, t)
         names = [e.text() for e in self.name_edits(aw)]
         self.assertIn("로그인하기", names)
-        self.assertIn("동물 모음", names)
-        self.assertIn("만렙 찍은 작물 개수", names)                     # 이슈 #207
+        self.assertIn("동물 모으기", names)
+        self.assertIn("작물 만렙까지 키우기", names)                     # 이슈 #207
         self.assertEqual(len(names), 8 + 11 + 8)                          # 1회성 과제 8개 (이슈 #224)
         self.assertTrue(any(A.QUEST_TABLE_MAX["crop_max"] in x for x in t))
         self.assertEqual(len(self.calls("quest_config")), 1)

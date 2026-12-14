@@ -156,9 +156,9 @@ reset role;
 select is((select items from public.quest_grants where id = (current_setting('q.k')::jsonb #>> '{grant,id}')::bigint),
           '[{"kind": "animal", "id": "flying_squirrel", "n": 1}]'::jsonb, 'grant 기록에 물건');
 
--- 단계 수만큼 곱하고 같은 물건은 합치고 100마리씩 나눔: 동물 모음(단계 1)에 동물 60마리 + 같은 동물 줄 하나 더 + 스킨
+-- 단계 수만큼 곱하고 같은 물건은 합치고 100마리씩 나눔: 동물 모으기(achievements 8, 단계 1)에 동물 60마리 + 같은 동물 줄 하나 더 + 스킨
 update public.app_config c
-   set value = jsonb_set(c.value::jsonb, '{achievements,0}',
+   set value = jsonb_set(c.value::jsonb, '{achievements,8}',
                          '{"id": "animals", "type": "animals", "name": "동물 모음", "step": 1, "gems": 1,
                            "items": [{"kind": "animal", "id": "cat", "n": 60}, {"kind": "skin", "id": "night", "n": 1},
                                      {"kind": "animal", "id": "cat", "n": 1}]}')::text

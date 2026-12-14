@@ -123,6 +123,15 @@ select throws_ok($$ select * from public.quest_grants $$, '42501', null, '표를
 select throws_ok($$ select private.quest_cfg() $$, '42501', null, '도우미 함수는 직접 못 부름');
 reset role;
 
+-- 아래 받기 테스트는 이슈 #256 전 도전과제 값으로 돕니다 (레벨 달성·작물 레벨업 보임, 작물 모으기 10종마다, 바구니 꽉 채움 보석 30)
+update public.app_config c
+   set value = jsonb_set(private.quest_default(), '{achievements}',
+                         (select jsonb_agg(case e ->> 'id' when 'crops' then e - 'hidden' || '{"step": 10}'
+                                                           when 'basket_full' then e - 'hidden' || '{"gems": 30}'
+                                                           else e - 'hidden' end order by i)
+                            from jsonb_array_elements(private.quest_default() -> 'achievements') with ordinality t(e, i)))::text
+ where c.key = 'quests';
+
 -- ---------- A: 상태 ----------
 select set_config('request.jwt.claims', '{"sub":"a2700000-0000-0000-0000-00000000000a","role":"authenticated"}', true);
 set local role authenticated;
@@ -199,9 +208,9 @@ select set_config('request.jwt.claims', '{"sub":"a2700000-0000-0000-0000-0000000
 set local role authenticated;
 select throws_ok($$ select public.admin_set_quests('{}') $$, 'P0001', 'not_admin', '일반 사용자는 설정을 못 바꿈');
 reset role;
--- 바꿀 설정: 수확(daily 6) 숨김, 동물 모음(achievements 0) step 10 -> 5
-select set_config('q.new', jsonb_set(jsonb_set(private.quest_default(), '{daily,6,hidden}', 'true'), '{achievements,0,step}', '5')::text, true);
-select set_config('q.retype', jsonb_set(private.quest_default(), '{daily,1,type}', '"sell"')::text, true);
+-- 바꿀 설정: 수확(daily 6) 숨김, 동물 모으기(achievements 8, 이슈 #256 순서) step 10 -> 5
+select set_config('q.new', jsonb_set(jsonb_set(public.quest_config(), '{daily,6,hidden}', 'true'), '{achievements,8,step}', '5')::text, true);
+select set_config('q.retype', jsonb_set(public.quest_config(), '{daily,1,type}', '"sell"')::text, true);
 update mark set v = pg_temp.head();
 select set_config('request.jwt.claims', '{"sub":"a2700000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
 set local role authenticated;
@@ -219,7 +228,7 @@ reset role;
 select ok(pg_temp.head() > (select v from mark), '퀘스트 설정을 바꾸면 정책 번호가 오름');
 select ok(exists (select 1 from public.admin_log where action = 'quests'), '관리 기록을 남김');
 set local role anon;
-select is(public.quest_config() #>> '{achievements,0,step}', '5', '바뀐 설정을 누구나 읽음');
+select is(public.quest_config() #>> '{achievements,8,step}', '5', '바뀐 설정을 누구나 읽음');
 reset role;
 select throws_ok($$ update public.app_config set value = repeat('x', 8193) where key = 'quests' $$, '23514', null,
                  'quests 설정도 8192자는 넘지 못함');

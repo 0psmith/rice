@@ -39,6 +39,11 @@ def ach_line(**kw):
     return line
 
 
+# 도전과제 탭에 보이는 1회성 과제 순서 (기본 설정 순서, 이슈 #256)
+ONE_TIME_ORDER = ["keys_reach", "animal_screen", "animal_taskbar", "friend_first", "friend_visit",
+                  "showcase_animal", "showcase_crop", "frame_set"]
+
+
 # ---------- 설정 ----------
 class ConfigTest(unittest.TestCase):
     def test_defaults(self):
@@ -49,7 +54,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(ACH_STEPS["keys_reach"][0] <= 950914 <= ACH_STEPS["keys_reach"][1], True)
         names = {"showcase_animal": "대표동물 등록해보기", "showcase_crop": "대표작물 등록해보기", "frame_set": "테두리 적용해보기",
                  "animal_screen": "화면 안 동물 등록해보기", "animal_taskbar": "작업표시줄 동물 등록해보기",
-                 "friend_first": "처음으로 친구 등록하기", "friend_visit": "친구농장 구경해보기"}
+                 "friend_first": "처음으로 친구 등록해보기", "friend_visit": "친구농장 구경해보기"}
         for kind, name in names.items():
             self.assertEqual(lines[kind], {"id": kind, "type": kind, "name": name, "step": 1, "gems": 5, "max": 1})
         self.assertEqual(set(ONE_TIME_KINDS), set(names) | {"keys_reach"})
@@ -124,7 +129,7 @@ class ProgressTest(unittest.TestCase):
         farm["counts"]["keys"] = 1_000_000
         rows = ach_rows(cfg, farm, {}, server={"showcase_animal": 1})
         kinds = [r["type"] for r in rows]
-        self.assertEqual(kinds[:8], list(ONE_TIME_KINDS))                      # 1회성 과제가 맨 위 (설정 순서)
+        self.assertEqual(kinds[:8], ONE_TIME_ORDER)                             # 1회성 과제가 맨 위 (설정 순서)
         self.assertEqual(kinds[8], "animals")
         by = {r["type"]: r for r in rows}
         self.assertTrue(by["keys_reach"]["one_time"])
@@ -158,15 +163,14 @@ class TextTest(unittest.TestCase):
         rows = {r["type"]: r for r in ach_rows(cfg, farm, {})}
         sq = rows["keys_reach"]
         _id, title, reward, state = V.ach_line(sq, 0)
-        self.assertTrue(title.startswith("타자 950,914회 달성 ("))              # 1회성은 단계 번호 없음
-        self.assertNotIn("달성(1)", title)
+        self.assertEqual(title, "타자 950,914회 달성")                         # 1회성은 숫자 없이 이름만 (이슈 #256)
         self.assertTrue(reward.startswith("동물: "))
         self.assertEqual(state, V.WAIT)
         _id, title, reward, _st = V.ach_line(rows["showcase_animal"], 5, logged_in=False)
-        self.assertEqual((title, reward), ("대표동물 등록해보기 (0/1)", "보석 5개"))
-        self.assertIn("동물 모음(1)", V.ach_line(rows["animals"], 5)[1])         # 보통 과제는 그대로
-        over = dict(sq, progress=1_000_000, ready=1)                          # 1회성은 목표에서 멈춰 보임
-        self.assertEqual(V.ach_line(over, 0)[1], "타자 950,914회 달성 (950,914/950,914)")
+        self.assertEqual((title, reward), ("대표동물 등록해보기", "보석 5개"))
+        self.assertIn("동물 모으기(1) (0/10)", V.ach_line(rows["animals"], 5)[1])   # 보통 과제는 그대로
+        self.assertEqual(V.ach_line(rows["auto"], 20)[1], "자동 수확을 구매함")      # 최대 1단계인 보통 과제도 이름만
+        self.assertEqual(V.ach_line(rows["basket_full"], 20)[1], "바구니를 꽉 채워 봤음")
         done = {r["type"]: r for r in ach_rows(cfg, farm, {"keys_reach": 950914})}["keys_reach"]
         self.assertEqual(V.ach_line(done, 0)[1:], ("타자 950,914회 달성 (완료)", V.reward_text(0, [SQUIRREL]), V.DONE))
 
@@ -285,15 +289,15 @@ class QuestWindowItemsTest(test_quest_ui.QuestUITest):
         qw.select_tab(WQ.ACH_TAB)
         self.settle(q)
         t = texts(qw)
-        self.assertIn("화면 안 동물 등록해보기 (1/1)", t)
-        self.assertIn("대표동물 등록해보기 (0/1)", t)
+        self.assertIn("화면 안 동물 등록해보기", t)
+        self.assertIn("대표동물 등록해보기", t)
         self.assertTrue(any(x.startswith("동물: ") for x in t))           # 날다람쥐 과제의 보상 글
         btns = claim_buttons(qw)
         self.assertTrue(btns["keys_reach"].isEnabled())
         self.assertTrue(btns["animal_screen"].isEnabled())
         self.assertFalse(btns["showcase_animal"].isEnabled())
         order = [b.property("quest_id") for b in sorted(btns.values(), key=lambda b: b.mapTo(qw, b.rect().topLeft()).y())]
-        self.assertEqual(order[:8], list(ONE_TIME_KINDS))
+        self.assertEqual(order[:8], ONE_TIME_ORDER)
         self.shot(qw, "224-quest-achievements")
         btns["keys_reach"].click()
         self.settle(q)

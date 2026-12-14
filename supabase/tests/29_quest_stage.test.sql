@@ -34,11 +34,11 @@ insert into public.saves (user_id, farm, level, total) values
 -- ---------- 범위·기본값·저장된 설정 ----------
 select is((select array[lo, hi] from private.quest_ach_types() where kind = 'crop_max'), array[1, 100]::bigint[], 'crop_max 단계 범위 1~100');
 select is((select e from jsonb_array_elements(private.quest_default() -> 'achievements') e where e ->> 'type' = 'crop_max'),
-          '{"id": "crop_max", "type": "crop_max", "name": "만렙 찍은 작물 개수", "step": 1, "gems": 10}'::jsonb,
-          '기본 설정에 만렙 찍은 작물 개수 (단계 1, 보석 10, max 없음)');
+          '{"id": "crop_max", "type": "crop_max", "name": "작물 만렙까지 키우기", "step": 1, "gems": 10}'::jsonb,
+          '기본 설정에 작물 만렙까지 키우기 (단계 1, 보석 10, max 없음, 이름은 이슈 #256)');
 select is((select count(*) from jsonb_array_elements((select value::jsonb from public.app_config where key = 'quests') -> 'achievements') e
             where e ->> 'type' = 'crop_max'), 1::bigint, '저장된 설정에 crop_max 줄을 한 번 더함');
-select is(public.quest_config() -> 'achievements' -> 10 ->> 'id', 'crop_max', 'quest_config 의 도전과제 끝(그때 마지막, 뒤에 이슈 #224 의 1회성 줄)에 보임');
+select is(public.quest_config() -> 'achievements' -> 16 ->> 'id', 'crop_max', 'quest_config 의 도전과제 17번째(이슈 #256 순서, 뒤에 숨긴 두 줄)에 보임');
 select is(private.quest_line('achievements', '{"id": "m", "type": "crop_max", "name": "x", "step": 101, "gems": 1}'), null::jsonb,
           '단계 범위 밖이면 그 줄을 뺌');
 
@@ -69,6 +69,15 @@ select throws_ok($$ select public.quest_claim(null, array['animals'], null, true
 reset role;
 select ok(to_regprocedure('public.quest_claim(text[],text[],jsonb)') is null, '예전 세 인자 함수는 지움');
 select ok(to_regprocedure('public.quest_claim(text[],text[],jsonb,boolean)') is not null, '네 인자 함수');
+
+-- 아래 받기 테스트는 이슈 #256 전 도전과제 값으로 돕니다 (레벨 달성·작물 레벨업 보임, 작물 모으기 10종마다, 바구니 꽉 채움 보석 30)
+update public.app_config c
+   set value = jsonb_set(private.quest_default(), '{achievements}',
+                         (select jsonb_agg(case e ->> 'id' when 'crops' then e - 'hidden' || '{"step": 10}'
+                                                           when 'basket_full' then e - 'hidden' || '{"gems": 30}'
+                                                           else e - 'hidden' end order by i)
+                            from jsonb_array_elements(private.quest_default() -> 'achievements') with ordinality t(e, i)))::text
+ where c.key = 'quests';
 
 -- ---------- 한 단계씩 받기 ----------
 select set_config('request.jwt.claims', '{"sub":"d2900000-0000-0000-0000-00000000000d","role":"authenticated"}', true);
