@@ -312,7 +312,7 @@ class AchievementTest(unittest.TestCase):
         f["quest"]["seen"] = ["basket_full"]
         got = {k: Q.ach_progress(k, f) for k in ("animals", "backgrounds", "effects", "crops", "keys", "level", "auto",
                                                  "basket", "basket_full", "crop_levels", "unknown")}
-        self.assertEqual(got, {"animals": 2, "backgrounds": 2, "effects": 2, "crops": 2, "keys": 123456, "level": 1,
+        self.assertEqual(got, {"animals": 2, "backgrounds": 2, "effects": 2, "crops": 1, "keys": 123456, "level": 1,  # crops: 처음 작물은 빼고 셈 (이슈 #256)
                                "auto": 0, "basket": 3, "basket_full": 1, "crop_levels": 6, "unknown": 0})
         self.assertEqual(Q.ach_progress("backgrounds", f, has_art=lambda s: s == "night"), 1)
         f["auto"] = True

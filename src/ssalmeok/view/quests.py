@@ -80,15 +80,22 @@ def daily_line(row, logged_in=True):
     return (row["id"], title, gems_text(row["gems"]), state)
 
 
+# 한 번만 받아도 진행도를 보이는 종류 (이슈 #256: 목표 타자 수)
+PROGRESS_SHOWN = ("keys_reach",)
+
+
 def ach_line(row, per_gems, logged_in=True):
     """도전과제 한 줄 (core.quest.ach_rows 의 줄, per_gems: 한 단계 보석) -> (id, 제목, 보상 글, 상태).
     제목 '동물 모으기(2) (10/20)': 괄호 안 숫자는 다음에 받을 단계, 뒤는 (진행도/그 단계 문턱). 끝까지 받았으면 '자동 수확을 구매함 (완료)'.
     보상 글은 한 단계 보석([수령]은 한 번에 한 단계, 이슈 #207)과 물건. 받을 단계가 둘 이상 쌓였으면 '보석 10개 · 받을 단계 3'.
-    한 번만 받는 과제(최대 단계 1: 1회성 과제와 자동 수확·바구니 꽉 채움)는 숫자 없이 이름만: '대표동물 등록해보기' (이슈 #256)"""
+    한 번만 받는 과제(최대 단계 1: 1회성 과제와 자동 수확·바구니 꽉 채움)는 숫자 없이 이름만: '대표동물 등록해보기' (이슈 #256).
+    목표 타자 수(keys_reach)만 진행도를 목표에서 멈춰 보임"""
     items = row.get("items") or ()
     if row["done"]:
         return (row["id"], f"{row['name']} ({DONE_TEXT})", reward_text(per_gems, items), DONE)
-    if row.get("one_time") or row.get("max") == 1:
+    if row.get("type") in PROGRESS_SHOWN:           # 진행도가 의미 있는 1회성: 목표에서 멈춰 보임 '타자 950,914회 달성 (500,000/950,914)'
+        title = f"{row['name']} ({num(min(row['progress'], row['next']))}/{num(row['next'])})"
+    elif row.get("one_time") or row.get("max") == 1:
         title = row["name"]
     else:
         title = f"{row['name']}({row['stage']}) ({num(row['progress'])}/{num(row['next'])})"

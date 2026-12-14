@@ -163,13 +163,16 @@ class TextTest(unittest.TestCase):
         rows = {r["type"]: r for r in ach_rows(cfg, farm, {})}
         sq = rows["keys_reach"]
         _id, title, reward, state = V.ach_line(sq, 0)
-        self.assertEqual(title, "타자 950,914회 달성")                         # 1회성은 숫자 없이 이름만 (이슈 #256)
+        self.assertEqual(title, "타자 950,914회 달성 (0/950,914)")             # 목표 타자 과제만 진행도를 보임 (이슈 #256)
+        over = dict(sq, progress=1_000_000, ready=1)                          # 목표에서 멈춰 보임
+        self.assertEqual(V.ach_line(over, 0)[1], "타자 950,914회 달성 (950,914/950,914)")
         self.assertTrue(reward.startswith("동물: "))
         self.assertEqual(state, V.WAIT)
         _id, title, reward, _st = V.ach_line(rows["showcase_animal"], 5, logged_in=False)
         self.assertEqual((title, reward), ("대표동물 등록해보기", "보석 5개"))
         self.assertIn("동물 모으기(1) (0/10)", V.ach_line(rows["animals"], 5)[1])   # 보통 과제는 그대로
         self.assertEqual(V.ach_line(rows["auto"], 20)[1], "자동 수확을 구매함")      # 최대 1단계인 보통 과제도 이름만
+        self.assertEqual(V.ach_line(rows["crops"], 10)[1], "작물 모으기(1) (0/1)")   # 처음 작물은 빼고 셈
         self.assertEqual(V.ach_line(rows["basket_full"], 20)[1], "바구니를 꽉 채워 봤음")
         done = {r["type"]: r for r in ach_rows(cfg, farm, {"keys_reach": 950914})}["keys_reach"]
         self.assertEqual(V.ach_line(done, 0)[1:], ("타자 950,914회 달성 (완료)", V.reward_text(0, [SQUIRREL]), V.DONE))

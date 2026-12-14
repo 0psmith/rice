@@ -106,7 +106,7 @@ select is(array[private.ach_progress('{"basket": {"cap": 400}}', 1, 'basket'), p
                 private.ach_progress('{"effects": ["a", "a", "b"]}', 1, 'effects'),
                 private.ach_progress('{"crops": [{"id": "a"}, {"id": "a"}, {"id": "b"}]}', 1, 'crops'),
                 private.ach_progress('"x"', 1, 'animals'), private.ach_progress('{}', 1, 'nope')],
-          array[3, 0, 37, 123, 2, 2, 0, 0]::bigint[], '바구니·레벨·타자·효과·작물 모음, 이상한 농장·모르는 종류는 0');
+          array[3, 0, 37, 123, 2, 1, 0, 0]::bigint[], '바구니·레벨·타자·효과·작물 모으기(처음 작물은 빼고 셈, 이슈 #256), 이상한 농장·모르는 종류는 0');
 select is(private.quest_arcade_today('a2700000-0000-0000-0000-00000000000a'), 2,
           '오늘 오락실 판: done 이고 min_seconds 이상인 오늘 판만 (짧은 판·rejected·void·어제 판은 안 셈)');
 

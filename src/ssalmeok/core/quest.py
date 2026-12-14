@@ -231,6 +231,7 @@ def ach_progress(kind, farm, has_art=None, server=None):
     대표·친구 과제(SERVER_KINDS)는 server(서버 quest_state 의 progress: 종류 -> 수, 로그인 전이면 없음)의 값 (없으면 0).
     backgrounds 는 has_art(스킨 id -> 배경 그림이 있는지, 화면이 줌)가 있으면 가진 스킨 중 배경이 있는 것만 셉니다(설정 창 배경 탭과 같은 기준).
     없으면 기본 스킨을 뺀 가진 스킨 수(서버가 보는 상한과 같음).
+    crops 는 처음부터 가진 작물을 뺀 가진 작물 종류 수.
     crop_max 는 지금 작물 표의 만렙(레벨표 길이)에 닿은 작물 수 (서버는 앱이 보낸 수와 서버가 센 수 중 작은 쪽). 모르는 종류는 0."""
     if kind == "animals":
         return sum(1 for n in farm.get("animals", {}).values() if isinstance(n, int) and n >= 1)
@@ -239,8 +240,8 @@ def ach_progress(kind, farm, has_art=None, server=None):
         return sum(1 for s in skins if has_art(s)) if has_art else len(skins)
     if kind == "effects":
         return len(set(farm.get("effects", [])))
-    if kind == "crops":
-        return len({st.get("id") for st in farm.get("crops", []) if isinstance(st, dict)})
+    if kind == "crops":                         # 처음부터 가진 작물은 빼고 셈 (이슈 #256)
+        return max(0, len({st.get("id") for st in farm.get("crops", []) if isinstance(st, dict)}) - 1)
     if kind == "keys":
         c = farm.get("counts")
         return c.get("keys", 0) if isinstance(c, dict) else 0

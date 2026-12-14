@@ -10,8 +10,11 @@
 -- 2. 이미 저장된 설정(app_config 'quests')의 도전과제도 같은 순서·값으로 바꿉니다. 저장된 줄의 보상 물건(items)은 그대로 두고,
 --    기본 설정에 없는 id 의 줄은 끝에 그대로 남깁니다. 일일·주간은 건드리지 않습니다. 정책 번호가 올라 켜 있는 앱이 받습니다.
 --
+-- 3. 작물 모으기 진행도(private.ach_progress 'crops')는 처음부터 가진 작물(데이지)을 빼고 셉니다 (가진 작물 종류 - 1, 0 아래로 안 감).
+--    앞 정의(20270101000040_quest_items.sql) 그대로이고 그 한 줄만 다릅니다. 앱 core/quest.py 의 ach_progress 와 같습니다.
+--
 -- 받은 데까지의 기록(upto)은 단계가 아니라 진행도로 남으므로, 작물 모으기 간격을 줄여도 이미 받은 진행도까지를 다시 주지는 않습니다
--- (예: 10종에서 1단계를 받았으면 11종째부터 1종마다 받음).
+-- (예: 진행도 10에서 받았으면 진행도 11부터 1종마다 받음).
 
 create or replace function private.quest_default()
 returns jsonb
@@ -87,5 +90,69 @@ begin
     raise exception 'quests config too long: %', char_length(v::text);
   end if;
   update public.app_config c set value = v::text, updated_at = now() where c.key = 'quests';
+end
+$$;
+
+-- 작물 모으기: 처음 작물을 빼고 셈 (3 참고)
+create or replace function private.ach_progress(p_farm jsonb, p_level bigint, p_kind text, p_hint numeric default null)
+returns bigint
+language plpgsql stable set search_path = ''
+as $$
+declare
+  f    jsonb := case when jsonb_typeof(p_farm) = 'object' then p_farm else '{}'::jsonb end;
+  arr  jsonb;
+  seen jsonb := case when jsonb_typeof(p_farm #> '{quest,seen}') = 'array' then p_farm #> '{quest,seen}' else '[]'::jsonb end;
+  n    numeric := 0;
+begin
+  if p_kind = 'animals' then
+    arr := case when jsonb_typeof(f -> 'animals') = 'object' then f -> 'animals' else '{}'::jsonb end;
+    select count(*) into n from jsonb_each(arr) a where private.quest_num(a.value) >= 1;
+  elsif p_kind = 'backgrounds' then
+    arr := case when jsonb_typeof(f -> 'skins') = 'array' then f -> 'skins' else '[]'::jsonb end;
+    select count(distinct e #>> '{}') into n from jsonb_array_elements(arr) e
+     where jsonb_typeof(e) = 'string' and (e #>> '{}') <> 'green';                 -- 기본 스킨(DEFAULT_SKIN) 뺌
+    if p_hint is not null then
+      n := least(n, greatest(floor(p_hint), 0));
+    end if;
+  elsif p_kind = 'effects' then
+    arr := case when jsonb_typeof(f -> 'effects') = 'array' then f -> 'effects' else '[]'::jsonb end;
+    select count(distinct e) into n from jsonb_array_elements(arr) e;
+  elsif p_kind = 'crops' then
+    arr := case when jsonb_typeof(f -> 'crops') = 'array' then f -> 'crops' else '[]'::jsonb end;
+    select count(distinct e -> 'id') into n from jsonb_array_elements(arr) e where jsonb_typeof(e) = 'object';
+    n := greatest(n - 1, 0);                                -- 처음부터 가진 작물은 빼고 셈 (이슈 #256)
+  elsif p_kind = 'keys' then
+    n := private.quest_num(f #> '{counts,keys}');
+  elsif p_kind = 'level' then
+    n := coalesce(p_level, 1);
+  elsif p_kind = 'basket' then
+    n := floor((coalesce(nullif(private.quest_num(f #> '{basket,cap}'), 0), 100) - 100) / 100);
+  elsif p_kind = 'crop_levels' then
+    arr := case when jsonb_typeof(f -> 'crops') = 'array' then f -> 'crops' else '[]'::jsonb end;
+    select coalesce(sum(least(greatest(private.quest_num(e -> 'level') - 1, 0), 999)), 0) into n
+      from jsonb_array_elements(arr) e where jsonb_typeof(e) = 'object';
+  elsif p_kind = 'crop_max' then
+    -- 만렙에 닿은 작물 수 (같은 이름은 한 번). 앱이 센 수(지금 작물 표에 있는 작물만)가 작으면 그 수
+    arr := case when jsonb_typeof(f -> 'crops') = 'array' then f -> 'crops' else '[]'::jsonb end;
+    select count(distinct e ->> 'id') into n from jsonb_array_elements(arr) e
+     where jsonb_typeof(e) = 'object' and jsonb_typeof(e -> 'id') = 'string'
+       and private.quest_num(e -> 'level') >= private.crop_top_level(e ->> 'id');
+    if p_hint is not null then
+      n := least(n, greatest(floor(p_hint), 0));
+    end if;
+  elsif p_kind = 'auto' then
+    n := case when seen ? 'auto' or (f -> 'auto') = 'true'::jsonb then 1 else 0 end;
+  elsif p_kind = 'basket_full' then
+    n := case when seen ? 'basket_full' then 1 else 0 end;
+  elsif p_kind = 'keys_reach' then
+    n := private.quest_num(f #> '{counts,keys}');
+  elsif p_kind = 'animal_screen' then                 -- 켠 적 있음(seen) 또는 지금 켜 둔 동물이 있음
+    n := case when seen ? 'animal_screen'
+                   or (jsonb_typeof(f -> 'animal_on') = 'array' and jsonb_array_length(f -> 'animal_on') > 0) then 1 else 0 end;
+  elsif p_kind = 'animal_taskbar' then
+    n := case when seen ? 'animal_taskbar'
+                   or (jsonb_typeof(f -> 'walk_on') = 'array' and jsonb_array_length(f -> 'walk_on') > 0) then 1 else 0 end;
+  end if;
+  return least(greatest(floor(n), 0), 1000000000000000)::bigint;
 end
 $$;
