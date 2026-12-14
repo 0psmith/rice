@@ -190,7 +190,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          collection(마이페이지 도감 탭: 작물·배경·동물·효과 칸, 가졌는지·평생 수, '모은 수 / 전체', 숨긴 항목은 가졌을 때만),
                          basket(바구니 창 글자: 저장량·그림 단계·작물 줄·레벨별 개수·머리 안내와 [판매] 말풍선, 카드 수확 말풍선, 상단 바 바구니 표시와 '+N 🧺'·'바구니 가득' 규칙),
                          gacha_history(뽑기 창 이력 탭 글자: 줄마다 때·1회/10연속·쓴 보석·결과·받은 합·다른 기기, 출처 줄),
-                         quests(퀘스트 창 줄 글자: '로그인하기 (0/1)'·'동물 모음(2) (10/20)', 보상 '보석 1개', 상태 ready/wait/claimed/done/login, 안내 글),
+                         quests(퀘스트 창 줄 글자: '로그인하기 (0/1)'·'동물 모으기(2) (10/20)'·한 번만 받는 과제는 이름만, 보상 '보석 1개', 상태 ready/wait/claimed/done/login, 안내 글),
                          tray(닫기(X)를 누르면 트레이로: 설정 close_to_tray, 닫을 때 할 일 close_action, 묻는 상자·스위치 글자)
 platform/                운영체제 API: keys, single_instance, log, autostart, elevation (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows

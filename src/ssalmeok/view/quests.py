@@ -1,5 +1,5 @@
 """쌀먹 - 퀘스트 창 글자 (Qt 없음). 창은 ui/windows/quests.py, 받기는 ui/quest.py, 진행도 규칙은 core/quest.py (이슈 #160·#161).
-줄 한 줄은 (id, 제목, 보상 글, 상태): 제목은 '로그인하기 (0/1)'·'동물 모음(2) (10/20)', 보상 글은 '보석 1개'.
+줄 한 줄은 (id, 제목, 보상 글, 상태): 제목은 '로그인하기 (0/1)'·'동물 모으기(2) (10/20)', 보상 글은 '보석 1개'.
 상태: READY(받을 수 있음: [수령]) / WAIT(아직: [수령]을 흐리게) / CLAIMED(오늘 받음) / DONE(도전과제를 끝까지 받음) /
 LOGIN(로그인하지 않음: 다 했으면 [로그인]).
 도전과제 보상 물건(이슈 #224)은 보상 글에 운영 우편 물건 글자로 붙습니다: '보석 5개 · 동물: 날다람쥐', 보석이 0 이면 '동물: 날다람쥐'.
@@ -80,19 +80,25 @@ def daily_line(row, logged_in=True):
     return (row["id"], title, gems_text(row["gems"]), state)
 
 
+# 한 번만 받아도 진행도를 보이는 종류 (이슈 #256: 목표 타자 수)
+PROGRESS_SHOWN = ("keys_reach",)
+
+
 def ach_line(row, per_gems, logged_in=True):
     """도전과제 한 줄 (core.quest.ach_rows 의 줄, per_gems: 한 단계 보석) -> (id, 제목, 보상 글, 상태).
-    제목 '동물 모음(2) (10/20)': 괄호 안 숫자는 다음에 받을 단계, 뒤는 (진행도/그 단계 문턱). 끝까지 받았으면 '자동 수확을 구매함 (완료)'.
+    제목 '동물 모으기(2) (10/20)': 괄호 안 숫자는 다음에 받을 단계, 뒤는 (진행도/그 단계 문턱). 끝까지 받았으면 '자동 수확을 구매함 (완료)'.
     보상 글은 한 단계 보석([수령]은 한 번에 한 단계, 이슈 #207)과 물건. 받을 단계가 둘 이상 쌓였으면 '보석 10개 · 받을 단계 3'.
-    1회성 과제(one_time)는 단계 번호를 쓰지 않고 진행도를 목표에서 멈춰 씀: '대표동물 등록해보기 (0/1)'"""
+    한 번만 받는 과제(최대 단계 1: 1회성 과제와 자동 수확·바구니 꽉 채움)는 숫자 없이 이름만: '대표동물 등록해보기' (이슈 #256).
+    목표 타자 수(keys_reach)만 진행도를 목표에서 멈춰 보임"""
     items = row.get("items") or ()
     if row["done"]:
         return (row["id"], f"{row['name']} ({DONE_TEXT})", reward_text(per_gems, items), DONE)
-    one = row.get("one_time")
-    stage = "" if one else f"({row['stage']})"
-    # 1회성은 목표에서 멈춰 보임: 타자 1,000,000 이어도 '(950,914/950,914)'
-    shown = min(row["progress"], row["next"]) if one else row["progress"]
-    title = f"{row['name']}{stage} ({num(shown)}/{num(row['next'])})"
+    if row.get("type") in PROGRESS_SHOWN:           # 진행도가 의미 있는 1회성: 목표에서 멈춰 보임 '타자 950,914회 달성 (500,000/950,914)'
+        title = f"{row['name']} ({num(min(row['progress'], row['next']))}/{num(row['next'])})"
+    elif row.get("one_time") or row.get("max") == 1:
+        title = row["name"]
+    else:
+        title = f"{row['name']}({row['stage']}) ({num(row['progress'])}/{num(row['next'])})"
     ready = row["ready"] > 0
     if not logged_in:
         state = LOGIN if ready else WAIT

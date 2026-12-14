@@ -129,7 +129,7 @@ class QuestUITest(OnlineUICase):
         self.assertEqual(claim_buttons(qw), {})
         qw.select_tab(W.ACH_TAB)
         t = texts(qw)
-        self.assertIn("동물 모음(1) (12/10)", t)
+        self.assertIn("동물 모으기(1) (12/10)", t)
         self.assertIn("보석 5개", t)
         self.assertIn(V.ACH_HINT, t)
         btns = claim_buttons(qw)
@@ -140,7 +140,7 @@ class QuestUITest(OnlineUICase):
         buttons(qw, V.CLAIM_ALL)[0].click()                         # 이 탭의 것만 (일일 로그인하기는 그대로)
         self.settle(q)
         self.assertEqual(win.ctl.game.gems, gems + 5)
-        self.assertIn("동물 모음(2) (12/20)", texts(qw))
+        self.assertIn("동물 모으기(2) (12/20)", texts(qw))
         self.assertIn("login", q.ready()[0])
         qw.close()
 

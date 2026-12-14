@@ -220,7 +220,7 @@ class FriendsTab:
             if not err:
                 self.msg = ok_msg(res) if callable(ok_msg) else ok_msg
                 self.load_friends()
-                poke_quest(self.page.ctl)           # 1회성 도전과제 '처음으로 친구 등록하기' (서버가 셈)
+                poke_quest(self.page.ctl)           # 1회성 도전과제 '처음으로 친구 등록해보기' (서버가 셈)
         self._get(f"act-{id(work)}", work, done)
 
     def send_request(self, user_id):
