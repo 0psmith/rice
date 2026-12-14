@@ -303,6 +303,7 @@ QSlider::sub-page:horizontal {{ background: {c['HOT']}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ background: {c['HOT']}; border: 2px solid {c['PANEL']}; width: 12px; margin: -6px 0;
                               border-radius: 8px; }}
 QFrame#shoprow[me="true"] {{ border-color: {c['HOT']}; }}
+QFrame#shoprow[sel="true"] {{ border: 3px solid {c['HOT']}; }}
 QListWidget#nickpop {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['HOT']}; border-radius: 6px;
                        padding: 2px; outline: 0; {F(9)} }}
 QListWidget#nickpop::item {{ padding: 5px 8px; border-radius: 4px; background: transparent; }}

@@ -39,6 +39,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         self.mine = None                # 내 오늘·이번 주·이번 달 친 수 (Social.my_periods), 못 받았으면 None
         self.friends = None             # {"friends", "incoming", "outgoing"} (친구 줄 알아보기에만)
         self.farm = None                # 보고 있는 농장: {"user_id", "nickname", "data"}
+        self.picked = None              # 눌러서 농장을 보는(불러오는 중 포함) 사람의 user_id: 그 줄을 굵은 테두리로 (이슈 #258)
         self.msg = ""                   # 마지막 결과·오류 안내
         self.loading = set()            # 받는 중인 것: 'all' / 'friends' / 'list' / 'farm' / 'mine' / 기간 순위 키
         self.scroll = self.make_scroll(SOCIAL_LIST_H)
@@ -76,7 +77,7 @@ class SocialWindow(RowsMixin, PopupWindow):
         uid = self.svc.auth.user_id if self.svc is not None else None
         if uid != self.user:
             self.user = uid
-            self.ranks, self.friends, self.farm = {}, None, None
+            self.ranks, self.friends, self.farm, self.picked = {}, None, None, None
             self.periods, self.mine = {}, None
             self.loading.clear()
 
@@ -152,19 +153,23 @@ class SocialWindow(RowsMixin, PopupWindow):
         self._get("list", social.my_friends, done)
 
     def show_farm(self, user_id, nickname):
+        if "farm" in self.loading:
+            return                                  # 다른 농장을 불러오는 중이면 이번 누름은 넘김 (강조도 그대로)
         social = self.svc.social
         self.msg = ""
+        self.picked = user_id
 
         def done(data, err):
             if err:
-                self.farm = None
+                self.farm = self.picked = None
                 return
             self.farm = {"user_id": user_id, "nickname": nickname, "data": data}
             poke_quest(self.ctl)                    # 1회성 도전과제 '친구농장 구경해보기' (서버가 셈)
         self._get("farm", lambda: social.friend_farm(user_id), done)
+        self.refresh()                              # 누른 줄 강조와 '불러오는 중'을 바로 보임
 
     def close_farm(self):
-        self.farm = None
+        self.farm = self.picked = None
         self.refresh()
 
     # ----- 그리기 -----
@@ -335,10 +340,12 @@ class SocialWindow(RowsMixin, PopupWindow):
         return label(nick + (" (나)" if mine else ""), "tbold")
 
     def row_frame(self, r, mine, friend):
-        """순위 한 줄의 틀 (내 줄 강조, 나·친구면 눌러서 농장 보기)"""
+        """순위 한 줄의 틀 (내 줄 강조, 농장을 보고 있는 줄은 굵은 테두리, 나·친구면 눌러서 농장 보기)"""
         row = ClickCard(clickable=mine or friend)
         if mine:
             row.setProperty("me", "true")
+        if self.picked is not None and r.get("user_id") == self.picked:
+            row.setProperty("sel", "true")
         gl = QGridLayout(row)
         gl.setContentsMargins(12, 6, 12, 6)
         gl.setHorizontalSpacing(10)
