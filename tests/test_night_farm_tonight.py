@@ -117,6 +117,16 @@ class OfferTest(unittest.TestCase):
 class CheckTest(unittest.TestCase):
     """서버 private.arcade_check_night_farm 과 같은 표본 (supabase/tests 의 pgTAP 도 이 값들을 씀)"""
 
+    def test_same_samples_as_server(self):
+        """서버 시험(pgTAP)이 같은 표본을 씀: 한쪽만 고치면 앱과 서버의 식이 달라져도 모름"""
+        root = pathlib.Path(__file__).parent.parent
+        sql = next((root / "supabase" / "tests").glob("*_arcade_night_farm.test.sql")).read_text(encoding="utf-8")
+        for c in CASES:
+            want = "null" if c["want"] is None else f"'{c['want']}'"
+            line = (f"select is(private.arcade_check_night_farm({c['score']}, '{json.dumps(c['counts'], ensure_ascii=False)}', {c['seconds']}, "
+                    f"'{json.dumps({'max_kps': c.get('max_kps', 8)})}'), {want}, '{c['name']}');")
+            self.assertIn(line, sql, c["name"])
+
     def test_cases(self):
         for c in CASES:
             with self.subTest(c["name"]):
