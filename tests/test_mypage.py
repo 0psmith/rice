@@ -150,7 +150,7 @@ class ViewTest(unittest.TestCase):
         self.assertFalse(e["ranking"]["enabled"])
 
     def test_tabs(self):
-        self.assertEqual(MYPAGE_TABS, ["내 농장", "내동물", "도감", "친구"])
+        self.assertEqual(MYPAGE_TABS, ["내 농장", "내동물", "효과", "도감", "친구"])
         self.assertEqual([n for _, n in PICK_TABS], ["작물", "동물", "테두리"])
 
 

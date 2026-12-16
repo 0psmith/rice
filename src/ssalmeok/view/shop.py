@@ -123,9 +123,9 @@ def shop_entries(game, has_art):
         rp, left = rent_of("effect", e["id"])
         tag = rent_tag(rp) if rp else ""
         if effect_owned(farm, e["id"]):             # 영구로 가짐
-            row(e["name"], "설정의 효과 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
+            row(e["name"], "마이페이지의 효과 탭에서 켜고 끌 수 있어요", "effect_have", e["id"], "구매 완료")
         elif left > 0:
-            row(e["name"], rent_desc(left, "설정의 효과 탭에서 켜고 끌 수 있어요"), "effect", e["id"], tag=tag, rent=rp)
+            row(e["name"], rent_desc(left, "마이페이지의 효과 탭에서 켜고 끌 수 있어요"), "effect", e["id"], tag=tag, rent=rp)
         else:
             row(e["name"], "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)", "effect", e["id"], tag=tag, rent=rp)
     out.append(("header", "font", "글꼴"))
