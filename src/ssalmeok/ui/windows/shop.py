@@ -4,11 +4,13 @@
 기능 탭의 보석 줄은 buy_slot)가 맡고,
 이 창은 controller.changed 를 받아 다시 그립니다.
 배경 탭의 스킨 썸네일은 백그라운드에서 만들고(ui/theme/thumbs.py), 처음 만드는 동안은 그 자리에 스피너를 보입니다 (이슈 #198).
-스킨·효과 줄의 [구매]는 기간제로도 살 수 있으면(줄의 rent) 기간제(7일)/영구 고르기 상자(ask_term)를 먼저 띄웁니다 (이슈 #159)."""
+스킨·효과 줄의 [구매]는 기간제로도 살 수 있으면(줄의 rent) 기간제(7일)/영구 고르기 상자(ask_term)를 먼저 띄웁니다 (이슈 #159).
+미리보기는 15초 뒤 controller 가 저절로 끝내고, 위 알림 줄에 남은 초를 보입니다 (이슈 #264)."""
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from ssalmeok.ui.theme.consts import SHOP_FLASH_MS, SHOP_IMG, SHOP_LIST_H, SHOP_TABS, SKIN_THUMB_H, SKIN_THUMB_W
+from ssalmeok.ui.theme.consts import (PREVIEW_TICK_MS, SHOP_FLASH_MS, SHOP_IMG, SHOP_LIST_H, SHOP_TABS, SKIN_THUMB_H,
+                                      SKIN_THUMB_W)
 from ssalmeok.ui.theme.images import crop_pixmap
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import font_css, font_spec, skin_colors
@@ -17,7 +19,7 @@ from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label, swatch_ro
 from ssalmeok.ui.widgets.dialog import choose
 from ssalmeok.ui.widgets.popup import PopupWindow
 from ssalmeok.ui.widgets.spinner import ThumbSlot
-from ssalmeok.view.cosmetics import can_preview, preview_names, rent_choice
+from ssalmeok.view.cosmetics import can_preview, preview_note, rent_choice
 from ssalmeok.view.shop import item_key, tab_items, tab_sig
 
 
@@ -46,11 +48,14 @@ class ShopWindow(PopupWindow):
         bl = QHBoxLayout(self.banner)
         bl.setContentsMargins(10, 4, 6, 4)
         self.banner_lbl = QLabel("")
-        bl.addWidget(self.banner_lbl)
-        bl.addStretch(1)
+        self.banner_lbl.setWordWrap(True)            # 세 종류를 같이 보면 글이 길어 창이 넓어지지 않게
+        bl.addWidget(self.banner_lbl, 1)
         bl.addWidget(button("미리보기 끝내기", "ghost", lambda _=False: self.ctl.end_preview()))
         self.outer.addWidget(self.banner)
         self.banner.setVisible(False)
+        self.banner_tick = QTimer(self)              # 남은 초 글자 고치기 (미리보기 중일 때만 돎)
+        self.banner_tick.setInterval(PREVIEW_TICK_MS)
+        self.banner_tick.timeout.connect(self.update_banner)
 
         self.scroll = self.make_scroll(SHOP_LIST_H)
         self.outer.addWidget(self.scroll)
@@ -85,9 +90,7 @@ class ShopWindow(PopupWindow):
         have = self.have()
         self.coin_box.set_amount(have["coin"])
         self.gem_box.set_amount(have["gem"])
-        names = preview_names(self.ctl.pv)
-        self.banner_lbl.setText("미리보기 중: " + " · ".join(names) if names else "")
-        self.banner.setVisible(bool(names))
+        self.update_banner()
         sig = tab_sig(self.game, self.tab, ART.has_art, self.ctl.pv)
         if sig == self._sig and not self._to_top and not force:
             for box, price in self._lacks:
@@ -95,6 +98,17 @@ class ShopWindow(PopupWindow):
             return
         self._sig = sig
         self.rebuild()
+
+    def update_banner(self):
+        """미리보기 알림 줄: 보는 것의 이름과 남은 초. 미리보기가 끝났으면 숨기고 시계도 멈춤"""
+        text = preview_note(self.ctl.pv, self.ctl.preview_left())
+        if self.banner_lbl.text() != text:
+            self.banner_lbl.setText(text)
+        self.banner.setVisible(bool(text))
+        if not text:
+            self.banner_tick.stop()
+        elif not self.banner_tick.isActive():
+            self.banner_tick.start()
 
     def bought(self, act, arg):
         """산 줄을 잠깐 반짝이게 표시 (다음에 줄이 새로 만들어질 때 적용). 사고 나서 '적용'·'구매 완료'로 바뀐 줄도 같은 줄."""

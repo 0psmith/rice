@@ -80,6 +80,12 @@ def preview_names(preview):
     return [tables[k][preview[k]]["name"] for k in PREVIEW_KINDS if preview.get(k) in tables[k]]
 
 
+def preview_note(preview, left):
+    """상점 미리보기 알림 줄의 글 (left: 남은 초). 미리보기 중이 아니면 빈 글"""
+    names = preview_names(preview)
+    return f"미리보기 중 ({left}초): " + " · ".join(names) if names else ""
+
+
 # ---------- 기간제 글자 (이슈 #159) ----------
 def rent_left_text(secs):
     """남은 기간 글: 하루 이상이면 'N일 남음', 한 시간 이상이면 'N시간 남음', 아니면 'N분 남음' (모두 올림. 끝났으면 '기간 끝남')"""
