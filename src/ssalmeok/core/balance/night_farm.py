@@ -67,13 +67,13 @@ COUNT_BASE, COUNT_STEP = 6, 3       # 적 수 = 6 + 3 x 웨이브
 WAVES = {
     "normal": {"name": "해충 떼", "mult": 1.0, "gap": 1.0},
     "swarm": {"name": "물밀듯이", "mult": 1.4, "gap": 0.7},
-    "siege": {"name": "포위", "mult": 1.0, "gap": 0.0},
-    "elite": {"name": "정예", "mult": 0.5, "gap": 1.2},
-    "supply": {"name": "보급", "mult": 0.5, "gap": 1.0},
+    "siege": {"name": "포위", "mult": 0.8, "gap": 0.0},
+    "elite": {"name": "정예", "mult": 0.6, "gap": 1.2},
+    "supply": {"name": "보급", "mult": 0.6, "gap": 1.0},
     "boss": {"name": "보스", "mult": 0.0, "gap": 1.0},
 }
 SWARM_KINDS = ("hopper", "bomber")
-SIEGE_GROUP = 8                     # 포위 웨이브에서 한 번에 나오는 적
+SIEGE_GROUP = 6                     # 포위 웨이브에서 한 번에 나오는 적
 SUPPLY_CRATES = 4                   # 보급 웨이브에 놓이는 상자
 
 # ── 점수 ──────────────────────────────────────────────────
@@ -93,11 +93,11 @@ BARREL = {"hp": 25, "r": 0.32, "size": 0.8, "dmg": 130, "boom": 2.7}
 MAP_IDS = ("paddy", "orchard", "green", "barn", "snow")
 RULES = {
     "calm": {"name": "고요한 달밤", "desc": "떨어지는 아이템이 두 배예요.", "mult": 1.0, "drop": 2.0},
-    "barrels": {"name": "폭발통 잔치", "desc": "폭발통이 세 배로 놓이고 웨이브마다 다시 채워져요.", "mult": 1.0, "barrels": 3},
-    "rain": {"name": "폭우", "desc": "땅이 미끄러워요. 날아오는 탄은 느려져요.", "mult": 1.1, "slip": 0.28, "shot": 0.75},
-    "elites": {"name": "큰 놈들의 밤", "desc": "정예가 세 배로 나와요.", "mult": 1.0, "elite": 3.0},
+    "barrels": {"name": "폭발통 잔치", "desc": "폭발통이 세 배로 놓이고 웨이브마다 다시 채워져요.", "mult": 1.1, "barrels": 3},
+    "rain": {"name": "폭우", "desc": "땅이 미끄러워요. 날아오는 탄은 느려져요.", "mult": 1.05, "slip": 0.28, "shot": 0.75},
+    "elites": {"name": "큰 놈들의 밤", "desc": "정예가 세 배로 나와요.", "mult": 1.15, "elite": 3.0},
     "fog": {"name": "짙은 안개", "desc": "일곱 칸 너머가 보이지 않아요.", "mult": 1.2, "fog": 7.0},
-    "angry": {"name": "성난 떼", "desc": "적이 20% 빨라요. 콤보는 더 오래 이어져요.", "mult": 1.25, "speed": 1.2, "combo": 0.8},
+    "angry": {"name": "성난 떼", "desc": "적이 20% 빨라요. 콤보는 더 오래 이어져요.", "mult": 1.1, "speed": 1.2, "combo": 0.4},
 }
 
 # ── 강화 ──────────────────────────────────────────────────
