@@ -264,6 +264,10 @@ class NightFarmView(QWidget):
             if fx.ended >= (DAWN_SECONDS if w.state == "dawn" else OVER_SECONDS):
                 self.finish()
 
+    def settled(self):
+        """승패가 정해져 쓰러짐·새벽 연출만 남았는지 (이때 나가거나 닫아도 점수는 보냄)"""
+        return self.running and self.world.state in ("over", "dawn")
+
     def finish(self):
         """판이 끝남 (쓰러짐, 새벽, 110분)"""
         if not self.running:
@@ -275,7 +279,7 @@ class NightFarmView(QWidget):
     # ----- 멈춤 -----
     def pause(self):
         self.release()
-        if not self.running or self.paused:
+        if not self.running or self.paused or self.settled():      # 끝난 판은 멈추지 않고 결과로
             return
         self.paused = True
         self.timer.stop()

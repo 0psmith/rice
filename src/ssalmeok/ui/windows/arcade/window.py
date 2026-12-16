@@ -188,13 +188,19 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self._small_pos = None
 
     def leave_game(self):
-        """게임 화면을 떠남: 하던 판은 버림"""
+        """게임 화면을 떠남: 하던 판은 버림. 이미 끝나 마지막 연출만 남은 판이면 점수를 보냄"""
         if self.view is None:
+            return
+        if self.is_settled():
+            self.view.finish()
             return
         running = self.view.running
         self.view.stop()
         if running:
             self.arcade.cancel()
+
+    def is_settled(self):
+        return hasattr(self.view, "settled") and self.view.settled()
 
     def show_list(self):
         self.leave_game()
@@ -248,6 +254,9 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             return
         if not view.running:                                # 판을 시작하기 전(오늘의 밤 소개): 묻지 않고 맵으로
             self.show_list()
+            return
+        if self.is_settled():                               # 끝난 판의 마지막 연출: 묻지 않고 결과로
+            view.finish()
             return
         view.pause()
         with modal():

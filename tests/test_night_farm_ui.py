@@ -185,6 +185,53 @@ class FlowTest(NightFarmUICase):
         self.assertIsNone(aw.arcade.run)
         self.assertFalse(v.timer.isActive())
 
+    def settled(self, state):
+        """승패가 정해져 쓰러짐·새벽 연출이 나오는 중인 판"""
+        _, aw, v = self.started(login=True)
+        self.idle()
+        self.cloud.time_shift += 60
+        w = v.world
+        w.wave, w.score, w.kills = 2, 700, 3
+        if state == "over":
+            w.hurt(999, w.x + 1, w.y)
+        else:
+            w.state = "dawn"
+        v.advance(0.05)
+        self.assertEqual(w.state, state)
+        self.assertTrue(v.running)
+        return aw, v
+
+    def sent(self):
+        self.idle()
+        return [(r["status"], r["score"]) for r in self.cloud.arcade_runs.values()]
+
+    def test_closing_after_the_end_keeps_the_score(self):
+        for state in ("over", "dawn"):
+            with self.subTest(state):
+                self.cloud.arcade_runs.clear()
+                aw, v = self.settled(state)
+                aw.close()
+                self.assertEqual(self.sent(), [("done", 700)])
+                self.assertIsNone(v.art)
+                self.assertEqual(aw.page_name(), "list")
+
+    def test_quit_after_the_end_shows_the_result(self):
+        aw, v = self.settled("dawn")
+        aw.confirm = mock.Mock(side_effect=AssertionError("끝난 판이라 묻지 않아야 함"))
+        v.quit_asked.emit()
+        self.assertEqual(self.sent(), [("done", 700)])
+        self.assertEqual(aw.page_name(), "result")
+
+    def test_the_end_does_not_pause(self):
+        """연출 중에 Esc 를 누르거나 포커스를 잃어도 멈추지 않고 점수가 감"""
+        aw, v = self.settled("dawn")
+        QTest.keyClick(v.field, Qt.Key_Escape)
+        v.pause()
+        self.assertFalse(v.paused)
+        for _ in range(100):
+            v.advance(0.05)
+        self.assertEqual(self.sent(), [("done", 700)])
+
     def test_quit_from_intro_goes_to_the_map(self):
         _, aw, v = self.open_game()
         aw.confirm = mock.Mock(side_effect=AssertionError("묻지 않아야 함"))
@@ -310,7 +357,45 @@ class InputTest(NightFarmUICase):
         v.timer.stop()
 
 
+class FakeScreen:
+    """Windows 커서 대신 (platform/pointer.py 와 같은 함수). 좌표는 화면 배율과 상관없는 실제 점"""
+    def __init__(self):
+        self.x, self.y, self.box = 757, 433, None
+
+    def place(self):
+        return self.x, self.y
+
+    def put(self, x, y):
+        self.x, self.y = x, y
+
+    def fence(self, box):
+        self.box = box
+
+
 class PointerTest(unittest.TestCase):
+    def test_windows_reads_real_dots_and_stays_inside(self):
+        """좌우로 천천히 움직여도 같은 양으로 읽고, 커서는 마당 안에 가둠. 놓으면 풂"""
+        w = QWidget()
+        self.addCleanup(w.deleteLater)
+        w.resize(401, 301)
+        w.show()
+        s = FakeScreen()
+        p = Pointer(w)
+        p.win = s
+        p.grab()
+        self.assertEqual(p.take(), 0.0)
+        left, top, right, bottom = s.box
+        self.assertTrue(left < s.x < right and top < s.y < bottom)
+        self.assertLessEqual(right - left, 401 * w.devicePixelRatioF())
+        for step in (1, -1, 2, -2):
+            got = 0
+            for _ in range(60):
+                s.x += step
+                got += p.take()
+            self.assertEqual(got, step * 60)
+        p.release()
+        self.assertIsNone(s.box)
+
     def test_reads_only_the_movement(self):
         """커서를 가운데로 되돌려 놓고 움직인 양만 읽음. 놓으면 0"""
         w = QWidget()
@@ -322,9 +407,9 @@ class PointerTest(unittest.TestCase):
         self.assertEqual(p.take(), 0.0)
         p.grab()
         self.assertEqual(p.take(), 0.0)
-        QCursor.setPos(p.base + QPoint(30, 12))
+        QCursor.setPos(QPoint(*p.base) + QPoint(30, 12))
         self.assertEqual(p.take(), 30.0)
-        self.assertEqual(QCursor.pos(), p.base)
+        self.assertEqual((QCursor.pos().x(), QCursor.pos().y()), p.base)
         self.assertEqual(p.take(), 0.0)
         self.assertEqual(w.cursor().shape(), Qt.BlankCursor)
         p.release()

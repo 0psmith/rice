@@ -194,7 +194,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          gacha_history(뽑기 창 이력 탭 글자: 줄마다 때·1회/10연속·쓴 보석·결과·받은 합·다른 기기, 출처 줄),
                          quests(퀘스트 창 줄 글자: '로그인하기 (0/1)'·'동물 모으기(2) (10/20)'·한 번만 받는 과제는 이름만, 보상 '보석 1개', 상태 ready/wait/claimed/done/login, 안내 글),
                          tray(닫기(X)를 누르면 트레이로: 설정 close_to_tray, 닫을 때 할 일 close_action, 묻는 상자·스위치 글자)
-platform/                운영체제 API: keys, single_instance, log, autostart, elevation (Windows 기준, 아래 "운영체제 API")
+platform/                운영체제 API: keys, single_instance, log, autostart, elevation, pointer(오락실 1인칭 게임의 커서 읽기·가두기) (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows, pointer(오락실 1인칭 게임의 마우스 잡기)
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
