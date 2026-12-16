@@ -292,7 +292,7 @@ class ContextMenuTest(Case):
     def test_structure(self):
         win = self.window()
         menu = win.build_menu()
-        self.assertEqual(self.texts(menu), ["대메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
+        self.assertEqual(self.texts(menu), ["메뉴", "항상 위에 표시", "설정", "-", "미니 화면으로", "최소화", "-", "종료"])
         sub = menu.actions()[0].menu()
         self.assertIs(sub.parentWidget(), menu)
         self.assertEqual(self.texts(sub), ["상점", "뽑기", "바구니", "오락실", "도전과제", "마이페이지", "순위",
@@ -307,18 +307,51 @@ class ContextMenuTest(Case):
         sub.close()
         menu.close()
 
+    def test_every_item_has_icon(self):
+        """항목마다 왼쪽에 그림 (이슈 #272). 권한·상단 바 숨김·미니·디버그에서만 나오는 항목까지"""
+        win = self.window({"hide_topbar": True})
+        win.debug = True
+        svc = win.online
+        for mini in (False, True):
+            win.set_mode(mini)
+            with mock.patch.object(type(svc), "role", new_callable=mock.PropertyMock, return_value="owner"), \
+                    mock.patch.object(type(svc), "logged_in", new_callable=mock.PropertyMock, return_value=True):
+                menu = win.build_menu()
+            acts = [a for a in menu.actions() + menu.actions()[0].menu().actions() if not a.isSeparator()]
+            names = [a.text() for a in acts]
+            for need in ("권한", "관리", "콘텐츠 관리", "디버그", "종료"):
+                self.assertIn(need, names)
+            self.assertTrue(any(n.startswith("우편함") for n in names))
+            self.assertEqual([a.text() for a in acts if a.icon().isNull() or not a.isIconVisibleInMenu()], [])
+            menu.popup(win.mapToGlobal(QPoint(100, 60)))
+            APP.processEvents()
+            shot(menu, f"context_menu_full_{'mini' if mini else 'normal'}")
+            menu.close()
+
+    def test_topmost_icon_shows_state(self):
+        """그림이 있으면 체크 표시가 안 보이므로 켜짐·꺼짐 그림이 달라야 함"""
+        win = self.window()
+
+        def look():
+            act = next(a for a in win.build_menu().actions() if a.text() == "항상 위에 표시")
+            return act.icon().pixmap(16, 16).toImage()
+
+        off = look()
+        win.ctl.set_switch("topmost", True)
+        self.assertNotEqual(look(), off)
+
     def test_roles_keep_their_place(self):
         win = self.window()
         svc = win.online
         with mock.patch.object(type(svc), "role", new_callable=mock.PropertyMock, return_value="owner"):
             t = self.texts(win.build_menu())
-        self.assertEqual(t, ["대메뉴", "항상 위에 표시", "설정", "-", "권한", "관리", "콘텐츠 관리", "-",
+        self.assertEqual(t, ["메뉴", "항상 위에 표시", "설정", "-", "권한", "관리", "콘텐츠 관리", "-",
                              "미니 화면으로", "최소화", "-", "종료"])
 
     def test_mini_menu_same(self):
         win = self.window({"mini": True})
         t = self.texts(win.build_menu())
-        self.assertEqual(t, ["대메뉴", "항상 위에 표시", "설정", "-", "기본 화면으로", "최소화", "-", "종료"])
+        self.assertEqual(t, ["메뉴", "항상 위에 표시", "설정", "-", "기본 화면으로", "최소화", "-", "종료"])
 
     def test_stay_on_top(self):
         """항상 위에 표시: 창 플래그를 바꾸고 설정(컴퓨터마다 다른 창 설정)에 저장. 창 자리는 그대로, 기본값은 꺼짐"""
