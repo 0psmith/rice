@@ -2,7 +2,7 @@
 -- set_showcase/my_showcase 의 테두리(가진 것·그대로 두기·비우기), friend_farm 의 frame 칸. 실행: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(27);
 -- 최소 버전 막기(09)와 상관없는 검사이므로 끔: 이 파일은 버전 없이 기록을 올림
 delete from public.app_config where key = 'min_app_version';
 
@@ -34,9 +34,15 @@ select throws_ok($$ insert into public.content (kind, id, data, files) values
   ('frame', 'bad', '{}', '{"normal": {"path": "frame/bad/a.png"}}') $$, 'P0001', 'content_invalid', '테두리에 없는 칸');
 select throws_ok($$ insert into public.content (kind, id, data, files) values
   ('frame', 'bad', '{}', '{"frame": {"path": "skin/bad/a.png"}}') $$, 'P0001', 'content_invalid', '다른 종류 폴더');
+select lives_ok($$ update public.content set files = files ||
+   '{"thumb": {"path": "frame/rainbow/thumb_0123abcd.png", "sha": "y", "w": 128, "h": 128}}'
+   where kind = 'frame' and id = 'rainbow' $$, '도감 그림을 더함');
+select throws_ok($$ insert into public.content (kind, id, data, files) values
+  ('skin', 'bad', '{}', '{"thumb": {"path": "skin/bad/a.png"}}') $$, 'P0001', 'content_invalid', '다른 종류에는 도감 그림 칸이 없음');
 reset role;
 select ok(private.content_path_ok('frame/rainbow/frame_0123abcd.png'), '버킷 경로 frame/<id>/<파일>');
-select is(private.content_slots('frame'), array['frame'], '칸은 frame 하나');
+select is(private.content_slots('frame'), array['frame', 'thumb'], '칸은 frame 과 도감 그림 thumb (20270101000070_frame_thumb.sql)');
+select is(private.content_slots('skin'), array['normal', 'mini'], '다른 종류의 칸은 그대로');
 select ok(private.content_path_ok('skin/sakura/a.png'), '예전 종류 경로도 그대로');
 
 -- ---------- 운영 우편 물건 ----------

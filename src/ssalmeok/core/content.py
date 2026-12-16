@@ -14,7 +14,8 @@
   숨길 수 없음, 작물 이름(농장 저장 키)은 한 번 정하면 못 바꿈. 서버 값이 이것을 어겨도 합칠 때 지킵니다.
 - 스킨·효과의 선택 칸 thumb_frame(1부터, 없으면 1): 목록·도감 썸네일을 시트의 몇 번째 프레임으로 그릴지 (이슈 #209).
   시트보다 크면 마지막 프레임. 이 칸을 모르는 예전 앱은 validate 가 아는 칸만 읽어서 그냥 무시함.
-- 테두리(frame, 이슈 #222): 마이페이지 내 농장 카드에 덮어 그리는 그림 한 장(칸 'frame'). 내장 테두리는 없고 서버에만 있으며
+- 테두리(frame, 이슈 #222): 마이페이지 내 농장 카드에 덮어 그리는 그림 한 장(칸 'frame')과 선택 칸 'thumb'(도감에 보일 정사각형
+  썸네일, 64px 또는 128px, 이슈 #266. 없으면 도감도 테두리 그림을 줄여서 보임). 내장 테두리는 없고 서버에만 있으며
   상점에서 팔지 않아 정보는 이름뿐입니다. 그림은 PNG, 가로·세로가 카드 크기 FRAME_W x FRAME_H 의 같은 정수 배(1~FRAME_SCALE_MAX).
   화면은 그 그림을 지금 카드 크기에 맞춰 도트가 흐려지지 않게(가까운 픽셀) 늘이거나 줄여 그립니다 (ui/windows/farm_card.py).
   이 kind 를 모르는 예전 앱은 서버 행을 읽지 않고 건너뜁니다 (net/content.py parse_row).
@@ -35,11 +36,12 @@ from ssalmeok.paths import resource_path
 KINDS = ("skin", "effect", "font", "crop", "frame")
 KIND_NAMES = {"skin": "스킨", "effect": "효과", "font": "글꼴", "crop": "작물", "frame": "테두리"}
 SLOTS = {"skin": ("normal", "mini"), "effect": ("normal", "mini"), "font": ("font",),
-         "crop": ("seed", "growing", "harvest"), "frame": ("frame",)}
+         "crop": ("seed", "growing", "harvest"), "frame": ("frame", "thumb")}
 REQUIRED = {"skin": (), "effect": ("normal", "mini"), "font": ("font",), "crop": ("seed", "growing", "harvest"),
             "frame": ("frame",)}
 SLOT_NAMES = {"normal": "기본 화면 그림", "mini": "미니 화면 그림", "font": "글꼴 파일",
-              "seed": "씨앗 그림", "growing": "자라는 중 그림", "harvest": "수확 가능 그림", "frame": "테두리 그림"}
+              "seed": "씨앗 그림", "growing": "자라는 중 그림", "harvest": "수확 가능 그림", "frame": "테두리 그림",
+              "thumb": "도감 그림"}
 UNSOLD = ("frame",)                     # 상점에서 팔지 않는 종류: 정보에 가격이 없음 (얻는 길은 도전과제 보상·운영 우편)
 COLOR_KEYS = ("BG", "PANEL", "LINE", "TEXT", "SUB", "GOLD", "HOT", "HOT_HOVER", "ON_HOT")
 PROTECTED = {("skin", _cos.DEFAULT_SKIN), ("font", _cos.DEFAULT_FONT)}     # 숨길 수 없고 가격은 0
@@ -53,6 +55,8 @@ MINI_W = MINI_H = 216                   # 미니 화면 그림 프레임
 CROP_IMG_MIN, CROP_IMG_MAX = 16, 128    # 작물 그림 한 변 (정사각형)
 FRAME_W, FRAME_H = 462, 240             # 테두리 그림 한 배 크기 = 마이페이지 내 농장 카드의 설계 크기 (기획 예시 그림과 같음)
 FRAME_SCALE_MAX = 4                     # 테두리 그림은 FRAME_W x FRAME_H 의 1~4 배 (가로·세로 같은 배)
+FRAME_THUMB = 64                        # 테두리 도감 그림(칸 'thumb', 이슈 #266)의 도트 크기 = 도감에 그리는 크기
+FRAME_THUMB_SIZES = (FRAME_THUMB, FRAME_THUMB * 2)      # 받는 그림 크기 (정사각형, 64px 또는 도트를 2배로 키운 128px)
 # 테두리 그림 안의 자리 (한 배 크기 기준). 카드 글자는 이 자리를 피해서 놓입니다 (ui/windows/farm_card.py):
 # 위쪽 FRAME_BAND px 띠는 왼쪽 위 장식(왕관·칭호)이 쓰고, 둘레 FRAME_BORDER px 안쪽에는 글자·그림을 놓지 않습니다.
 FRAME_BAND = 44
@@ -436,6 +440,10 @@ def check_file(kind, slot, info):
         return None if fmt in ("ttf", "otf") else f"{what}: TTF 또는 OTF 글꼴 파일만 쓸 수 있어요"
     if fmt != "png":
         return f"{what}: PNG 파일만 쓸 수 있어요"
+    if kind == "frame" and slot == "thumb":
+        if w != h or w not in FRAME_THUMB_SIZES:
+            return f"{what}: 정사각형 {' 또는 '.join(f'{n}x{n}' for n in FRAME_THUMB_SIZES)}px 이어야 해요 (지금 {w}x{h}px)"
+        return None
     if kind == "frame":
         k = w // FRAME_W if w > 0 and w % FRAME_W == 0 else 0
         if not (1 <= k <= FRAME_SCALE_MAX and h == k * FRAME_H):
@@ -486,7 +494,7 @@ def _builtin_files(kind, entry):
         f = entry.get("file")
         return {"font": _first_existing([resource_path(os.path.join(FONT_DIR, f))]) if f else None}
     if kind == "frame":
-        return {"frame": None}                      # 내장 테두리는 없음 (자리만)
+        return {s: None for s in SLOTS[kind]}       # 내장 테두리는 없음 (자리만)
     return {s: _first_existing([resource_path(os.path.join(IMG_DIR, CROP_SLOT_FILE[s].format(c=iid) + ".png"))])
             for s in SLOTS[kind]}
 

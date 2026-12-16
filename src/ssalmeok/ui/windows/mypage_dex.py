@@ -3,7 +3,7 @@
 동물 칸 구석에 평생 얻은 수 (농장 life, 이슈 #152). 칸 목록·글자는 view/collection.py (Qt 없음).
 그림: 작물은 수확 그림(images.crop_pixmap), 동물은 멈춤 첫 장(AnimalStills), 배경(배경 그림이 있는 스킨)·효과는
 미니 화면 시트의 첫 프레임(skinart.ART.mini_thumb_async: 백그라운드로 만들고 그동안 스피너, 이슈 #198),
-테두리는 테두리 그림을 칸에 맞춰 줄인 것(images.frame_pixmap, 이슈 #222). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
+테두리는 등록한 도감 그림, 없으면 테두리 그림을 칸에 맞춰 줄인 것(images.frame_thumb, 이슈 #222·#266). 모두 기존 캐시를 쓰고 파일 경로를 직접 만들지 않습니다.
 칸이 많아도(작물 100종 넘게) 가볍게: 이 탭을 처음 열 때 칸을 만들고, 칸 모양(무엇이 있고 가졌는지)이 그대로면 다시 만들지 않고
 구석의 수와 맨 위 한 줄만 고칩니다. 콘텐츠·동물 표가 바뀌면(changed: all) 다시 만듭니다."""
 from PySide6.QtCore import Qt
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from ssalmeok.core import content
 from ssalmeok.ui.main.animals import AnimalStills
 from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLL_IMG, COLLECTION_TABS
-from ssalmeok.ui.theme.images import crop_pixmap, frame_pixmap
+from ssalmeok.ui.theme.images import crop_pixmap, frame_thumb
 from ssalmeok.ui.theme.skinart import ART, effect_folder
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
 from ssalmeok.ui.widgets.spinner import ThumbSlot
@@ -101,7 +101,7 @@ class CollectionTab:
         if kind == "skin":
             return ART.mini_thumb_async(cid, COLL_IMG, callback)
         if kind == "frame":
-            return frame_pixmap(cid, COLL_IMG, COLL_IMG, keep=True)
+            return frame_thumb(cid, COLL_IMG)
         e = content.get("effect", cid)
         return ART.mini_thumb_async(cid, COLL_IMG, callback, effect_folder(e)) if e is not None else None
 
@@ -157,6 +157,9 @@ class CollectionTab:
         gl.setContentsMargins(2, 2, 4, 2)
         pic = clear(ThumbSlot(COLL_IMG, COLL_IMG))
         pm = self.picture(cell, pic.done) if cell["owned"] else None
+        if self.kind == "frame" and pm is not None and pm.height() > COLL_IMG:      # 도감 그림(64px): 칸을 꽉 채움 (줄이면 도트가 깨짐)
+            gl.setContentsMargins(2, 2, 2, 2)
+            pic.setFixedSize(pm.size())
         if pm is not None:
             pic.fill(pm)
             gl.addWidget(pic, 0, 0, Qt.AlignCenter)

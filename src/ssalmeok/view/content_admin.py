@@ -395,6 +395,9 @@ def slot_rule(kind, slot):
         return "TTF 또는 OTF 글꼴 파일"
     if kind == "crop":
         return f"PNG, 정사각형 {C.CROP_IMG_MIN}~{C.CROP_IMG_MAX}px"
+    if kind == "frame" and slot == "thumb":
+        return (f"PNG, 정사각형 {' 또는 '.join(str(n) for n in C.FRAME_THUMB_SIZES)}px. 도감에서 이 테두리를 보일 그림이에요 "
+                f"({C.FRAME_THUMB}px로 보임). 비워 두면 테두리 그림을 줄여서 보여요.")
     if kind == "frame":
         return frame_rule()
     if slot == "normal":
