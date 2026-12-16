@@ -56,8 +56,8 @@ class ViewTest(unittest.TestCase):
 
     def test_texts(self):
         self.assertEqual(A.TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "테두리"])
-        self.assertEqual(A.WINDOW_TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "테두리", "펫"])
-        self.assertEqual(A.WINDOW_TABS, tuple(A.TABS) + (A.PET_TAB,))
+        self.assertEqual(A.WINDOW_TAB_NAMES, ["스킨", "효과", "글꼴", "작물", "테두리", "펫", "도전과제"])
+        self.assertEqual(A.WINDOW_TABS, tuple(A.TABS) + (A.PET_TAB, A.SET_TAB))
         self.assertEqual((A.hint_text("skin"), A.hint_text(A.PET_TAB)), (A.HINT, A.PET_HINT))
         self.assertEqual((A.price_text(0), A.price_text(1500)), ("무료", "1,500코인"))
         self.assertEqual((A.josa("스킨", "을", "를"), A.josa("효과", "을", "를")), ("을", "를"))

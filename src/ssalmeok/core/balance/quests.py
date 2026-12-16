@@ -92,6 +92,13 @@ SERVER_KINDS = ("showcase_animal", "showcase_crop", "frame_set", "friend_first",
 QUEST_ITEM_KINDS = ("animal", "skin", "effect", "frame")
 QUEST_ITEMS_MAX = 5
 
+# 세트 도전과제 (이슈 #262, 설계 docs/plans/2026-12-17-세트-도전과제.md): 관리자가 정한 아이템을 모으면 한 번 받음.
+# 내장 세트는 없고 서버 표 quest_sets 에만 있습니다 (supabase/migrations/20270101000060_collect_sets.sql 과 같은 범위)
+SET_NEED_KINDS = ("animal", "skin", "effect", "frame")      # 모을 수 있는 종류
+SET_NEED_MAX = 30                                           # 한 세트의 모을 것 수
+SETS_MAX = 40                                               # 세트 수 (quest_claim 한 번에 받는 64개 안)
+SET_ID_PATTERN = r"set_[1-9][0-9]{0,17}"                    # 서버가 매기는 id
+
 GEMS_RANGE = (0, 1000)          # 한 줄(일일 한 번, 도전과제 한 단계)의 보석
 MAX_RANGE = (1, 100_000)        # 도전과제 최대 단계 수 (없으면 끝없음)
 NAME_MAX = 20                   # 이름 글자 수 (1자 이상)

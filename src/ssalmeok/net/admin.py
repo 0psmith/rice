@@ -17,6 +17,7 @@
   admin_clear_flag(target) 로 풉니다.
 - game_notice() -> {"text", "updated_at"} (누구나), admin_set_notice(p_text) -> 같은 모양 (관리자·주인만, 바로 바뀜).
   공지는 0 ~ 4000자 (net/notice.py 의 NOTICE_MAX), 넘으면 notice_invalid. 서버는 supabase/migrations/20261217000000_notice.sql.
+- admin_sets()·admin_save_set(p_id, p_def)·admin_delete_set(p_id) -> 세트 도전과제 목록·저장·지우기 (관리자·주인만, 이슈 #262).
 - quest_config() -> 퀘스트 설정 (누구나), admin_set_quests(p_defs) -> 정리한 설정 전체 (관리자·주인만, 바로 바뀜, 예약 없음).
   보내지 않은 칸은 그대로, 이상한 줄·있던 id 지우기·종류 바꾸기는 거절(quest_config_invalid). 서버는 20261231000000_quests.sql.
 관리 동작은 모두 서버가 권한을 다시 확인합니다 (아니면 not_admin). 서버 오류 이름은 ADMIN_MESSAGES 의 한국어로 바꿔
@@ -24,8 +25,10 @@ AdminApiError 로 올리고 (err.matches("not_admin") 로 고름), 앱에서 먼
 로그인이 풀린 것(AuthError)은 그대로 올립니다 (OnlineService 가 로그아웃 처리)."""
 import math
 
+from ssalmeok.core.balance.quests import SETS_MAX
 from ssalmeok.core.balance.rates import DEFAULT_RATES, RATE_KEYS, RATE_MAX, RATE_MIN, RATE_RANGES
-from ssalmeok.core.quest import clean_config, config_problems
+from ssalmeok.core.quest import SET_ID_RE, clean_config, config_problems
+from ssalmeok.core.quest import clean_set as clean_quest_set
 from ssalmeok.net import policy as P
 from ssalmeok.net.client import ApiError, AuthError, OnlineError
 from ssalmeok.net.notice import NOTICE_MAX, clean_notice
@@ -67,6 +70,11 @@ ADMIN_MESSAGES = {
     # 퀘스트 설정 (net/quest.py, supabase/migrations/20261231000000_quests.sql)
     "quest_config_invalid": "퀘스트 설정 값이 올바르지 않아요. 범위를 벗어났거나, 있던 줄을 지우거나 종류를 바꿨어요.",
     "quest_missing": "서버에 아직 퀘스트 기능이 없어요. 서버를 먼저 새로 맞춰야 해요.",
+    # 세트 도전과제 (콘텐츠 관리 창 '도전과제' 탭, supabase/migrations/20270101000060_collect_sets.sql)
+    "set_invalid": "도전과제 값이 올바르지 않아요. 이름, 모을 것, 필요 수, 보상을 확인해 주세요.",
+    "set_missing": "이미 삭제된 도전과제예요. 목록을 새로 고쳐 주세요.",
+    "set_limit": f"도전과제는 {SETS_MAX}개까지 만들 수 있어요.",
+    "set_unsupported": "서버에 아직 아이템 모으기 도전과제 기능이 없어요. 서버를 먼저 새로 맞춰야 해요.",
 }
 
 
@@ -361,3 +369,40 @@ class Admin:
                 raise AdminError("quest_missing") from e
             raise
         return clean_config(got[0] if isinstance(got, list) and len(got) == 1 else got)
+
+    # ----- 세트 도전과제 (이슈 #262) -----
+    def _set_rpc(self, name, args=None):
+        try:
+            return self._rpc(name, args)
+        except ApiError as e:
+            if P.missing_function(e):
+                raise AdminError("set_unsupported") from e
+            raise
+
+    def sets(self):
+        """세트 도전과제 목록 (숨긴 것 포함, 관리자·주인): core.quest.clean_set 모양 + "claimed": 받은 사람 수"""
+        got = self._set_rpc("admin_sets")
+        out = []
+        for raw in got if isinstance(got, list) else []:
+            row = clean_quest_set(raw)
+            if row is not None:
+                row["claimed"] = max(_int(raw.get("claimed")), 0)
+                out.append(row)
+        return out
+
+    def save_set(self, sid, data):
+        """세트 저장 (관리자·주인, 바로 바뀜). sid: 고칠 id, 새로 만들면 None (번호는 서버가 매김).
+        data: {"name", "need", "count", "gems", "items"[, "hidden"]}. 저장된 줄(clean_set 모양)을 돌려줌"""
+        row = clean_quest_set(dict(data, id=sid or "set_1"))
+        if row is None:
+            raise AdminError("set_invalid")
+        row.pop("id")
+        got = self._set_rpc("admin_save_set", {"p_id": sid, "p_def": row})
+        return clean_quest_set(got[0] if isinstance(got, list) and len(got) == 1 else got)
+
+    def delete_set(self, sid):
+        """세트 지우기 (관리자·주인). 이미 준 보상은 그대로, 아직 안 받은 사람은 더 받을 수 없음"""
+        if not isinstance(sid, str) or not SET_ID_RE.fullmatch(sid):
+            raise AdminError("set_missing")
+        self._set_rpc("admin_delete_set", {"p_id": sid})
+        return True
