@@ -12,7 +12,7 @@ from ssalmeok.core.arcade.night_farm.maps import SIZE
 from ssalmeok.core.balance import night_farm as B
 from ssalmeok.ui.windows.arcade.night_farm.sprites import CELL
 
-MAX_PARTS, MAX_CORPSES, MAX_CHUNKS, MAX_TEXTS = 260, 18, 40, 16
+MAX_PARTS, MAX_CORPSES, MAX_CHUNKS, MAX_TEXTS, MAX_BOOMS = 160, 18, 40, 12, 9
 AMBIENT = 54                    # 공중에 떠다니는 것(반딧불·눈·잎)의 수
 BOX = 12.0                      # 그것들이 있는 플레이어 둘레 네모 한 변
 ITEM_TEXT = {"hp": "체력 +20", "corn": "옥수수", "melon": "수박", "crate": "보급 상자!"}
@@ -72,6 +72,8 @@ class Fx:
                       r.uniform(0.6, 1.3) * size, r.choice(colors), glow)
 
     def boom(self, name, x, y, z, size, seconds):
+        if len(self.booms) >= MAX_BOOMS:
+            self.booms.pop(0)
         self.booms.append([x, y, z, 0.0, seconds, self.art.fx[name], size])
 
     def text(self, x, y, z, s, color, big=False, life=0.8):

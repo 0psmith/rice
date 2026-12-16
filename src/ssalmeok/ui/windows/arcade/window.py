@@ -9,7 +9,8 @@
   (창을 닫았다 열면 게임 탭).
   주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내(게임 탭은 맵 위 띠)와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
-- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
+- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
+  게임 화면에 began 시그널이 있으면(밤의 농장 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
 - 결과: 점수, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines), 서버가 알려 준 오늘 판 수와 일일 퀘스트 목표
   ('오늘 오락실 2 / 3판 (일일 퀘스트)', quest_text) -> [다시] / [목록으로].
 판 시작·끝·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
@@ -32,6 +33,7 @@ from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.map import ArcadeMap
+from ssalmeok.ui.windows.arcade.night_farm.view import NightFarmView
 from ssalmeok.ui.windows.arcade.pause import QUIT_BODY, QUIT_NO, QUIT_TITLE, QUIT_YES
 from ssalmeok.ui.windows.arcade.whack import WhackView
 from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
@@ -92,6 +94,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.fame_timer.timeout.connect(self.tick_fame)
         self.fame_timer.start()
 
+        self._small_pos = self._big_pos = None      # [크게] 로 키우기 전 자리 / 키운 뒤 자리
         self.stack = QStackedWidget()
         self.stack.setObjectName("clear")
         self.stack.setFixedWidth(ARCADE_W)
@@ -160,23 +163,59 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         w = self.stack.currentWidget()
         return "list" if w is self.list_page else "game" if w is self.game_page else "result"
 
-    def show_list(self):
-        if self.view is not None and self.view.running:
-            self.view.stop()
+    def set_page(self, page):
+        """목록 / 게임 / 결과로 바꿈. 키워 둔 게임 화면은 게임에서만 큼"""
+        if page is not self.game_page and hasattr(self.view, "fold"):
+            self.view.fold()
+        self.stack.setCurrentWidget(page)
+
+    def fit_stack(self):
+        """[크게] / [작게]: 창을 게임 화면 크기에 맞추고, 화면 밖으로 나가지 않게 옮김 (작아지면 있던 자리로)"""
+        big = bool(getattr(self.view, "big", False))
+        before = self.pos()
+        self.stack.setFixedWidth(self.view.sizeHint().width() if big else ARCADE_W)
+        self.outer.activate()
+        self.adjustSize()
+        if not self.isVisible() or self.docked():
+            return
+        if big:
+            x, y = self.fit_pos(self.x(), self.y(), self)
+            self.move(x, y)
+            self._small_pos, self._big_pos = before, self.pos()
+        elif self._small_pos is not None:
+            if self.pos() == self._big_pos:                 # 키운 동안 옮겼으면 그 자리에 둠
+                self.move(self._small_pos)
+            self._small_pos = None
+
+    def leave_game(self):
+        """게임 화면을 떠남: 하던 판은 버림"""
+        if self.view is None:
+            return
+        running = self.view.running
+        self.view.stop()
+        if running:
             self.arcade.cancel()
+
+    def show_list(self):
+        self.leave_game()
         self.state = "list"
         self.refresh_list()
-        self.stack.setCurrentWidget(self.list_page)
+        self.set_page(self.list_page)
 
     def view_for(self, game_id):
         """게임 화면 (게임마다 한 번 만들어 다시 씀)"""
         view = self.views.get(game_id)
         if view is None:
             make = {"word_rain": lambda: WordRainView(self.ctl, game_words("word_rain"), random.Random()),
-                    "whack": lambda: WhackView(self.ctl, random.Random())}
+                    "whack": lambda: WhackView(self.ctl, random.Random()),
+                    "night_farm": lambda: NightFarmView(self.ctl, random.Random())}
             view = make[game_id]()
             view.ended.connect(self.on_ended)
             view.quit_asked.connect(self.ask_quit)
+            if hasattr(view, "began"):
+                view.began.connect(lambda: self.arcade.begin(game_id))
+            if hasattr(view, "resized"):
+                view.resized.connect(self.fit_stack)
             self.views[game_id] = view
             self.game_lay.addWidget(view)
         return view
@@ -194,8 +233,9 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.gid = game_id
         self.view = view
         self.state = "game"
-        self.stack.setCurrentWidget(self.game_page)
-        self.arcade.begin(game_id)
+        self.set_page(self.game_page)
+        if not hasattr(view, "began"):
+            self.arcade.begin(game_id)
         view.start()
         self.activateWindow()
         view.focus_input()
@@ -204,7 +244,10 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         """판 도중 [‹ 나가기]·멈춤 화면의 [나가기] (이슈 #197): 멈추고 묻고, [그만두기] 면 판을 버리고 맵, 아니면 이어 함.
         버린 판은 서버에 끝을 보내지 않아 점수·순위·일일 퀘스트에 들어가지 않음 (창을 닫을 때와 같음)"""
         view = self.view
-        if view is None or not view.running:
+        if view is None:
+            return
+        if not view.running:                                # 판을 시작하기 전(오늘의 밤 소개): 묻지 않고 맵으로
+            self.show_list()
             return
         view.pause()
         with modal():
@@ -273,7 +316,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             lay.addStretch(3)
             self.result_box = box
             self.result_lay.addWidget(box)
-            self.stack.setCurrentWidget(self.result_page)
+            self.set_page(self.result_page)
             return
         btns = clear(QWidget())
         bl = QHBoxLayout(btns)
@@ -287,7 +330,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         lay.addStretch(3)
         self.result_box = box
         self.result_lay.addWidget(box)
-        self.stack.setCurrentWidget(self.result_page)
+        self.set_page(self.result_page)
 
     def quest_cfg(self):
         """일일 퀘스트 설정 (ctl.quest 가 받아 둔 것, 아직 없으면 None: 결과 화면의 퀘스트 줄을 보이지 않음)"""
@@ -662,12 +705,13 @@ class ArcadeWindow(RowsMixin, PopupWindow):
 
     def closeEvent(self, e):
         """판 도중에 닫으면 그 판은 버립니다. 다시 열면 목록"""
-        if self.view is not None and self.view.running:
-            self.view.stop()
-            self.arcade.cancel()
+        self.leave_game()
+        for view in self.views.values():
+            if hasattr(view, "forget"):
+                view.forget()                       # 그림을 많이 쓰는 게임은 닫을 때 놓아 줌
         self.state = "list"
         self.tab = GAMES_TAB                        # 다시 열면 게임 탭 (말풍선·순위 판 없이 맵만)
         self.close_map()
         self.style_tabs()
-        self.stack.setCurrentWidget(self.list_page)
+        self.set_page(self.list_page)
         super().closeEvent(e)

@@ -26,6 +26,7 @@ BONUS_KEYS = ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3")
 GAME_DEFAULTS = {
     "word_rain": {"max_lps": 10, "stage_words": 15},    # 초당 글자 수 한계, 단계가 오르는 단어 수
     "whack": {"max_cps": 8},                            # 초당 클릭 수 한계
+    "night_farm": {"max_kps": 8},                       # 초당 처치 수 한계 (그 밖의 숫자는 balance/night_farm.py)
 }
 
 # 게임 설정 값의 허용 범위: 이름 -> (작은 값, 큰 값)
@@ -33,6 +34,7 @@ GAME_RANGES = {
     "max_lps": (1, 30),
     "stage_words": (5, 100),
     "max_cps": (1, 30),
+    "max_kps": (1, 30),
 }
 
 CLAIMED_KEEP = 50           # 농장 arcade.claimed 에 남기는 받은 보상 번호 수 (최근 것만). 오락실 우편·운영 우편·퀘스트(QUEST_KEY_BASE)가 같이 씀

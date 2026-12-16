@@ -56,12 +56,15 @@ def tint(img, color):
     return out
 
 
-def sink(img, fog, deepest=DEEPEST):
-    """안개에 잠기는 LEVELS 벌"""
+def sink(img, fog, every=1):
+    """안개에 잠기는 LEVELS 벌. every 가 2 면 두 단계가 한 벌을 같이 씀 (큰 그림의 메모리를 반으로)"""
     out = []
     for k in range(LEVELS):
+        if k % every:
+            out.append(out[-1])
+            continue
         c = QColor(fog)
-        c.setAlphaF(deepest * k / (LEVELS - 1))
+        c.setAlphaF(DEEPEST * k / (LEVELS - 1))
         out.append(QPixmap.fromImage(tint(img, c) if k else img))
     return out
 
@@ -163,7 +166,7 @@ class Art:
         img = cut(load(name, size * n, size), n)[f]
         s = self.sheets[kind]
         s.src[f] = img
-        s.frames[f] = sink(img, self.fog)
+        s.frames[f] = sink(img, self.fog, 1 if n == ENEMY_FRAMES else 2)
         s.white[f] = QPixmap.fromImage(tint(img, QColor(255, 250, 235, 165)))
         if n == ENEMY_FRAMES:
             s.gold[f] = halo(img, "#ffd24a")

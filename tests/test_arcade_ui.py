@@ -155,7 +155,7 @@ class ListTest(ArcadeUICase):
         self.assertEqual(aw.page_name(), "list")
         self.assertTrue(aw.map.isVisibleTo(aw))
         self.assertEqual(len(aw.map.spots), 5)
-        self.assertEqual(sorted(s.gid for s in aw.map.spots), sorted([g["id"] for g in GAMES] + ["soon"] * 3))
+        self.assertEqual(sorted(s.gid for s in aw.map.spots), sorted([g["id"] for g in GAMES] + ["soon"] * (5 - len(GAMES))))
         self.assertEqual(buttons(aw, "시작"), [])
         self.shot(aw, "list")
         aw.pick(GAME)
@@ -999,7 +999,7 @@ class WhackTest(ArcadeUICase):
     def test_whack_listed(self):
         win = self.window()
         aw = self.open(win)
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm"])
         self.assertEqual(aw.map.spot([g for g in GAMES if g["id"] == "whack"][0]["slot"]).gid, "whack")
         aw.pick("whack")
         names = texts(aw.map.bubble)

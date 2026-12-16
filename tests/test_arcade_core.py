@@ -55,7 +55,7 @@ class PrizeAndWeekTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm"])
         g = GAME_BY_ID["word_rain"]
         self.assertEqual(g["name"], "단어 소나기")
         self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
@@ -75,7 +75,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_slots_and_input(self):
         """게임마다 오락실 맵의 자리(slot, 0~4, 겹치지 않음)와 조작(input)"""
-        from ssalmeok.view.arcade_map import SLOTS
+        from ssalmeok.view.arcade_map import INPUT_TEXT, SLOTS
         slots = [g["slot"] for g in GAMES]
         self.assertEqual(len(slots), len(set(slots)))
         self.assertTrue(all(isinstance(s, int) and 0 <= s < len(SLOTS) for s in slots))
@@ -83,7 +83,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(GAME_BY_ID["whack"]["slot"], 3)
         self.assertEqual(GAME_BY_ID["word_rain"]["input"], "keyboard")
         self.assertEqual(GAME_BY_ID["whack"]["input"], "mouse")
-        self.assertTrue({g["input"] for g in GAMES} <= {"keyboard", "mouse"})
+        self.assertEqual(GAME_BY_ID["night_farm"]["slot"], 4)
+        self.assertEqual(GAME_BY_ID["night_farm"]["input"], "both")
+        self.assertEqual(INPUT_TEXT["both"], "키보드 + 마우스")
+        self.assertTrue({g["input"] for g in GAMES} <= set(INPUT_TEXT))
+
+    def test_night_farm_desc_matches_rules(self):
+        """설명의 웨이브 수가 숫자표와 같음"""
+        from ssalmeok.core.balance.night_farm import LAST_WAVE
+        self.assertIn(f"{LAST_WAVE}웨이브", GAME_BY_ID["night_farm"]["desc"])
 
     def test_cabinet_images(self):
         """맵 배경은 240x224, '준비 중'과 게임마다의 게임기 그림은 72x80 이하"""
@@ -109,7 +117,7 @@ class ConfigTest(unittest.TestCase):
         cfg = clean_config({})
         for k, v in DEFAULT_CONFIG.items():
             self.assertEqual(cfg[k], v)
-        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}})
+        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}})
         self.assertEqual(GAME_DEFAULTS["word_rain"], {"max_lps": 10, "stage_words": 15})
 
     def test_not_dict_is_default(self):
@@ -118,7 +126,8 @@ class ConfigTest(unittest.TestCase):
 
     def test_good_values_kept(self):
         raw = {"weekly_bonus": 1000, "weekly_bonus_2": 1000, "weekly_bonus_3": 0,
-               "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30}}}
+               "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30},
+                                         "night_farm": {"max_kps": 30}}}
         self.assertEqual(clean_config(raw), raw)
 
     def test_old_gem_keys_dropped(self):
@@ -169,7 +178,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_unknown_game_dropped(self):
         cfg = clean_config({"games": {"ghost": {"max_lps": 5}}})
-        self.assertEqual(list(cfg["games"]), ["word_rain", "whack"])
+        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm"])
 
     def test_json_round_trip(self):
         cfg = clean_config({"weekly_bonus": 80})

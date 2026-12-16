@@ -31,7 +31,8 @@ ARCADE_MESSAGES = {k: ADMIN_MESSAGES[k] for k in
 SCORE_MAX = 10 ** 9        # 서버 arcade_int 가 받는 가장 큰 값 (보내는 점수·횟수의 위쪽 한계)
 BOARD_MAX = 50              # 순위표에 보이는 줄 수 (서버와 같음)
 PODIUM_MAX = 3              # 주간 보상을 받는 등수 (1~3등)
-COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage")}   # 게임마다 보내는 횟수 칸
+COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage"),
+              "night_farm": ("wave", "kills", "elites", "bosses")}                             # 게임마다 보내는 횟수 칸
 STATUSES = ("done", "rejected")
 
 

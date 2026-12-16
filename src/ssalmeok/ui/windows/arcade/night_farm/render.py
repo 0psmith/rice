@@ -20,6 +20,7 @@ EYE = 0.5
 WALL_H = 1.25
 FAR = 24.0
 GUN_W, GUN_H = 320, 220
+GLOWS = 3                       # 빛 번짐을 그리는 폭발 수 (잇달아 터질 때 화면만 한 빛을 여러 번 더하면 느림)
 Plus, Over = QPainter.CompositionMode_Plus, QPainter.CompositionMode_SourceOver
 LAST = LEVELS - 1
 WALK_FPS = {"hopper": 10, "crow": 7, "wasp": 18, "bomber": 12, "boar": 8, "mole": 8, "pumpkin": 4, "queen": 12, "combine": 8}
@@ -175,7 +176,7 @@ class Scene:
             self._pool(p, b[0], b[1], 1.0, glows["green"], 0.6)
         for q in w.portals:
             self._pool(p, q[0], q[1], 1.2, glows["violet"], 1)
-        for b in fx.booms:
+        for b in fx.booms[-GLOWS:]:
             self._pool(p, b[0], b[1], b[6] * 1.4, glows["orange"], 0.55 * (1 - b[3] / b[4]))
         if fx.light > 0.05:
             p.setOpacity(min(0.6, fx.light * 0.6))
@@ -283,13 +284,15 @@ class Scene:
             hh = 2.1 * math.sin(min(1.0, k * 1.3) * 1.57) * (1.8 if q[3] in ("pumpkin", "queen", "combine") else 1) + 0.05
             shine(q[0], q[1], 0, hh, glows["violet"], 1, 0, 0.8)
             shine(q[0], q[1], 0, hh * 0.9, glows["white"], 0.8, 0, 0.25)
-        for b in fx.booms:
+        first = len(fx.booms) - GLOWS
+        for i, b in enumerate(fx.booms):
             k, size = b[3] / b[4], b[6]
             near = self.project(b[0], b[1])[0]
             frames = b[5]
             add(b[0], b[1], b[2] - size / 2, size, frames[min(len(frames) - 1, int(k * len(frames)))], levels=False,
                 op=max(0.15, min(1.0, (near - 0.3) / max(size, 0.5))) * min(1.0, (1 - k) * 2.2), bias=-0.35)
-            shine(b[0], b[1], b[2] - size * 0.8, size * 1.6, glows["orange"], max(0.0, 1 - k * 1.5) * min(0.4, near * 0.1), -0.34)
+            if i >= first:
+                shine(b[0], b[1], b[2] - size * 0.8, size * 1.6, glows["orange"], max(0.0, 1 - k * 1.5) * min(0.4, near * 0.1), -0.34)
         for c in fx.chunks:
             add(c[0], c[1], c[2] - c[10] / 2, c[10], c[9], levels=False, rot=c[6], op=min(1.0, c[8] * 2))
         self._ambient(shine, add)
