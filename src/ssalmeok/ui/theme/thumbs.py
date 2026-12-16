@@ -26,24 +26,24 @@ POLL_MS = 30                # 화면 쓰레드가 결과를 꺼내는 간격 (�
 LOADING = object()          # 아직 만드는 중 (콜백으로 받음)
 
 
-def disk_name(path, aspect, w, h, frame=1):
-    """디스크 캐시 파일 이름. 원본이 없으면 OSError. frame: 쓸 프레임 번호(1부터)"""
+def disk_name(path, size, w, h, frame=1):
+    """디스크 캐시 파일 이름. 원본이 없으면 OSError. size: 프레임 하나의 (너비, 높이), frame: 쓸 프레임 번호(1부터)"""
     st = os.stat(path)
-    raw = f"{THUMB_VERSION}|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{aspect}|{w}x{h}|f{frame}"
+    raw = f"{THUMB_VERSION}|{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{size[0]}x{size[1]}|{w}x{h}|f{frame}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:32] + ".png"
 
 
-def _first_frame(path, aspect, w, h, frame=1):
+def _first_frame(path, size, w, h, frame=1):
     """시트의 frame 번째(1부터, 시트보다 크면 마지막) 프레임을 가운데 기준으로 잘라 w x h 로 맞춘 QImage. 못 읽으면 None"""
-    from ssalmeok.core.content import clamp_frame
-    from ssalmeok.ui.theme.skinart import cover_rect, frame_count
+    from ssalmeok.core.content import clamp_frame, sheet_cell, sheet_grid
+    from ssalmeok.ui.theme.skinart import cover_rect
     img = QImage(path)
     if img.isNull():
         return None
-    n = frame_count(img.width(), img.height(), aspect)
-    fw = img.width() // n
-    x, y, cw, ch = cover_rect(fw, img.height(), w, h)
-    out = img.copy((clamp_frame(frame, n) - 1) * fw + x, y, cw, ch)
+    grid = sheet_grid(img.width(), img.height(), size)
+    fx, fy, fw, fh = sheet_cell(img.width(), img.height(), grid, clamp_frame(frame, grid[0] * grid[1]) - 1)
+    x, y, cw, ch = cover_rect(fw, fh, w, h)
+    out = img.copy(fx + x, fy + y, cw, ch)
     if out.width() != w or out.height() != h:
         out = out.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     return out
@@ -110,20 +110,20 @@ def _save(img, cache_dir, name):
 
 
 def render(sources, w, h, cache_dir=None, frame=1):
-    """sources([(시트 경로, 프레임 비율)]) 중 처음 읽히는 시트의 frame 번째(1부터, 기본 첫) 프레임을 w x h 로. 디스크 캐시가 있으면 그것을 씁니다.
+    """sources([(시트 경로, 프레임 크기)]) 중 처음 읽히는 시트의 frame 번째(1부터, 기본 첫) 프레임을 w x h 로. 디스크 캐시가 있으면 그것을 씁니다.
     어느 쓰레드에서나 부를 수 있습니다 (QImage 만 씀). 그림이 없으면 None"""
     if w <= 0 or h <= 0:
         return None
-    for path, aspect in sources:
+    for path, size in sources:
         try:
-            name = disk_name(path, aspect, w, h, frame)
+            name = disk_name(path, size, w, h, frame)
         except OSError:
             continue
         if cache_dir:
             img = _cached(cache_dir, name, w, h)
             if img is not None:
                 return img
-        img = _first_frame(path, aspect, w, h, frame)
+        img = _first_frame(path, size, w, h, frame)
         if img is None:
             continue
         if cache_dir:

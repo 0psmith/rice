@@ -163,9 +163,7 @@ PICK_FRAME_W, PICK_FRAME_H = 92, 48  # 대표 고르기 칸의 테두리 그림 
 SYNC_DOT = 10                       # 상단 바 동기화 표시(동그라미) 크기
 
 # ---- 배경 그림 (스킨 시트) ----
-# 내장 스킨 그림: skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트). SKIN_DIR 는 core/content.py
-ART_NORMAL_ASPECT = NORMAL_W / 400    # 기본 화면 그림 프레임의 가로/세로 비율 (프레임 수를 세는 기준)
-ART_MINI_ASPECT = 1.0                 # 미니 화면 그림 프레임 비율 (216 x 216)
+# 내장 스킨 그림: skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트, 길면 여러 줄). SKIN_DIR 는 core/content.py
 BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일

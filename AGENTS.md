@@ -409,8 +409,8 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 
 - 그림·글꼴·아이콘은 모두 `ssalmeok.paths.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `ssalmeok.paths.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
 - `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
-- 아래는 **내장** 스킨·효과·글꼴·작물 그림입니다. 서버 콘텐츠 그림은 `<저장 폴더>/content/<kind>/<id>/<파일>`에 받아 두고, 어느 쪽이든 `core/content.py`의 `file_of`/`crop_file`로 찾습니다(서버 그림 크기 규칙은 같음: 기본 화면 세로 400·가로 1008의 배수, 미니 216·216의 배수, 작물 PNG 정사각형 16~128px).
-- `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림입니다. 프레임 수는 가로세로 비율로 자동 계산하고, 파일이 없으면 단색 배경이 됩니다.
+- 아래는 **내장** 스킨·효과·글꼴·작물 그림입니다. 서버 콘텐츠 그림은 `<저장 폴더>/content/<kind>/<id>/<파일>`에 받아 두고, 어느 쪽이든 `core/content.py`의 `file_of`/`crop_file`로 찾습니다(서버 그림 크기 규칙은 같음: 기본 화면 1008×400, 미니 216×216 프레임의 배수이고 여러 줄도 됨, 작물 PNG 정사각형 16~128px).
+- `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림이고, 프레임이 많으면 여러 줄(왼쪽 위부터 오른쪽으로, 줄이 끝나면 다음 줄, 빈칸 없이)로 둘 수 있습니다(이슈 #265). 프레임 자리는 `core/content.py`의 `sheet_grid`·`sheet_cell`이 시트 크기로 계산하고(웹은 `theme.ts`의 `sheetGrid`), 파일이 없으면 단색 배경이 됩니다.
 - `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.
 - 내장 작물 그림은 `resources/images/<그림 이름>_{1_seed,3_growing,4_harvest}.png`(이름 표는 `core/content.py`의 `CROP_IMG`, `level_design.py`의 작물 id에서 만듦. 레벨디자인 v2로 더한 그림은 16px, v3은 그중 앞 51종을 씀), 새싹은 모든 작물이 `sprout.png`를 같이 씁니다. 내장 글꼴은 `resources/fonts/<file>`.
 - 농장 저장 데이터에 항목을 추가하면 `core/farm.py`의 `new_farm()`과 `clean_farm_report()`도 같이 고쳐야 예전 저장 파일이 깨지지 않습니다. 창 설정(`settings`, 예: `auto_update`)은 그냥 dict라서 기본값만 코드에서 정하면 됩니다.
