@@ -9,7 +9,7 @@ from ssalmeok.core.content import listed, sellable
 from ssalmeok.core.farm import look_skin, owned_looks
 
 PREVIEW_KINDS = ("skin", "font", "effect")       # 상점에서 미리보기할 수 있는 종류
-OWNED_EMPTY = "아직 가진 게 없어요 · 상점에서 살 수 있어요"   # 설정 창 목록에 가진 것이 하나도 없을 때 보이는 안내 한 줄
+OWNED_EMPTY = "아직 가진 게 없어요 · 상점에서 살 수 있어요"   # 설정 창·마이페이지 효과 탭 목록에 가진 것이 하나도 없을 때 보이는 안내 한 줄
 RENT_TAG = "기간제"                               # 기간제 줄 설명 앞에 붙는 글
 
 

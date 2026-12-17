@@ -1,4 +1,4 @@
-"""쌀먹 Qt - 설정 창. 탭(일반 / 색상 / 배경 / 효과 / 글꼴 / 동물 / 기록)마다 한 줄로 이어진 목록(구역별 카드)으로 보여 줍니다.
+"""쌀먹 Qt - 설정 창. 탭(일반 / 색상 / 배경 / 글꼴 / 동물 / 기록)마다 한 줄로 이어진 목록(구역별 카드)으로 보여 줍니다.
 테두리 없는 별도 창(ui.widgets.popup.PopupWindow)이고, 바꾼 값은 controller(set_switch, set_skin, set_font, set_effect_on,
 reset, import_data ...)가 저장하고 알립니다. 이 창은 controller.changed 를 받아 다시 그립니다."""
 import os
@@ -20,7 +20,7 @@ from ssalmeok.ui.widgets.rows import RowsMixin, Switch  # noqa: F401  (Switch: �
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.update.version import VERSION
 from ssalmeok.view.cards import CLEAR_MAX, CLEAR_STEP, clear_text
-from ssalmeok.view.cosmetics import (OWNED_EMPTY, font_state, owned_effects, owned_fonts, owned_skins, rent_desc, skin_state,
+from ssalmeok.view.cosmetics import (OWNED_EMPTY, font_state, owned_fonts, owned_skins, rent_desc, skin_state,
                                      skin_swatch)
 from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
@@ -88,7 +88,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
-        [self.fill_general, self.fill_colors, self.fill_backgrounds, self.fill_effects, self.fill_fonts, self.fill_animals,
+        [self.fill_general, self.fill_colors, self.fill_backgrounds, self.fill_fonts, self.fill_animals,
          self.fill_record][self.tab](lay)
         lay.addStretch(1)
         keep = 0 if self._to_top else None
@@ -272,25 +272,10 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.skin_rows(lay, False)
 
     def fill_backgrounds(self, lay):
-        """배경: 배경 애니메이션 스위치, 가진 스킨 중 배경 그림이 있는 것 (효과는 효과 탭, 작물 칸 투명도는 일반 탭)"""
+        """배경: 배경 애니메이션 스위치, 가진 스킨 중 배경 그림이 있는 것 (효과는 마이페이지 효과 탭, 작물 칸 투명도는 일반 탭)"""
         self.section(lay, "배경 스킨")
         self.switch(lay, "bg_anim", "배경 애니메이션", "배경 그림이 움직여요 (끄면 첫 장으로 멈춰요)")
         self.skin_rows(lay, True)
-
-    def fill_effects(self, lay):
-        """효과: 가진 효과만 켜고 끔 (없으면 안내 한 줄)"""
-        ctl = self.ctl
-        self.section(lay, "효과")
-        g = self.game
-        effects = owned_effects(g.farm, g.wall())                       # 기간 중인 기간제도 (이슈 #159)
-        for e in effects:
-            eid = e["id"]
-            desc = "화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두) · 효과는 하나만 켜져요"
-            if g.rented("effect", eid):
-                desc = rent_desc(g.rent_left("effect", eid), desc)
-            self.toggle(lay, e["name"], desc, ctl.effect_on(eid), lambda on, i=eid: ctl.set_effect_on(i, on))
-        if not effects:
-            self.empty_note(lay)
 
     def fill_fonts(self, lay):
         """글꼴: 가진 것만"""
