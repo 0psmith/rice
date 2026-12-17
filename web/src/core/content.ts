@@ -498,12 +498,13 @@ function safePath(kind: Kind, iid: string, path: unknown): string | null {
   return path
 }
 
-/** files 칸 -> {칸: {path, sha, w, h, bytes}}. 칸·경로가 이상하면 null */
+/** files 칸 -> {칸: {path, sha, w, h, bytes}}. 경로가 이상하면 null. 모르는 칸(더 새 앱이 더한 칸)은 그 칸만 건너뜀 (이슈 #266) */
 function parseFiles(kind: Kind, iid: string, raw: unknown): Record<string, ServerFile> | null {
   const files: Record<string, ServerFile> = {}
   const d: Dict = isDict(raw) ? raw : {}
   for (const [slot, it] of Object.entries(d)) {
-    if (!SLOTS[kind].includes(slot) || !isDict(it)) return null
+    if (!SLOTS[kind].includes(slot)) continue
+    if (!isDict(it)) return null
     const path = safePath(kind, iid, dget(it, 'path'))
     if (path === null) return null
     const sha = dget(it, 'sha')

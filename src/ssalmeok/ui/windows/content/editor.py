@@ -38,6 +38,7 @@ NORMAL_PREVIEW = (252, 100)     # 기본 화면 그림 미리보기 (1008x400 �
 MINI_PREVIEW = (100, 100)
 CROP_PREVIEW = 64
 FRAME_PREVIEW = (231, 120)      # 테두리 그림 미리보기 (462x240 의 1/2)
+FRAME_THUMB_PREVIEW = C.FRAME_THUMB     # 테두리 도감 그림 미리보기 (도감에 보이는 크기 그대로)
 FIELD_W = 220                   # 글자 입력 칸 너비
 NUM_W = 110                     # 숫자 입력 칸 너비
 COLOR_BTN = (96, 24)
@@ -144,7 +145,7 @@ class SlotBox(QFrame):
         if kind == "crop":
             size = (CROP_PREVIEW, CROP_PREVIEW)
         elif kind == "frame":
-            size = FRAME_PREVIEW
+            size = (FRAME_THUMB_PREVIEW, FRAME_THUMB_PREVIEW) if slot == "thumb" else FRAME_PREVIEW
         elif kind == "font":
             size = (0, 0)
         else:
@@ -200,7 +201,7 @@ class SlotBox(QFrame):
             if ed.kind == "crop":
                 pm = image_fit(path, CROP_PREVIEW)
             elif ed.kind == "frame":
-                pm = frame_fit(path, *FRAME_PREVIEW)
+                pm = frame_fit(path, self.preview.width(), self.preview.height())
             else:
                 w, h = self.preview.width(), self.preview.height()
                 pm = sheet_thumb(path, self.slot, w, h, ed.host.win.bg, ed.form.get("thumb_frame", 1))

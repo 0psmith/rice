@@ -1,6 +1,7 @@
 """쌀먹 Qt - 그림 불러오기. Tk 버전의 get_image / crop_image / gif_frames 자리입니다.
 작물 그림은 core.content.crop_file 이 찾은 파일(내장 resources/images 또는 받아 둔 서버 작물 그림)을 씁니다.
 테두리 그림(이슈 #222)은 core.content.file_of("frame", id, "frame") 의 받아 둔 서버 파일을 씁니다 (frame_pixmap).
+도감 칸은 등록한 도감 그림(칸 "thumb", 이슈 #266)이 있으면 그것을, 없으면 테두리 그림을 줄여 씁니다 (frame_thumb).
 서버 콘텐츠가 바뀌면 clear() 로 캐시를 비웁니다 (ui/content_sync.py)."""
 import os
 
@@ -25,10 +26,16 @@ def clear():
     _frames.clear()
 
 
-def frame_pixmap(frame_id, w, h, keep=False):
+def frame_thumb(frame_id, size):
+    """도감에 보일 테두리 그림: 등록한 도감 그림(원래 도트 크기 FRAME_THUMB), 없거나 못 읽으면 테두리 그림을 size 안에 줄인 것"""
+    n = content.FRAME_THUMB
+    return frame_pixmap(frame_id, n, n, keep=True, slot="thumb") or frame_pixmap(frame_id, size, size, keep=True)
+
+
+def frame_pixmap(frame_id, w, h, keep=False, slot="frame"):
     """테두리 그림을 w x h 로 (가까운 픽셀로 늘이거나 줄여 도트가 흐려지지 않게). keep 이면 비율을 지켜 그 안에 맞춤 (썸네일).
     모르는 테두리이거나 파일이 없으면(아직 못 받음) None"""
-    path = content.file_of("frame", frame_id, "frame") if isinstance(frame_id, str) and frame_id else None
+    path = content.file_of("frame", frame_id, slot) if isinstance(frame_id, str) and frame_id else None
     if path is None or w <= 0 or h <= 0:
         return None
     try:

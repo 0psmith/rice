@@ -26,7 +26,8 @@ from ssalmeok.net.client import ApiError, Client
 from ssalmeok.net.showcase import Showcase, clean_showcase
 from ssalmeok.net.sync import record_hash
 from ssalmeok.ui.theme import images
-from ssalmeok.ui.theme.consts import COLLECTION_TABS, HERO_H, MYPAGE_TABS
+from ssalmeok.ui.theme.consts import COLL_IMG, COLLECTION_TABS, HERO_H, MYPAGE_TABS
+from ssalmeok.ui.widgets.spinner import ThumbSlot
 from ssalmeok.ui.windows.farm_card import FarmCard
 from ssalmeok.view import collection as COL
 from ssalmeok.view import content_admin as A
@@ -98,7 +99,8 @@ class ContentTest(FrameFiles):
     def test_kind(self):
         self.assertIn("frame", C.KINDS)
         self.assertEqual(C.KIND_NAMES["frame"], "테두리")
-        self.assertEqual(C.SLOTS["frame"], ("frame",))
+        self.assertEqual(C.SLOTS["frame"], ("frame", "thumb"))
+        self.assertEqual(C.REQUIRED["frame"], ("frame",))           # 도감 그림은 없어도 됨 (이슈 #266)
         self.assertEqual(C.bundled("frame"), [])                    # 내장 테두리는 없음
 
     def test_validate_name_only(self):
@@ -116,6 +118,35 @@ class ContentTest(FrameFiles):
         self.assertIn("PNG", C.check_file("frame", "frame", info(462, 240, "gif")))
         path = frame_png(os.path.join(self.tmp, "f.png"), scale=2)
         self.assertIsNone(C.check_file("frame", "frame", C.file_info(path)))
+
+    def test_thumb_size_rule(self):
+        def check(w, h, fmt="png"):
+            return C.check_file("frame", "thumb", {"format": fmt, "w": w, "h": h, "bytes": 100})
+        for n in (64, 128):
+            self.assertIsNone(check(n, n), n)
+        for w, h in ((64, 128), (48, 48), (96, 96), (256, 256), (462, 240), (0, 0)):
+            self.assertIn("64x64 또는 128x128px", check(w, h) or "", (w, h))
+        self.assertIn("PNG", check(64, 64, "gif"))
+
+    def test_thumb_picture(self):
+        """도감 그림이 있으면 64px 로, 없거나 파일이 사라졌으면 테두리 그림을 줄여서 (이슈 #266)"""
+        self.add_frames("rainbow")
+        self.assertEqual(images.frame_thumb("rainbow", 48).width(), 48)
+        thumb = os.path.join(self.tmp, "thumb.png")
+        with open(thumb, "wb") as f:
+            f.write(make_png(128, 128, (10, 200, 30)))
+        it = frame_item("rainbow", os.path.join(self.tmp, "rainbow.png"))
+        it["files"]["thumb"] = thumb
+        C.apply_server([it])
+        images.clear()
+        pm = images.frame_thumb("rainbow", 48)
+        self.assertEqual((pm.width(), pm.height()), (64, 64))
+        self.assertEqual(pm.toImage().pixelColor(32, 32).getRgb()[:3], (10, 200, 30))
+        self.assertEqual(images.frame_pixmap("rainbow", 92, 48, keep=True).width(), 92)     # 대표선택·카드는 테두리 그림
+        os.remove(thumb)
+        images.clear()
+        self.assertEqual(images.frame_thumb("rainbow", 48).width(), 48)
+        self.assertIsNone(images.frame_thumb("nope", 48))
 
     def test_server_frame_not_sold(self):
         self.add_frames("rainbow", "gold", hidden=("gold",))
@@ -216,6 +247,9 @@ class ViewTest(FrameFiles):
     def test_content_admin_texts(self):
         self.assertIn("테두리", A.TAB_NAMES)
         self.assertIn("462", A.slot_rule("frame", "frame"))
+        self.assertIn("64 또는 128px", A.slot_rule("frame", "thumb"))
+        self.assertEqual((A.slot_title("frame", "thumb"), A.can_clear("frame", "thumb")), ("도감 그림 (없어도 돼요)", True))
+        self.assertFalse(A.can_clear("frame", "frame"))
         self.assertEqual(A.new_data("frame"), {"name": ""})
 
 
@@ -392,6 +426,26 @@ class FrameWindowTest(OnlineUICase):
         self.assertIn("금빛", t)
         self.shot(win.mypage_win, "222-collection-frame")
 
+    def test_collection_thumb(self):
+        """도감 그림을 등록한 테두리는 그 그림이 칸을 꽉 채움, 등록하지 않은 것은 예전 크기 그대로 (이슈 #266)"""
+        win = self.login_window(dict(rich_farm(), frames=["rainbow", "gold"]))
+        thumb = os.path.join(self.tmp, "thumb.png")
+        with open(thumb, "wb") as f:
+            f.write(make_png(128, 128, (10, 200, 30)))
+        rainbow = frame_item("rainbow", os.path.join(self.tmp, "rainbow.png"))
+        rainbow["files"]["thumb"] = thumb
+        C.apply_server([rainbow, frame_item("gold", os.path.join(self.tmp, "gold.png"), name="금빛", sort=1)])
+        images.clear()
+        win.open_mypage(MYPAGE_TABS.index("도감"))
+        self.idle()
+        win.mypage_win.pages[MYPAGE_TABS.index("도감")].select_sub(COLLECTION_TABS.index("테두리"))
+        APP.processEvents()
+        slots = win.mypage_win.findChildren(ThumbSlot)
+        self.assertEqual([s.width() for s in slots], [C.FRAME_THUMB, COLL_IMG])
+        for s in slots:                                             # 칸(72px) 밖으로 나가지 않음
+            self.assertTrue(s.parentWidget().contentsRect().contains(s.geometry()), s.geometry())
+        self.shot(win.mypage_win, "266-collection-thumb")
+
 
 class FrameContentAdminTest(ContentAdminCase):
     def test_frame_tab_create(self):
@@ -420,6 +474,33 @@ class FrameContentAdminTest(ContentAdminCase):
         self.assertTrue(row["files"]["frame"]["path"].startswith("frame/rainbow/frame_"))
         self.assertIn("rainbow", cw.row_widgets)
         self.shot(cw, "222-content-frame-list")
+
+    def test_thumb_upload_and_clear(self):
+        """도감 그림 올리기 → 서버 files.thumb, 비우기 → 빠지고 테두리 그림은 그대로 (이슈 #266)"""
+        win, cw = self.open_content()
+        self.tab(cw, "frame")
+        cw.new_item()
+        ed = cw.editor
+        ed.fields["id"].setText("rainbow")
+        ed.fields["name"].setText("무지개")
+        ed.set_file("frame", frame_png(os.path.join(self.tmp, "ok.png")))
+        for n in (100, 128):
+            path = os.path.join(self.tmp, f"t{n}.png")
+            with open(path, "wb") as f:
+                f.write(make_png(n, n, (10, 200, 30)))
+            ed.set_file("thumb", path)
+            self.assertEqual(ed.save_btn.isEnabled(), n == 128, ed.problems)
+        self.shot_editor(cw, "266-content-frame-thumb", "thumb")
+        self.assertTrue(ed.save())
+        self.idle()
+        files = self.cloud.content[("frame", "rainbow")]["files"]
+        self.assertEqual(set(files), {"frame", "thumb"})
+        self.assertTrue(files["thumb"]["path"].startswith("frame/rainbow/thumb_"))
+        cw.edit_item("rainbow")
+        cw.editor.clear_slot("thumb")
+        self.assertTrue(cw.editor.save())
+        self.idle()
+        self.assertEqual(self.cloud.content[("frame", "rainbow")]["files"], {"frame": files["frame"]})
 
 
 if __name__ == "__main__":

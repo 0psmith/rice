@@ -100,7 +100,10 @@ class RowTest(unittest.TestCase):
             bad = json.loads(json.dumps(good))
             bad["files"]["normal"]["path"] = path
             self.assertIsNone(N.parse_row(bad), path)
-        self.assertIsNone(N.parse_row(dict(good, files={"sprout": {"path": "skin/neon/a.png"}})))
+        self.assertIsNone(N.parse_row(dict(good, files={"normal": "skin/neon/a.png"})))
+        later = dict(good, files=dict(good["files"], later={"path": "skin/neon/a.png"}))      # 더 새 앱이 더한 칸: 그 칸만 건너뜀
+        self.assertEqual(N.parse_row(later), r)
+        self.assertEqual(N.parse_row(dict(good, prev=later))["prev"]["files"], r["files"])
         self.assertIsNone(N.parse_row(dict(good, kind="pet")))
         self.assertIsNone(N.parse_row(dict(good, id="Neon")))
         self.assertIsNone(N.parse_row("x"))

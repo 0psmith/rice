@@ -143,11 +143,14 @@ def safe_path(kind, iid, path):
 
 
 def _parse_files(kind, iid, raw):
-    """files 칸 -> {칸: {"path", "sha", "w", "h", "bytes"}}. 칸·경로가 이상하면 None"""
+    """files 칸 -> {칸: {"path", "sha", "w", "h", "bytes"}}. 경로가 이상하면 None.
+    이 앱이 모르는 칸(더 새 앱이 더한 칸)은 그 칸만 건너뜁니다: 행을 통째로 버리면 있던 항목이 사라짐 (이슈 #266)"""
     files = {}
     raw = raw if isinstance(raw, dict) else {}
     for slot, it in raw.items():
-        if slot not in C.SLOTS[kind] or not isinstance(it, dict):
+        if slot not in C.SLOTS[kind]:
+            continue
+        if not isinstance(it, dict):
             return None
         path = safe_path(kind, iid, it.get("path"))
         if path is None:
