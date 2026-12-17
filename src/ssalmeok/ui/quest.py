@@ -18,13 +18,14 @@
 - 도전과제 보상 물건(이슈 #224): grant 의 items 를 보석과 같이 Controller.quest_bonus 로 넣습니다(Game.grant, 우편 물건과 같은 규칙).
 - 대표·친구 1회성 과제의 진행도는 받은 기록의 progress(서버가 셈)입니다. 대표를 저장하거나 친구가 생기거나 친구 농장을 보면
   그 화면이 poke(ctl) 를 불러 곧 다시 읽습니다.
+- 세트 도전과제(이슈 #262, 설정의 sets)도 도전과제 줄로 같이 받습니다: 채웠는지는 서버가 올린 기록으로 다시 봅니다.
 - changed: 보일 것(설정·받은 기록·받는 중·안내 글)이 바뀜. 창과 대메뉴 빨간 점(MainWindow.sync_quests)이 받습니다."""
 import os
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 import ssalmeok.storage.save as store
-from ssalmeok.core.quest import ach_rows, clean_config, daily_rows, has_badge, ready_ids
+from ssalmeok.core.quest import ach_rows, clean_config, daily_rows, has_badge, ready_ids, set_rows
 from ssalmeok.net import quest as net_quest
 from ssalmeok.net.client import ApiError, NetError
 from ssalmeok.ui.online import message
@@ -157,7 +158,7 @@ class QuestService(QObject):
 
     def achievements(self):
         """도전과제 줄 (core.quest.ach_rows) + "per": 한 단계 보석 (ach_rows 의 gems 는 지금 받을 보석)"""
-        per = {line["id"]: line["gems"] for line in self.cfg.get("achievements", [])}
+        per = {line["id"]: line["gems"] for line in self.cfg.get("achievements", []) + self.cfg.get("sets", [])}
         rows = ach_rows(self.cfg, self.ctl.game.farm, self.upto(), self.has_art, self.server())
         for r in rows:
             r["per"] = per.get(r["id"], 0)
@@ -172,6 +173,10 @@ class QuestService(QObject):
             return ln if can or ln[3] != V.READY else ln[:3] + (V.WAIT,)
         return ([fix(V.daily_line(r, on)) for r in self.daily()],
                 [fix(V.ach_line(r, r["per"], on)) for r in self.achievements()])
+
+    def set_need(self, sid):
+        """세트 도전과제의 모을 것 [{"kind", "id", "owned"}] (창이 펼쳐 보임, 없는 세트면 빈 목록)"""
+        return next((r["need"] for r in set_rows(self.cfg, self.ctl.game.farm) if r["id"] == sid), [])
 
     def ready(self):
         """지금 받을 수 있는 (일일 id 목록, 도전과제 id 목록). 받은 기록을 아직 못 받았으면 둘 다 빈 목록"""

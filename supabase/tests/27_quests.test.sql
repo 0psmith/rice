@@ -57,7 +57,7 @@ insert into public.arcade_runs (user_id, game, started_at, ended_at, seconds, sc
 
 -- ---------- 설정과 기본값 ----------
 select is((select value::jsonb from public.app_config where key = 'quests'), private.quest_default(), '마이그레이션이 기본 설정을 넣음');
-select is(public.quest_config(), private.quest_default(), 'quest_config 는 정리한 지금 설정');
+select is(public.quest_config() - 'sets', private.quest_default(), 'quest_config 는 정리한 지금 설정');
 select ok('quest' = any (private.game_log_kinds()), '플레이 기록 종류에 quest');
 select is(private.quest_clean(null), private.quest_default(), '객체가 아니면 기본값');
 select is(private.quest_clean('{"daily": [{"id": "g", "type": "gacha", "name": "뽑기", "target": 0, "gems": 1},
@@ -209,8 +209,8 @@ set local role authenticated;
 select throws_ok($$ select public.admin_set_quests('{}') $$, 'P0001', 'not_admin', '일반 사용자는 설정을 못 바꿈');
 reset role;
 -- 바꿀 설정: 수확(daily 6) 숨김, 동물 모으기(achievements 8, 이슈 #256 순서) step 10 -> 5
-select set_config('q.new', jsonb_set(jsonb_set(public.quest_config(), '{daily,6,hidden}', 'true'), '{achievements,8,step}', '5')::text, true);
-select set_config('q.retype', jsonb_set(public.quest_config(), '{daily,1,type}', '"sell"')::text, true);
+select set_config('q.new', jsonb_set(jsonb_set(public.quest_config() - 'sets', '{daily,6,hidden}', 'true'), '{achievements,8,step}', '5')::text, true);
+select set_config('q.retype', jsonb_set(public.quest_config() - 'sets', '{daily,1,type}', '"sell"')::text, true);
 update mark set v = pg_temp.head();
 select set_config('request.jwt.claims', '{"sub":"a2700000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
 set local role authenticated;

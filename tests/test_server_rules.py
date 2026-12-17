@@ -17,8 +17,9 @@ from ssalmeok.core.balance import level_design
 from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
 from ssalmeok.core.balance.boosts import LEVEL_BOOSTS, RETIRED_LEVEL_BOOSTS
 from ssalmeok.core.balance.levels import LEVELS
-from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX, MAX_RANGE,
-                                          NAME_MAX, ONE_TIME_KINDS, QUEST_ITEM_KINDS, QUEST_ITEMS_MAX, SERVER_KINDS)
+from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX,
+                                          MAX_RANGE, NAME_MAX, ONE_TIME_KINDS, QUEST_ITEMS_MAX, QUEST_ITEM_KINDS,
+                                          SERVER_KINDS, SETS_MAX, SET_ID_PATTERN, SET_NEED_KINDS, SET_NEED_MAX)
 
 MIGRATIONS = pathlib.Path(__file__).resolve().parent.parent / "supabase" / "migrations"
 LEVEL_FN = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+private\.level_table\s*\(\s*\)", re.I)
@@ -51,9 +52,9 @@ def server_exp_cap():
     return value
 
 
-def server_fn_body(name):
-    """가장 나중에 private.<name>() 을 만든 마이그레이션의 함수 본문 ($$ 사이). 없으면 None"""
-    head = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+private\." + name + r"\s*\(", re.I)
+def server_fn_body(name, schema="private"):
+    """가장 나중에 private.<name>() (schema 로 다른 스키마) 을 만든 마이그레이션의 함수 본문 ($$ 사이). 없으면 None"""
+    head = re.compile(r"create\s+(?:or\s+replace\s+)?function\s+" + schema + r"\." + name + r"\s*\(", re.I)
     found = None
     for _, text in migrations():
         for m in head.finditer(text):
@@ -107,6 +108,19 @@ class ServerRulesTest(unittest.TestCase):
         self.assertIn(f"private.quest_int(l -> 'max', {MAX_RANGE[0]}, {MAX_RANGE[1]})", line, "최대 단계 범위가 서버와 달라요")
         clean = server_fn_body("quest_clean") or ""
         self.assertIn(f"jsonb_array_length(kept) >= {LINES_MAX}", clean, "일일 줄 수 한도가 서버와 달라요")
+
+    def test_set_rules_match_server(self):
+        """세트 도전과제의 범위 (이슈 #262, 20270101000060_collect_sets.sql)"""
+        need = server_fn_body("set_need_ok") or ""
+        self.assertIn(f"not between 1 and {SET_NEED_MAX}", need, "모을 것 수가 서버와 달라요")
+        kinds = re.search(r"not in \(([^)]*)\)", need)
+        self.assertIsNotNone(kinds, "private.set_need_ok 의 종류 목록을 찾지 못했어요")
+        self.assertEqual(tuple(re.findall(r"'(\w+)'", kinds.group(1))), SET_NEED_KINDS, "모을 것 종류가 서버와 달라요")
+        self.assertIn(f"'^{SET_ID_PATTERN}$'", server_fn_body("set_no") or "", "세트 id 모양이 서버와 달라요")
+        save = server_fn_body("admin_save_set", "public") or ""
+        self.assertIn(f">= {SETS_MAX} then", save, "세트 수 한도가 서버와 달라요")
+        self.assertIn(f"char_length(v_name) not between 1 and {NAME_MAX}", save, "이름 글자 수가 서버와 달라요")
+        self.assertIn(f"private.quest_int(p_def -> 'gems', {GEMS_RANGE[0]}, {GEMS_RANGE[1]})", save, "보석 범위가 서버와 달라요")
 
     def test_quest_kinds_match_server(self):
         """1회성·서버 기록 종류와 도전과제 보상 물건 규칙 (이슈 #224, 20270101000040_quest_items.sql)"""

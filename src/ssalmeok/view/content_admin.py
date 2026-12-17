@@ -1,5 +1,5 @@
 """쌀먹 - 콘텐츠 관리 창(ui/windows/content/)에 보일 글자와 규칙 (Qt 없음). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
-탭: 스킨 / 효과 / 글꼴 / 작물 / 테두리(이슈 #222, 팔지 않아 가격 칸 없음), 그리고 펫 (펫 탭 화면은 ui/windows/pets 의 것을 그대로 쓰고 여기는 탭 이름과 안내 글만).
+탭: 스킨 / 효과 / 글꼴 / 작물 / 테두리(이슈 #222, 팔지 않아 가격 칸 없음), 그리고 펫·도전과제 (펫 탭 화면은 ui/windows/pets, 도전과제 탭은 content/sets.py 이고 여기는 탭 이름과 안내 글만).
 목록(내장 + 서버, 숨긴 것 포함) 한 줄의 글자와 표시(내장 / 서버 / 숨김),
 편집기 입력 칸 <-> 종류별 정보(data) 바꾸기, 저장 전 검사(core.content.validate·check_file·missing_slots),
 서버에 보낼 파일 고르기, [저장]·[숨기기] 버튼을 켤지와 그 까닭, 오류를 화면 글로 바꾸기.
@@ -15,12 +15,14 @@ from ssalmeok.net.client import OnlineError
 from ssalmeok.net.content import NOT_ADMIN as SERVER_NOT_ADMIN
 from ssalmeok.net.content import ContentInvalidError, ContentPermissionError
 from ssalmeok.view.admin import at_text as admin_at_text
+from ssalmeok.view.sets_admin import HINT as SET_HINT
 
 TABS = C.KINDS                                          # 콘텐츠 탭 순서 (skin, effect, font, crop, frame)
 TAB_NAMES = [C.KIND_NAMES[k] for k in TABS]
 PET_TAB = "pet"                                         # 마지막 탭: 펫 (서버 pets 표·버킷, net/pet_store.py. 화면은 ui/windows/pets)
-WINDOW_TABS = tuple(TABS) + (PET_TAB,)                  # 창의 탭 순서 (콘텐츠 다섯 + 펫)
-WINDOW_TAB_NAMES = TAB_NAMES + ["펫"]
+SET_TAB = "set"                                         # 세트 도전과제 (서버 quest_sets 표, 화면은 ui/windows/content/sets.py, 글자는 view/sets_admin.py)
+WINDOW_TABS = tuple(TABS) + (PET_TAB, SET_TAB)          # 창의 탭 순서 (콘텐츠 다섯 + 펫 + 도전과제)
+WINDOW_TAB_NAMES = TAB_NAMES + ["펫", "도전과제"]
 BUNDLED, SERVER, HIDDEN, PENDING = "내장", "서버", "숨김", "예약"
 
 NOT_ADMIN = "관리자만 쓸 수 있어요."
@@ -132,7 +134,7 @@ def size_text(n):
 
 def hint_text(tab):
     """창 맨 위 안내 글 (tab: WINDOW_TABS 의 하나)"""
-    return PET_HINT if tab == PET_TAB else HINT
+    return {PET_TAB: PET_HINT, SET_TAB: SET_HINT}.get(tab, HINT)
 
 
 def kind_name(kind):
