@@ -398,8 +398,13 @@ def slot_rule(kind, slot):
     if kind == "frame":
         return frame_rule()
     if slot == "normal":
-        return f"PNG, 세로 {C.NORMAL_H}px · 가로 {C.NORMAL_W}px의 배수 (프레임을 가로로 이어 붙임)"
-    return f"PNG, 세로 {C.MINI_H}px · 가로 {C.MINI_W}px의 배수 (프레임을 가로로 이어 붙임)"
+        return sheet_rule(C.NORMAL_W, C.NORMAL_H)
+    return sheet_rule(C.MINI_W, C.MINI_H)
+
+
+def sheet_rule(w, h):
+    """스킨·효과 시트 칸 안내: 프레임 크기와 이어 붙이는 순서 (이슈 #265: 여러 줄)"""
+    return f"PNG, 프레임 {w}×{h}px를 가로로 이어 붙임 (길면 여러 줄, 빈칸 없이 왼쪽 위부터)"
 
 
 def frame_rule():
