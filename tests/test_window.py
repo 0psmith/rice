@@ -14,6 +14,7 @@ os.environ["APPDATA"] = _TMP.name               # store 를 처음 import 하는
 os.environ["SSALMEOK_SUPABASE_URL"] = "http://127.0.0.1:9"     # 창이 만드는 온라인 기능이 진짜 서버에 닿지 않게 (닫힌 주소)
 
 from PySide6.QtCore import QEvent, QObject, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QWidget  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
@@ -160,7 +161,16 @@ class SmokeTest(WindowCase):
             win.shop_win.select_tab(i)
             APP.processEvents()
         win.ctl.preview("skin", "pink")
-        win.ctl.end_preview()
+        sw = win.shop_win                               # 알림 줄: 이름과 남은 초, 시간이 다 되면 숨음 (이슈 #264)
+        self.assertTrue(sw.banner.isVisible())
+        self.assertEqual(sw.banner_lbl.text(), "미리보기 중 (15초): 벚꽃 분홍")
+        win.ctl.pv_timer.start(2500)
+        sw.update_banner()
+        self.assertIn("(3초)", sw.banner_lbl.text())
+        win.ctl.pv_timer.start(1)
+        QTest.qWait(50)
+        self.assertEqual(win.ctl.look_ids()[0], win.game.farm["skin"])
+        self.assertFalse(sw.banner.isVisible() or sw.banner_tick.isActive())
 
         win.open_gacha()
         g = win.gacha_win
