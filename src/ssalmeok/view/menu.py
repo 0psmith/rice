@@ -1,6 +1,6 @@
 """대메뉴 목록 (Qt 없음). 기본 화면 상단의 대메뉴 버튼을 누르면 펼쳐지는 판(ui/main/menu_panel.py)과
-우클릭 메뉴의 '대메뉴 >'(ui/main_window.py)가 같은 목록·순서·막힘 규칙을 씁니다.
-항목마다 id(창 여는 동작의 이름, MainWindow.menu_actions 의 키), 이름(말풍선·메뉴 글자), 그림(images/btn_<그림>.png),
+우클릭 메뉴의 '메뉴 >'(ui/main_window.py)가 같은 목록·순서·막힘 규칙을 씁니다.
+항목마다 id(창 여는 동작의 이름, MainWindow.menu_actions 의 키), 이름(말풍선·메뉴 글자), 그림(판은 images/btn_<그림>.png, 우클릭 메뉴는 icon_<그림>.png),
 준비됐는지(ready)와 온라인 기능인지(online)를 적습니다. 새 창이 생기면 그 항목의 ready 를 켜고 동작만 이으면 됩니다."""
 
 SOON = "준비 중"                     # 아직 만들지 않은 항목 표시

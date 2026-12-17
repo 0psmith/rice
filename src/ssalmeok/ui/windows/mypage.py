@@ -1,7 +1,8 @@
 """쌀먹 Qt - 마이페이지 창 (대메뉴 > 마이페이지, 이슈 #156). 틀은 ui.widgets.popup.PopupWindow.
-탭: 내 농장 / 내동물 / 도감 / 친구 (MYPAGE_TABS). 탭마다 스크롤 목록이 따로 있고(QStackedWidget), 처음 보일 때 만들고
+탭: 내 농장 / 내동물 / 효과 / 도감 / 친구 (MYPAGE_TABS). 탭마다 스크롤 목록이 따로 있고(QStackedWidget), 처음 보일 때 만들고
 바뀜(changed)이 그 탭에 상관있을 때만 다시 만듭니다 (안 보이는 탭은 표시만 해 두었다가 열 때).
 - 내동물: 예전 뽑기 창 '내 동물' 탭 (ui/windows/mypage_animals.py, 이슈 #158)
+- 효과: 가진 효과 켜고 끄기. 예전 설정 창 '효과' 탭 (ui/windows/mypage_effects.py, 이슈 #263)
 - 도감: 작물 / 배경 / 동물 / 효과 칸 (ui/windows/mypage_dex.py, 이슈 #157)
 - 친구: 예전 친구·순위 창 '친구' 탭 (ui/windows/friends.py, 이슈 #158)
 계정 창은 설정 > 일반의 '계정' 구역에서 엽니다(이슈 #208). MainWindow.open_mypage(tab) 로 탭을 골라 엽니다.
@@ -33,13 +34,15 @@ from ssalmeok.ui.windows.farm_card import FarmCard, animal_still
 from ssalmeok.ui.windows.friends import FriendsTab
 from ssalmeok.ui.windows.mypage_animals import MyAnimalsTab
 from ssalmeok.ui.windows.mypage_dex import CollectionTab
+from ssalmeok.ui.windows.mypage_effects import EffectsTab
 from ssalmeok.view.mypage import (ANIMAL_NONE, CROP_NONE, FRAME_HEAD, FRAME_NONE, LOAD_FAIL_NOTE, LOGIN_NOTE,
                                   NEED_PROFILE_NOTE, OFFLINE_NOTE, OLD_SERVER_NOTE, SAVED_NOTE, ZONE_EMPTY, animal_head,
                                   crop_label, crop_tip, empty_pick, farm_title, fit_pick, frame_name, level_text, max_crops,
                                   my_stats, owned_animals, owned_frames, same_pick, toggle_animal, toggle_crop, toggle_frame)
 from ssalmeok.view.online import animal_name
 
-FARM_TAB, ANIMALS_TAB, DEX_TAB, FRIENDS_TAB = (MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "도감", "친구"))
+FARM_TAB, ANIMALS_TAB, EFFECTS_TAB, DEX_TAB, FRIENDS_TAB = (
+    MYPAGE_TABS.index(n) for n in ("내 농장", "내동물", "효과", "도감", "친구"))
 FARM_KINDS = frozenset({"online", "money", "crops", "animals", "cosmetics"})     # 내 농장 탭을 다시 그릴 바뀜
 
 
@@ -68,7 +71,7 @@ class PickBox(ClickCard):
 
 
 class MyPageWindow(RowsMixin, PopupWindow):
-    KINDS = FARM_KINDS                      # 내동물·도감·친구 탭이 보는 바뀜도 이 안에 있음
+    KINDS = FARM_KINDS                      # 내동물·효과·도감·친구 탭이 보는 바뀜도 이 안에 있음
 
     def __init__(self, win):
         super().__init__(win, "마이페이지", "mypagewin")
@@ -96,8 +99,8 @@ class MyPageWindow(RowsMixin, PopupWindow):
             self.stack.addWidget(sc)
         self.scroll = self.scrolls[self.tab]
         self.outer.addWidget(self.stack)
-        self.pages = {ANIMALS_TAB: MyAnimalsTab(self, ANIMALS_TAB), DEX_TAB: CollectionTab(self, DEX_TAB),
-                      FRIENDS_TAB: FriendsTab(self, FRIENDS_TAB)}
+        self.pages = {ANIMALS_TAB: MyAnimalsTab(self, ANIMALS_TAB), EFFECTS_TAB: EffectsTab(self, EFFECTS_TAB),
+                      DEX_TAB: CollectionTab(self, DEX_TAB), FRIENDS_TAB: FriendsTab(self, FRIENDS_TAB)}
         self.animals_tab, self.dex_tab, self.friends_tab = (self.pages[t] for t in (ANIMALS_TAB, DEX_TAB, FRIENDS_TAB))
         self.stale = set(range(len(MYPAGE_TABS)))  # 다음에 보일 때 다시 만들 탭 (아직 안 만든 탭 포함)
         self.style_tabs()

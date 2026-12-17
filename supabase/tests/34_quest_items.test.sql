@@ -175,7 +175,7 @@ reset role;
 -- ---------- 관리 설정: items ----------
 select set_config('request.jwt.claims', '{"sub":"a3400000-0000-0000-0000-0000000000ad","role":"authenticated"}', true);
 set local role authenticated;
-select set_config('q.cur', public.quest_config()::text, true);
+select set_config('q.cur', (public.quest_config() - 'sets')::text, true);
 select set_config('q.bad', jsonb_set(current_setting('q.cur')::jsonb, '{achievements,1,items}',
                                      '[{"kind": "font", "id": "x", "n": 1}]')::text, true);
 select throws_ok($$ select public.admin_set_quests(current_setting('q.bad')::jsonb) $$, 'P0001', 'quest_config_invalid',

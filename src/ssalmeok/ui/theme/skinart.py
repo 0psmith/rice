@@ -1,7 +1,7 @@
 """쌀먹 Qt - 스킨 배경 그림. skins 폴더의 시트(프레임을 가로로 이어 붙인 그림)를 읽어 창 크기에 맞춰 줍니다.
   skins 폴더의 <스킨id>_normal_sheet.png : 기본 화면 (프레임 1008 x 400 비율) / <스킨id>_mini_sheet.png : 미니 화면 (216 x 216)
-프레임 수는 시트의 가로/세로 비율로 자동 계산합니다. 맞춤: 비율 유지 + 넘치는 부분은 가운데 기준으로 자름.
-파일이 없거나 못 읽으면 그 화면은 단색 배경입니다. 순수 계산(frame_count, cover_rect)은 화면 없이 테스트할 수 있습니다.
+프레임이 많으면 여러 줄이어도 되고, 프레임 수는 시트 크기로 자동 계산합니다 (core.content.sheet_grid). 맞춤: 비율 유지 + 넘치는 부분은 가운데 기준으로 자름.
+파일이 없거나 못 읽으면 그 화면은 단색 배경입니다. 순수 계산(cover_rect)은 화면 없이 테스트할 수 있습니다.
 창 크기로 맞춘 프레임은 캐시해 둡니다. 기본 화면 그림 하나가 10MB가 넘어서, 오래 안 쓴 것부터 지우는 LRU로 크기를 묶고
 지금 그리는 그림(pin으로 알려 준 것)은 지우지 않습니다.
 시트 파일은 core.content.file_of 가 찾습니다 (내장 resources/ 또는 받아 둔 서버 콘텐츠). 서버 콘텐츠가 바뀌면 ART.clear()."""
@@ -12,17 +12,10 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
 from ssalmeok.core import content
-from ssalmeok.ui.theme.consts import ART_CACHE_BYTES, ART_MINI_ASPECT, ART_NORMAL_ASPECT, EFFECT_DIR, SKIN_DIR
+from ssalmeok.ui.theme.consts import ART_CACHE_BYTES, EFFECT_DIR, SKIN_DIR
 
 KINDS = ("normal", "mini")
-KIND_ASPECT = {"normal": ART_NORMAL_ASPECT, "mini": ART_MINI_ASPECT}
-
-
-def frame_count(w, h, aspect):
-    """시트(w x h)가 프레임 몇 장인지: 프레임 하나의 가로/세로 비율이 aspect 라고 보고 셉니다 (최소 1)."""
-    if w <= 0 or h <= 0 or aspect <= 0:
-        return 1
-    return max(1, round(w / (h * aspect)))
+KIND_FRAME = content.SHEET_FRAME         # 칸 -> 프레임 하나의 (너비, 높이)
 
 
 def cover_rect(fw, fh, tw, th):
@@ -116,7 +109,8 @@ class SkinArt:
                 if path:
                     size = QImageReader(path).size()
                     if size.isValid() and size.width() > 0 and size.height() > 0:
-                        n = frame_count(size.width(), size.height(), KIND_ASPECT[kind])
+                        cols, rows = content.sheet_grid(size.width(), size.height(), KIND_FRAME[kind])
+                        n = cols * rows
             except Exception:
                 n = 0
             self.counts[key] = n
@@ -162,11 +156,11 @@ class SkinArt:
             path = sheet_path(skin_id, kind, folder) if (tw > 0 and th > 0 and self.count(skin_id, kind, folder) > 0) else None
             img = QImage(path) if path else None
             if img is not None and not img.isNull():
-                n = frame_count(img.width(), img.height(), KIND_ASPECT[kind])
-                fw, fh = img.width() // n, img.height()
-                x, y, w, h = cover_rect(fw, fh, tw, th)
-                for i in range(n):
-                    part = img.copy(i * fw + x, y, w, h)
+                grid = content.sheet_grid(img.width(), img.height(), KIND_FRAME[kind])
+                for i in range(grid[0] * grid[1]):
+                    fx, fy, fw, fh = content.sheet_cell(img.width(), img.height(), grid, i)
+                    x, y, w, h = cover_rect(fw, fh, tw, th)
+                    part = img.copy(fx + x, fy + y, w, h)
                     if part.width() != tw or part.height() != th:
                         part = part.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
                     out.append(QPixmap.fromImage(part))
@@ -203,12 +197,12 @@ class SkinArt:
 
     @staticmethod
     def sources(skin_id, folder=SKIN_DIR, kinds=KINDS):
-        """첫 프레임을 찾아볼 시트 [(경로, 프레임 비율)] (kinds 순서, 파일이 있는 것만). 화면 쓰레드에서 (표를 읽음)"""
+        """첫 프레임을 찾아볼 시트 [(경로, 프레임 크기)] (kinds 순서, 파일이 있는 것만). 화면 쓰레드에서 (표를 읽음)"""
         out = []
         for kind in kinds:
             path = sheet_path(skin_id, kind, folder)
             if path and os.path.isfile(path):
-                out.append((path, KIND_ASPECT[kind]))
+                out.append((path, KIND_FRAME[kind]))
         return out
 
     def first_frame(self, skin_id, w, h, folder=SKIN_DIR, kinds=KINDS):

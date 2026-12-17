@@ -1,8 +1,9 @@
 """쌀먹 Qt - 콘텐츠 관리 창 (관리자·주인만 엶, 우클릭 → "콘텐츠 관리"). 설계: docs/plans/2026-12-04-서버-콘텐츠.md
-탭 여섯 개: 스킨 / 효과 / 글꼴 / 작물 / 테두리 / 펫. 앞의 다섯은 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기, 이름, 가격,
+탭 일곱 개: 스킨 / 효과 / 글꼴 / 작물 / 테두리 / 펫 / 도전과제. 앞의 다섯은 탭마다 목록(내장 + 서버, 숨긴 것 포함: 작은 미리보기, 이름, 가격,
 내장 / 서버 / 숨김 표시)과 [새로 만들기] / [고치기] → 편집기(editor.py).
 펫 탭은 예전 '펫 관리' 창의 화면(ui/windows/pets 의 PetTab: 목록(숨긴 펫 포함), 끌어다 놓는 편집기, 숨기기 / 다시 보이기)을
 서버 저장할 곳(net/pet_store.py 의 ServerPetStore)으로 그대로 넣었습니다. 처음 펫 탭을 열 때 만들고, 목록은 창을 열 때마다 새로 받습니다.
+도전과제 탭(sets.py 의 SetTab, 이슈 #262)은 정한 아이템을 모으면 보상을 주는 세트 도전과제입니다. 펫 탭처럼 처음 열 때 만듭니다.
 
 - 서버 목록은 창을 열 때, [새로 고침], 저장·숨기기 뒤에 ServerContentStore.list 로 한 번에 받습니다 (모든 종류, 미리보기 파일은
   자동 확인과 같은 content/ 캐시에). 받기 전이나 못 받았을 때는 지금 쓰는 표(내장 + 마지막으로 받은 것)를 보여 줍니다.
@@ -25,6 +26,7 @@ from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.windows.content.editor import ContentEditor
 from ssalmeok.ui.windows.content.previews import frame_fit, image_fit, sheet_thumb, skin_thumb
+from ssalmeok.ui.windows.content.sets import BUSY_KEYS as SET_BUSY, SetTab
 from ssalmeok.ui.windows.pets.editor import PetTab
 from ssalmeok.ui.windows.pets.window import pets_css
 from ssalmeok.view import content_admin as A
@@ -53,6 +55,7 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         self._allowed = None
         self.row_widgets = {}           # 지금 탭의 id -> 줄 위젯 (테스트용)
         self.pets = None                # 펫 탭 (PetTab, 처음 펫 탭을 열 때 만듦)
+        self.sets = None                # 도전과제 탭 (SetTab, 처음 열 때 만듦)
         self.tab_btns = self.make_tabs(A.WINDOW_TAB_NAMES, self.select_tab, CONTENT_W)
         body = clear(QWidget())
         bl = QVBoxLayout(body)
@@ -140,6 +143,16 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
             self.stack.addWidget(self.pets)
         return self.pets
 
+    def on_set_tab(self):
+        return self.kind == A.SET_TAB
+
+    def set_tab(self):
+        """도전과제 탭 화면 (없으면 만듦)"""
+        if self.sets is None:
+            self.sets = SetTab(self)
+            self.stack.addWidget(self.sets)
+        return self.sets
+
     def pets_busy(self):
         return self.pets is not None and bool(self.pets.busy)
 
@@ -171,6 +184,8 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
                 self.stack.setCurrentWidget(self.list_page)
             if self.pets is not None:
                 self.pets.set_store(self.pet_store())       # 고치던 펫은 버리고, 목록은 다음에 새로 받음
+            if self.sets is not None:
+                self.sets.reset()
 
     def store(self):
         """서버 저장소 (그때그때 지금 로그인으로 만듦)"""
@@ -178,7 +193,7 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
 
     def busy(self):
         """서버에 저장·숨기기를 하는 중 (펫 탭 포함): 그동안 탭을 바꾸지 않음"""
-        return bool(self.loading & {"save", "status"}) or self.pets_busy()
+        return bool(self.loading & ({"save", "status"} | SET_BUSY)) or self.pets_busy()
 
     def editing(self):
         return self.stack.currentWidget() is self.editor
@@ -206,7 +221,9 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         busy = self.busy()
         self.new_btn.setEnabled(not busy and self.allowed())
         self.reload_btn.setEnabled(not busy and "list" not in self.loading and self.allowed())
-        if self.editing():
+        if self.sets is not None and self.stack.currentWidget() is self.sets:
+            self.sets.sync()
+        elif self.editing():
             self.editor.recheck()
         elif self.stack.currentWidget() is self.list_page and not modal_active():
             self.render_list()
@@ -218,6 +235,8 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
             self.load()
         if self.pets is not None:
             self.pets.mark_stale()
+        if self.sets is not None:
+            self.sets.mark_stale()
         self.refresh()
 
     def load(self):
@@ -297,6 +316,11 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
             self.stack.setCurrentWidget(pets)
             pets.refresh()                                  # 목록이 오래됐으면 (창을 연 뒤 처음) 서버에서 받음
             return
+        if self.on_set_tab() and self.allowed():
+            sets = self.set_tab()
+            self.stack.setCurrentWidget(sets)
+            sets.show_list()
+            return
         self.stack.setCurrentWidget(self.list_page)
         self.render_list(keep=0)
 
@@ -350,6 +374,14 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
                 return
             self.leave_pet_editor()                         # 권한이 빠짐: 안내만
             self.stack.setCurrentWidget(self.list_page)
+        if self.on_set_tab():
+            if self.allowed():
+                self._allowed = True
+                sets = self.set_tab()
+                self.stack.setCurrentWidget(sets)
+                sets.refresh()
+                return
+            self.stack.setCurrentWidget(self.list_page)
         if self.editing():
             if self.allowed():
                 self.editor.recheck()
@@ -371,8 +403,8 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
             self.count.setText("")
             ml, _ = self.card(lay)
             self.text_block(ml, A.NOT_ADMIN, A.NOT_ADMIN_DESC)
-        elif kind == A.PET_TAB:
-            self.count.setText("")                          # 펫 목록은 펫 탭 화면(PetTab)이 그림
+        elif kind in (A.PET_TAB, A.SET_TAB):
+            self.count.setText("")                          # 목록은 그 탭의 화면(PetTab·SetTab)이 그림
         else:
             rows = self.rows_of(kind)
             self.count.setText(A.count_text(kind, rows))
@@ -472,4 +504,6 @@ class ContentAdminWindow(RowsMixin, PopupWindow):
         if self.editing() and not self.busy():
             self.stack.setCurrentWidget(self.list_page)       # 고치던 것은 버림 (다시 열면 목록부터)
         self.leave_pet_editor()
+        if self.sets is not None and not self.busy():
+            self.sets.setCurrentWidget(self.sets.page)
         super().closeEvent(e)

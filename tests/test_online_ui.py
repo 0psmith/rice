@@ -250,11 +250,11 @@ class AccountWindowTest(OnlineUICase):
 class TopBarAndMenuTest(OnlineUICase):
     @staticmethod
     def menu_texts(win):
-        """우클릭 메뉴 글자 (대메뉴 > 안의 글자도 같이)"""
+        """우클릭 메뉴 글자 (메뉴 > 안의 글자도 같이)"""
         out = []
         for a in win.build_menu().actions():
             out.append(a.text())
-            if a.text() == "대메뉴":
+            if a.text() == "메뉴":
                 out += [b.text() for b in a.menu().actions()]
         return out
 

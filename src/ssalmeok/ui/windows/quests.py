@@ -5,19 +5,28 @@
   받을 것이 없거나 받는 중이면 흐리게)가 늘 같은 자리에 있어 받는 동안 줄이 흔들리지 않음 (이슈 #200).
 - 로그인하지 않았으면 진행도는 그대로 보이고 [수령] 대신 [로그인] (계정 창). 받은 결과·받지 못한 까닭은 맨 위 고정 줄(줄이 없는 탭은 맨 위 안내 줄).
 - 같이 치는 기기에서도 [수령]은 눌리고, 누르면 Controller.blocked_now 가 [여기를 주 기기로] 상자를 띄웁니다 (우편함과 같음).
+- 세트 도전과제(이슈 #262, 도전과제 탭 맨 위): '무릉도원 모으기 (6/9)', 아래에 모을 것 요약과 [아이템 보기]. 누르면 줄 아래에 아이템 칸이
+  펼쳐짐 (가진 것은 강조 테두리, 없는 것은 흐린 그림, 말풍선에 얻는 곳). 펼친 것은 창이 켜 있는 동안 기억합니다.
 받은 기록 읽기·받기는 모두 ctl.quest (ui/quest.py 의 QuestService), 글자는 view/quests.py. 창을 열 때마다 받은 기록을 다시 읽습니다."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
-from ssalmeok.ui.theme.consts import QUEST_LIST_H, QUEST_TABS
-from ssalmeok.ui.widgets.common import MoneyBox, button, clear, label
+from ssalmeok.core.balance.cosmetics import SKIN_BY_ID
+from ssalmeok.ui.main.animals import AnimalStills
+from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLL_IMG, QUEST_LIST_H, QUEST_TABS
+from ssalmeok.ui.theme.style import skin_colors
+from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.widgets.spinner import ThumbSlot
+from ssalmeok.ui.windows.content.previews import skin_thumb
+from ssalmeok.ui.windows.mypage_dex import item_picture
 from ssalmeok.view import quests as V
 
 DAILY_TAB = QUEST_TABS.index("일일")
 WEEKLY_TAB = QUEST_TABS.index("주간")
 ACH_TAB = QUEST_TABS.index("도전과제")
+SET_REWARD_W = 150                                  # 세트 줄의 보상 글 최대 폭
 
 
 class QuestWindow(RowsMixin, PopupWindow):
@@ -28,6 +37,8 @@ class QuestWindow(RowsMixin, PopupWindow):
         self.quest = self.ctl.start_quest()
         self.quest.changed.connect(self.refresh_list)
         self.tab = DAILY_TAB
+        self.opened = set()                         # 아이템을 펼친 세트 도전과제 id (창이 켜 있는 동안만)
+        self.stills = AnimalStills(win.assets)
         self.head_lay.setContentsMargins(14, 12, 10, 8)
         self.gem_box = MoneyBox("gem", "gem")
         self.add_head_widget(self.gem_box)
@@ -58,11 +69,20 @@ class QuestWindow(RowsMixin, PopupWindow):
         self.refresh_list()
 
     def on_changed(self, kinds):
+        if "all" in kinds:                          # 콘텐츠·동물 표가 바뀜: 이름·그림을 다시
+            self.stills.clear()
+            self._shown = None
+        self.refresh_list()
+
+    def toggle_set(self, sid):
+        """세트 줄의 [아이템 보기] / [접기]"""
+        self.opened ^= {sid}
         self.refresh_list()
 
     # ----- 그리기 -----
     def view(self):
-        """지금 보일 내용 (같으면 다시 만들지 않음): (탭, 위 안내, 받은 결과 안내, 받는 중, 로그인 버튼을 보일지, 줄들, 보석)"""
+        """지금 보일 내용 (같으면 다시 만들지 않음): (탭, 위 안내, 받은 결과 안내, 받는 중, 로그인 버튼을 보일지, 줄들, 보석,
+        세트 {id: (모을 것 요약, 펼쳤으면 ((종류, id, 가졌는지), ...) 아니면 None)})"""
         q = self.quest
         if not q.logged_in():
             note = V.LOGIN_HINT
@@ -76,7 +96,13 @@ class QuestWindow(RowsMixin, PopupWindow):
             note = ""
         daily, ach = q.lines()
         rows = () if self.tab == WEEKLY_TAB else tuple(daily if self.tab == DAILY_TAB else ach)
-        return (self.tab, note, q.notice, q.busy, q.can_login() and not q.logged_in(), rows, self.game.gems)
+        sets = {}
+        for line in q.cfg.get("sets", []) if self.tab == ACH_TAB else []:
+            cells = None
+            if line["id"] in self.opened:
+                cells = tuple((it["kind"], it["id"], it["owned"]) for it in q.set_need(line["id"]))
+            sets[line["id"]] = (V.need_text(line["need"], line["count"]), cells)
+        return (self.tab, note, q.notice, q.busy, q.can_login() and not q.logged_in(), rows, self.game.gems, sets)
 
     def refresh_list(self):
         """보일 내용이 바뀌었을 때만 목록을 다시 만듦 (키를 칠 때마다 오는 money 바뀜에 버튼을 새로 만들면 [수령]이 눌리지 않음, 이슈 #98)"""
@@ -89,7 +115,7 @@ class QuestWindow(RowsMixin, PopupWindow):
         if view == getattr(self, "_shown", None):
             return
         self._shown = view
-        tab, note, notice, busy, login, rows, _gems = view
+        tab, note, notice, busy, login, rows, _gems, sets = view
         self._heights = self.heights()
         content = QWidget()
         lay = QVBoxLayout(content)
@@ -115,7 +141,10 @@ class QuestWindow(RowsMixin, PopupWindow):
         else:
             self.action_bar(lay, notice, busy, V.total_ready(rows) > 0)
             for row in rows:
-                self.add_row(lay, row, busy)
+                desc, cells = sets.get(row[0], (None, None)) if tab == ACH_TAB else (None, None)
+                self.add_row(lay, row, busy, desc, cells is not None)
+                if cells:
+                    self.add_cells(lay, cells)
             text(V.DAILY_HINT if tab == DAILY_TAB else V.ACH_HINT, "tiny")
         lay.addStretch(1)
         self.swap(self.scroll, content)
@@ -156,10 +185,57 @@ class QuestWindow(RowsMixin, PopupWindow):
         lines = [measure(label("가", obj), two_lines) for obj in ("lsub", "lhot")]
         return max(lines + [btn]), btn
 
-    def add_row(self, lay, row, busy):
+    def add_cells(self, lay, cells):
+        """펼친 세트의 아이템 칸들 (도감 칸과 같은 모양). 없는 것도 무엇인지 보이게 그림을 흐리게만 함"""
+        fr = QFrame()
+        fr.setObjectName("shoprow")
+        grid = QGridLayout(fr)
+        grid.setContentsMargins(8, 10, 8, 10)
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(8)
+        for i, (kind, iid, owned) in enumerate(cells):
+            grid.addWidget(self.need_cell(kind, iid, owned), i // COLL_COLS, i % COLL_COLS, Qt.AlignTop | Qt.AlignHCenter)
+        for col in range(COLL_COLS):
+            grid.setColumnStretch(col, 1)
+        lay.addWidget(fr)
+
+    def need_cell(self, kind, iid, owned):
+        name, tip = V.need_cell({"kind": kind, "id": iid, "owned": owned})
+        holder = clear(QWidget())
+        vl = QVBoxLayout(holder)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(2)
+        box = ClickCard("dexbox", None, clickable=False)
+        box.setProperty("on", "true" if owned else "false")
+        box.setFixedSize(COLL_BOX, COLL_BOX)
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        pic = clear(ThumbSlot(COLL_IMG, COLL_IMG))
+        pm = item_picture(self.stills, kind, iid, pic.done)
+        if pm is None and kind == "skin" and iid in SKIN_BY_ID:     # 배경 그림이 없는 색상 스킨: 색으로 그린 작은 화면
+            pm = skin_thumb(skin_colors(iid), None, COLL_IMG, COLL_IMG)
+        pic.fill(pm)
+        if not owned:
+            dim = QGraphicsOpacityEffect(pic)
+            dim.setOpacity(0.35)
+            pic.setGraphicsEffect(dim)
+        bl.addWidget(pic, 0, Qt.AlignCenter)
+        set_tip(box, tip)
+        vl.addWidget(box, 0, Qt.AlignHCenter)
+        text = label(name, "dexname" if owned else "rdesc", Qt.AlignCenter)
+        text.setFixedWidth(COLL_BOX)                # 긴 이름도 칸 폭을 넘지 않게 (말풍선에 전체)
+        vl.addWidget(text, 0, Qt.AlignHCenter)
+        return holder
+
+    def add_row(self, lay, row, busy, desc=None, opened=False):
+        """한 줄. desc 를 주면 세트 줄: 제목 아래에 모을 것 요약과 [아이템 보기]/[접기]"""
         qid, title, reward, state = row
         ml, rl = self.card(lay)
-        self.text_block(ml, title, None)
+        self.text_block(ml, title, desc)
+        if desc is not None:
+            b = button(V.SET_CLOSE if opened else V.SET_OPEN, "ghost", lambda _=False, i=qid: self.toggle_set(i))
+            b.setProperty("set_id", qid)
+            ml.addWidget(b, 0, Qt.AlignLeft)
         box = clear(QWidget())
         hl = QHBoxLayout(box)
         hl.setContentsMargins(0, 0, 0, 0)
@@ -176,7 +252,11 @@ class QuestWindow(RowsMixin, PopupWindow):
             b.setEnabled(state == V.READY and not busy)
             b.setProperty("quest_id", qid)
             hl.addWidget(b)
-        hl.addWidget(label(reward, "lsub"))
+        pay = label(reward, "lsub")
+        if desc is not None:                        # 세트는 보상 물건이 여럿일 수 있어 줄을 바꿈 (왼쪽 글이 눌리지 않게)
+            pay.setWordWrap(True)
+            pay.setFixedWidth(min(SET_REWARD_W, pay.sizeHint().width()))
+        hl.addWidget(pay)
         rl.addWidget(box, 0, Qt.AlignRight)
 
     # ----- 받기 -----

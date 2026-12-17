@@ -9,12 +9,13 @@ from unittest import mock
 
 from test_window import APP, WindowCase  # noqa: E402  (offscreen, 임시 APPDATA 와 저장 폴더)
 
-from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 
 from ssalmeok.ui import content_sync  # noqa: E402
 from ssalmeok.ui.theme import thumbs  # noqa: E402
 from ssalmeok.ui.theme.consts import SHOP_TABS, SKIN_DIR  # noqa: E402
-from ssalmeok.ui.theme.skinart import ART, KIND_ASPECT, SkinArt  # noqa: E402
+from ssalmeok.ui.theme.skinart import ART, KIND_FRAME, SkinArt  # noqa: E402
+from ssalmeok.ui.windows.content import previews  # noqa: E402
 from ssalmeok.ui.widgets.spinner import Spinner, ThumbSlot  # noqa: E402
 
 from ssalmeok.core.farm import new_farm  # noqa: E402
@@ -39,7 +40,7 @@ class RenderTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.sheet = make_sheet(os.path.join(self.dir, "s_normal_sheet.png"), [(255, 0, 0), (0, 0, 255)])
         self.cache = os.path.join(self.dir, "thumbs")
-        self.src = [(self.sheet, KIND_ASPECT["normal"])]
+        self.src = [(self.sheet, KIND_FRAME["normal"])]
 
     def test_first_frame_and_disk_cache(self):
         img = thumbs.render(self.src, 80, 32, self.cache)
@@ -60,12 +61,12 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(len(os.listdir(self.cache)), 2)
 
     def test_missing_or_bad_sources(self):
-        self.assertIsNone(thumbs.render([(os.path.join(self.dir, "없음.png"), 1.0)], 10, 10, self.cache))
+        self.assertIsNone(thumbs.render([(os.path.join(self.dir, "없음.png"), (216, 216))], 10, 10, self.cache))
         bad = os.path.join(self.dir, "bad.png")
         with open(bad, "wb") as f:
             f.write(b"not a png")
-        self.assertIsNone(thumbs.render([(bad, 1.0)], 10, 10, self.cache))
-        img = thumbs.render([(bad, 1.0)] + self.src, 80, 32, self.cache)  # 읽히는 다음 시트
+        self.assertIsNone(thumbs.render([(bad, (216, 216))], 10, 10, self.cache))
+        img = thumbs.render([(bad, (216, 216))] + self.src, 80, 32, self.cache)  # 읽히는 다음 시트
         self.assertEqual(img.pixelColor(1, 1).red(), 255)
         self.assertIsNone(thumbs.render(self.src, 0, 10, self.cache))
 
@@ -77,21 +78,39 @@ class RenderTest(unittest.TestCase):
 
     def test_thumb_frame_picks_nth_frame(self):
         sheet = make_sheet(os.path.join(self.dir, "t_normal_sheet.png"), [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
-        src = [(sheet, KIND_ASPECT["normal"])]
+        src = [(sheet, KIND_FRAME["normal"])]
         for frame, want in ((1, "red"), (2, "green"), (3, "blue")):
             img = thumbs.render(src, 80, 32, self.cache, frame)
             self.assertEqual(getattr(img.pixelColor(40, 16), want)(), 255, frame)
 
+    def test_grid_sheet_order(self):
+        """여러 줄 시트(이슈 #265): 썸네일·관리 창 미리보기·화면 프레임이 모두 왼쪽 위부터 줄 순서로"""
+        colors = [(10, 0, 0), (60, 0, 0), (110, 0, 0), (160, 0, 0), (210, 0, 0), (250, 0, 0)]
+        img = QImage(216 * 3, 216 * 2, QImage.Format_ARGB32)
+        p = QPainter(img)
+        for i, c in enumerate(colors):
+            p.fillRect((i % 3) * 216, (i // 3) * 216, 216, 216, QColor(*c))
+        p.end()
+        sheet = os.path.join(self.dir, "g_mini_sheet.png")
+        self.assertTrue(img.save(sheet, "PNG"))
+        want = [c[0] for c in colors]
+        self.assertEqual([thumbs.render([(sheet, KIND_FRAME["mini"])], 40, 40, None, n + 1).pixelColor(20, 20).red()
+                          for n in range(6)], want)
+        self.assertEqual([previews.first_frame(sheet, "mini", n + 1).pixelColor(5, 5).red() for n in range(6)], want)
+        with mock.patch("ssalmeok.ui.theme.skinart.sheet_path", return_value=sheet):
+            frames = SkinArt().frames("g", "mini", 216, 216)
+        self.assertEqual([f.toImage().pixelColor(5, 5).red() for f in frames], want)
+
     def test_thumb_frame_clamped_to_last(self):
         sheet = make_sheet(os.path.join(self.dir, "t_normal_sheet.png"), [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
-        img = thumbs.render([(sheet, KIND_ASPECT["normal"])], 80, 32, self.cache, 99)
+        img = thumbs.render([(sheet, KIND_FRAME["normal"])], 80, 32, self.cache, 99)
         self.assertEqual(img.pixelColor(40, 16).blue(), 255)                   # 시트보다 크면 마지막 프레임
-        self.assertEqual(thumbs.render([(sheet, KIND_ASPECT["normal"])], 80, 32, self.cache, 0).pixelColor(40, 16).red(), 255)
+        self.assertEqual(thumbs.render([(sheet, KIND_FRAME["normal"])], 80, 32, self.cache, 0).pixelColor(40, 16).red(), 255)
 
     def test_disk_name_includes_frame(self):
-        a = thumbs.disk_name(self.sheet, 2.52, 80, 32, 1)
-        self.assertNotEqual(a, thumbs.disk_name(self.sheet, 2.52, 80, 32, 2))
-        self.assertEqual(a, thumbs.disk_name(self.sheet, 2.52, 80, 32))        # 기본은 첫 프레임
+        a = thumbs.disk_name(self.sheet, KIND_FRAME["normal"], 80, 32, 1)
+        self.assertNotEqual(a, thumbs.disk_name(self.sheet, KIND_FRAME["normal"], 80, 32, 2))
+        self.assertEqual(a, thumbs.disk_name(self.sheet, KIND_FRAME["normal"], 80, 32))        # 기본은 첫 프레임
         thumbs.render(self.src, 80, 32, self.cache, 1)
         thumbs.render(self.src, 80, 32, self.cache, 2)
         self.assertEqual(len(os.listdir(self.cache)), 2)                       # 프레임마다 따로 캐시

@@ -310,6 +310,8 @@ QListWidget#nickpop::item {{ padding: 5px 8px; border-radius: 4px; background: t
 QListWidget#nickpop::item:hover, QListWidget#nickpop::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
 QMenu {{ background: {c['PANEL']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 5px 22px; background: transparent; }}
+QMenu#iconmenu::item {{ padding: 5px 22px 5px 8px; }}
+QMenu#iconmenu::icon {{ padding-left: 8px; }}
 QMenu::item:selected {{ background: {c['HOT']}; color: {c['ON_HOT']}; }}
 QMenu::item:disabled {{ color: {c['SUB']}; }}
 QMenu::separator {{ height: 1px; background: {c['LINE']}; margin: 4px 8px; }}

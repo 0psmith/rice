@@ -5,7 +5,7 @@
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QMovie, QPixmap
+from PySide6.QtGui import QIcon, QMovie, QPixmap
 
 from ssalmeok.core import content
 from ssalmeok.paths import resource_path
@@ -14,6 +14,8 @@ from ssalmeok.ui.theme.consts import FIRE_GIF, IMG_DIR, MOUSE_GIF
 _pixmaps = {}
 _crops = {}             # (파일 경로, 크기) -> QPixmap 또는 None
 _movies = {}
+_icons = {}
+ICON_SIZES = (16, 20, 24, 28, 32, 40, 48, 64)      # 우클릭 메뉴 그림: 화면 배율 100~400% 의 실제 점 수
 _frames = {}            # (파일 경로, 고친 시각, 가로, 세로, 비율 유지) -> QPixmap 또는 None
 
 
@@ -70,6 +72,19 @@ def get_pixmap(fname, size):
     pm = _load(resource_path(os.path.join(IMG_DIR, fname + ".png")), size)
     _pixmaps[key] = pm
     return pm
+
+
+def menu_icon(name):
+    """메뉴 글자 왼쪽 그림 (images/icon_<이름>.png). QIcon 은 작은 그림을 키우지 않고 큰 그림은 흐리게 줄이므로
+    배율마다 쓸 크기를 도트 그대로 미리 넣습니다. 그림이 없으면 빈 아이콘"""
+    if name not in _icons:
+        icon = QIcon()
+        for size in ICON_SIZES:
+            pm = get_pixmap("icon_" + name, size)
+            if pm is not None:
+                icon.addPixmap(pm)
+        _icons[name] = icon
+    return _icons[name]
 
 
 def crop_pixmap(crop_name, stage, size):

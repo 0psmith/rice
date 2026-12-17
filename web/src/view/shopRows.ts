@@ -271,8 +271,8 @@ export function shopEntries(game: Game, hasArt: (sid: string) => boolean): ShopE
   for (const e of t.listed('effect', game.ownedIds('effect'))) {
     const [rp, left] = rentOf('effect', e.id)
     const tag = rp ? rentTag(rp) : ''
-    if (effectOwned(farm, e.id)) row(e.data.name, '설정의 효과 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
-    else if (left > 0) row(e.data.name, rentDesc(left, '설정의 효과 탭에서 켜고 끌 수 있어요'), 'effect', e.id, { tag, rent: rp })
+    if (effectOwned(farm, e.id)) row(e.data.name, '마이페이지의 효과 탭에서 켜고 끌 수 있어요', 'effect_have', e.id, { note: '구매 완료' })
+    else if (left > 0) row(e.data.name, rentDesc(left, '마이페이지의 효과 탭에서 켜고 끌 수 있어요'), 'effect', e.id, { tag, rent: rp })
     else row(e.data.name, '화면 위에 움직이는 효과가 겹쳐요 (기본·미니 화면 모두)', 'effect', e.id, { tag, rent: rp })
   }
   out.push(['header', 'font', '글꼴'])
