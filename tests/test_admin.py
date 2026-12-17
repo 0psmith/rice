@@ -814,7 +814,7 @@ class ViewArcadeTest(unittest.TestCase):
 
     def test_arcade_keys_per_game(self):
         self.assertEqual([k for k in A.arcade_keys() if "." in k],
-                         ["word_rain.max_lps", "word_rain.stage_words", "whack.max_cps"])
+                         ["word_rain.max_lps", "word_rain.stage_words", "whack.max_cps", "night_farm.max_kps"])
 
     def test_max_cps_range(self):
         self.assertEqual(len(A.arcade_problems({"games": {"whack": {"max_cps": 31}}})), 1)

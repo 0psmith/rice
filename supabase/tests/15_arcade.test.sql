@@ -42,12 +42,12 @@ update public.profiles set public_rank = false where user_id = 'e1500000-0000-00
 -- ---------- 설정과 권한 ----------
 select is((select value::jsonb from public.app_config where key = 'arcade'),
           '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}}}'::jsonb,
           '마이그레이션이 기본 설정을 넣음 (판 보석을 없애며 daily_cap 0)');
 set local role anon;
 select is(public.arcade_config(),
           '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}}}'::jsonb,
           '로그인 안 해도 설정을 읽음');
 select throws_ok($$ select public.arcade_start('word_rain') $$, '42501', null, '로그인 안 하면 판을 시작하지 못함');
 select throws_ok($$ select public.arcade_board('word_rain') $$, '42501', null, '로그인 안 하면 순위를 못 읽음');
@@ -322,7 +322,7 @@ select set_config('request.jwt.claims', '{"sub":"a1500000-0000-0000-0000-0000000
 set local role authenticated;
 select is(public.admin_arcade_config('{"gem_score": 400, "games": {"word_rain": {"max_lps": 12.5}}}'),
           '{"gem_score": 500, "daily_cap": 0, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 12.5, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}}}'::jsonb,
           '준 칸만 바꾸고 바뀐 설정 전체를 돌려줌 (gem_score 는 무시)');
 select is(public.admin_arcade_config('{"gem_score": 0}') ->> 'gem_score', '500', '판 보석 칸 gem_score 는 범위 밖이어도 무시');
 select is(public.admin_arcade_config('{"daily_cap": 25}') ->> 'daily_cap', '0', 'daily_cap 은 늘 0 (예전 관리 창이 되살리지 못함)');
@@ -345,7 +345,7 @@ update public.app_config set value = '{"gem_score": -1, "daily_cap": 5, "games":
 set local role anon;
 select is(public.arcade_config(),
           '{"gem_score": 500, "daily_cap": 5, "weekly_bonus": 50, "weekly_bonus_2": 30, "weekly_bonus_3": 15, "min_seconds": 10,
-            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}}}'::jsonb,
+            "games": {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}}}'::jsonb,
           '이상한 칸만 기본값');
 reset role;
 
