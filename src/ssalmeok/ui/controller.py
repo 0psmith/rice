@@ -22,12 +22,13 @@
 경고 애니메이션은 바뀌는 순간에만 시작하므로). 키를 누를 때와 tick()(0.1초마다)에서 확인합니다.
 기본 화면의 빨간 띠·작물 카드·상단 🔒, 미니 화면의 작은 띠는 ui/main/macro.py 와 각 화면이 그립니다."""
 import copy
+import math
 import os
 import time
 from collections import deque
 from contextlib import contextmanager
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Qt, Signal
 
 import ssalmeok.storage.save as store
 from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMALS
@@ -41,6 +42,7 @@ from ssalmeok.core.game import Game
 from ssalmeok.net.account import clean_nickname
 from ssalmeok.platform import autostart
 from ssalmeok.storage.save import load, merge_settings, save, write_export
+from ssalmeok.ui.theme.consts import PREVIEW_MS
 from ssalmeok.view.basket import FULL_NOTE
 from ssalmeok.view.cosmetics import PREVIEW_KINDS, can_preview, rent_end_note
 from ssalmeok.view.cards import CARD_CLEAR_KEY, LEGACY_KEY, card_clear, clean_card_clear
@@ -77,6 +79,10 @@ class Controller(QObject):
         self.game = game
         self.settings = settings                # 같은 dict를 끝까지 씀 (작업표시줄 동물·업데이트 쪽도 이 dict를 봄)
         self.pv = dict.fromkeys(PREVIEW_KINDS)  # 상점에서 미리보기 중인 스킨·글꼴·효과 (저장 안 함)
+        self.pv_timer = QTimer(self)            # 미리보기를 저절로 끝내는 타이머 (PREVIEW_MS, 이슈 #264)
+        self.pv_timer.setSingleShot(True)
+        self.pv_timer.setTimerType(Qt.PreciseTimer)
+        self.pv_timer.timeout.connect(self.end_preview)
         self.pet_pv = None                      # 펫 탭에서 기본 화면에 걸어 보는 펫 id (최대 1마리, 저장 안 함)
         self.unsaved = False
         self.pos_source = None                  # () -> (설정 키, [x, y]): 저장할 때 같이 적을 창 위치 (MainWindow가 정함)
@@ -502,13 +508,20 @@ class Controller(QObject):
         return True
 
     def preview(self, act, arg):
-        """안 산 스킨·글꼴·효과를 잠깐 입혀 봅니다. 저장하지 않고, 상점을 닫으면 원래대로 돌아옵니다."""
+        """안 산 스킨·글꼴·효과를 잠깐 입혀 봅니다. 저장하지 않고, 상점을 닫거나 PREVIEW_MS(15초)가 지나면 원래대로 돌아옵니다.
+        다른 것을 미리보기하면 시간을 처음부터 다시 셉니다 (같이 보던 것도 그때 함께 끝남)."""
         if not can_preview(self.game.farm, act, arg, self.game.wall()) or self.pv[act] == arg:
             return
         self.pv[act] = arg
+        self.pv_timer.start(PREVIEW_MS)
         self.changed.emit(frozenset({"cosmetics"}))
 
+    def preview_left(self):
+        """미리보기가 끝날 때까지 남은 초 (올림. 미리보기 중이 아니면 0)"""
+        return math.ceil(max(0, self.pv_timer.remainingTime()) / 1000) if any(self.pv.values()) else 0
+
     def end_preview(self):
+        self.pv_timer.stop()
         if not any(self.pv.values()):
             return
         self.pv = dict.fromkeys(PREVIEW_KINDS)

@@ -9,6 +9,7 @@ import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QAppli
 from test_window import APP, WindowCase
 from test_game import Clock, FakeRng
 
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QPushButton  # noqa: E402
 
 import ssalmeok.storage.save as store  # noqa: E402
@@ -17,7 +18,7 @@ from ssalmeok.core.balance.boosts import BOOSTS  # noqa: E402
 from ssalmeok.core.farm import clean_farm, give_animal, new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
 from ssalmeok.ui.controller import Controller  # noqa: E402
-from ssalmeok.ui.theme.consts import MYPAGE_TABS, SETTINGS_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import MYPAGE_TABS, PREVIEW_MS, SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.popup import modal  # noqa: E402
 from ssalmeok.ui.windows.gacha import PopPicture  # noqa: E402
 from ssalmeok.ui.windows.mypage_animals import DexBox  # noqa: E402
@@ -87,6 +88,29 @@ class ControllerTest(unittest.TestCase):
         self.check({"money", "cosmetics", "settings"})
         self.assertTrue(self.ctl.effect_on("snow"))
         self.assertIsNone(self.ctl.pv["effect"])
+
+    def test_preview_ends_after_time(self):
+        """미리보기는 PREVIEW_MS 뒤 저절로 끝나고, 다른 것을 미리보기하면 처음부터 다시 셈 (이슈 #264)"""
+        self.assertEqual(PREVIEW_MS, 15_000)
+        self.assertEqual(self.ctl.preview_left(), 0)
+        self.ctl.preview("skin", "pink")
+        self.assertTrue(self.ctl.pv_timer.isActive())
+        self.assertEqual(self.ctl.preview_left(), 15)
+        self.ctl.pv_timer.start(3000)                                # 시간이 흐른 것처럼
+        self.assertEqual(self.ctl.preview_left(), 3)
+        self.ctl.preview("skin", "pink")                             # 이미 보는 것: 그대로
+        self.assertEqual(self.ctl.preview_left(), 3)
+        self.ctl.preview("effect", "snow")
+        self.assertEqual(self.ctl.preview_left(), 15)
+        self.take()
+        self.ctl.pv_timer.start(1)
+        QTest.qWait(50)
+        self.check({"cosmetics"}, saved=False)                       # 함께 끝나고 저장은 안 함
+        self.assertFalse(any(self.ctl.pv.values()))
+        self.assertEqual(self.ctl.preview_left(), 0)
+        self.ctl.preview("skin", "pink")
+        self.ctl.end_preview()                                       # 직접 끝내면 타이머도 멈춤
+        self.assertFalse(self.ctl.pv_timer.isActive())
 
     def test_preview_rules(self):
         self.ctl.preview("skin", "green")                            # 산 것은 미리보기 안 함
