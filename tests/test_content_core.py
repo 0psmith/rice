@@ -150,6 +150,24 @@ class CheckFileTest(unittest.TestCase):
             self.assertIn("너무 커요", C.check_file(kind, "normal", info("png", 1008, 400, 11 * 1024 * 1024)))
         self.assertEqual(C.frames_of("skin", "normal", info("png", 1008 * 8, 400)), 8)
 
+    def test_grid_sheets(self):
+        """여러 줄 시트 (이슈 #265): 가로·세로 모두 프레임 크기의 배수면 됨"""
+        for w, h, n in ((8064, 1600, 32), (8064, 2400, 48), (10080, 2400, 60), (1008, 800, 2), (8064, 400, 8)):
+            self.assertIsNone(C.check_file("effect", "normal", info("png", w, h)))
+            self.assertEqual(C.frames_of("effect", "normal", info("png", w, h)), n)
+        self.assertEqual(C.frames_of("skin", "mini", info("png", 216 * 8, 216 * 4)), 32)
+        self.assertIn("400px 의 배수", C.check_file("effect", "normal", info("png", 8064, 1500)))
+        self.assertIn("세로", C.check_file("effect", "normal", info("png", 8064, 0)))
+        self.assertIn("너무 많아요", C.check_file("effect", "normal", info("png", 10080, 400 * 20)))
+
+    def test_sheet_cells(self):
+        grid = C.sheet_grid(8064, 1600, C.SHEET_FRAME["normal"])            # 비율만 보면 한 줄 2장이지만 8 x 4
+        self.assertEqual(grid, (8, 4))
+        self.assertEqual([C.sheet_cell(8064, 1600, grid, i) for i in (0, 7, 8, 31)],
+                         [(0, 0, 1008, 400), (7056, 0, 1008, 400), (0, 400, 1008, 400), (7056, 1200, 1008, 400)])
+        self.assertEqual(C.sheet_grid(504, 100, C.SHEET_FRAME["normal"]), (2, 1))    # 프레임 크기가 다르면 비율로 한 줄
+        self.assertEqual(C.sheet_grid(0, 0, C.SHEET_FRAME["mini"]), (1, 1))
+
     def test_crop_images(self):
         self.assertIsNone(C.check_file("crop", "seed", info("png", 16, 16)))
         self.assertIsNone(C.check_file("crop", "harvest", info("png", 128, 128)))

@@ -20,6 +20,22 @@ from ssalmeok.view.collection import (COLLECTION_KINDS, EMPTY_NOTE, UNKNOWN, bad
                                       collection_cells, count_text, shape)
 
 
+def item_picture(stills, kind, cid, callback=None):
+    """동물·배경(스킨)·효과·테두리의 칸 그림 (COLL_IMG 크기): QPixmap / None(그림 없음) / thumbs.LOADING (백그라운드로 만드는 중,
+    다 되면 callback(그림), 이슈 #198). stills: AnimalStills. 도감 칸과 도전과제 창의 세트 아이템 칸이 같이 씀"""
+    if kind == "animal":
+        pm = stills.get(cid, 2)
+        if pm is not None and (pm.width() > COLL_IMG or pm.height() > COLL_IMG):
+            pm = pm.scaled(COLL_IMG, COLL_IMG, Qt.KeepAspectRatio, Qt.FastTransformation)
+        return pm
+    if kind == "skin":
+        return ART.mini_thumb_async(cid, COLL_IMG, callback)
+    if kind == "frame":
+        return frame_pixmap(cid, COLL_IMG, COLL_IMG, keep=True)
+    e = content.get("effect", cid)
+    return ART.mini_thumb_async(cid, COLL_IMG, callback, effect_folder(e)) if e is not None else None
+
+
 class CollectionTab:
     """마이페이지 '도감' 탭. page: MyPageWindow (win·game, refresh_tab)"""
     KINDS = frozenset({"crops", "animals", "cosmetics", "money"})     # money: 수확하면 구석의 수확 수가 바뀜
@@ -89,21 +105,10 @@ class CollectionTab:
 
     # ----- 그리기 -----
     def picture(self, cell, callback=None):
-        """칸 그림: QPixmap / None. 배경·효과는 백그라운드로 만들어서 처음에는 thumbs.LOADING 이고 다 되면 callback(그림) (이슈 #198)"""
-        kind, cid = self.kind, cell["id"]
-        if kind == "crop":
-            return crop_pixmap(cid, 3, COLL_IMG)
-        if kind == "animal":
-            pm = self.stills.get(cid, 2)
-            if pm is not None and (pm.width() > COLL_IMG or pm.height() > COLL_IMG):
-                pm = pm.scaled(COLL_IMG, COLL_IMG, Qt.KeepAspectRatio, Qt.FastTransformation)
-            return pm
-        if kind == "skin":
-            return ART.mini_thumb_async(cid, COLL_IMG, callback)
-        if kind == "frame":
-            return frame_pixmap(cid, COLL_IMG, COLL_IMG, keep=True)
-        e = content.get("effect", cid)
-        return ART.mini_thumb_async(cid, COLL_IMG, callback, effect_folder(e)) if e is not None else None
+        """칸 그림 (item_picture, 작물은 수확 그림)"""
+        if self.kind == "crop":
+            return crop_pixmap(cell["id"], 3, COLL_IMG)
+        return item_picture(self.stills, self.kind, cell["id"], callback)
 
     def build(self):
         cells = self.cells()
