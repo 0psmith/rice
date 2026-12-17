@@ -49,6 +49,10 @@ class AdminCloud(FakeCloud):
         self.log_asks = []              # admin_game_log 로 받은 요청 본문
         s.on("POST", "/rest/v1/rpc/admin_set_quests", self._set_quests)
         self.quest_sets = []            # admin_set_quests 로 받은 p_defs
+        s.on("POST", "/rest/v1/rpc/admin_sets", self._admin_sets)
+        s.on("POST", "/rest/v1/rpc/admin_save_set", self._save_set)
+        s.on("POST", "/rest/v1/rpc/admin_delete_set", self._delete_set)
+        self.set_saves = []             # admin_save_set 으로 받은 본문
 
     def role(self, req):
         u = self.users.get(self.uid_of(req)) or {}
@@ -118,6 +122,56 @@ class AdminCloud(FakeCloud):
         self.quests = res
         self.bump()
         return 200, res
+
+    def drop_sets(self):
+        """세트 도전과제 함수가 없는 예전 서버 흉내 (404)"""
+        self.sets_old = True
+        for name in ("admin_sets", "admin_save_set", "admin_delete_set"):
+            self.srv.routes.pop(("POST", f"/rest/v1/rpc/{name}"), None)
+
+    def _admin_sets(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        return 200, [dict({k: v for k, v in s.items() if k != "deleted"},
+                          claimed=sum(1 for (_u, a), n in self.quest_ach.items() if a == s["id"] and n >= 1))
+                     for s in self.set_rows if not s.get("deleted")]
+
+    def _save_set(self, req):
+        """admin_save_set (20270101000060_collect_sets.sql): p_id 가 없으면 새 번호, 규칙은 앱 clean_set 과 같음"""
+        from ssalmeok.core.quest import clean_set
+        bad = self._guard(req)
+        if bad:
+            return bad
+        b = req.json() or {}
+        self.set_saves.append(b)
+        sid, d = b.get("p_id"), b.get("p_def")
+        row = clean_set(dict(d, id=sid or "set_1", name=str(d.get("name")).strip())) if isinstance(d, dict) else None
+        if row is None:
+            return err("set_invalid")
+        if sid is None:
+            if sum(1 for s in self.set_rows if not s.get("deleted")) >= 40:
+                return err("set_limit")
+            row["id"] = f"set_{len(self.set_rows) + 1}"
+            self.set_rows.append(row)
+        else:
+            i = next((i for i, s in enumerate(self.set_rows) if s["id"] == sid and not s.get("deleted")), None)
+            if i is None:
+                return err("set_missing")
+            self.set_rows[i] = row
+        self.bump()
+        return 200, row
+
+    def _delete_set(self, req):
+        bad = self._guard(req)
+        if bad:
+            return bad
+        s = next((s for s in self.set_rows if s["id"] == (req.json() or {}).get("p_id") and not s.get("deleted")), None)
+        if s is None:
+            return err("set_missing")
+        s["deleted"] = True
+        self.bump()
+        return 200, None
 
     def _set_rates(self, req):
         bad = self._guard(req)

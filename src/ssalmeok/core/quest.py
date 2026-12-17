@@ -11,7 +11,9 @@
   한 단계, gems_all·upto_all 이 쌓인 단계 전부이고, 서버 quest_claim 의 p_all 이 같은 차이입니다.
 - 도전과제 줄의 보상 물건 items (이슈 #224, 운영 우편 물건과 같은 모양)는 단계마다 보석과 같이 받습니다(받기는 Game.grant).
   1회성 과제(ONE_TIME_KINDS)는 최대 1단계이고 ach_rows 가 맨 위에 둡니다. 대표·친구 과제(SERVER_KINDS)의 진행도는
-  서버가 세어 quest_state 의 progress 로 알려 주므로 부르는 쪽이 server 로 넘깁니다."""
+  서버가 세어 quest_state 의 progress 로 알려 주므로 부르는 쪽이 server 로 넘깁니다.
+- 세트 도전과제(이슈 #262): 설정의 "sets" 칸 (있을 때만). 정한 아이템(need) 중 count 개를 가지면 한 번 받습니다. ach_rows 가 도전과제 줄과
+  같은 모양(type 'set', 단계 1·최대 1, 진행도는 채웠는지 0/1)으로 맨 위에 두므로 빨간 점·[모두 받기]·받기 흐름이 그대로 씁니다."""
 import copy
 import re
 
@@ -22,9 +24,10 @@ from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.balance.arcade import MAIL_ITEM_N_MAX, MAIL_ITEM_ONE
 from ssalmeok.core.balance.quests import (ACH_STEPS, DAILY_TARGETS, DEFAULT_QUESTS, GEMS_RANGE, ID_PATTERN, LINES_MAX,
                                           MAX_RANGE, NAME_MAX, ONE_TIME_KINDS, QUEST_ITEM_KINDS, QUEST_ITEMS_MAX,
-                                          SERVER_KINDS)
+                                          SERVER_KINDS, SET_ID_PATTERN, SET_NEED_KINDS, SET_NEED_MAX, SETS_MAX)
 
 ID_RE = re.compile(ID_PATTERN)
+SET_ID_RE = re.compile(SET_ID_PATTERN)
 ITEM_ID_RE = re.compile(r"[a-z0-9_]{1,32}")         # 보상 물건 id (운영 우편 물건 id 와 같은 모양, 빈 글자는 안 됨)
 SECTIONS = ("daily", "weekly", "achievements")      # 설정의 칸. weekly 는 아직 쓰지 않음(창에 '준비 중'), 일일과 같은 규칙으로 정리
 
@@ -101,8 +104,60 @@ def clean_line(section, line):
     return out
 
 
+def clean_need(need):
+    """세트의 모을 것 목록을 정리한 새 목록 [{"kind", "id"}] (이상하면 None). 서버 private.set_need_ok 와 같은 규칙:
+    1~SET_NEED_MAX 줄, 줄마다 칸이 정확히 kind·id, 종류는 SET_NEED_KINDS, 같은 것은 한 번."""
+    if not isinstance(need, list) or not 1 <= len(need) <= SET_NEED_MAX:
+        return None
+    out = []
+    for it in need:
+        if not isinstance(it, dict) or set(it) != {"kind", "id"}:
+            return None
+        kind, iid = it["kind"], it["id"]
+        if kind not in SET_NEED_KINDS or not isinstance(iid, str) or not ITEM_ID_RE.fullmatch(iid):
+            return None
+        row = {"kind": kind, "id": iid}
+        if row in out:
+            return None
+        out.append(row)
+    return out
+
+
+def clean_set(line):
+    """세트 도전과제 한 줄을 정리한 새 dict {"id", "name", "need", "count", "gems", "items"[, "hidden"]} (이상하면 None).
+    서버 admin_save_set 이 받는 것과 같은 규칙 (보석이나 물건 중 하나는 있어야 함). 모르는 칸은 조용히 뺍니다."""
+    if not isinstance(line, dict):
+        return None
+    sid, name = line.get("id"), line.get("name")
+    if not isinstance(sid, str) or not SET_ID_RE.fullmatch(sid) or not isinstance(name, str) or not 1 <= len(name) <= NAME_MAX:
+        return None
+    need, items = clean_need(line.get("need")), clean_items(line.get("items"))
+    if need is None or items is None:
+        return None
+    count, gems = _int_in(line.get("count"), 1, len(need)), _int_in(line.get("gems"), *GEMS_RANGE)
+    hidden = line.get("hidden", False)
+    if count is None or gems is None or not (gems or items) or not isinstance(hidden, bool):
+        return None
+    out = {"id": sid, "name": name, "need": need, "count": count, "gems": gems, "items": items}
+    if hidden:
+        out["hidden"] = True
+    return out
+
+
+def clean_sets(lines):
+    """세트 목록 정리: 이상한 줄은 그 줄만 빼고 같은 id 는 처음 것만, SETS_MAX 개까지 (목록이 아니면 빈 목록)"""
+    out, ids = [], set()
+    for line in lines if isinstance(lines, list) else []:
+        c = clean_set(line)
+        if c is not None and c["id"] not in ids and len(out) < SETS_MAX:
+            ids.add(c["id"])
+            out.append(c)
+    return out
+
+
 def clean_config(raw):
-    """서버 설정 -> 정리한 설정 {"v": 1, "daily": [...], "weekly": [...], "achievements": [...]} (새 dict)."""
+    """서버 설정 -> 정리한 설정 {"v": 1, "daily": [...], "weekly": [...], "achievements": [...]} (새 dict).
+    세트 도전과제가 있으면 "sets": [...] 도 (없으면 칸이 없음: 세트를 모르는 예전 서버와 같은 모양)."""
     if not isinstance(raw, dict):
         return copy.deepcopy(DEFAULT_QUESTS)
     out = {"v": 1}
@@ -125,6 +180,9 @@ def clean_config(raw):
             ids.add(c["id"])
             kept.append(c)
         out[section] = kept
+    sets = clean_sets(raw.get("sets"))
+    if sets:
+        out["sets"] = sets
     return out
 
 
@@ -291,9 +349,36 @@ def ach_steps(line, progress, upto=0):
             "gems_all": ready * line["gems"], "upto_all": max(upto, top * step) if ready else upto}
 
 
+def owns_item(farm, kind, iid):
+    """농장이 그 아이템을 가졌는지 (서버 private.set_owned 와 같은 기준): 동물은 1마리 이상, 스킨·효과·테두리는 영구로 가진 것만(기간제 rent 는 아님)"""
+    if kind == "animal":
+        n = (farm.get("animals") or {}).get(iid, 0)
+        return isinstance(n, int) and n >= 1
+    return iid in (farm.get({"skin": "skins", "effect": "effects", "frame": "frames"}.get(kind)) or [])
+
+
+def set_rows(cfg, farm, upto=None):
+    """화면에 보일 세트 줄 (숨긴 줄은 뺌): 도전과제 줄과 같은 칸(type 'set', one_time, 진행도는 채웠는지 0/1) +
+    "need": [{"kind", "id", "owned"}], "got": 가진 수, "count": 필요 수.
+    진행도를 개수로 적지 않으므로 관리자가 필요 수를 바꿔도 이미 받은 세트는 받은 그대로입니다 (서버 quest_claim 과 같음)."""
+    out = []
+    for line in cfg.get("sets", []):
+        if line.get("hidden"):
+            continue
+        need = [dict(it, owned=owns_item(farm, it["kind"], it["id"])) for it in line["need"]]
+        got = sum(1 for it in need if it["owned"])
+        p = 1 if got >= line["count"] else 0
+        row = {"id": line["id"], "type": "set", "name": line["name"], "step": 1, "gems": line["gems"], "max": 1, "progress": p,
+               "items": copy.deepcopy(line["items"]), "one_time": True, "need": need, "got": got, "count": line["count"]}
+        row.update(ach_steps(row, p, max(0, int((upto or {}).get(line["id"], 0) or 0))))
+        out.append(row)
+    return out
+
+
 def ach_rows(cfg, farm, upto=None, has_art=None, server=None):
     """화면에 보일 도전과제 줄 (숨긴 줄은 뺌): {"id", "type", "name", "step", "gems", "max", "progress", "items", "one_time"}
-    + ach_steps 의 값. items 는 한 단계의 보상 물건(없으면 빈 목록), one_time 은 1회성 과제. 1회성 과제가 맨 위 (각각은 설정 순서).
+    + ach_steps 의 값. items 는 한 단계의 보상 물건(없으면 빈 목록), one_time 은 1회성 과제.
+    차례: 세트 도전과제(set_rows) → 1회성 과제 → 나머지 (각각은 설정 순서).
     upto: 과제 id -> 받은 데까지의 진행도 (서버 quest_state 의 ach, 없으면 0). server: 서버가 센 진행도 (ach_progress).
     만렙 찍은 작물 개수(crop_max)는 max 를 적지 않았으면 지금 작물 표의 작물 수(crop_count) // step 을 최대 단계로 씁니다."""
     upto = upto or {}
@@ -311,8 +396,8 @@ def ach_rows(cfg, farm, upto=None, has_art=None, server=None):
                "one_time": line["type"] in ONE_TIME_KINDS}
         row.update(ach_steps(line, p, max(0, int(upto.get(line["id"], 0) or 0))))
         out.append(row)
-    out.sort(key=lambda r: not r["one_time"])          # 안정 정렬: 1회성 과제가 맨 위, 나머지는 설정 순서
-    return out
+    out.sort(key=lambda r: not r["one_time"])          # 안정 정렬: 1회성 과제가 먼저, 나머지는 설정 순서
+    return set_rows(cfg, farm, upto) + out
 
 
 def ready_ids(cfg, farm, today, claimed=(), upto=None, logged_in=False, arcade_today=0, has_art=None, server=None):

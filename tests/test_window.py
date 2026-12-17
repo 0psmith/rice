@@ -180,7 +180,7 @@ class SmokeTest(WindowCase):
         g.select_tab(0)                                 # 뽑기 탭
         g.do_pull()
 
-        win.open_mypage()                               # 마이페이지: 내 농장 / 내동물 / 도감 / 친구 (이슈 #157, #158)
+        win.open_mypage()                               # 마이페이지: 내 농장 / 내동물 / 효과 / 도감 / 친구 (이슈 #157, #158, #263)
         m = win.mypage_win
         for i in range(len(m.tab_btns)):
             m.select_tab(i)

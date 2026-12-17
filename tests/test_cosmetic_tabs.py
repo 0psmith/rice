@@ -4,14 +4,17 @@ import unittest
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from test_window import APP, WindowCase
 
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
 from ssalmeok.core import content as C  # noqa: E402
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT, DEFAULT_SKIN, FONTS  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.core.game import Game  # noqa: E402
-from ssalmeok.ui.theme.consts import SETTINGS_TABS, SHOP_TABS  # noqa: E402
+from ssalmeok.ui.theme.consts import MYPAGE_TABS, SETTINGS_TABS, SHOP_TABS  # noqa: E402
 from ssalmeok.ui.theme.skinart import ART  # noqa: E402
+from ssalmeok.ui.widgets.rows import Switch  # noqa: E402
 from ssalmeok.view.cosmetics import OWNED_EMPTY, owned_effects, owned_fonts, owned_skins  # noqa: E402
 from ssalmeok.view.shop import SHOP_TAB_SECTIONS, tab_items  # noqa: E402
 
@@ -25,10 +28,12 @@ def has_art(sid):
 
 class TabNamesTest(unittest.TestCase):
     def test_tabs_split(self):
-        """상점·설정 모두 '배경'(스킨)과 '효과'가 따로 있고, 상점은 구역 id 와 같은 순서"""
+        """상점은 '배경'(스킨)과 '효과'가 따로 있고, 설정의 효과는 마이페이지로 옮김(이슈 #263). 상점은 구역 id 와 같은 순서"""
         self.assertEqual(len(SHOP_TABS), len(SHOP_TAB_SECTIONS))
-        for tabs in (SHOP_TABS, SETTINGS_TABS):
-            self.assertEqual(tabs.index("효과"), tabs.index("배경") + 1)
+        self.assertEqual(SHOP_TABS.index("효과"), SHOP_TABS.index("배경") + 1)
+        self.assertIn("배경", SETTINGS_TABS)
+        self.assertNotIn("효과", SETTINGS_TABS)
+        self.assertIn("효과", MYPAGE_TABS)
         self.assertEqual(SHOP_TAB_SECTIONS.index("effect"), SHOP_TAB_SECTIONS.index("background") + 1)
         self.assertEqual(SHOP_TABS.index("효과"), SHOP_TAB_SECTIONS.index("effect"))
         self.assertEqual(SHOP_TABS.index("배경"), SHOP_TAB_SECTIONS.index("background"))
@@ -126,6 +131,11 @@ class WindowTabsTest(WindowCase):
         APP.processEvents()
         return self.texts(win.settings_win)
 
+    def effects_tab(self, win):
+        win.open_mypage(MYPAGE_TABS.index("효과"))
+        APP.processEvents()
+        return self.texts(win.mypage_win)
+
     def test_shop_background_and_effect_tabs(self):
         win = self.window(coins=10 ** 6)
         bg = self.shop_tab(win, "배경")
@@ -138,9 +148,8 @@ class WindowTabsTest(WindowCase):
     def test_settings_empty_guidance(self):
         """처음 상태: 가진 배경 그림 스킨·효과가 없으면 안내 한 줄, 글꼴·색상은 기본이 있어 안내 없음"""
         win = self.window()
-        for tab in ("배경", "효과"):
-            t = self.settings_tab(win, tab)
-            self.assertEqual(t.count(OWNED_EMPTY), 1, tab)
+        self.assertEqual(self.settings_tab(win, "배경").count(OWNED_EMPTY), 1)
+        self.assertEqual(self.effects_tab(win).count(OWNED_EMPTY), 1)
         for tab in ("색상", "글꼴"):
             t = self.settings_tab(win, tab)
             self.assertNotIn(OWNED_EMPTY, t, tab)
@@ -158,22 +167,29 @@ class WindowTabsTest(WindowCase):
         color = self.settings_tab(win, "색상")
         self.assertIn("벚꽃 분홍", color)
         self.assertNotIn("서재", color)
-        fx = self.settings_tab(win, "효과")
+        fx = self.effects_tab(win)
         self.assertIn("눈 효과", fx)
         self.assertNotIn("비 효과", fx)
         self.assertNotIn(OWNED_EMPTY, fx)
         fonts = self.settings_tab(win, "글꼴")
         self.assertIn(FONTS[1]["name"], fonts)
         self.assertNotIn(FONTS[2]["name"], fonts)
-        for tab in ("색상", "배경", "효과", "글꼴"):
+        for tab in ("색상", "배경", "글꼴"):
             self.assertNotIn("상점에서 살 수 있어요", self.settings_tab(win, tab))   # 안 가진 줄의 예전 안내는 없음
 
     def test_effect_toggle_in_effect_tab(self):
+        """마이페이지 효과 탭의 스위치를 누르면 켜지고 꺼지며 다시 그려짐 (로그인 없이)"""
         win = self.window(effects=["snow"])
-        self.settings_tab(win, "효과")
-        win.ctl.set_effect_on("snow", True)
-        APP.processEvents()
-        self.assertTrue(win.ctl.effect_on("snow"))
+        self.effects_tab(win)
+        before = win.ctl.effect_on("snow")
+        for want in (not before, before):
+            switch, = win.mypage_win.scroll.widget().findChildren(Switch)
+            self.assertEqual(switch.on, not want)
+            QTest.mouseClick(switch, Qt.LeftButton)
+            APP.processEvents()
+            self.assertEqual(win.ctl.effect_on("snow"), want)
+        switch, = win.mypage_win.scroll.widget().findChildren(Switch)
+        self.assertEqual(switch.on, before)
 
 
 if __name__ == "__main__":

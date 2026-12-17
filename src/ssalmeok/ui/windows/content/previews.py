@@ -1,6 +1,6 @@
 """쌀먹 Qt - 콘텐츠 관리 창의 작은 미리보기 그림: 스킨·효과 시트의 썸네일 프레임(thumb_frame, 기본 첫 프레임), 작물 그림(작으면 정수 배로 또렷하게),
 테두리 그림(비율 유지, 가까운 픽셀),
-스킨 색 견본. 시트는 게임과 같은 규칙(ui/theme/skinart 의 frame_count, cover_rect)으로 첫 프레임만 읽습니다
+스킨 색 견본. 시트는 게임과 같은 규칙(core.content 의 sheet_grid, ui/theme/skinart 의 cover_rect)으로 첫 프레임만 읽습니다
 (큰 시트도 그 프레임만 잘라 읽어서 가벼움). 그림은 (경로, 고친 시각, 크기)로 캐시합니다."""
 import os
 
@@ -8,7 +8,7 @@ from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImageReader, QPainter, QPen, QPixmap
 
 from ssalmeok.core import content as C
-from ssalmeok.ui.theme.skinart import cover_rect, frame_count
+from ssalmeok.ui.theme.skinart import cover_rect
 from ssalmeok.ui.windows.pets.frames import fit
 
 _frames = {}                    # (경로, 고친 시각, 크기, 칸, 프레임 번호) -> 프레임 QImage (못 읽으면 None)
@@ -34,10 +34,9 @@ def first_frame(path, slot, frame=1):
         rd = QImageReader(path)
         size = rd.size()
         if size.isValid():
-            aspect = C.NORMAL_W / C.NORMAL_H if slot == "normal" else C.MINI_W / C.MINI_H
-            n = frame_count(size.width(), size.height(), aspect)
-            fw = size.width() // n
-            rd.setClipRect(QRect((C.clamp_frame(frame, n) - 1) * fw, 0, fw, size.height()))
+            grid = C.sheet_grid(size.width(), size.height(), C.SHEET_FRAME[slot])
+            i = C.clamp_frame(frame, grid[0] * grid[1]) - 1
+            rd.setClipRect(QRect(*C.sheet_cell(size.width(), size.height(), grid, i)))
             got = rd.read()
             img = None if got.isNull() else got
     except Exception:

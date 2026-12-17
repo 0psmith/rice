@@ -148,7 +148,7 @@ QUEST_DOT_MS = 1000                 # 도전과제 빨간 점을 다시 셀 때�
 CONTENT_W = 600                     # 콘텐츠 관리 창 너비 (목록·편집기)
 CONTENT_LIST_H = 520                # 콘텐츠 관리 창 목록 높이 (편집기는 아래 버튼 줄을 뺀 만큼)
 FARM_ANIMAL = 32                    # 친구 농장 요약의 동물 그림 크기
-MYPAGE_TABS = ["내 농장", "내동물", "도감", "친구"]   # 마이페이지 창 탭 (이슈 #156, 내동물·친구 #158, 도감 #157)
+MYPAGE_TABS = ["내 농장", "내동물", "효과", "도감", "친구"]   # 마이페이지 창 탭 (이슈 #156, 내동물·친구 #158, 도감 #157, 효과 #263)
 COLLECTION_TABS = ["작물", "배경", "동물", "효과", "테두리"]   # 마이페이지 도감 탭의 작은 탭 (view/collection.py 의 COLLECTION_KINDS 와 같은 순서)
 COLL_BOX = 72                       # 도감 칸(그림 상자) 크기
 COLL_IMG = 48                       # 도감 칸의 그림 크기
@@ -165,14 +165,12 @@ PICK_FRAME_W, PICK_FRAME_H = 92, 48  # 대표 고르기 칸의 테두리 그림 
 SYNC_DOT = 10                       # 상단 바 동기화 표시(동그라미) 크기
 
 # ---- 배경 그림 (스킨 시트) ----
-# 내장 스킨 그림: skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트). SKIN_DIR 는 core/content.py
-ART_NORMAL_ASPECT = NORMAL_W / 400    # 기본 화면 그림 프레임의 가로/세로 비율 (프레임 수를 세는 기준)
-ART_MINI_ASPECT = 1.0                 # 미니 화면 그림 프레임 비율 (216 x 216)
+# 내장 스킨 그림: skins\<스킨id>_normal_sheet.png / <스킨id>_mini_sheet.png (프레임을 가로로 이어 붙인 시트, 길면 여러 줄). SKIN_DIR 는 core/content.py
 BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
 # 내장 효과 그림: effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png). EFFECT_DIR 는 core/content.py
-SETTINGS_TABS = ["일반", "색상", "배경", "효과", "글꼴", "동물", "기록"]     # 설정 창 탭
+SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭 (효과는 마이페이지 효과 탭, 이슈 #263)
 
 # ---- 별도 창 ----
 DRAG_START = 4                 # 이만큼(픽셀) 넘게 움직여야 창 끌기로 봄 (그보다 적으면 클릭)
