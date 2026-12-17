@@ -1,7 +1,7 @@
 """쌀먹 Qt - 창. 기본 화면(상단 바 + 작물 카드 영역 + 아래 가는 막대)과 미니 화면을 한 창에서 바꿔 보여 줍니다.
 게임 상태·창 설정·저장은 ui/controller.py 의 Controller 가 가지고 있고, 이 창은 controller.changed 를 받아 화면을 맞춥니다.
 여기서 하는 일: 화면 배치, 기본·미니 전환, 배경 그림·효과 그리기, 별도 창(상점·뽑기·바구니·오락실·설정·공지·표) 열기,
-대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
+대메뉴(상단 대메뉴 판과 우클릭 메뉴의 '메뉴 >', 목록은 view/menu.py), 우클릭 메뉴, 항상 위에 표시, 창 위치.
 온라인(계정·동기화·친구·권한)은 controller 의 OnlineService(ctl.online, ui/online.py)가 맡고, 여기서는 창을 열고
 상단 바의 동기화 표시, 대메뉴의 마이페이지(내 농장·내동물·도감·친구)·순위(순위 창), 우클릭 메뉴의 주인만 권한, 관리자·주인만 관리·콘텐츠 관리(펫 포함)를 맞춥니다.
 창이 최소화되거나 숨겨지면 그리기(배경·효과·동물 줄 타이머, 부스트 GIF, 글자 갱신)만 쉬고, 키 세기·게임 시간·자동 저장은 계속 돕니다.
@@ -37,7 +37,7 @@ from ssalmeok.ui.main.tray import TrayKeeper
 from ssalmeok.ui.main.walkers import WalkerManager
 from ssalmeok.ui.theme.consts import (BASKET_FULL_RED, BOOST_ROWS, LOAD_NOTE_MS, MINI_W, NORMAL_W, QUEST_DOT_MS, SCALE_HINT_MS,
                                       STRIP_GAP_H)
-from ssalmeok.ui.theme.images import get_movie
+from ssalmeok.ui.theme.images import get_movie, menu_icon
 from ssalmeok.ui.theme.style import build_stylesheet, skin_colors, tip_stylesheet
 from ssalmeok.ui.widgets.common import WindowDrag
 from ssalmeok.ui.widgets.dialog import notice
@@ -854,7 +854,7 @@ class MainWindow(QWidget):
                 w = w.parentWidget()
         super().mouseReleaseEvent(e)
 
-    # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '대메뉴 >'가 같은 목록: view/menu.py) -----
+    # ----- 대메뉴 (기본 화면 상단 대메뉴 판과 우클릭 메뉴의 '메뉴 >'가 같은 목록: view/menu.py) -----
     def menu_actions(self):
         """대메뉴 항목 id -> 여는 동작. 여기 없는 항목(도움말)은 '준비 중'으로 보입니다."""
         return {"shop": self.open_shop, "gacha": self.open_gacha, "basket": self.open_basket, "arcade": self.open_arcade,
@@ -889,45 +889,58 @@ class MainWindow(QWidget):
     def build_menu(self):
         """우클릭 메뉴 (기본·미니 화면 같음). 미니 화면에는 상단 버튼이 없어서 대메뉴 항목과 최소화도 여기서 엽니다
         (Tk 버전 우클릭 메뉴의 바로가기 자리). 모양은 창의 스타일시트(QMenu 규칙)를 물려받아 스킨 색과 글꼴을 따릅니다.
-        순서: 대메뉴 > / 항상 위에 표시 / 설정 (/ 상단 바를 숨겼을 때만 레벨 표) | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
+        항목마다 왼쪽에 도트 그림(images/icon_<이름>.png, 이슈 #272). 순서: 메뉴 > / 항상 위에 표시 / 설정 (/ 상단 바를 숨겼을 때만 레벨 표) | 우편함(로그인) · 권한·관리·콘텐츠 관리(권한 있을 때) |
         미니 화면으로 / 최소화 (/ 상단 바를 숨겼을 때만 닫기) | 디버그(디버그 모드) | 종료"""
         menu = QMenu(self)
-        sub = menu.addMenu("대메뉴")
+        menu.setObjectName("iconmenu")              # 그림이 있는 메뉴의 여백 (style.py)
+
+        def add(to, icon, text, run=None):
+            act = to.addAction(menu_icon(icon), text)
+            act.setIconVisibleInMenu(True)           # macOS 는 기본이 숨김일 수 있음
+            if run is not None:
+                act.triggered.connect(lambda _=False: run())
+            return act
+
+        sub = menu.addMenu(menu_icon("menu"), "메뉴")
+        sub.setObjectName("iconmenu")
+        sub.menuAction().setIconVisibleInMenu(True)
         for item in self.menu_entries():
-            act = sub.addAction(item["label"])
+            act = add(sub, item["icon"], item["label"])
             act.setEnabled(item["enabled"])
             if item["enabled"]:
                 act.triggered.connect(lambda _=False, i=item["id"]: self.run_menu(i))
-        top = menu.addAction("항상 위에 표시")
+        on_top = self.ctl.switch("topmost")          # 그림이 있으면 Qt 가 체크 표시를 안 그려 그림으로 켜짐을 보임
+        top = add(menu, "pin_on" if on_top else "pin", "항상 위에 표시")
         top.setCheckable(True)
-        top.setChecked(self.ctl.switch("topmost"))
+        top.setChecked(on_top)
         top.triggered.connect(lambda on: self.ctl.set_switch("topmost", on))
-        menu.addAction("설정", lambda: self.open_settings())
+        add(menu, "settings", "설정", lambda: self.open_settings())
         if self.topbar_off and not self.mini:       # 상단 바를 숨기면 그 바에서만 열던 것도 여기서 엶 (이슈 #223)
-            menu.addAction("레벨 표", lambda: self.open_levels())
+            add(menu, "levels", "레벨 표", lambda: self.open_levels())
         # 레벨 표·작물 레벨 표는 뺌 (주인 결정): 레벨 표는 상단 바·미니의 레벨을, 작물 레벨 표는 기본 화면 카드 이름을 눌러 엶
         svc = self.online
         mail = bool(svc is not None and svc.enabled and svc.logged_in and self.ctl.arcade is not None)
         if svc is not None and svc.enabled and (mail or svc.is_owner() or can_admin(svc.role)):
             menu.addSeparator()
             if mail:                                 # 우편함: 오락실 주간 보상·운영 우편 (로그인했을 때만)
-                menu.addAction(mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
+                add(menu, "mail", mail_badge(len(self.ctl.arcade.unclaimed())), lambda: self.open_mailbox())
             if svc.is_owner():
-                menu.addAction("권한", lambda: self.open_roles())
+                add(menu, "key", "권한", lambda: self.open_roles())
             if can_admin(svc.role):
-                menu.addAction("관리", lambda: self.open_admin())
-                menu.addAction("콘텐츠 관리", lambda: self.open_content_admin())
+                add(menu, "shield", "관리", lambda: self.open_admin())
+                add(menu, "picture", "콘텐츠 관리", lambda: self.open_content_admin())
         menu.addSeparator()
         to_mini = not self.mini
-        menu.addAction("미니 화면으로" if to_mini else "기본 화면으로", lambda: self.set_mode(to_mini))
-        menu.addAction("최소화", lambda: self.showMinimized())
+        add(menu, "mini" if to_mini else "maximize", "미니 화면으로" if to_mini else "기본 화면으로",
+            lambda: self.set_mode(to_mini))
+        add(menu, "minimize", "최소화", lambda: self.showMinimized())
         if self.topbar_off and not self.mini:       # 상단 바의 [닫기] 자리: 트레이로 보내거나 끔 (설정 close_to_tray 대로)
-            menu.addAction("닫기", lambda: self.close())
+            add(menu, "close", "닫기", lambda: self.close())
         if self.debug:
             menu.addSeparator()
-            menu.addAction("디버그", lambda: self.open_debug())
+            add(menu, "debug", "디버그", lambda: self.open_debug())
         menu.addSeparator()
-        menu.addAction("종료", lambda: self.quit_app())
+        add(menu, "quit", "종료", lambda: self.quit_app())
         return menu
 
     def contextMenuEvent(self, e):
