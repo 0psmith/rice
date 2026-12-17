@@ -103,7 +103,7 @@ class HideWindowTest(Case):
         self.assertEqual(win.strip.mapTo(win, win.strip.rect().topLeft()).y(), strip_y)   # 아래 것이 안 올라옴
         self.shot(win, "topbar_hidden")
         acts = {a.text(): a for a in win.build_menu().actions()}
-        for need in ("대메뉴", "설정", "레벨 표", "최소화", "닫기", "종료"):
+        for need in ("메뉴", "설정", "레벨 표", "최소화", "닫기", "종료"):
             self.assertIn(need, acts)
         acts["레벨 표"].trigger()
         APP.processEvents()
@@ -151,7 +151,7 @@ class HideWindowTest(Case):
         """상단 바를 숨겨도 우클릭 메뉴로 열 수 있는 것: 대메뉴·우편함(로그인)·설정·최소화·닫기·레벨 표"""
         win = self.window({"hide_topbar": True})
         names = [a.text() for a in win.build_menu().actions() if a.text()]
-        for need in ("대메뉴", "설정", "최소화", "닫기", "레벨 표"):
+        for need in ("메뉴", "설정", "최소화", "닫기", "레벨 표"):
             self.assertIn(need, names)
 
     # ----- 효과는 배경 위, 위젯 아래 -----

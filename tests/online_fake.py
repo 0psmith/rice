@@ -223,6 +223,8 @@ class FakeCloud:
         self.quest_ach = {}         # (uid, 과제 id) -> 받은 데까지의 진행도 (upto)
         self.quest_grants = []      # [{id, user_id, gems, items, detail, delivered_at}]
         self.quest_marks = set()    # (uid, 표시): 서버가 남기는 평생 표시 (친구 농장을 본 'friend_visit', 20270101000040_quest_items.sql)
+        self.set_rows = []          # 세트 도전과제 (quest_sets 표, 20270101000060_collect_sets.sql): 앱이 받는 모양 + "deleted"
+        self.sets_old = False       # 참이면 세트 기능 전 서버: quest_config 에 sets 칸이 없음
         self.quest_items_old = False    # 참이면 물건 보상·1회성 과제(20270101000040) 전 서버: progress·items 를 주지 않음
         self.quest_calls = []       # 받은 요청 (RPC 이름, uid, 본문) 차례대로
         self.quest_fail = {}        # RPC 이름 -> (상태, 본문): 그 답으로 (서버 오류·응답 잃음 흉내)
@@ -1339,6 +1341,19 @@ class FakeCloud:
                 t -= 100
         return out
 
+    def quest_set_line(self, qid):
+        """private.set_line: 지우지 않은 세트를 도전과제 줄 모양으로 (없으면 None)"""
+        s = next((s for s in self.set_rows if s["id"] == qid and not s.get("deleted")), None)
+        return dict(s, type="set", step=1, max=1) if s else None
+
+    @staticmethod
+    def quest_set_done(farm, line):
+        """private.set_owned >= need_count (영구로 가진 것만, 같은 동물은 1개)"""
+        cols = {"skin": "skins", "effect": "effects", "frame": "frames"}
+        got = sum(1 for it in line["need"] if ((farm.get("animals") or {}).get(it["id"], 0) >= 1 if it["kind"] == "animal"
+                                               else it["id"] in (farm.get(cols[it["kind"]]) or [])))
+        return 1 if got >= line["count"] else 0
+
     def quest_seed(self, uid, farm):
         for a in self.quests["achievements"]:
             if a["type"] == "keys":
@@ -1355,7 +1370,12 @@ class FakeCloud:
 
     def _quest_config(self, req):
         _uid, bad = self._quest_guard(req, "config")
-        return bad or (200, self.quests)
+        if bad:
+            return bad
+        if self.sets_old:
+            return 200, self.quests
+        return 200, dict(self.quests, sets=[{k: v for k, v in s.items() if k not in ("hidden", "deleted")}
+                                            for s in self.set_rows if not s.get("hidden") and not s.get("deleted")])
 
     def _quest_state(self, req):
         uid, bad = self._quest_guard(req, "state")
@@ -1415,7 +1435,7 @@ class FakeCloud:
                     d_got.append(qid)
                     done.append(qid)
             for qid in a_ids:
-                line = next((x for x in self.quests["achievements"] if x["id"] == qid), None)
+                line = next((x for x in self.quests["achievements"] if x["id"] == qid), None) or self.quest_set_line(qid)
                 if line is None:
                     refused.append({"id": qid, "why": "unknown"})
                     continue
@@ -1423,7 +1443,9 @@ class FakeCloud:
                     refused.append({"id": qid, "why": "hidden"})
                     continue
                 hint = prog.get(qid) if isinstance(prog, dict) and isinstance(prog.get(qid), (int, float)) else None
-                if line["type"] in SERVER_KINDS:
+                if line["type"] == "set":
+                    p = self.quest_set_done(farm, line)
+                elif line["type"] in SERVER_KINDS:
                     p = self.quest_server_progress(uid, line["type"])
                 else:
                     p = self.quest_ach_progress(line["type"], farm, hint)

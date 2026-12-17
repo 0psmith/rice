@@ -3,8 +3,9 @@
 상태: READY(받을 수 있음: [수령]) / WAIT(아직: [수령]을 흐리게) / CLAIMED(오늘 받음) / DONE(도전과제를 끝까지 받음) /
 LOGIN(로그인하지 않음: 다 했으면 [로그인]).
 도전과제 보상 물건(이슈 #224)은 보상 글에 운영 우편 물건 글자로 붙습니다: '보석 5개 · 동물: 날다람쥐', 보석이 0 이면 '동물: 날다람쥐'.
-1회성 과제는 단계 번호 없이 '대표동물 등록해보기 (0/1)'."""
-from ssalmeok.view.mail import item_text
+1회성 과제는 단계 번호 없이 '대표동물 등록해보기 (0/1)'.
+세트 도전과제(이슈 #262)는 '무릉도원 모으기 (6/9)', 아래에 모을 것 요약 '배경 2 · 효과 2 · 동물 5', [아이템 보기]를 누르면 아이템마다 그림과 가졌는지."""
+from ssalmeok.view.mail import item_name, item_text
 
 READY, WAIT, CLAIMED, DONE, LOGIN = "ready", "wait", "claimed", "done", "login"
 
@@ -31,6 +32,12 @@ WEEKLY_SOON = "주간 퀘스트는 준비 중이에요."
 EMPTY = "지금은 퀘스트가 없어요."
 DAILY_HINT = "일일 퀘스트는 매일 0시(한국 시간)에 새로 시작해요."
 ACH_HINT = "도전과제는 [수령]마다 한 단계씩 받고, [모두 받기]는 쌓인 단계를 한꺼번에 받아요."
+
+# 세트 도전과제
+SET_OPEN, SET_CLOSE = "아이템 보기", "접기"
+SET_KINDS = {"skin": "배경", "effect": "효과", "animal": "동물", "frame": "테두리"}     # 요약에 보일 이름과 차례
+SET_WHERE = {"skin": "상점에서 살 수 있어요", "effect": "상점에서 살 수 있어요", "animal": "뽑기에서 나와요",
+             "frame": "도전과제·우편 보상이에요"}                                      # 아직 없는 아이템의 말풍선
 
 WHY_TEXT = {"not_done": "아직 다 하지 않음", "claimed": "이미 받음", "hidden": "닫힌 퀘스트", "unknown": "없어진 퀘스트"}
 
@@ -91,6 +98,11 @@ def ach_line(row, per_gems, logged_in=True):
     한 번만 받는 과제(최대 단계 1: 1회성 과제와 자동 수확·바구니 꽉 채움)는 숫자 없이 이름만: '대표동물 등록해보기' (이슈 #256).
     목표 타자 수(keys_reach)만 진행도를 목표에서 멈춰 보임"""
     items = row.get("items") or ()
+    if row.get("type") == "set" and not row["done"]:        # 세트: 모은 수 / 필요 수 (더 모아도 필요 수에서 멈춤)
+        title = f"{row['name']} ({num(min(row['got'], row['count']))}/{num(row['count'])})"
+        ready = row["ready"] > 0
+        state = (READY if logged_in else LOGIN) if ready else WAIT
+        return (row["id"], title, reward_text(per_gems, items), state)
     if row["done"]:
         return (row["id"], f"{row['name']} ({DONE_TEXT})", reward_text(per_gems, items), DONE)
     if row.get("type") in PROGRESS_SHOWN:           # 진행도가 의미 있는 1회성: 목표에서 멈춰 보임 '타자 950,914회 달성 (500,000/950,914)'
@@ -108,6 +120,23 @@ def ach_line(row, per_gems, logged_in=True):
     if row["ready"] > 1:
         reward += f" · 받을 단계 {num(row['ready'])}"
     return (row["id"], title, reward, state)
+
+
+def need_text(need, count=None):
+    """세트의 모을 것 요약: '배경 2 · 효과 2 · 동물 5', 일부만 모으면 되면 ' 중 7개'"""
+    parts = []
+    for kind, name in SET_KINDS.items():
+        n = sum(1 for it in need if it["kind"] == kind)
+        if n:
+            parts.append(f"{name} {num(n)}")
+    text = " · ".join(parts)
+    return text + (f" 중 {num(count)}개" if count is not None and count < len(need) else "")
+
+
+def need_cell(it):
+    """펼친 칸 하나 ({"kind", "id", "owned"}) -> (이름, 말풍선): '배경: 무릉도원(봄) · 가지고 있어요' / '… · 상점에서 살 수 있어요'"""
+    name = item_name(it["kind"], it["id"])
+    return name, f"{SET_KINDS[it['kind']]}: {name} · {'가지고 있어요' if it['owned'] else SET_WHERE[it['kind']]}"
 
 
 def total_ready(lines):

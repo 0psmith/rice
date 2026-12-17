@@ -50,8 +50,10 @@ ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")                     # 서버 content.id
 FILE_RE = re.compile(r"^[a-z0-9_.-]{1,80}\.(png|gif|ttf|otf)$")  # 버킷 파일 이름 (서버 content_path_ok 와 같음)
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
-NORMAL_W, NORMAL_H = 1008, 400          # 기본 화면 그림 프레임 (시트는 가로로 이어 붙임)
+NORMAL_W, NORMAL_H = 1008, 400          # 기본 화면 그림 프레임 (시트는 가로로 이어 붙이고, 길면 여러 줄. sheet_grid)
 MINI_W = MINI_H = 216                   # 미니 화면 그림 프레임
+SHEET_FRAME = {"normal": (NORMAL_W, NORMAL_H), "mini": (MINI_W, MINI_H)}     # 시트 칸 -> 프레임 하나의 크기
+MAX_SHEET_PIXELS = 64 * 1024 * 1024     # 시트 한 장의 픽셀 수 상한 (Qt 가 그림 하나에 쓰는 메모리 한도 256MB = 픽셀당 4바이트)
 CROP_IMG_MIN, CROP_IMG_MAX = 16, 128    # 작물 그림 한 변 (정사각형)
 FRAME_W, FRAME_H = 462, 240             # 테두리 그림 한 배 크기 = 마이페이지 내 농장 카드의 설계 크기 (기획 예시 그림과 같음)
 FRAME_SCALE_MAX = 4                     # 테두리 그림은 FRAME_W x FRAME_H 의 1~4 배 (가로·세로 같은 배)
@@ -423,6 +425,25 @@ def file_info(path):
     return info
 
 
+def sheet_grid(w, h, frame):
+    """스킨·효과 시트(w x h)의 (한 줄 프레임 수, 줄 수). frame: 프레임 하나의 크기 (SHEET_FRAME).
+    가로·세로가 모두 프레임 크기의 배수면 여러 줄 시트(이슈 #265), 그 밖에는 한 줄로 보고 가로/세로 비율로 셉니다 (최소 1장).
+    비율만으로는 여러 줄인지 알 수 없어서(8064x1600 은 4줄 32장인데 한 줄 2장과 비율이 같음) 크기로 판단합니다."""
+    fw, fh = frame
+    if w <= 0 or h <= 0:
+        return 1, 1
+    if h > fh and w % fw == 0 and h % fh == 0:
+        return w // fw, h // fh
+    return max(1, round(w * fh / (h * fw))), 1
+
+
+def sheet_cell(w, h, grid, i):
+    """시트(w x h, grid = sheet_grid 결과)의 i 번째(0부터) 프레임 자리 (x, y, 너비, 높이). 왼쪽 위부터 오른쪽으로, 줄이 끝나면 다음 줄"""
+    cols, rows = grid
+    fw, fh = w // cols, h // rows
+    return (i % cols) * fw, (i // cols) * fh, fw, fh
+
+
 def check_file(kind, slot, info):
     """그림·글꼴 파일 하나가 그 칸에 맞는지. 문제 글 또는 None.
     info: {"format": "png"/"gif"/"ttf"/"otf", "w", "h", "bytes"} (sniff / file_info 결과)"""
@@ -456,11 +477,13 @@ def check_file(kind, slot, info):
         if not CROP_IMG_MIN <= w <= CROP_IMG_MAX:
             return f"{what}: {CROP_IMG_MIN}~{CROP_IMG_MAX}px 이어야 해요 (지금 {w}px)"
         return None
-    fw, fh = (NORMAL_W, NORMAL_H) if slot == "normal" else (MINI_W, MINI_H)
-    if h != fh:
-        return f"{what}: 세로가 {fh}px 이어야 해요 (지금 {h}px)"
+    fw, fh = SHEET_FRAME[slot]
+    if h <= 0 or h % fh:
+        return f"{what}: 세로가 {fh}px 의 배수여야 해요 (지금 {h}px, 한 줄이면 {fh}px)"
     if w <= 0 or w % fw:
         return f"{what}: 가로가 {fw}px 의 배수여야 해요 (지금 {w}px, 프레임을 가로로 이어 붙임)"
+    if w * h > MAX_SHEET_PIXELS:
+        return f"{what}: 프레임이 너무 많아요 ({MAX_SHEET_PIXELS // (fw * fh)}개까지, 지금 {w * h // (fw * fh)}개)"
     return None
 
 
@@ -468,7 +491,8 @@ def frames_of(kind, slot, info):
     """시트 그림의 프레임 수 (스킨·효과 그림, 크기가 맞을 때). 그 밖에는 0"""
     if kind not in ("skin", "effect") or check_file(kind, slot, info):
         return 0
-    return info["w"] // (NORMAL_W if slot == "normal" else MINI_W)
+    cols, rows = sheet_grid(info["w"], info["h"], SHEET_FRAME[slot])
+    return cols * rows
 
 
 # ---------- 내장 콘텐츠 ----------
