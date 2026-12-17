@@ -372,7 +372,43 @@ class FakeScreen:
         self.box = box
 
 
+class FakeMac:
+    """macOS 마우스 잡기 대신 (platform/mac/pointer.py 와 같은 함수)"""
+    def __init__(self, ok=True):
+        self.ok, self.moves, self.freed = ok, [], 0
+
+    def hold(self):
+        return self.ok
+
+    def free(self):
+        self.freed += 1
+
+    def delta(self):
+        return self.moves.pop(0) if self.moves else 0.0
+
+
 class PointerTest(unittest.TestCase):
+    def test_mac_reads_delta_and_frees(self):
+        """macOS: 커서를 옮기지 않고 움직인 양만 읽음. 놓으면 커서를 되돌림. 잡지 못하면 바로 놓음"""
+        w = QWidget()
+        self.addCleanup(w.deleteLater)
+        w.show()
+        p = Pointer(w)
+        self.assertIsNone(p.mac)                # 화면 없는 실행(offscreen)에서는 어느 운영체제든 진짜 커서를 건드리지 않음
+        p.win, p.mac = None, FakeMac()
+        p.grab()
+        self.assertTrue(p.held)
+        p.mac.moves = [7.0, -3.0]
+        self.assertEqual([p.take(), p.take(), p.take()], [7.0, -3.0, 0.0])
+        p.release()
+        self.assertEqual(p.mac.freed, 1)
+        self.assertNotEqual(w.cursor().shape(), Qt.BlankCursor)
+        p.mac = FakeMac(ok=False)
+        p.grab()
+        self.assertFalse(p.held)
+        self.assertNotEqual(w.cursor().shape(), Qt.BlankCursor)
+        self.assertEqual(p.take(), 0.0)
+
     def test_windows_reads_real_dots_and_stays_inside(self):
         """좌우로 천천히 움직여도 같은 양으로 읽고, 커서는 마당 안에 가둠. 놓으면 풂"""
         w = QWidget()

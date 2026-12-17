@@ -16,10 +16,11 @@ class Pointer:
         self.held = False
         self.base = None
         self.mac = self.win = None
-        if sys.platform == "darwin":
+        screen = QGuiApplication.platformName()
+        if sys.platform == "darwin" and screen == "cocoa":
             from ssalmeok.platform.mac import pointer
             self.mac = pointer
-        elif QGuiApplication.platformName() == "windows":
+        elif screen == "windows":
             from ssalmeok.platform import pointer
             self.win = pointer
 
