@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
-from test_window import APP, WindowCase
+from test_window import APP, WindowCase, wait_until
 from test_game import Clock, FakeRng
 
 from PySide6.QtTest import QTest  # noqa: E402
@@ -104,7 +104,7 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(self.ctl.preview_left(), 15)
         self.take()
         self.ctl.pv_timer.start(1)
-        QTest.qWait(50)
+        self.assertTrue(wait_until(lambda: not any(self.ctl.pv.values())))
         self.check({"cosmetics"}, saved=False)                       # 함께 끝나고 저장은 안 함
         self.assertFalse(any(self.ctl.pv.values()))
         self.assertEqual(self.ctl.preview_left(), 0)
