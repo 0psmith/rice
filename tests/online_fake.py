@@ -696,7 +696,7 @@ class FakeCloud:
 
     # ----- 서버 콘텐츠 -----
     CONTENT_SLOTS = {"skin": ("normal", "mini"), "effect": ("normal", "mini"), "font": ("font",),
-                     "crop": ("seed", "growing", "harvest"), "frame": ("frame",)}
+                     "crop": ("seed", "growing", "harvest"), "frame": ("frame", "thumb")}
     CONTENT_PATH = re.compile(r"^(skin|effect|font|crop|frame)/[a-z0-9_]{1,32}/[a-z0-9_.-]{1,80}\.(png|gif|ttf|otf)$")
 
     def content_admin(self, req):

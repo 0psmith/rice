@@ -214,6 +214,8 @@ class QuestWindow(RowsMixin, PopupWindow):
         pm = item_picture(self.stills, kind, iid, pic.done)
         if pm is None and kind == "skin" and iid in SKIN_BY_ID:     # 배경 그림이 없는 색상 스킨: 색으로 그린 작은 화면
             pm = skin_thumb(skin_colors(iid), None, COLL_IMG, COLL_IMG)
+        if kind == "frame" and pm is not None and pm.height() > COLL_IMG:      # 테두리 도감 그림(64px): 도감 칸과 같이 크기 그대로
+            pic.setFixedSize(pm.size())
         pic.fill(pm)
         if not owned:
             dim = QGraphicsOpacityEffect(pic)

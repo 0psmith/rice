@@ -374,7 +374,7 @@ describe('서버 행 읽기 parseRow (값은 파이썬 net/content.py parse_row)
     for (const path of badPaths) {
       expect(parseRow({ ...row, files: { normal: { path } } }), String(path)).toBeNull()
     }
-    expect(parseRow({ ...row, files: { sprout: { path: 'skin/neon/normal.png' } } })).toBeNull() // 모르는 칸
+    expect(parseRow({ ...row, files: { ...row.files, later: { path: 'skin/neon/a.png' } } })).toEqual(parseRow(row)) // 모르는 칸은 그 칸만 건너뜀
     expect(parseRow({ ...row, files: { normal: 'x' } })).toBeNull()
     expect(parseRow({ ...row, prev: { files: { normal: { path: '../x.png' } } } })).toBeNull() // 예전 모습이 이상해도
   })
