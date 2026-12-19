@@ -12,6 +12,8 @@ import shutil
 import struct
 import zipfile
 
+from ssalmeok.core.animals import PET_SIZES
+
 MOTIONS = ("walk", "idle", "rest")                      # 저장 순서이자 모션 칸 순서
 MOTION_NAMES = {"walk": "걷기", "idle": "멈춤", "rest": "쉬기"}
 ID_RE = re.compile(r"^[a-z0-9_]+$")
@@ -255,6 +257,19 @@ def parse_weight(text):
     return int(x) if x.is_integer() else x
 
 
+def parse_size(size):
+    """출력 크기 확인 (이슈 #287): None 이면 None(기본·그대로), 64/96/128(정수나 '96' 같은 글자)이면 그 정수, 아니면 PetError"""
+    if size is None:
+        return None
+    try:
+        n = None if isinstance(size, bool) else int(str(size).strip())
+    except ValueError:
+        n = None
+    if n not in PET_SIZES:
+        raise PetError("출력 크기는 " + " / ".join(f"{s}px" for s in PET_SIZES) + " 중에서 골라 주세요")
+    return n
+
+
 def target_name(aid, motion, width):
     """저장할 파일 이름: <id>_<모션>_<가로>px.gif"""
     return f"{aid}_{motion}_{int(width)}px.gif"
@@ -354,7 +369,8 @@ class PetStore:
     - ServerPetStore(net/pet_store.py): 서버 pets 표와 저장소 pets 버킷 (배포 앱의 콘텐츠 관리 창 펫 탭)
     remote 가 True 면 화면은 함수를 스레드에서 부르고 결과를 기다립니다 (그동안 버튼을 막음).
     줄(row) 모양: {"id", "name", "weight", "hidden", "files": {"walk"/"idle"/"rest"/"sheet": 로컬 파일 경로 또는 None},
-                  "note": 덧붙일 글(없으면 "")}
+                  "note": 덧붙일 글(없으면 ""), "size": 출력 크기(64/96/128, 없으면 64)}
+    add / update 의 size: 동물 줄·작업표시줄에서 걷는 출력 크기 (core.animals.PET_SIZES, None 이면 기본·그대로, 이슈 #287)
     실패는 모두 화면에 그대로 보여 줄 PetError 로 냅니다."""
     remote = False              # 네트워크를 쓰는지 (화면이 스레드에서 부름)
     can_rename = True           # 수정할 때 코드값(id)을 바꿀 수 있는지
@@ -371,10 +387,10 @@ class PetStore:
     def get(self, aid):
         raise NotImplementedError
 
-    def add(self, aid, name, weight, sources):
+    def add(self, aid, name, weight, sources, size=None):
         raise NotImplementedError
 
-    def update(self, old_id, new_id, name, weight, sources):
+    def update(self, old_id, new_id, name, weight, sources, size=None):
         raise NotImplementedError
 
     def delete(self, aid):

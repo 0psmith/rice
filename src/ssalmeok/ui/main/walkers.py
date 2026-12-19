@@ -3,7 +3,9 @@ make_walker_window / make_click_through / check_walker_window / check_walker_ful
 투명하고 클릭이 통과하는 창 하나에 동물을 그립니다. 움직임 규칙(view/sprites.py)과 모니터 고르기(view/monitors.py)는 화면 없이 계산합니다.
 모니터 정보는 Qt 화면 정보(QScreen)로 읽습니다 (이름이 윈도우 장치 이름과 같아서 Tk가 저장한 walk_monitor도 그대로 맞음).
 macOS 에서는 Dock 위를 걷습니다: availableGeometry 가 메뉴 막대와 Dock 을 뺀 영역이라 같은 계산(walker_geo)이 Dock 바로 위가 됩니다.
-클릭 통과·맨 위는 Qt 창 속성으로 하고, 아래의 Windows 직접 호출과 전체 화면 숨기기는 Windows 에서만 합니다."""
+클릭 통과·맨 위는 Qt 창 속성으로 하고, 아래의 Windows 직접 호출과 전체 화면 숨기기는 Windows 에서만 합니다.
+걷는 그림은 펫마다의 출력 크기(64/96/128, AnimalAssets.walk_frames)이고, 창 높이는 걷는 펫 중 가장 큰 크기에 맞춥니다
+(창 아래 끝 = 작업표시줄 윗변은 그대로라 발이 같은 바닥선, 이슈 #287)."""
 import ctypes
 import os
 import sys
@@ -16,7 +18,7 @@ from PySide6.QtWidgets import QWidget
 from ssalmeok.ui.main.animals import draw_sprites
 from ssalmeok.ui.theme.consts import ANIMAL_TICK_MS, WALK_FULLSCREEN_EVERY, WALK_WINDOW_EVERY
 from ssalmeok.view.monitors import is_fullscreen, pick_monitor, sort_monitors, walker_geo
-from ssalmeok.view.sprites import new_sprite, step_sprites
+from ssalmeok.view.sprites import ANIMAL_DISPLAY, new_sprite, step_sprites
 
 
 def read_screens():
@@ -161,6 +163,7 @@ class WalkerManager:
         self.hidden = False             # 전체 화면 프로그램이 앞이라 숨겨 둔 상태
         self._geo = None
         self._dev = None
+        self.size = ANIMAL_DISPLAY      # 지금 창이 맞춘 걷는 그림 높이 (걷는 펫 중 가장 큰 출력 크기)
         self._n = 0
         self._last = time.time()
         self.timer = QTimer()
@@ -199,9 +202,12 @@ class WalkerManager:
         if not want:
             self.destroy()
             return
+        size = max([ANIMAL_DISPLAY] + [self.assets.walk_size(aid) for aid in want])
+        moved = size != self.size
+        self.size = size
         if self.win is None and not self.make_window():
             return
-        if (self.current_monitor() or {}).get("dev") != self._dev:      # 고른 모니터가 바뀌었으면 옮김
+        if moved or (self.current_monitor() or {}).get("dev") != self._dev:      # 고른 모니터·창 높이가 바뀌었으면 옮김
             self.check_window()
         sprites = self.win.sprites
         for aid in list(sprites):
@@ -221,7 +227,7 @@ class WalkerManager:
             return False
         try:
             win = WalkerWindow()
-            geo = walker_geo(work)
+            geo = walker_geo(work, self.size)
             win.setGeometry(*geo)
             win.show()
             hwnd = win.hwnd()
@@ -272,7 +278,7 @@ class WalkerManager:
             return
         g = self.game
         if step_sprites(self.win.sprites, self.win.width(), dt, g.idle_secs(), g.cur_cps,
-                        self.assets.frames, self.assets.period):
+                        self.assets.walk_frames, self.assets.period, size_of=self.assets.walk_size):
             self.win.update()
 
     def check_fullscreen(self):
@@ -298,7 +304,7 @@ class WalkerManager:
         if mon is None:
             return
         self.check_fullscreen()
-        geo = walker_geo(mon["work"])
+        geo = walker_geo(mon["work"], self.size)
         actual = (win.x(), win.y(), win.width(), win.height())
         if any(abs(a - b) > 1 for a, b in zip(actual, geo)):
             win.setGeometry(*geo)                      # 절전에서 깨어나며 윈도우가 옮겨 놓은 경우도 여기서 되돌림
