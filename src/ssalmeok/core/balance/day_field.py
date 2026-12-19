@@ -76,3 +76,80 @@ ENEMIES = {
     "crow": {"name": "까마귀", "hp": 10, "speed": 80, "r": 12, "points": 3, "dmg": 8, "weight": 5},
     "boar": {"name": "멧돼지", "hp": 40, "speed": 55, "r": 18, "points": 5, "dmg": 14, "weight": 3},
 }
+
+# ── 무기 6종 (자동 공격, 5단계) ────────────────────────────────
+# WEAPONS[id][단계 - 1] -> 그 단계의 숫자 dict (단계마다 이미 합친 값이라 규칙이 그대로 읽음).
+# 공통: damage 한 번 맞을 때 피해, cooldown 공격 간격(초). 나머지 칸은 무기마다 다름.
+# 숫자는 모두 시작값입니다 (설계에는 '단계마다 알 수·관통', '개수·속도' 같은 방향만 있음). 작업 5에서 자동 플레이로 맞춥니다.
+WEAPON_IDS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow")
+PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide")
+FOOD_ID = "riceball"            # 카드·상자의 마지막 수단 (체력 회복)
+FOOD_HEAL = 30
+NAMES = {
+    "seed": "볍씨 튕기기", "sickle": "회전 낫", "can": "물뿌리개", "popcorn": "팝콘 폭죽", "bees": "꿀벌통", "scarecrow": "허수아비",
+    "rice": "밥심", "feet": "잰걸음", "magnet": "자석 바구니", "compost": "거름", "busy": "부지런함", "wide": "넓은 밭",
+    FOOD_ID: "주먹밥",
+}
+
+
+def _levels(keys, rows):
+    """칸 이름과 단계별 값 줄 -> 단계마다의 dict 5개"""
+    return tuple(dict(zip(keys, row)) for row in rows)
+
+
+WEAPONS = {
+    # 볍씨 튕기기: 가장 가까운 적에게 쏨. count 한 번에 쏘는 알 수, pierce 뚫는 적 수, speed 초당 px, range 날아가는 거리 px
+    "seed": _levels(("damage", "cooldown", "count", "pierce", "speed", "range"), (
+        (3, 0.9, 1, 0, 260, 300),
+        (3, 0.85, 2, 0, 260, 300),
+        (4, 0.8, 2, 1, 280, 320),
+        (4, 0.75, 3, 1, 280, 320),
+        (5, 0.7, 4, 2, 300, 340))),
+    # 회전 낫: 캐릭터 둘레를 돎. count 낫 수, spin 초당 도는 각도(라디안), radius 도는 반지름 px, hit_gap 같은 적을 다시 베는 간격(초)
+    "sickle": _levels(("damage", "cooldown", "count", "spin", "radius", "hit_gap"), (
+        (4, 0, 1, 3.0, 60, 0.4),
+        (4, 0, 2, 3.0, 60, 0.4),
+        (5, 0, 2, 3.6, 66, 0.38),
+        (5, 0, 3, 3.6, 72, 0.36),
+        (6, 0, 4, 4.2, 80, 0.33))),
+    # 물뿌리개: 바라보는 쪽 부채꼴. arc 부채꼴 각도(도), range 길이 px, push 밀어내는 거리 px, time 물줄기가 머무는 시간(초)
+    "can": _levels(("damage", "cooldown", "arc", "range", "push", "time"), (
+        (2, 1.4, 60, 110, 30, 0.4),
+        (3, 1.3, 70, 120, 36, 0.4),
+        (3, 1.2, 80, 135, 42, 0.45),
+        (4, 1.1, 90, 150, 48, 0.45),
+        (5, 1.0, 100, 170, 56, 0.5))),
+    # 팝콘 폭죽: 화면 안 무작위 자리에 떨어져 터짐. count 한 번에 떨어지는 수, radius 터지는 반지름 px
+    "popcorn": _levels(("damage", "cooldown", "count", "radius"), (
+        (6, 2.0, 1, 50),
+        (7, 1.9, 2, 52),
+        (8, 1.8, 2, 56),
+        (9, 1.7, 3, 60),
+        (10, 1.6, 4, 66))),
+    # 꿀벌통: 꿀벌이 가까운 적을 쫓음. count 한 번에 날리는 벌 수, speed 초당 px, life 날아다니는 시간(초)
+    "bees": _levels(("damage", "cooldown", "count", "speed", "life"), (
+        (3, 1.6, 1, 200, 3.0),
+        (3, 1.5, 2, 200, 3.0),
+        (4, 1.4, 2, 220, 3.5),
+        (4, 1.3, 3, 220, 3.5),
+        (5, 1.2, 4, 240, 4.0))),
+    # 허수아비: 근처에 세움. pull 적을 끌어모으는 반지름 px, life 터지기까지(초), radius 터지는 반지름 px
+    "scarecrow": _levels(("damage", "cooldown", "pull", "life", "radius"), (
+        (10, 8.0, 160, 4.0, 70),
+        (13, 7.5, 170, 4.0, 76),
+        (16, 7.0, 180, 4.5, 82),
+        (20, 6.5, 190, 4.5, 90),
+        (25, 6.0, 200, 5.0, 100))),
+}
+
+# ── 보조 6종 (5단계) ──────────────────────────────────────────
+# PASSIVES[id][단계 - 1] -> 그 단계의 효과 하나. 단계마다 더한 합계입니다 (밥심 +20 이면 5단계는 +100).
+# hp 는 더해지는 최대 체력, 나머지는 곱하는 배수 (speed 이동, pickup 줍는 범위, damage 모든 피해, cooldown 공격 간격, area 공격 범위).
+PASSIVES = {
+    "rice": _levels(("hp",), [(20 * n,) for n in range(1, ITEM_MAX + 1)]),
+    "feet": _levels(("speed",), [(round(1 + 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "magnet": _levels(("pickup",), [(round(1 + 0.25 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "compost": _levels(("damage",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "busy": _levels(("cooldown",), [(round(1 - 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "wide": _levels(("area",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+}
