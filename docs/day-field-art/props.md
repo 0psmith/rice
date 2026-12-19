@@ -47,10 +47,10 @@ uv run --no-project --with pillow --with numpy python -I scripts/art/day_field/c
 
 ## 검사 결과와 직접 확인
 
-소품 계열 36개 PNG는 65,970바이트다. 바닥과 적·보스까지 전체 **50개 PNG, 합계 147,046바이트**이며 모두 PASS했다. 크기·프레임 수·빈 프레임 없음·알파 0/255·공통 팔레트·짙은 1px 외곽선·여러 프레임 중복 없음·게임기 바닥 정렬·예상 파일 목록·폴더 합계 2MB 이하를 검사한다.
+소품 계열 36개 PNG는 65,970바이트다. 바닥과 적·보스까지 전체 **50개 PNG, 합계 144,952바이트**이며 모두 PASS했다. 크기·프레임 수·빈 프레임 없음·알파 0/255·공통 팔레트·짙은 1px 외곽선·여러 프레임 중복 없음·게임기 바닥 정렬·예상 파일 목록·폴더 합계 2MB 이하를 검사한다.
 
 ```text
-PASS 50 files; checked=147046 bytes; directory=147046 bytes / 2097152
+PASS 50 files; checked=144952 bytes; directory=144952 bytes / 2097152
 ```
 
 전체 출력은 `.ai/day-field-art/validation.txt`에 남긴다. `preview.png`(전체 2배 최근접), `preview-bosses.png`(보스 시트 2배), `preview-fields.png`(맵 바닥·장식·적 색 비교 2배), `cabinet-in-room.png`(실제 오락실 배경 합성 2배)를 직접 열어 확인했다. 작은 보석 세 색과 주먹밥·자석, 닫힌 상자와 열린 상자가 구분되고, 밝은 맵에서도 적의 외곽선이 보인다. 새 게임기는 기존 게임기 옆에서도 색과 테두리가 어울린다. `preview-fields.png`는 그림 조합 확인용이며 실제 맵 배치나 충돌 영역을 나타내지 않는다.
