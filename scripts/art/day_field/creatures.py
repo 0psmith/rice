@@ -32,17 +32,13 @@ PALETTE.putpalette(_palette + list(NAVY) * (256 - len(COLORS)))
 CREATURES = {**{f"enemy_{name}": (32, 32, 5) for name in (
     "aphid", "hopper", "caterpillar", "mouse", "crow", "boar")},
     **{f"boss_{name}": (96, 96, 5) for name in ("crow_king", "toad", "beetle")}}
-# 네 번째 공격 자세 오른쪽의 가로로 긴 깃털·금빛 공격선은 직접 확인한 이펙트다.
-EDGE_EFFECT_FRAMES = {("boss_crow_king", 3), ("boss_beetle", 3)}
 
 
-def clean_creature_cell(cell: Image.Image, name: str, index: int) -> tuple[Image.Image, dict]:
-    """원화 분할선에 걸린 작은 분리 조각만 걷고 본체와 의도한 이펙트는 남긴다."""
-    a = np.array(cell.convert("RGBA"))
-    visible = a[:, :, 3] >= 160
-    unseen = visible.copy()
+def components(mask: np.ndarray) -> list[np.ndarray]:
+    """불투명 픽셀의 8방향 연결 성분을 면적 내림차순으로 돌려준다."""
+    unseen = mask.copy()
     components = []
-    for y, x in zip(*np.where(visible)):
+    for y, x in zip(*np.where(mask)):
         if not unseen[y, x]:
             continue
         unseen[y, x] = False
@@ -51,32 +47,50 @@ def clean_creature_cell(cell: Image.Image, name: str, index: int) -> tuple[Image
         while todo:
             cy, cx = todo.pop()
             points.append((cy, cx))
-            for ny in range(max(0, cy - 1), min(cell.height, cy + 2)):
-                for nx in range(max(0, cx - 1), min(cell.width, cx + 2)):
+            for ny in range(max(0, cy - 1), min(mask.shape[0], cy + 2)):
+                for nx in range(max(0, cx - 1), min(mask.shape[1], cx + 2)):
                     if unseen[ny, nx]:
                         unseen[ny, nx] = False
                         todo.append((ny, nx))
         components.append(np.array(points))
-    if not components:
-        raise ValueError((name, index, "원화의 빈 프레임"))
-    main_size = max(len(points) for points in components)
-    audit = {"frame": index + 1, "removed": [], "preserved_edge_effects": []}
-    for points in components:
-        y0, x0 = points.min(axis=0)
-        y1, x1 = points.max(axis=0) + 1
-        touches_edge = x0 == 0 or y0 == 0 or x1 == cell.width or y1 == cell.height
-        small = len(points) < main_size * 0.12
-        if not (touches_edge and small):
-            continue
-        effect = ((name, index) in EDGE_EFFECT_FRAMES and x1 == cell.width
-                  and x1 - x0 > (y1 - y0) * 1.5)
-        detail = {"pixels": len(points), "box": [int(x0), int(y0), int(x1), int(y1)]}
-        if effect:
-            audit["preserved_edge_effects"].append(detail)
-        else:
-            a[points[:, 0], points[:, 1]] = 0
-            audit["removed"].append(detail)
-    return Image.fromarray(a), audit
+    return sorted(components, key=len, reverse=True)
+
+
+def bounds(points: np.ndarray) -> tuple[int, int, int, int]:
+    """연결 성분을 감싸는 반열린 사각형을 돌려준다."""
+    y0, x0 = points.min(axis=0)
+    y1, x1 = points.max(axis=0) + 1
+    return int(x0), int(y0), int(x1), int(y1)
+
+
+def creature_frames(raw: Image.Image, name: str, count: int) -> tuple[list[Image.Image], list[dict]]:
+    """균등 칸 대신 온전한 본체 다섯 개로 원화를 나누고 모든 이펙트를 배정한다."""
+    a = np.array(raw.convert("RGBA"))
+    parts = components(a[:, :, 3] >= 160)
+    assert len(parts) >= count, (name, "본체 수 부족")
+    bodies = sorted(parts[:count], key=lambda points: bounds(points)[0])
+    assert not parts[count:] or len(parts[count]) < min(map(len, bodies)) * 0.25, (name, "본체 구분 불확실")
+    boxes = [bounds(points) for points in bodies]
+    for box in boxes:
+        assert box[0] > 0 and box[1] > 0 and box[2] < raw.width and box[3] < raw.height, (name, "원화 본체 잘림")
+    groups = [[body] for body in bodies]
+    for points in parts[count:]:
+        x0, y0, x1, y1 = bounds(points)
+        distances = [max(bx0 - x1, x0 - bx1, 0) ** 2 + max(by0 - y1, y0 - by1, 0) ** 2
+                     for bx0, by0, bx1, by1 in boxes]
+        groups[min(range(count), key=lambda i: distances[i])].append(points)
+    assert sum(len(part) for group in groups for part in group) == int((a[:, :, 3] >= 160).sum()), (name, "원화 픽셀 누락")
+    frames = []
+    audit = []
+    for index, group in enumerate(groups):
+        points = np.concatenate(group)
+        x0, y0, x1, y1 = bounds(points)
+        frame = np.zeros((y1 - y0, x1 - x0, 4), dtype=np.uint8)
+        frame[points[:, 0] - y0, points[:, 1] - x0] = a[points[:, 0], points[:, 1]]
+        frames.append(extract(Image.fromarray(frame)))
+        audit.append({"frame": index + 1, "source_box": [x0, y0, x1, y1],
+                      "source_pixels": len(points), "effects": len(group) - 1})
+    return frames, audit
 
 
 def extract(cell: Image.Image) -> Image.Image:
@@ -107,20 +121,16 @@ def build(name: str, width: int, height: int, count: int, source: str | None = N
           bottom: bool = False) -> None:
     """가로 원화 시트에 공통 배율을 적용하고 목표 크기의 시트로 저장한다."""
     with Image.open(WORK / f"{source or name}-source.png") as raw:
-        frames = []
         audit = []
-        for i in range(count):
-            cell = raw.crop((round(i * raw.width / count), 0,
-                             round((i + 1) * raw.width / count), raw.height))
-            if name in CREATURES:
-                cell, detail = clean_creature_cell(cell, name, i)
-                audit.append(detail)
-            frames.append(extract(cell))
-        if audit:
-            (WORK / f"{name}-cleanup.json").write_text(
-                json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    scale = min((width - 4) / max(f.width for f in frames),
-                (height - 4) / max(f.height for f in frames))
+        if name in CREATURES:
+            frames, audit = creature_frames(raw, name, count)
+        else:
+            frames = [extract(raw.crop((round(i * raw.width / count), 0,
+                                       round((i + 1) * raw.width / count), raw.height)))
+                      for i in range(count)]
+    inset = 6 if name in CREATURES else 4
+    scale = min((width - inset) / max(f.width for f in frames),
+                (height - inset) / max(f.height for f in frames))
     sheet = Image.new("RGBA", (width * count, height))
     for i, frame in enumerate(frames):
         frame = frame.resize((max(1, round(frame.width * scale)),
@@ -128,7 +138,11 @@ def build(name: str, width: int, height: int, count: int, source: str | None = N
         frame = extract(frame)
         canvas = Image.new("RGBA", (width, height))
         x = (width - frame.width) // 2
-        y = height - frame.height - 2 if bottom or name.startswith("chest_") else (height - frame.height) // 2
+        if name in CREATURES:
+            y = height - frame.height - 3
+            audit[i].update({"scale": scale, "placed_box": [x, y, x + frame.width, y + frame.height]})
+        else:
+            y = height - frame.height - 2 if bottom or name.startswith("chest_") else (height - frame.height) // 2
         canvas.alpha_composite(frame, (x, y))
         canvas = finish(canvas)
         # 게임기는 실제 불투명 바닥이 마지막 줄에 닿는다.
@@ -140,6 +154,9 @@ def build(name: str, width: int, height: int, count: int, source: str | None = N
         sheet.alpha_composite(canvas, (i * width, 0))
     OUTPUT.mkdir(parents=True, exist_ok=True)
     sheet.save(OUTPUT / f"{name}.png", optimize=True)
+    if audit:
+        (WORK / f"{name}-layout.json").write_text(
+            json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def specs() -> dict[str, tuple[int, int, int]]:
@@ -180,10 +197,17 @@ def validate(names: dict | None = None) -> list[str]:
                 alpha = np.array(frame)[:, :, 3]
                 assert not (alpha[0].any() or alpha[-1].any() or alpha[:, 0].any()
                             or alpha[:, -1].any()), (name, i, "프레임 가장자리 1px 띠")
+                body_box = bounds(components(alpha == 255)[0])
+                assert body_box[0] >= 2 and body_box[1] >= 2 and body_box[2] <= width - 2 and body_box[3] <= height - 2, (name, i, "본체 가장자리 2px 여백", body_box)
         if count > 1:
             frames = [im.crop((i * width, 0, (i + 1) * width, height)).tobytes()
                       for i in range(count)]
             assert len(set(frames)) == count, (name, "같은 프레임 반복")
+        if name in CREATURES:
+            walk_count = 2 if name.startswith("boss_") else 4
+            baselines = [im.crop((i * width, 0, (i + 1) * width, height)).getbbox()[3]
+                         for i in range(walk_count)]
+            assert len(set(baselines)) == 1, (name, "걷기 바닥 정렬")
         colors = {tuple(c) for c in np.unique(a[a[:, :, 3] == 255, :3], axis=0)}
         assert colors <= allowed, (name, "팔레트 외 색")
         if not name.startswith("ground_"):
@@ -204,7 +228,7 @@ def validate(names: dict | None = None) -> list[str]:
             assert len(set(baselines)) == 1, (name, "상자 바닥 정렬")
         size = path.stat().st_size
         total += size
-        border_check = " edge1px=empty" if name in CREATURES else ""
+        border_check = " edge1px=empty body_inset2px=PASS" if name in CREATURES else ""
         lines.append(f"PASS {path.name} {width * count}x{height} frames={count} alpha=0/255{border_check} bytes={size}")
     all_total = sum(p.stat().st_size for p in OUTPUT.glob("*.png"))
     assert all_total <= 2 * 1024 * 1024, ("용량 초과", all_total)
@@ -212,7 +236,7 @@ def validate(names: dict | None = None) -> list[str]:
         assert {p.stem for p in OUTPUT.glob("*.png")} == set(specs()), "예상 밖 파일"
     creature_frames = sum(dims[2] for name, dims in names.items() if name in CREATURES)
     if creature_frames:
-        lines.append(f"PASS creature borders: {creature_frames} frames; opaque_edge_pixels=0")
+        lines.append(f"PASS creature borders: {creature_frames} frames; opaque_edge_pixels=0; body_inset2px=PASS; walking_baseline=PASS")
     lines.append(f"PASS {len(names)} files; checked={total} bytes; directory={all_total} bytes / 2097152")
     WORK.mkdir(parents=True, exist_ok=True)
     (WORK / "validation.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
