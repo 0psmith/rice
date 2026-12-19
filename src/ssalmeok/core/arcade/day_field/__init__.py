@@ -2,6 +2,9 @@
 
 한국 날짜로 그날의 들판(맵·규칙·보스)이 정해지고, 위에서 내려다보며 10분을 버팁니다. 레벨이 오를 때마다 카드 하나를 고릅니다.
 - today.py: 날짜 -> 오늘의 들판
+- maps.py: 맵 다섯, 장애물 판정, 적이 따라갈 흐름 표
+- cards.py: 레벨업 카드, 보물상자
+- world.py: 한 판 (World.step -> 일어난 일 목록), enemies.py: 적·보스 행동, weapons.py: 무기 6종, spawn.py: 적이 나오는 양과 자리
 숫자는 core/balance/day_field.py 에 있습니다. 화면은 ui/windows/arcade/day_field/ 입니다."""
 from ssalmeok.core.balance import day_field as B
 

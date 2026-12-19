@@ -14,10 +14,19 @@ MAX_ALIVE = 250             # 동시에 살아 있는 적
 STEP = 1 / 60               # 규칙이 한 번에 나아가는 시간
 MAX_FRAME = 0.05            # 화면이 넘기는 시간의 상한 (느린 컴퓨터에서 한꺼번에 튀지 않게)
 CARD_LOCK = 0.4             # 카드가 뜬 뒤 이 시간 동안은 고를 수 없음 (실수로 누르는 것 막기)
+VIEW_W, VIEW_H = 480, 400   # 카메라(화면)에 보이는 크기. 적이 나오는 자리와 팝콘이 떨어지는 자리를 정함
+SPAWN_RING = (40, 120)      # 적은 카메라 바깥 이만큼(px) 떨어진 고리의 빈자리에서 나옴
+# 분마다(0분~9분) 초당 나오는 적 수. 처음 2분은 아주 적게, 8~10분이 가장 많음
+SPAWN_RATE = (0.45, 0.7, 1.3, 1.8, 2.4, 3.0, 3.6, 4.3, 5.2, 6.0)
+SPAWN_FROM = {"aphid": 0, "hopper": 0, "caterpillar": 2, "mouse": 2, "crow": 3, "boar": 4}     # 적마다 처음 나오는 분
+ELITE_EVERY = 30            # 2분부터 이 초마다 정예 하나 (장날은 두 배)
+BOSS_EASE_SECONDS = 10.0    # 보스가 나온 뒤 이 시간 동안은
+BOSS_EASE = 0.3             # 일반 적이 이 배수만큼만 나옴
 
 # ── 캐릭터 ────────────────────────────────────────────────
 PLAYER_HP = 100
 PLAYER_SPEED = 120          # 초당 px
+PLAYER_R = 10               # 몸 반지름 (장애물·적에 닿는 크기)
 PICKUP_R = 48               # 줍는 범위
 REGEN = 0.5                 # 초당 체력 회복
 IFRAME = 0.5                # 피해를 받은 뒤 무적
@@ -28,14 +37,20 @@ ITEM_MAX = 5                # 무기·보조의 최고 단계
 XP_BASE, XP_STEP = 5, 6     # 레벨에 필요한 경험치 = XP_BASE + 레벨 x XP_STEP
 GEM_VALUES = (1, 5, 25)     # 경험치 보석 세 가지
 GEM_MAX = 300               # 바닥에 이보다 많으면 오래된 것을 큰 보석으로 합침
+GEM_MERGE = 50              # 합칠 때 한꺼번에 합치는 오래된 보석 수 (프레임마다 하나씩 합치지 않게)
+ELITE_GEM = 25              # 정예가 떨어뜨리는 보석 값
+BOSS_GEMS = 4               # 보스가 떨어뜨리는 큰 보석(25) 수
+FOOD_CHANCE = 0.012         # 적을 잡았을 때 주먹밥이 떨어질 확률 (무더위는 두 배)
+MAGNET_CHANCE = 0.003       # 자석(맵의 보석을 모두 끌어옴)이 떨어질 확률
 
 # ── 정예·보스 ─────────────────────────────────────────────
 ELITE_FROM = 120            # 2분부터 정예
 ELITE_HP = 5                # 정예 체력 배수
+ELITE_SIZE = 1.5            # 정예 크기 배수
 ELITE_SCORE = 5             # 정예 처치 점수 배수
 BOSS_SCORE = 1000
 FINAL_BOSS_HP = 2           # 9:00 오늘의 보스의 체력 배수
-MINION_MAX = 30             # 오늘의 보스가 부르는 부하 상한
+MINION_MAX = 30             # 오늘의 보스가 부르는 부하 상한 (살아 있는 부하 수)
 ENEMY_HP_PER_MIN = 0.10     # 1분마다 적 체력이 오르는 비율
 HOT_WEIGHT = 1.5            # 오늘 많이 나오는 적 2종의 비중 배수
 BIG_CHEST_FIVE = 1 / 3      # 큰 상자가 5칸일 확률 (아니면 3칸)
@@ -66,16 +81,42 @@ RULES = {
     "heat": {"name": "무더위", "desc": "적이 10% 빠르고 주먹밥이 두 배로 떨어져요.", "mult": 1.1, "speed": 1.1, "food": 2.0},
 }
 
-# ── 적 (hp 체력, speed 초당 px, r 반지름 px, points 처치 점수, dmg 닿으면 주는 피해, weight 나올 몫) ──
+# ── 적 (hp 체력, speed 초당 px, r 반지름 px, points 처치 점수, dmg 닿으면 주는 피해, weight 나올 몫, xp 떨어뜨리는 보석 값) ──
 # 숫자는 모두 시작값입니다 (설계에는 점수만 있음). 작업 5에서 자동 플레이로 맞춥니다.
 ENEMIES = {
-    "aphid": {"name": "진딧물", "hp": 3, "speed": 50, "r": 8, "points": 1, "dmg": 4, "weight": 10},
-    "hopper": {"name": "메뚜기", "hp": 5, "speed": 90, "r": 10, "points": 2, "dmg": 6, "weight": 8},
-    "caterpillar": {"name": "송충이", "hp": 20, "speed": 35, "r": 14, "points": 3, "dmg": 8, "weight": 5},
-    "mouse": {"name": "들쥐", "hp": 8, "speed": 105, "r": 11, "points": 2, "dmg": 6, "weight": 6},
-    "crow": {"name": "까마귀", "hp": 10, "speed": 80, "r": 12, "points": 3, "dmg": 8, "weight": 5},
-    "boar": {"name": "멧돼지", "hp": 40, "speed": 55, "r": 18, "points": 5, "dmg": 14, "weight": 3},
+    "aphid": {"name": "진딧물", "hp": 3, "speed": 50, "r": 8, "points": 1, "dmg": 4, "weight": 10, "xp": 1},
+    "hopper": {"name": "메뚜기", "hp": 5, "speed": 90, "r": 10, "points": 2, "dmg": 6, "weight": 8, "xp": 1},
+    "caterpillar": {"name": "송충이", "hp": 20, "speed": 35, "r": 14, "points": 3, "dmg": 8, "weight": 5, "xp": 5},
+    "mouse": {"name": "들쥐", "hp": 8, "speed": 105, "r": 11, "points": 2, "dmg": 6, "weight": 6, "xp": 1},
+    "crow": {"name": "까마귀", "hp": 10, "speed": 80, "r": 12, "points": 3, "dmg": 8, "weight": 5, "xp": 1},
+    "boar": {"name": "멧돼지", "hp": 40, "speed": 55, "r": 18, "points": 5, "dmg": 14, "weight": 3, "xp": 5},
 }
+COLLIDE_R = 14              # 장애물에 부딪히는 몸 크기의 상한 (큰 적·보스도 폭 2칸 길을 지나게. 그림은 장애물에 조금 겹쳐 보임)
+CROW_SPIN = 0.8             # 까마귀가 다가오며 옆으로 도는 몫 (원을 그리며 다가옴)
+HOP_SECONDS = 0.45          # 메뚜기가 멈칫하는 시간과 뛰는 시간 (뛸 때는 두 배 빠르기)
+BOAR_CHARGE = {"near": 200, "windup": 0.7, "time": 0.8, "speed": 3.5, "rest": 3.0}   # 멧돼지: 이 거리 안이면 땅을 긁고 돌진
+
+# ── 보스 3종 (hp 체력, speed 초당 px, r 반지름 px, dmg 닿으면 주는 피해) ──
+# 숫자는 모두 시작값입니다. 9:00 의 오늘의 보스는 체력이 FINAL_BOSS_HP 배이고 부하를 부릅니다.
+BOSSES = {
+    "crow_king": {"name": "까마귀 대장", "hp": 1500, "speed": 70, "r": 36, "dmg": 15},
+    "toad": {"name": "왕두꺼비", "hp": 2000, "speed": 40, "r": 40, "dmg": 20},
+    "beetle": {"name": "장수풍뎅이", "hp": 1800, "speed": 50, "r": 38, "dmg": 18},
+}
+# 까마귀 대장: ring 만큼 떨어져 돌다가 every 초마다 windup 동안 신호 뒤 깃털 n 개를 gap 라디안 간격 부채꼴로 (speed, dmg, life),
+# call 초마다 까마귀 calls 마리를 부름
+CROW_KING = {"ring": 170, "every": 3.5, "windup": 0.8, "n": 7, "gap": 0.3, "speed": 150, "dmg": 8, "life": 3.0, "call": 9.0, "calls": 4}
+# 왕두꺼비: every 초마다 crouch 동안 웅크린 뒤 그때 캐릭터 자리(그림자)로 jump 초 동안 뛰어 내려앉으며 반지름 r 충격파
+TOAD = {"every": 4.0, "crouch": 0.6, "jump": 1.0, "r": 100}
+# 장수풍뎅이: near 안이면 every 초마다 windup 동안 뿔을 내리고 speed 로 time 초 동안 돌진. 장애물에 박으면 stun 초 기절
+BEETLE = {"near": 320, "every": 4.5, "windup": 0.9, "speed": 300, "time": 1.5, "stun": 3.0}
+MINION_EVERY = 6.0          # 오늘의 보스가 부하를 부르는 간격(초)
+MINION_CALLS = 5            # 한 번에 부르는 부하 수
+MINION_KINDS = ("aphid", "hopper")
+
+# ── 규칙에 딸린 것 ────────────────────────────────────────
+PUDDLES = 24                # 소나기 날 물웅덩이 수 (자리는 날짜로 정해짐)
+PUDDLE_R = 40               # 물웅덩이 반지름
 
 # ── 무기 6종 (자동 공격, 5단계) ────────────────────────────────
 # WEAPONS[id][단계 - 1] -> 그 단계의 숫자 dict (단계마다 이미 합친 값이라 규칙이 그대로 읽음).
@@ -100,11 +141,11 @@ def _levels(keys, rows):
 WEAPONS = {
     # 볍씨 튕기기: 가장 가까운 적에게 쏨. count 한 번에 쏘는 알 수, pierce 뚫는 적 수, speed 초당 px, range 날아가는 거리 px
     "seed": _levels(("damage", "cooldown", "count", "pierce", "speed", "range"), (
-        (3, 0.9, 1, 0, 260, 300),
-        (3, 0.85, 2, 0, 260, 300),
-        (4, 0.8, 2, 1, 280, 320),
-        (4, 0.75, 3, 1, 280, 320),
-        (5, 0.7, 4, 2, 300, 340))),
+        (4, 0.9, 1, 0, 260, 300),
+        (4, 0.85, 2, 0, 260, 300),
+        (5, 0.8, 2, 1, 280, 320),
+        (5, 0.75, 3, 1, 280, 320),
+        (6, 0.7, 4, 2, 300, 340))),
     # 회전 낫: 캐릭터 둘레를 돎. count 낫 수, spin 초당 도는 각도(라디안), radius 도는 반지름 px, hit_gap 같은 적을 다시 베는 간격(초)
     "sickle": _levels(("damage", "cooldown", "count", "spin", "radius", "hit_gap"), (
         (4, 0, 1, 3.0, 60, 0.4),
@@ -135,11 +176,11 @@ WEAPONS = {
         (5, 1.2, 4, 240, 4.0))),
     # 허수아비: 근처에 세움. pull 적을 끌어모으는 반지름 px, life 터지기까지(초), radius 터지는 반지름 px
     "scarecrow": _levels(("damage", "cooldown", "pull", "life", "radius"), (
-        (10, 8.0, 160, 4.0, 70),
-        (13, 7.5, 170, 4.0, 76),
-        (16, 7.0, 180, 4.5, 82),
-        (20, 6.5, 190, 4.5, 90),
-        (25, 6.0, 200, 5.0, 100))),
+        (10, 8.0, 160, 2.5, 70),
+        (13, 7.5, 170, 2.5, 76),
+        (16, 7.0, 180, 3.0, 82),
+        (20, 6.5, 190, 3.0, 90),
+        (25, 6.0, 200, 3.5, 100))),
 }
 
 # ── 보조 6종 (5단계) ──────────────────────────────────────────
