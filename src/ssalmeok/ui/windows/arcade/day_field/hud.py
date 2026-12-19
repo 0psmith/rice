@@ -7,7 +7,8 @@
 import math
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QConicalGradient, QFont, QFontMetrics, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
+from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF,
+                           QRadialGradient)
 
 from ssalmeok.core.arcade.day_field.cards import CHOICES, ITEMS
 from ssalmeok.core.balance import day_field as B
@@ -53,6 +54,19 @@ def card_rect(i, n=3):
     return QRect(left + i * (CARD_W + CARD_GAP), CARD_Y, CARD_W, CARD_H)
 
 
+def vignette(radius, inner, rgb):
+    """화면 가장자리 색 (480x400, 가장자리 알파 255). 그릴 때 불투명도로 세기를 정함 (한 번만 만듦)"""
+    img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    g = QRadialGradient(W / 2, H / 2, radius)
+    g.setColorAt(inner, QColor(*rgb, 0))
+    g.setColorAt(1, QColor(*rgb, 255))
+    p = QPainter(img)
+    p.fillRect(0, 0, W, H, g)
+    p.end()
+    return QPixmap.fromImage(img)
+
+
 def slot_rect(i, n):
     left = (W - n * SLOT - (n - 1) * SLOT_GAP) // 2
     return QRect(left + i * (SLOT + SLOT_GAP), SLOT_Y, SLOT, SLOT)
@@ -92,6 +106,7 @@ class Hud:
         self.fonts = {s: pixel_font(s) for s in (11, 14, 22, 33)}
         self.fm = {s: QFontMetrics(f) for s, f in self.fonts.items()}
         self._stills = {}
+        self.vignettes = {"red": vignette(300, 0.55, (220, 20, 20)), "heat": vignette(320, 0.6, (255, 140, 30))}
 
     # ── 도우미 ────────────────────────────────────────────
     def text(self, p, x, y, s, size=11, color=CREAM, align=-1, outline=True):
@@ -146,6 +161,8 @@ class Hud:
 
     # ── 판 ────────────────────────────────────────────────
     def draw(self, p, w, fx):
+        if not self.art.ready:                       # 그림을 읽는 중이거나 놓은 뒤 (장면도 비어 있음)
+            return
         p.setOpacity(1)
         p.setCompositionMode(Over)
         self.tints(p, w, fx)
@@ -159,15 +176,12 @@ class Hud:
         low = max(0.0, 1 - w.hp / (w.max_hp * WARN_HP)) if w.state == "play" else 0.0
         edge = max(fx.hurt * 0.85, low * (0.3 + 0.15 * math.sin(fx.t * 6)))
         if edge > 0.02:
-            g = QRadialGradient(W / 2, H / 2, 300)
-            g.setColorAt(0.55, QColor(220, 20, 20, 0))
-            g.setColorAt(1, QColor(220, 20, 20, int(220 * min(1.0, edge))))
-            p.fillRect(0, 0, W, H, g)
+            p.setOpacity(220 / 255 * min(1.0, edge))
+            p.drawPixmap(0, 0, self.vignettes["red"])
         if w.rule.get("speed", 1.0) > 1:
-            g = QRadialGradient(W / 2, H / 2, 320)
-            g.setColorAt(0.6, QColor(255, 150, 40, 0))
-            g.setColorAt(1, QColor(255, 140, 30, 60 + int(15 * math.sin(fx.t * 2))))
-            p.fillRect(0, 0, W, H, g)
+            p.setOpacity((60 + 15 * math.sin(fx.t * 2)) / 255)
+            p.drawPixmap(0, 0, self.vignettes["heat"])
+        p.setOpacity(1)
         if fx.bright > 0.01:
             p.fillRect(0, 0, W, H, QColor(255, 250, 220, int(90 * fx.bright)))
         if fx.flash > 0.01:
@@ -244,6 +258,8 @@ class Hud:
     # ── 레벨업 카드 ───────────────────────────────────────
     def draw_cards(self, p, w, t, hover=-1):
         """카드 3장이 아래에서 튀어 올라 펼쳐짐. t: 카드가 뜬 뒤 흐른 초, hover: 고르려는 카드 (-1 없음)"""
+        if not self.art.ready:
+            return
         p.fillRect(0, 0, W, H, QColor(20, 16, 40, int(170 * min(1.0, t / 0.2))))
         if t < 0.5:
             self.glow(p, "gold", W / 2, 70, 260 * (0.5 + t), 1 - t * 2)
@@ -286,6 +302,8 @@ class Hud:
     # ── 보물상자 ─────────────────────────────────────────
     def draw_chest(self, p, w, t):
         """보물상자 연출. t: 상자를 주운 뒤 흐른 초. 연출이 끝났으면 True ([계속]을 기다림)"""
+        if not self.art.ready:
+            return False
         items, big = list(w.chest_items) or [B.FOOD_ID], w.chest_big
         n = len(items)
         done = chest_done(n)
@@ -527,15 +545,18 @@ class Hud:
         self.text(p, box.x() + 12, box.y() + 10, info["rule"], 22, CREAM)
         self.text(p, box.right() - 12, box.y() + 14, info["mult"], 14, GOLD, 1)
         self.text(p, box.x() + 12, box.y() + 40, info["desc"], 11, GREY)
-        self.text(p, box.x() + 12, box.y() + 62, f"5:00  {info['mid_boss']}", 11, CREAM)
-        self.text(p, box.x() + 12, box.y() + 80, f"9:00  {info['boss']}", 14, RED)
-        self.text(p, W // 2, 186, T.PET_TITLE, 14, CREAM, 0)
+        col = box.x() + 12 + max(self.fm[11].horizontalAdvance(info[k]) for k in ("mid_when", "boss_when")) + 10
+        self.text(p, box.x() + 12, box.y() + 62, info["mid_when"], 11, GREY)
+        self.text(p, col, box.y() + 62, f"{T.MID_LABEL}  {info['mid_boss']}", 11, CREAM)
+        self.text(p, box.x() + 12, box.y() + 82, info["boss_when"], 11, GREY)
+        self.text(p, col, box.y() + 80, f"{T.BOSS_LABEL}  {info['boss']}", 14, RED)
+        self.text(p, W // 2, 180, T.PET_TITLE, 14, CREAM, 0)
         n = len(pets)
         pick = min(max(pick, 0), n - 1) if n else 0
         span = range(max(0, pick - 3), min(n, pick + 4))
         for j in span:
             x = W // 2 + (j - pick) * 60
-            r = QRect(x - 26, 206, 52, 56)
+            r = QRect(x - 26, 208, 52, 56)
             on = j == pick
             self.panel(p, r, GOLD if on else QColor(110, 100, 150), QColor(50, 44, 84, 230) if on else QColor(40, 34, 70, 170))
             pm = self.pet_still(pets[j])
@@ -547,10 +568,10 @@ class Hud:
                 p.drawEllipse(QPointF(r.center().x(), r.center().y()), 14, 12)
         if n:
             name = ANIMAL_BY_ID.get(pets[pick], {}).get("name", pets[pick])
-            self.text(p, W // 2, 268, name, 11, GOLD, 0)
+            self.text(p, W // 2, 271, name, 11, GOLD, 0)
             if n > 1:
-                self.text(p, W // 2, 284, T.PET_HINT, 11, GREY, 0)
-        y = 304
+                self.text(p, W // 2, 287, T.PET_HINT, 11, GREY, 0)
+        y = 306
         for i, (key, what) in enumerate(T.CONTROLS):
             col, row = i % 2, i // 2
             x = 40 + col * 210

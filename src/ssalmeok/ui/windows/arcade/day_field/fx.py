@@ -56,7 +56,7 @@ class Fx:
         self.power = 0.0                # 흔들림 세기 (px)
         self.hurt = self.bright = self.flash = 0.0
         self.clear_t = -1.0             # 클리어 뒤 흐른 초 (아직이면 음수)
-        self.w = None
+        self.w = self.cam = None
         self._ring = 0
         self._calls = 0
         self._gem_glow = 0.0
@@ -123,16 +123,20 @@ class Fx:
         self.banner = [text, seconds, seconds]
 
     def seen(self, x, y):
-        """카메라(마지막 world 기준) 안팎 MARGIN 안인지. world 를 모르면 늘 참"""
+        """카메라 안팎 MARGIN 안인지. 카메라는 feed 에 받은 cam, 없으면 마지막 world 로 셈. 둘 다 모르면 늘 참"""
         w = self.w
-        if w is None:
+        if self.cam is not None:
+            left, top = self.cam
+        elif w is None:
             return True
-        left, top = spawn.camera(w.x, w.y, w.map.size * 32)
+        else:
+            left, top = spawn.camera(w.x, w.y, w.map.size * 32)
         return left - MARGIN < x < left + 480 + MARGIN and top - MARGIN < y < top + 400 + MARGIN
 
     # ── 일어난 일 -> 이펙트 ───────────────────────────────
-    def feed(self, events, world):
-        self.w = world
+    def feed(self, events, world, cam=None):
+        """World.step 이 돌려준 일들. cam: 화면 왼쪽 위 (x, y) (Scene.draw 에 넘기는 것과 같음, 없으면 world 로 셈)"""
+        self.w, self.cam = world, cam
         for ev in events:
             fn = getattr(self, "on_" + ev[0], None)
             if fn is not None:
@@ -151,10 +155,11 @@ class Fx:
         self.burst(e.x, e.y, 30, DUST, 200, 200, 0.9, 4)
 
     def on_hit(self, e, d, weapon):
+        if not self.seen(e.x, e.y):                 # 화면 밖 피해 숫자가 보이는 숫자를 40개 상한에서 밀어내지 않게
+            return
         v = max(1, round(d))
         self.num(e.x + self.rng.uniform(-6, 6), e.y - e.r - 4, v, "gold" if d >= 10 else "white", d >= 10)
-        if self.seen(e.x, e.y):
-            self.burst(e.x, e.y, 2, ("#ffffff", "#fff4c0"), 90, 60, 0.18, 2, STAR, 0.0, e.r * 0.6)
+        self.burst(e.x, e.y, 2, ("#ffffff", "#fff4c0"), 90, 60, 0.18, 2, STAR, 0.0, e.r * 0.6)
 
     def on_kill(self, e, points):
         if not self.seen(e.x, e.y):
@@ -318,8 +323,9 @@ class Fx:
     def step(self, dt):
         """실제 시간 dt 만큼"""
         self.t += dt
-        self.freeze = max(0.0, self.freeze - dt)
-        self.slow = max(0.0, self.slow - dt)
+        held = min(self.freeze, dt)                # 멈칫하는 동안은 느린 동작이 줄지 않음 (멈칫이 끝난 뒤 0.6초를 다 씀)
+        self.freeze -= held
+        self.slow = max(0.0, self.slow - (dt - held))
         self._gem_glow -= dt
         self.power *= math.exp(-dt * 9)
         if self.power < 0.05:

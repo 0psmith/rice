@@ -17,10 +17,10 @@ from ssalmeok.core.arcade.day_field import spawn  # noqa: E402
 from ssalmeok.core.arcade.day_field.enemies import Enemy  # noqa: E402
 from ssalmeok.core.arcade.day_field.maps import MAPS  # noqa: E402
 from ssalmeok.core.arcade.day_field.today import today  # noqa: E402
-from ssalmeok.core.arcade.day_field.world import Input, World  # noqa: E402
+from ssalmeok.core.arcade.day_field.world import Gem, Input, Item, World  # noqa: E402
 from ssalmeok.core.balance import day_field as B  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import sprites  # noqa: E402
-from ssalmeok.ui.windows.arcade.day_field.fx import MAX_NUMS, MAX_PARTS, Fx  # noqa: E402
+from ssalmeok.ui.windows.arcade.day_field.fx import MAX_NUMS, MAX_PARTS, SLOW_SCALE, Fx  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.hud import Hud  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.render import H, W, Scene  # noqa: E402
 from ssalmeok.view import day_field as T  # noqa: E402
@@ -105,6 +105,45 @@ class DrawTest(unittest.TestCase):
         self.assertGreater(w.time, 7.9)
         self.assertGreater(colors(img), 10)
 
+    def test_half_loaded_art_draws(self):
+        """읽는 도중 어느 때 그려도 안 죽음 (바닥을 다 구운 바로 뒤, 보석·아이템을 굽기 전 포함). 다 읽기 전에는 장면을 비워 둠"""
+        f = field("orchard", "sunny")
+        art = sprites.Art(f, T.DEFAULT_PET)
+        for name in ("gems", "gems_big", "items", "glows", "shadows", "chests", "cards", "cards_tiny", "pet", "feather"):
+            self.assertTrue(hasattr(art, name), name)
+        w, fx = World(f, random.Random(2)), Fx()
+        w.spawning = False
+        w.add("boar", w.x + 40, w.y, elite=True)
+        w.add("aphid", w.x - 50, w.y + 20)
+        w.gems += [Gem(w.x + 30, w.y + 30, 1), Gem(w.x - 30, w.y + 40, 50)]
+        w.items += [Item(w.x + 60, w.y - 20, "food", False), Item(w.x - 60, w.y - 30, "magnet", False),
+                    Item(w.x, w.y + 60, "chest", True)]
+        w.offers = ["seed", "feet", "riceball"]
+        w.chest_items, w.chest_big = ["sickle", "rice"], False
+        scene, hud, seen_ground_not_ready = Scene(art), Hud(art), False
+        while True:
+            img = canvas()
+            p = QPainter(img)
+            scene.draw(p, w, fx, cam_of(w))
+            hud.draw(p, w, fx)
+            hud.draw_cards(p, w, 0.4)
+            done = hud.draw_chest(p, w, 5.0)
+            p.end()
+            if art.ground is not None and not art.ready:
+                seen_ground_not_ready = True
+            if not art.ready:
+                self.assertFalse(done)
+                self.assertLessEqual(colors(img), 2)        # 읽는 중에는 바탕색만
+            if art.load_step() <= 0 and art.ready:
+                break
+        self.assertTrue(seen_ground_not_ready)
+        img = canvas()
+        p = QPainter(img)
+        scene.draw(p, w, fx, cam_of(w))
+        hud.draw(p, w, fx)
+        p.end()
+        self.assertGreater(colors(img), 25)
+
     def test_drawing_does_not_change_the_game(self):
         art = sprites.Art(field(), T.DEFAULT_PET)
         while art.load_step() > 0:
@@ -170,12 +209,27 @@ class FxTest(unittest.TestCase):
         self.assertEqual(self.fx.time_scale, 1.0)
         boss = Enemy("toad", self.w.x + 60, self.w.y)
         self.fx.feed([("kill", boss, 1000), ("boss_kill", boss)], self.w)
-        self.assertLess(self.fx.time_scale, 1.0)
-        for _ in range(11):
+        self.assertEqual(self.fx.time_scale, 0.0)           # 멈칫 0.08초
+        self.fx.step(0.05)
+        self.assertEqual(self.fx.time_scale, 0.0)
+        self.fx.step(0.05)                                  # 멈칫이 끝나고 남은 0.02초는 느린 동작에서 뺌
+        self.assertEqual(self.fx.time_scale, SLOW_SCALE)
+        for _ in range(11):                                 # 느린 동작은 멈칫 뒤 0.6초를 다 씀
             self.fx.step(0.05)
-        self.assertLess(self.fx.time_scale, 1.0)
-        self.fx.step(0.06)
+        self.assertEqual(self.fx.time_scale, SLOW_SCALE)
+        self.fx.step(0.04)
         self.assertEqual(self.fx.time_scale, 1.0)
+
+    def test_offscreen_hits_make_no_numbers(self):
+        """화면 밖 피해 숫자는 만들지 않음 (보이는 숫자가 상한에서 밀려나지 않게). cam 을 주면 그 화면으로 봄"""
+        near = self.enemy("aphid")
+        far = Enemy("aphid", self.w.x + 2000, self.w.y + 2000)
+        self.fx.feed([("hit", near, 3, "seed")], self.w)
+        self.assertEqual(len(self.fx.nums), 1)
+        self.fx.feed([("hit", far, 3, "seed")] * (MAX_NUMS + 5), self.w)
+        self.assertEqual(len(self.fx.nums), 1)
+        self.fx.feed([("hit", far, 3, "seed")], self.w, cam=(far.x - 240, far.y - 200))
+        self.assertEqual(len(self.fx.nums), 2)
 
     def test_shake_and_banner(self):
         boss = Enemy("crow_king", self.w.x + 200, self.w.y)
@@ -260,6 +314,16 @@ class ViewTextTest(unittest.TestCase):
         lines = T.intro_lines(FIELD)
         self.assertTrue(any(MAPS[FIELD.map_id].name in s for s in lines))
         self.assertTrue(any(FIELD.rule["name"] in s for s in lines))
+        # 보스가 나오는 때는 HUD 시계(거꾸로 셈)와 같은 말로: 5분에 중간 보스 -> 남은 5:00, 9분에 오늘의 보스 -> 남은 1:00
+        mid = T.time_left(B.FIELD_SECONDS - B.MID_BOSS_AT)
+        last = T.time_left(B.FIELD_SECONDS - B.BOSS_AT)
+        self.assertEqual((mid, last), ("5:00", "1:00"))
+        self.assertEqual(T.boss_when(B.BOSS_AT), "남은 시간 1:00")
+        info = T.intro(FIELD)
+        self.assertEqual((info["mid_when"], info["boss_when"]), ("남은 시간 5:00", "남은 시간 1:00"))
+        self.assertIn(f"중간 보스: {T.boss_name(FIELD.mid_boss)} (남은 시간 5:00에 나와요)", lines)
+        self.assertIn(f"오늘의 보스: {T.boss_name(FIELD.boss)} (남은 시간 1:00에 나와요)", lines)
+        self.assertFalse(any("9:00" in s for s in lines))
 
     def test_boss_banner(self):
         self.assertEqual(T.boss_banner("crow_king"), "까마귀 대장이 나타났어요!")

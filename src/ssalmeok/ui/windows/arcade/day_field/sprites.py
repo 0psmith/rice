@@ -197,7 +197,7 @@ class Art:
         self.enemies, self.bosses, self.weapons, self.cards, self.cards_tiny = {}, {}, {}, {}, {}
         self.chests, self.gems, self.items, self.glows, self.shadows, self.digits = {}, [], {}, {}, {}, {}
         self.pet = {}
-        self.feather = []
+        self.gems_big, self.feather, self._tiles = [], [], []
         self.puddle_cells = frozenset()
         self.jobs = list(self._jobs())
         self.total = len(self.jobs)
@@ -226,7 +226,7 @@ class Art:
         for d in (self.enemies, self.bosses, self.weapons, self.cards, self.cards_tiny, self.chests, self.items,
                   self.glows, self.shadows, self.digits, self.pet):
             d.clear()
-        self.gems, self.feather = [], []
+        self.gems, self.gems_big, self.feather, self._tiles = [], [], [], []
 
     def _jobs(self):
         yield (self._basics,)

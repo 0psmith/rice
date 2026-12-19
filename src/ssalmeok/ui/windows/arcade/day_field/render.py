@@ -55,7 +55,7 @@ class Scene:
         p.save()
         p.setCompositionMode(Over)
         p.setOpacity(1.0)
-        if art.ground is None:                       # 아직 읽는 중이거나 놓은 뒤
+        if not art.ready:                            # 아직 읽는 중이거나 놓은 뒤
             p.fillRect(0, 0, W, H, QColor("#5a8a3a"))
             p.restore()
             return

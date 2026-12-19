@@ -19,6 +19,7 @@ PICK_HINT = "1 · 2 · 3 또는 ← → 와 Enter"
 CHEST_TITLE, BIG_CHEST_TITLE = "보물상자!", "큰 보물상자!"
 CONTINUE = "계속 (Enter)"
 NEW_TAG = "새로!"
+MID_LABEL, BOSS_LABEL = "중간 보스", "오늘의 보스"
 CONTROLS = (("방향키 · W A S D", "이동"), ("1 2 3 · Enter", "카드 고르기"), ("Enter · Space", "상자 빨리 넘기기"), ("Esc", "멈춤"))
 
 # 처음 받을 때의 설명 (무기는 무엇을 하는지, 보조는 한 단계에 오르는 만큼)
@@ -70,18 +71,25 @@ def boss_banner(boss_id):
     return josa(boss_name(boss_id), "이", "가") + " 나타났어요!"
 
 
+def boss_when(at):
+    """판이 시작한 뒤 at 초에 나오는 보스를 화면의 남은 시간으로: 300 -> '남은 시간 5:00' (HUD 시계는 거꾸로 셈)"""
+    return f"남은 시간 {time_left(B.FIELD_SECONDS - at)}"
+
+
 def intro(field):
-    """소개 화면 글자 dict: 제목, 맵, 규칙 이름·설명·배율, 중간 보스, 오늘의 보스"""
+    """소개 화면 글자 dict: 제목, 맵, 규칙 이름·설명·배율, 중간 보스와 나오는 때, 오늘의 보스와 나오는 때"""
     r = field.rule
     return {"title": field_title(field.day), "map": MAPS[field.map_id].name, "rule": r["name"], "desc": r["desc"],
-            "mult": mult_text(r["mult"]), "mid_boss": boss_name(field.mid_boss), "boss": boss_name(field.boss)}
+            "mult": mult_text(r["mult"]), "mid_boss": boss_name(field.mid_boss), "boss": boss_name(field.boss),
+            "mid_when": boss_when(B.MID_BOSS_AT), "boss_when": boss_when(B.BOSS_AT)}
 
 
 def intro_lines(field):
     """소개 화면 줄 (읽는 순서대로)"""
     i = intro(field)
     return [i["title"], f"맵: {i['map']}", f"오늘의 규칙: {i['rule']} ({i['mult']})", i["desc"],
-            f"5:00 중간 보스: {i['mid_boss']}", f"9:00 오늘의 보스: {i['boss']}"]
+            f"{MID_LABEL}: {i['mid_boss']} ({i['mid_when']}에 나와요)",
+            f"{BOSS_LABEL}: {i['boss']} ({i['boss_when']}에 나와요)"]
 
 
 def time_left(seconds):
