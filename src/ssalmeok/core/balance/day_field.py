@@ -1,6 +1,7 @@
 """쌀먹 - 오락실 '낮의 들판 지키기' 숫자표 (바꿀 수 있는 값). 설계 docs/plans/2026-12-20-낮의-들판-지키기.md
 
-길이는 px, 시간은 초입니다. 모두 시작값이고 자동 플레이(scripts/day_field_balance.py)로 맞춥니다.
+길이는 px, 시간은 초입니다. 자동 플레이(scripts/day_field_balance.py, 봇 devtools/day_field_bot.py)로 맞춘 값이고,
+바꾸면 그 스크립트로 쉬움 기준(단순 봇 3분)·날마다 점수 차이(±20%)·10분 레벨(25~35)을 다시 잽니다.
 점수와 관련된 값(적 처치 점수, 정예·보스 점수, 규칙 배율, 버틴 시간·클리어 점수)을 올리면 서버의 점수 확인
 (supabase/migrations 의 private.arcade_check_day_field)보다 커질 수 있습니다. 아래 CHECK_* 와 서버를 같이 고칩니다.
 맵·규칙·보스의 수나 순서를 바꾸면 날짜마다의 들판이 모두 달라집니다."""
@@ -17,7 +18,7 @@ CARD_LOCK = 0.4             # 카드가 뜬 뒤 이 시간 동안은 고를 수 
 VIEW_W, VIEW_H = 480, 400   # 카메라(화면)에 보이는 크기. 적이 나오는 자리와 팝콘이 떨어지는 자리를 정함
 SPAWN_RING = (40, 120)      # 적은 카메라 바깥 이만큼(px) 떨어진 고리의 빈자리에서 나옴
 # 분마다(0분~9분) 초당 나오는 적 수. 처음 2분은 아주 적게, 8~10분이 가장 많음
-SPAWN_RATE = (0.45, 0.7, 1.3, 1.8, 2.4, 3.0, 3.6, 4.3, 5.2, 6.0)
+SPAWN_RATE = (0.45, 0.7, 0.8, 1.3, 2.0, 3.0, 3.6, 4.3, 5.2, 6.0)
 SPAWN_FROM = {"aphid": 0, "hopper": 0, "caterpillar": 2, "mouse": 2, "crow": 3, "boar": 4}     # 적마다 처음 나오는 분
 ELITE_EVERY = 30            # 2분부터 이 초마다 정예 하나 (장날은 두 배)
 BOSS_EASE_SECONDS = 10.0    # 보스가 나온 뒤 이 시간 동안은
@@ -27,14 +28,14 @@ BOSS_EASE = 0.3             # 일반 적이 이 배수만큼만 나옴
 PLAYER_HP = 100
 PLAYER_SPEED = 120          # 초당 px
 PLAYER_R = 10               # 몸 반지름 (장애물·적에 닿는 크기)
-PICKUP_R = 48               # 줍는 범위
-REGEN = 0.5                 # 초당 체력 회복
+PICKUP_R = 64               # 줍는 범위
+REGEN = 1.0                 # 초당 체력 회복
 IFRAME = 0.5                # 피해를 받은 뒤 무적
 SLOT_MAX = 4                # 무기 4개, 보조 4개까지 (따로 셈)
 ITEM_MAX = 5                # 무기·보조의 최고 단계
 
 # ── 경험치 ────────────────────────────────────────────────
-XP_BASE, XP_STEP = 5, 6     # 레벨에 필요한 경험치 = XP_BASE + 레벨 x XP_STEP
+XP_BASE, XP_STEP = 3, 8     # 레벨에 필요한 경험치 = XP_BASE + 레벨 x XP_STEP
 GEM_VALUES = (1, 5, 25)     # 경험치 보석 세 가지
 GEM_MAX = 300               # 바닥에 이보다 많으면 오래된 것을 큰 보석으로 합침
 GEM_MERGE = 50              # 합칠 때 한꺼번에 합치는 오래된 보석 수 (프레임마다 하나씩 합치지 않게)
@@ -82,12 +83,12 @@ RULES = {
 }
 
 # ── 적 (hp 체력, speed 초당 px, r 반지름 px, points 처치 점수, dmg 닿으면 주는 피해, weight 나올 몫, xp 떨어뜨리는 보석 값) ──
-# 숫자는 모두 시작값입니다 (설계에는 점수만 있음). 작업 5에서 자동 플레이로 맞춥니다.
+# 설계에는 점수만 있음. 진딧물·메뚜기·들쥐의 피해와 메뚜기·들쥐 속도는 자동 플레이로 낮춤 (처음 3분에 단순 봇이 쓰러지던 까닭).
 ENEMIES = {
-    "aphid": {"name": "진딧물", "hp": 3, "speed": 50, "r": 8, "points": 1, "dmg": 4, "weight": 10, "xp": 1},
-    "hopper": {"name": "메뚜기", "hp": 5, "speed": 90, "r": 10, "points": 2, "dmg": 6, "weight": 8, "xp": 1},
+    "aphid": {"name": "진딧물", "hp": 3, "speed": 50, "r": 8, "points": 1, "dmg": 3, "weight": 10, "xp": 1},
+    "hopper": {"name": "메뚜기", "hp": 5, "speed": 75, "r": 10, "points": 2, "dmg": 4, "weight": 8, "xp": 1},
     "caterpillar": {"name": "송충이", "hp": 20, "speed": 35, "r": 14, "points": 3, "dmg": 8, "weight": 5, "xp": 5},
-    "mouse": {"name": "들쥐", "hp": 8, "speed": 105, "r": 11, "points": 2, "dmg": 6, "weight": 6, "xp": 1},
+    "mouse": {"name": "들쥐", "hp": 8, "speed": 95, "r": 11, "points": 2, "dmg": 5, "weight": 6, "xp": 1},
     "crow": {"name": "까마귀", "hp": 10, "speed": 80, "r": 12, "points": 3, "dmg": 8, "weight": 5, "xp": 1},
     "boar": {"name": "멧돼지", "hp": 40, "speed": 55, "r": 18, "points": 5, "dmg": 14, "weight": 3, "xp": 5},
 }
@@ -121,7 +122,7 @@ PUDDLE_R = 40               # 물웅덩이 반지름
 # ── 무기 6종 (자동 공격, 5단계) ────────────────────────────────
 # WEAPONS[id][단계 - 1] -> 그 단계의 숫자 dict (단계마다 이미 합친 값이라 규칙이 그대로 읽음).
 # 공통: damage 한 번 맞을 때 피해, cooldown 공격 간격(초). 나머지 칸은 무기마다 다름.
-# 숫자는 모두 시작값입니다 (설계에는 '단계마다 알 수·관통', '개수·속도' 같은 방향만 있음). 작업 5에서 자동 플레이로 맞춥니다.
+# 설계에는 '단계마다 알 수·관통', '개수·속도' 같은 방향만 있음. 볍씨는 첫 카드가 보조만 나오는 날에도 버티게 자동 플레이로 올림.
 WEAPON_IDS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow")
 PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide")
 FOOD_ID = "riceball"            # 카드·상자의 마지막 수단 (체력 회복)
@@ -141,11 +142,11 @@ def _levels(keys, rows):
 WEAPONS = {
     # 볍씨 튕기기: 가장 가까운 적에게 쏨. count 한 번에 쏘는 알 수, pierce 뚫는 적 수, speed 초당 px, range 날아가는 거리 px
     "seed": _levels(("damage", "cooldown", "count", "pierce", "speed", "range"), (
-        (4, 0.9, 1, 0, 260, 300),
-        (4, 0.85, 2, 0, 260, 300),
-        (5, 0.8, 2, 1, 280, 320),
-        (5, 0.75, 3, 1, 280, 320),
-        (6, 0.7, 4, 2, 300, 340))),
+        (5, 0.7, 1, 0, 260, 300),
+        (5, 0.66, 2, 0, 260, 300),
+        (6, 0.62, 2, 1, 280, 320),
+        (6, 0.58, 3, 1, 280, 320),
+        (7, 0.54, 4, 2, 300, 340))),
     # 회전 낫: 캐릭터 둘레를 돎. count 낫 수, spin 초당 도는 각도(라디안), radius 도는 반지름 px, hit_gap 같은 적을 다시 베는 간격(초)
     "sickle": _levels(("damage", "cooldown", "count", "spin", "radius", "hit_gap"), (
         (4, 0, 1, 3.0, 60, 0.4),
