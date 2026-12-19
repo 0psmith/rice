@@ -83,6 +83,16 @@ class CheckTest(unittest.TestCase):
             with self.subTest(c["name"]):
                 self.assertEqual(check(c["score"], c["counts"], c["seconds"], c["cfg"]), c["want"])
 
+    def test_same_samples_as_server(self):
+        """서버 시험(pgTAP)이 같은 표본을 씀: 한쪽만 고치면 앱과 서버의 식이 달라져도 모름"""
+        root = pathlib.Path(__file__).parent.parent
+        sql = next((root / "supabase" / "tests").glob("*_arcade_day_field.test.sql")).read_text(encoding="utf-8")
+        for c in CASES:
+            want = "null" if c["want"] is None else f"'{c['want']}'"
+            line = (f"select is(private.arcade_check_day_field({c['score']}, '{json.dumps(c['counts'], ensure_ascii=False)}', {c['seconds']}, "
+                    f"'{json.dumps(c['cfg'])}'), {want}, '{c['name']}');")
+            self.assertIn(line, sql, c["name"])
+
     def test_cases_cover_every_answer(self):
         self.assertEqual({c["want"] for c in CASES}, {None, "counts", "alive", "kills", "score"})
 
