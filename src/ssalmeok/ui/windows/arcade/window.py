@@ -9,7 +9,9 @@
   (창을 닫았다 열면 게임 탭).
   주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내(게임 탭은 맵 위 띠)와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
-- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView). 창이 포커스를 잃거나 최소화되면 멈춥니다.
+- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView).
+  창이 포커스를 잃거나 최소화되면 멈춥니다. 아직 GAMES 에 없는 게임(낮의 들판 지키기)은 디버그 모드에서만 play_debug 로 엽니다
+  (서버가 모르는 게임이라 서버 판을 열지 않고, 끝나면 결과만 이 컴퓨터에서 보임).
   게임 화면에 began 시그널이 있으면(밤의 농장 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
 - 결과: 점수, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines), 서버가 알려 준 오늘 판 수와 일일 퀘스트 목표
   ('오늘 오락실 2 / 3판 (일일 퀘스트)', quest_text) -> [다시] / [목록으로].
@@ -32,6 +34,7 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.arcade.day_field.view import DayFieldView
 from ssalmeok.ui.windows.arcade.map import ArcadeMap
 from ssalmeok.ui.windows.arcade.night_farm.view import NightFarmView
 from ssalmeok.ui.windows.arcade.pause import QUIT_BODY, QUIT_NO, QUIT_TITLE, QUIT_YES
@@ -51,6 +54,7 @@ FAME_GAP = 16                   # 명예의 전당 두 칸(이번 주 | 지난 �
 FAME_GAME_GAP = 16              # 명예의 전당 게임과 게임 사이 (이슈 #246, 어디까지가 한 게임인지 보이게)
 FAME_COL_W = (ARCADE_W - 24 - 28 - 12 - FAME_GAP) // 2   # 한 칸 너비: 목록 여백 24, 카드 여백 28, 스크롤 막대 몫 12를 뺀 절반
 _WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
+DEBUG_GAMES = ("day_field",)    # 공개 전이라 디버그 모드에서만 여는 게임 (GAMES 에 올리면 보통 길로도 열림)
 
 
 def game_words(game_id):
@@ -214,21 +218,32 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if view is None:
             make = {"word_rain": lambda: WordRainView(self.ctl, game_words("word_rain"), random.Random()),
                     "whack": lambda: WhackView(self.ctl, random.Random()),
-                    "night_farm": lambda: NightFarmView(self.ctl, random.Random())}
+                    "night_farm": lambda: NightFarmView(self.ctl, random.Random()),
+                    "day_field": lambda: DayFieldView(self.ctl, random.Random())}
             view = make[game_id]()
             view.ended.connect(self.on_ended)
             view.quit_asked.connect(self.ask_quit)
             if hasattr(view, "began"):
-                view.began.connect(lambda: self.arcade.begin(game_id))
+                view.began.connect(lambda: self.on_began(game_id))
             if hasattr(view, "resized"):
                 view.resized.connect(self.fit_stack)
             self.views[game_id] = view
             self.game_lay.addWidget(view)
         return view
 
-    def play(self, game_id, words=None, rng=None):
-        """게임 시작 (words / rng 는 테스트에서 바꿔 끼움, words 는 단어 소나기에만)"""
-        if game_id not in GAME_BY_ID:
+    def debug_mode(self):
+        """이 창을 띄운 기본 창이 디버그 모드인지 (소스 실행. exe 에서는 늘 아님)"""
+        return bool(getattr(self.parent(), "debug", False))
+
+    def play_debug(self, game_id, rng=None):
+        """디버그 모드에서만: 아직 GAMES 에 없는 게임(공개 전)도 play 와 같은 길로 시작 (디버그 창의 [낮의 들판 시험])"""
+        if self.debug_mode() and game_id in DEBUG_GAMES:
+            self.play(game_id, rng=rng, debug=True)
+
+    def play(self, game_id, words=None, rng=None, debug=False):
+        """게임 시작 (words / rng 는 테스트에서 바꿔 끼움, words 는 단어 소나기에만).
+        debug: 디버그 모드면 GAMES 에 없는 게임도 엶 (play_debug, 결과 화면의 [다시])"""
+        if game_id not in GAME_BY_ID and not (debug and self.debug_mode() and game_id in DEBUG_GAMES):
             return
         view = self.view_for(game_id)
         if words is not None and game_id == "word_rain":
@@ -245,6 +260,12 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         view.start()
         self.activateWindow()
         view.focus_input()
+
+    def on_began(self, game_id):
+        """소개를 넘겨 판이 시작됨: 서버 판을 엶. GAMES 에 없는 게임(디버그 모드로 연 공개 전 게임)은 서버가 모르므로 열지 않음
+        (끝날 때 ctl.arcade.end 는 열린 판이 없으니 서버에 묻지 않고 이 컴퓨터 결과만 돌려줌)"""
+        if game_id in GAME_BY_ID:
+            self.arcade.begin(game_id)
 
     def ask_quit(self):
         """판 도중 [‹ 나가기]·멈춤 화면의 [나가기] (이슈 #197): 멈추고 묻고, [그만두기] 면 판을 버리고 맵, 아니면 이어 함.
@@ -332,7 +353,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
         bl.addStretch(1)
-        bl.addWidget(button("다시", "buy", lambda _=False: self.play(self.gid)))
+        bl.addWidget(button("다시", "buy", lambda _=False: self.play(self.gid, debug=True)))
         bl.addWidget(button("목록으로", "ghost", lambda _=False: self.show_list()))
         bl.addStretch(1)
         lay.addWidget(btns)

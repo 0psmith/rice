@@ -75,6 +75,7 @@ class GameTab(QWidget):
         row("동물", [("모든 동물 주기", self.grant_animals)])
         row("매크로", [("매크로 경고 보기", self.toggle_macro)])
         row("창", [("가짜 업데이트 창", self.fake_update), ("지금 저장", self.save_now)])
+        row("오락실 (공개 전)", [("낮의 들판 시험", self.day_field)])
         lay.addSpacing(4)
         self.msg = label("", "lgold")
         lay.addWidget(self.msg)
@@ -111,6 +112,13 @@ class GameTab(QWidget):
 
     def save_now(self):
         return "저장했어요" if self.dw.ctl.save_now() else "저장하지 못했어요"
+
+    def day_field(self):
+        """아직 목록에 없는 '낮의 들판 지키기'를 오락실 창에서 엶 (디버그 모드에서만. F5 시간 +1분, F6 레벨업, F7 큰 상자)"""
+        win = self.dw.win
+        win.open_arcade()
+        win.arcade_win.play_debug("day_field")
+        return "오락실 창에서 낮의 들판을 열었어요 (F5 +1분 · F6 레벨업 · F7 큰 상자)"
 
 
 class InfoTab(QWidget):
