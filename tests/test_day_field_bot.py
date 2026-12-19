@@ -4,9 +4,12 @@ simple 은 날짜 6개(규칙 6개) x 3판(4분에서 멈춤), good 은 한 판�
 기준은 그대로이고, 30날짜 x 20판의 결과는 scripts/day_field_balance.py 로 잽니다."""
 import statistics
 import unittest
+from unittest import mock
 
 from ssalmeok.core.arcade.day_field import check
+from ssalmeok.core.arcade.day_field.world import World
 from ssalmeok.core.balance import day_field as B
+from ssalmeok.devtools import day_field_bot
 from ssalmeok.devtools.day_field_bot import Bot
 
 CFG = {"swarm_kps": B.KPS_DEFAULT}
@@ -47,6 +50,19 @@ class BotTest(unittest.TestCase):
         self.assertEqual(w.state, "play")
         self.assertGreaterEqual(w.time, 20)
         self.assertLess(w.time, 21)
+
+    def test_stuck_menu_does_not_loop(self):
+        """카드·상자 상태인데 고를 것이 없으면(규칙이 잘못되었을 때) 끝없이 돌지 않고 멈춤"""
+        class Stuck(World):
+            def step(self, dt, inp):
+                ev = super().step(dt, inp)
+                if self.state == "play":
+                    self.state, self.offers = "pick", []
+                return ev
+        with mock.patch.object(day_field_bot, "World", Stuck):
+            w = Bot(1, "good").play("2026-12-20", max_seconds=5)
+        self.assertEqual(w.state, "pick")
+        self.assertLess(w.time, 1)
 
     def test_same_seed_same_game(self):
         a, b = (Bot(7, "simple").play("2026-12-22", max_seconds=30) for _ in range(2))

@@ -37,10 +37,12 @@ class Bot:
         n = 0
         while w.state in ("play", "pick", "chest") and w.time < max_seconds:
             if w.state == "pick":
-                w.pick(self.choose(w))
+                if not w.offers or not w.pick(self.choose(w)):     # 고를 카드가 없으면 끝없이 돌지 않게 멈춤
+                    break
                 continue
             if w.state == "chest":
-                w.take_chest()
+                if not w.take_chest():
+                    break
                 continue
             if n % THINK == 0:
                 self.inp = self.simple(w) if self.skill == "simple" else self.good(w)

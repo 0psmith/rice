@@ -2,7 +2,8 @@
 기준(설계 문서): simple 봇은 날짜마다 중간 시간 3분 이상, good 봇은 날마다의 중간 점수가 전체 중간 점수의 ±20% 안이고
 10분 레벨 25~35, 점수 확인(check) 실패 0, 초당 처치 최대가 KPS_DEFAULT 의 절반 이하. 몇 분 걸려서 check.py 에는 없습니다.
 
-사용법: uv run python scripts/day_field_balance.py [--days 30] [--games 20] [--skill good|simple] [--start 2026-12-20]"""
+사용법: uv run python scripts/day_field_balance.py [--days 30] [--games 20] [--skill good|simple] [--start 2026-12-20] [--limit 700]
+--limit 은 한 판의 최대 초입니다. simple 의 3분 기준만 빨리 볼 때 300 처럼 줄입니다(점수는 그 초에서 멈춘 값)."""
 import argparse
 import datetime
 import multiprocessing
