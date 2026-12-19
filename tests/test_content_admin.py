@@ -732,6 +732,36 @@ class PetTabTest(ContentAdminCase):
         self.assertEqual(self.cloud.srv.find("DELETE"), [])
         self.assertTrue(wait_until(lambda: not sync.busy, 10))
 
+    def test_output_size(self):
+        """출력 크기 고르기 (이슈 #287): 새 펫은 64 가 골라져 있고, 고른 값이 서버 pets.size 로, 다시 열면 그 값"""
+        win, cw, tab = self.open_pets(live=True)
+        ed = self.fill_new(tab, "t_big", "큰 강아지")
+        self.assertEqual(ed.size, 64)
+        self.assertEqual([n for n, b in ed.size_btns.items() if b.isChecked()], [64])
+        self.assertEqual([b.text() for b in ed.size_btns.values()], ["64px (기본)", "96px", "128px"])
+        ed.size_btns[128].click()
+        self.assertEqual([n for n, b in ed.size_btns.items() if b.isChecked()], [128])
+        self.assertIn("출력 128px", ed.plan.text())
+        self.assertLessEqual(ed.save_btn.mapTo(cw, ed.save_btn.rect().bottomRight()).y(), cw.height())   # 줄이 늘어도 창 안
+        self.assertTrue(ed.save())
+        self.wait_tab(tab)
+        self.assertEqual(self.cloud.pet_rows["t_big"]["size"], 128)
+        self.assertIn("출력 128px", tab.list.rows["t_big"].findChild(type(tab.list.count), "rdesc").text())
+        self.assertNotIn("출력", tab.list.rows["aa_cat"].findChild(type(tab.list.count), "rdesc").text())
+        self.assertTrue(wait_until(lambda: animals.pet_size("t_big") == 128, 10))    # 이 컴퓨터에도 바로
+        sync = pet_sync.find(win.ctl)
+        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+        tab.edit_pet("t_big")
+        self.assertEqual([n for n, b in ed.size_btns.items() if b.isChecked()], [128])
+        ed.size_btns[96].click()
+        self.assertTrue(ed.save())
+        self.wait_tab(tab)
+        self.assertEqual(self.cloud.pet_rows["t_big"]["size"], 96)
+        tab.new_pet()                                                    # 새 펫은 다시 기본
+        self.assertEqual([n for n, b in ed.size_btns.items() if b.isChecked()], [64])
+        tab.editor.cancel()
+        self.assertTrue(wait_until(lambda: not sync.busy, 10))
+
     def test_server_refusal_shown_in_editor(self):
         win, cw, tab = self.open_pets()
         self.cloud.users["u1"]["profile"]["role"] = "user"              # 그새 서버에서 관리자가 아니게 됨

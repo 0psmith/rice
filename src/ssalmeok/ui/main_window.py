@@ -23,7 +23,7 @@ from ssalmeok.paths import resource_path
 from ssalmeok.platform import elevation, single_instance
 from ssalmeok.platform.keys import make_poller
 from ssalmeok.ui.controller import Controller
-from ssalmeok.ui.main.animals import AnimalAssets, AnimalStrip
+from ssalmeok.ui.main.animals import STRIP_H, AnimalAssets, AnimalStrip
 from ssalmeok.ui.main.backdrop import Backdrop
 from ssalmeok.ui.main.cards import CardStrip
 from ssalmeok.ui.main.dock import Dock
@@ -397,10 +397,18 @@ class MainWindow(QWidget):
 
     def sync_animals(self):
         """켜 둔 동물(animal_on)을 기본 화면 동물 줄에 맞춥니다. 줄을 끄면 동물만 사라지고 창 크기는 그대로.
-        펫 탭에서 걸어 보는 펫(ctl.pet_pv, 저장 안 함)이 있으면 1마리를 더합니다 (줄을 꺼도 보임)."""
+        펫 탭에서 걸어 보는 펫(ctl.pet_pv, 저장 안 함)이 있으면 1마리를 더합니다 (줄을 꺼도 보임).
+        출력 크기가 64 보다 큰 펫(이슈 #287)이 줄에 있으면 줄이 그만큼 높아지고 창 높이도 따라 늘었다가, 빠지면 돌아옵니다."""
         preview = self.ctl.pet_pv
         ids = strip_ids(self.game.farm["animal_on"], self.ctl.switch("show_strip"), preview)
-        self.animals.sync(ids, preview)
+        if self.animals.sync(ids, preview) and self.normal_h:      # 처음(높이를 재기 전)에는 __init__ 의 refit 이 맞춤
+            w = self.animals                    # 줄을 감싼 레이아웃부터 바깥으로 다시 재야 창 높이에 바로 들어감
+            while w is not None and w is not self:
+                w = w.parentWidget()
+                if w is not None and w.layout() is not None:
+                    w.layout().invalidate()
+                    w.layout().activate()
+            self.refit()
 
     def sync_walkers(self):
         """작업표시줄 동물(walk_on)을 현재 화면(기본/미니)의 켜기 설정과 고른 모니터에 맞춥니다."""
@@ -540,6 +548,8 @@ class MainWindow(QWidget):
         best_normal = best_mini = 0
         crops_were = self.mini_page.crops_on
         self.mini_page.set_crops_shown(True)               # 미니 높이는 작물 칸이 있는 때를 기준으로 고정 (칸을 숨겨도 같은 크기)
+        strip_was = self.animals.minimumHeight()
+        self.animals.setFixedHeight(STRIP_H)               # 기본 높이는 동물 줄 기본 높이로 잼 (큰 펫이 있으면 refit 이 그만큼 키움)
         for f in FONTS:
             if not f["ok"]:
                 continue
@@ -561,6 +571,7 @@ class MainWindow(QWidget):
         self.setStyleSheet(build_stylesheet(skin, font))
         self.mini_page.set_look(colors, font)
         self.mini_page.set_crops_shown(crops_were)
+        self.animals.setFixedHeight(strip_was)
         # 기본 화면은 둘레 테두리 1px씩(+2), 미니는 테두리 없음
         return (best_normal + 2 if best_normal else 0), best_mini
 

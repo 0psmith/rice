@@ -5,17 +5,18 @@
 - animals.json 읽고 쓰기(AnimalsJson): 항목 순서와 모양(들여쓰기 1칸, 한 줄로 쓴 항목은 한 줄로)을 그대로 둡니다
 - 추가·수정·삭제: 동물 폴더(root, 보통 resources/animals)를 인자로 받아서 테스트는 임시 폴더로 시험합니다
 - LocalPetStore: 펫 관리 화면(ui/windows/pets/)이 쓰는 저장할 곳 (core.petfiles.PetStore 모양)
+- 출력 크기(이슈 #287): animals.json 항목의 선택 칸 "size" (96 / 128). 기본 64 는 적지 않습니다 (_set_size)
 모든 함수는 화면에 그대로 보여 줄 수 있는 글로 PetError 를 냅니다."""
 import json
 import os
 import re
 import shutil
 
-from ssalmeok.core.animals import DEFAULT_ANIMALS
+from ssalmeok.core.animals import DEFAULT_ANIMALS, DEFAULT_PET_SIZE, clean_size
 from ssalmeok.core.petfiles import (ID_RE, MAX_GIF_BYTES, MOTION_NAMES, MOTION_WORDS, MOTIONS, Board,  # noqa: F401
                                     PetError, PetStore, check_id, clean_name, extract_zip, file_size_text, gif_info,
-                                    gif_info_bytes, guess_motion, missing_motions, motion_files, parse_weight, pet_files,
-                                    read_sources, target_name)
+                                    gif_info_bytes, guess_motion, missing_motions, motion_files, parse_size,
+                                    parse_weight, pet_files, read_sources, target_name)
 
 JSON_NAME = "animals.json"
 _read_sources = read_sources            # 예전 이름
@@ -136,13 +137,13 @@ def load_json(root):
 
 
 def pet_rows(root):
-    """목록 화면용: animals.json 순서대로 [{"id", "name", "weight", "files": pet_files 결과}]"""
+    """목록 화면용: animals.json 순서대로 [{"id", "name", "weight", "size", "files": pet_files 결과}]"""
     rows = []
     for it in load_json(root).items:
         d = it["data"]
         aid = str(d["id"])
         rows.append({"id": aid, "name": str(d.get("name") or aid), "weight": d.get("weight", 1),
-                     "files": pet_files(root, aid)})
+                     "size": clean_size(d.get("size")), "files": pet_files(root, aid)})
     return rows
 
 
@@ -164,6 +165,16 @@ def _set_weight(data, weight):
         data["weight"] = weight
 
 
+def _set_size(data, size):
+    """animals.json 항목의 출력 크기. None 이면 그대로, 기본 64 는 적지 않음 (원래 항목들과 같게)"""
+    if size is None:
+        return
+    if size == DEFAULT_PET_SIZE:
+        data.pop("size", None)
+    else:
+        data["size"] = size
+
+
 def plan_add(root, aid, sources):
     """새 펫을 저장하면 생길 파일: [(모션, 원본 경로, 저장할 경로)]. 확인만 하고 쓰지 않습니다."""
     out = []
@@ -175,14 +186,16 @@ def plan_add(root, aid, sources):
     return out
 
 
-def add_pet(root, aid, name, weight, sources):
-    """새 펫을 추가합니다. sources: {모션: GIF 경로} (세 모션 모두 필요). 성공하면 animals.json 에 넣은 항목(dict)."""
+def add_pet(root, aid, name, weight, sources, size=None):
+    """새 펫을 추가합니다. sources: {모션: GIF 경로} (세 모션 모두 필요). size: 출력 크기 (None·64 면 적지 않음).
+    성공하면 animals.json 에 넣은 항목(dict)."""
     doc = load_json(root)
     err = check_id(aid, set(doc.ids()))
     if err:
         raise PetError(err)
     name = _clean_name(name)
     weight = parse_weight(weight)
+    size = parse_size(size)
     missing = missing_motions(sources)
     if missing:
         raise PetError(f"새 펫은 세 모션이 모두 있어야 해요 (빠짐: {', '.join(missing)})")
@@ -196,6 +209,7 @@ def add_pet(root, aid, name, weight, sources):
             _write_motion(folder, aid, m, *got[m])
         data = {"id": aid, "name": name}
         _set_weight(data, weight)
+        _set_size(data, size)
         doc.add(data)
         doc.save()
     except Exception as e:
@@ -217,8 +231,8 @@ def _rename_files(folder, old, new):
     return done
 
 
-def update_pet(root, old_id, new_id, name, weight, sources=None):
-    """펫을 고칩니다. 이름·가중치를 바꾸고, sources({모션: GIF 경로})에 있는 모션만 파일을 바꿉니다.
+def update_pet(root, old_id, new_id, name, weight, sources=None, size=None):
+    """펫을 고칩니다. 이름·가중치·출력 크기(size, None 이면 그대로)를 바꾸고, sources({모션: GIF 경로})에 있는 모션만 파일을 바꿉니다.
     new_id 가 다르면 폴더와 <id>_ 로 시작하는 파일 이름, animals.json 항목의 id 도 바꿉니다
     (fps / frames 같은 다른 키와 항목 순서는 그대로). 고친 항목(dict)을 돌려줍니다."""
     sources = sources or {}
@@ -233,6 +247,7 @@ def update_pet(root, old_id, new_id, name, weight, sources=None):
             raise PetError(err)
     name = _clean_name(name)
     weight = parse_weight(weight)
+    size = parse_size(size)
     got = _read_sources(sources)
     old_folder = os.path.join(root, old_id)
     folder = os.path.join(root, new_id)
@@ -263,6 +278,7 @@ def update_pet(root, old_id, new_id, name, weight, sources=None):
     data["id"] = new_id                                  # 키 순서는 그대로 (id 자리에 새 값)
     data["name"] = name
     _set_weight(data, weight)
+    _set_size(data, size)
     doc.touch(item)
     doc.save()
     return data
@@ -312,13 +328,13 @@ class LocalPetStore(PetStore):
             raise PetError(f"'{aid}' 펫이 {JSON_NAME} 에 없어요")
         d = it["data"]
         return {"id": aid, "name": str(d.get("name") or aid), "weight": d.get("weight", 1), "hidden": False,
-                "files": pet_files(root, aid), "note": ""}
+                "size": clean_size(d.get("size")), "files": pet_files(root, aid), "note": ""}
 
-    def add(self, aid, name, weight, sources):
-        return add_pet(self.root, aid, name, weight, sources)
+    def add(self, aid, name, weight, sources, size=None):
+        return add_pet(self.root, aid, name, weight, sources, size)
 
-    def update(self, old_id, new_id, name, weight, sources):
-        return update_pet(self.root, old_id, new_id, name, weight, sources)
+    def update(self, old_id, new_id, name, weight, sources, size=None):
+        return update_pet(self.root, old_id, new_id, name, weight, sources, size)
 
     def delete(self, aid):
         delete_pet(self.root, aid, self._trash)

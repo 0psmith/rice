@@ -1,7 +1,7 @@
 """쌀먹 - 작업표시줄 동물의 모니터 고르기 규칙 (화면 없이 계산만). Tk 버전의 list_monitors / current_monitor /
 check_walker_fullscreen 계산 부분입니다. 모니터 목록을 읽고 창을 띄우는 일은 ui/main/walkers.py 가 합니다.
 모니터 하나: {dev(이름), mon(전체 영역), work(작업표시줄 뺀 영역), primary, size(실제 픽셀)}"""
-from ssalmeok.view.sprites import ANIMAL_BASE, ANIMAL_ZOOM
+from ssalmeok.view.sprites import ANIMAL_DISPLAY
 
 WALK_PAD = 4                    # 동물 창 높이 = 동물 그림 높이 + 이 여유(px)
 SHELL_CLASSES = ("Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd")    # 바탕화면·작업표시줄은 전체 화면으로 안 봄
@@ -22,10 +22,11 @@ def pick_monitor(mons, want):
     return mons[0]
 
 
-def walker_geo(work, zoom=ANIMAL_ZOOM):
-    """동물 창의 (x, y, 너비, 높이): 작업 영역(작업표시줄 뺀 영역) 바로 아래 끝, 너비는 작업 영역 전체"""
+def walker_geo(work, size=ANIMAL_DISPLAY):
+    """동물 창의 (x, y, 너비, 높이): 작업 영역(작업표시줄 뺀 영역) 바로 아래 끝, 너비는 작업 영역 전체.
+    size: 걷는 동물 중 가장 큰 출력 크기(px, 기본 64). 창 높이 = size + WALK_PAD 이고 창 아래 끝(발 자리)은 그대로"""
     l, t, r, b = work
-    h = ANIMAL_BASE * zoom + WALK_PAD
+    h = int(size) + WALK_PAD
     return (l, b - h, max(100, r - l), h)
 
 

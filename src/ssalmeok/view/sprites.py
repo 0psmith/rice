@@ -1,6 +1,8 @@
 """쌀먹 - 동물 그림 자르기·크기 맞춤 계획과 움직임 규칙 (화면 없이 계산만).
 Tk 버전의 cut_sheet / animal_step 규칙입니다. 그림을 읽고 그리는 일은 ui/main/animals.py 가 하고,
-기본 화면 아래 동물 줄과 작업표시줄 동물(ui/main/walkers.py)이 같은 규칙(step_sprites)을 씁니다."""
+기본 화면 아래 동물 줄과 작업표시줄 동물(ui/main/walkers.py)이 같은 규칙(step_sprites)을 씁니다.
+걷는 그림의 크기는 펫마다의 출력 크기(core.animals 의 "size", 64/96/128)를 따릅니다 (walk_plan, 이슈 #287).
+64(기본)는 예전과 똑같이 fit_plan 이고, 다른 곳(도감·뽑기 결과 등)의 그림은 늘 fit_plan(64) 그대로입니다."""
 import random
 
 from ssalmeok.core.animals import SHEET_ROWS
@@ -56,6 +58,21 @@ def fit_plan(w, h, target=ANIMAL_DISPLAY):
     return ("shrink", max(1, round(w * target / h)), target)
 
 
+def walk_plan(w, h, size=ANIMAL_DISPLAY):
+    """걷는 그림(동물 줄·작업표시줄)을 펫의 출력 크기 size 로 맞추는 방법.
+    64(기본): fit_plan 그대로 (예전과 같음: 64 이하 원본은 넘지 않는 정수 배, 큰 원본은 64로 줄임).
+    96·128: 높이가 꼭 size 가 되게. size 가 원본 높이의 정수 배면 'zoom'(32px -> 96은 3배, 64px -> 128은 2배),
+    아니면 가까운 픽셀로 키움 ('pixel', 새 너비, size: 64px -> 96 등, 도트가 흐려지지 않게),
+    원본이 size 보다 크면 예전처럼 줄임 ('shrink')."""
+    if size == ANIMAL_DISPLAY or h <= 0 or w <= 0:
+        return fit_plan(w, h, size)
+    if h > size:
+        return ("shrink", max(1, round(w * size / h)), size)
+    if size % h == 0:
+        return ("zoom", size // h)
+    return ("pixel", max(1, round(w * size / h)), size)
+
+
 # ---------- 움직임 규칙 ----------
 def new_sprite(rng=random):
     return {
@@ -68,15 +85,17 @@ def new_sprite(rng=random):
     }
 
 
-def step_sprites(sprites, W, dt, idle_for, cps, frames_of, period_of, rng=random):
+def step_sprites(sprites, W, dt, idle_for, cps, frames_of, period_of, rng=random, size_of=None):
     """동물들의 위치·동작을 dt초만큼 진행합니다. 보이는 그림이나 위치가 바뀌었으면 True.
     W: 칸 너비 / idle_for: 마지막 키 입력 뒤 지난 초 / cps: 초당 타자 수
-    frames_of(id, 상태, 좌우반전) -> 그림 목록 / period_of(id, 상태) -> 프레임 간격(초) 또는 None(GIF)"""
+    frames_of(id, 상태, 좌우반전) -> 그림 목록 / period_of(id, 상태) -> 프레임 간격(초) 또는 None(GIF)
+    size_of(id) -> 그 펫의 출력 크기(px, 칸 끝에서 돌아서는 자리). 생략하면 모두 64"""
     if W < 100:                      # 아직 화면에 배치되기 전
         return False
-    size = ANIMAL_BASE * ANIMAL_ZOOM
+    sizes = {aid: (size_of(aid) if size_of else ANIMAL_BASE * ANIMAL_ZOOM) for aid in sprites}
     changed = False
-    for sp in sprites.values():     # 시작 위치: 칸 전체에서 무작위 (서로 너무 붙지 않게)
+    for aid, sp in sprites.items():  # 시작 위치: 칸 전체에서 무작위 (서로 너무 붙지 않게)
+        size = sizes[aid]
         if sp["x"] is None:
             placed = [o["x"] for o in sprites.values() if o["x"] is not None]
             x = rng.uniform(0, max(1, W - size))
@@ -89,6 +108,7 @@ def step_sprites(sprites, W, dt, idle_for, cps, frames_of, period_of, rng=random
     if cps > 0:
         base = min(ANIMAL_SPEED_MAX, ANIMAL_SPEED_MIN + cps * ANIMAL_SPEED_PER_CPS)
     for aid, sp in sprites.items():
+        size = sizes[aid]
         target = base * sp["mult"]
         if target > sp["speed"]:
             sp["speed"] = min(target, sp["speed"] + ANIMAL_ACCEL * dt)

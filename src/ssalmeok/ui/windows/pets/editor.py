@@ -9,18 +9,19 @@
 - 모션 칸(걷기·멈춤·쉬기): 대기열 항목을 끌어다 넣고, 칸끼리 바꾸거나 대기열로 되돌립니다.
   파일 이름에 walk / idle / rest 같은 낱말이 있으면 처음부터 그 칸에 들어갑니다 (core.petfiles.guess_motion).
 - 수정할 때는 칸에 '지금 파일'이 보이고, 새 GIF를 넣은 칸만 바뀝니다.
-- 서버에 저장할 때는 코드값(id)을 만든 뒤 바꿀 수 없고, 삭제 대신 숨기기/다시 보이기가 있습니다."""
+- 서버에 저장할 때는 코드값(id)을 만든 뒤 바꿀 수 없고, 삭제 대신 숨기기/다시 보이기가 있습니다.
+- 출력 크기(64 / 96 / 128px, 기본 64): 기본 화면 동물 줄과 작업표시줄에서 걷는 그림의 높이 (이슈 #287). 다른 곳 그림은 그대로."""
 import os
 import shutil
 import tempfile
 import threading
 
 from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtGui import QDrag, QFont, QFontMetrics
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from ssalmeok.core import petfiles as pets
-from ssalmeok.core.animals import ANIMAL_BY_ID
+from ssalmeok.core.animals import ANIMAL_BY_ID, DEFAULT_PET_SIZE, PET_SIZES, clean_size
 from ssalmeok.core.petfiles import MOTION_NAMES, MOTIONS, PetError
 from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.popup import PopupWindow, modal
@@ -42,6 +43,13 @@ TILE_W = 92                     # 대기열 항목 너비
 SLOT_W = 196                    # 모션 칸 너비 (가장 넓을 때)
 SLOT_GAP = 8                    # 모션 칸 사이
 BUSY_TEXT = "서버와 주고받는 중이에요…"
+SIZE_BTN_PAD = 30               # 출력 크기 버튼 글자 양옆 여유 (스타일 #tab 의 padding 12px x 2 + 조금)
+SIZE_DESC = "기본 화면 동물 줄과 작업표시줄에서 걷는 크기예요 (도감·뽑기 그림은 그대로)"
+
+
+def size_text(n):
+    """출력 크기 버튼 글자: '64px (기본)', '96px'"""
+    return f"{n}px" + (" (기본)" if n == DEFAULT_PET_SIZE else "")
 
 
 def _elide(text, n):
@@ -246,7 +254,9 @@ class PetList(QWidget):
         info = QVBoxLayout()
         info.setSpacing(2)
         info.addWidget(label(r["name"] + (" (숨김)" if r.get("hidden") else ""), "rname"))
-        info.addWidget(label(f"{aid} · 가중치 {r['weight']}", "rdesc"))
+        size = clean_size(r.get("size"))
+        info.addWidget(label(f"{aid} · 가중치 {r['weight']}" + (f" · 출력 {size}px" if size != DEFAULT_PET_SIZE else ""),
+                             "rdesc"))
         extra = f"보유 {owned}마리" if owned else "보유 없음"
         if files.get("sheet"):
             extra += f" · 시트 그림 {pets.file_size_text(files['sheet'])}"
@@ -520,7 +530,24 @@ class PetEditor(DropTarget, QWidget):
         self.weight_ed = self._field("비우면 1 (작을수록 드묾)")
         for row, (text, ed) in enumerate((("이름", self.name_ed), ("코드값", self.id_ed), ("가중치", self.weight_ed))):
             form.addWidget(label(text, "ltext"), row, 0)
-            form.addWidget(ed, row, 1)
+            form.addWidget(ed, row, 1, 1, 1 if ed is self.weight_ed else 3)
+        self.size = DEFAULT_PET_SIZE    # 고른 출력 크기
+        self.size_btns = {}
+        sizes = clear(QWidget())
+        sl = QHBoxLayout(sizes)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(2)
+        for n in PET_SIZES:
+            b = button(size_text(n), "tab", lambda _=False, n=n: self.pick_size(n))
+            b.setCheckable(True)
+            b.setChecked(n == self.size)
+            b.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)     # 글자보다 좁아지지 않게 (가중치 칸이 줄어듦)
+            self.size_btns[n] = b
+            sl.addWidget(b)
+        sizes.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        set_tip(sizes, SIZE_DESC)
+        form.addWidget(label("출력 크기", "ltext"), 2, 2)      # 가중치와 같은 줄 (편집기가 창보다 길어지지 않게)
+        form.addWidget(sizes, 2, 3)
         form.setColumnStretch(1, 1)
         lay.addLayout(form)
         self.plan = label("", "tiny")
@@ -547,6 +574,17 @@ class PetEditor(DropTarget, QWidget):
         ed.textChanged.connect(lambda _=None: self.update_plan())
         return ed
 
+    def pick_size(self, n):
+        """출력 크기를 고릅니다 (버튼 줄은 하나만 켜짐)"""
+        self.size = clean_size(n)
+        for k, b in self.size_btns.items():
+            b.setChecked(k == self.size)
+            b.ensurePolished()                  # 켜진 버튼은 굵은 글자(#tab:checked)라 그만큼 넓혀 둠 (글자가 잘리지 않게)
+            bold = QFont(b.font())
+            bold.setBold(True)
+            b.setMinimumWidth(QFontMetrics(bold).horizontalAdvance(b.text()) + SIZE_BTN_PAD)
+        self.update_plan()
+
     # ----- 열기 / 닫기 -----
     def reset(self):
         for d in self.tmpdirs:
@@ -564,10 +602,11 @@ class PetEditor(DropTarget, QWidget):
         self.title.setText("새 펫")
         for ed in (self.name_ed, self.id_ed, self.weight_ed):
             ed.setText("")
+        self.pick_size(DEFAULT_PET_SIZE)
         self.render()
 
     def open_edit(self, row):
-        """row: store 의 줄 {"id", "name", "weight", "files"}"""
+        """row: store 의 줄 {"id", "name", "weight", "files", "size"}"""
         self.reset()
         aid = row["id"]
         self.edit_id = aid
@@ -578,6 +617,7 @@ class PetEditor(DropTarget, QWidget):
             self.id_ed.setReadOnly(True)                # 서버 펫의 코드값은 만든 뒤 바꿀 수 없음
         w = row.get("weight", 1)
         self.weight_ed.setText("" if w == 1 else str(w))
+        self.pick_size(row.get("size"))
         files = row["files"]
         cut = sheet_frames(aid, files["sheet"]) if files.get("sheet") else {}
         for m in MOTIONS:
@@ -691,7 +731,7 @@ class PetEditor(DropTarget, QWidget):
                 parts.append(f"{MOTION_NAMES[m]} 그대로")
             else:
                 parts.append(f"{MOTION_NAMES[m]} 없음")
-        self.plan.setText(f"저장할 곳: {self.tab.store.where(aid)}  " + ", ".join(parts))
+        self.plan.setText(f"저장할 곳: {self.tab.store.where(aid)}  " + ", ".join(parts) + f" · 출력 {self.size}px")
 
     # ----- 저장 -----
     def sources(self):
@@ -706,11 +746,12 @@ class PetEditor(DropTarget, QWidget):
         aid = self.id_ed.text().strip()
         name = self.name_ed.text().strip()
         weight = self.weight_ed.text().strip()
+        size = self.size
         sources = self.sources()
         edit_id = self.edit_id
         if edit_id is None:
             def fn():
-                return store.add(aid, name, weight, sources)
+                return store.add(aid, name, weight, sources, size=size)
         else:
             if aid != edit_id:
                 if not store.can_rename:
@@ -720,7 +761,7 @@ class PetEditor(DropTarget, QWidget):
                     return False
 
             def fn():
-                return store.update(edit_id, aid, name, weight, sources)
+                return store.update(edit_id, aid, name, weight, sources, size=size)
         outcome = {}
 
         def done(_result, error):
