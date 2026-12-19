@@ -70,8 +70,15 @@ select throws_ok($$ select public.send_friend_request('aaaaaaaa-0000-0000-0000-0
 select throws_ok($$ select public.send_friend_request('eeeeeeee-0000-0000-0000-000000000009') $$,
                  'P0001', 'not_found', '없는 사람');
 select is((public.send_friend_request('cccccccc-0000-0000-0000-000000000003')).status, 'pending', 'A가 C에게 요청');
+-- 전체 순위 1~5위면 친구가 아니어도 보이므로(20270101000091_top_farm.sql, 이슈 #286) 이 검사 동안만 B 를 전체 순위에서 뺌
+reset role;
+update public.profiles set public_rank = false where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+set local role authenticated;
 select throws_ok($$ select public.friend_farm('bbbbbbbb-0000-0000-0000-000000000002') $$,
                  'P0001', 'not_friend', '수락 전에는 친구 농장 못 봄');
+reset role;
+update public.profiles set public_rank = true where user_id = 'bbbbbbbb-0000-0000-0000-000000000002';
+set local role authenticated;
 select is((public.friend_farm('aaaaaaaa-0000-0000-0000-000000000001') -> 'level')::int, 5, '내 농장은 볼 수 있음');
 
 -- ---------- D: 남의 요청은 안 보임 ----------
