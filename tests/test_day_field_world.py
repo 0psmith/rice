@@ -539,6 +539,25 @@ class EndTest(FairMixin, unittest.TestCase):
         self.assertEqual(w.counts()["elites"], 1)
         self.assertFair(w)
 
+    def test_damage_only_while_playing(self):
+        """버티는 중(play)이 아니면 피해·처치·점수가 늘지 않음 (클리어·쓰러짐 뒤, 카드·상자 고르는 중)"""
+        for state in ("clear", "over", "pick", "chest"):
+            w = make(owned={})
+            w.time = 100.0
+            e = w.add("aphid", w.x + 300, w.y)
+            w.state = state
+            before = (w.score, w.kills, w.kill_points, e.hp)
+            w.ev = []
+            w.damage(e, 1e6, "seed")
+            self.assertEqual((w.score, w.kills, w.kill_points, e.hp), before, state)
+            self.assertFalse(e.dead, state)
+            self.assertEqual(w.ev, [], state)
+        w = make(owned={})
+        e = w.add("aphid", w.x + 300, w.y)
+        w.damage(e, 1e6, "seed")
+        w.damage(e, 1e6, "seed")                        # 이미 죽은 적은 다시 세지 않음
+        self.assertEqual(w.kills, 1)
+
     def test_long_frame_is_capped(self):
         w = make()
         w.step(1.0, Input())

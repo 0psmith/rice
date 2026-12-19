@@ -353,8 +353,9 @@ class World:
 
     # ── 피해와 처치 ───────────────────────────────────────
     def damage(self, e, d, weapon, px=0.0, py=0.0):
-        """무기 weapon 이 적 e 에게 피해 d. (px, py) 는 밀어내는 거리. 체력이 다하면 처치"""
-        if e.dead:
+        """무기 weapon 이 적 e 에게 피해 d. (px, py) 는 밀어내는 거리. 체력이 다하면 처치.
+        버티는 중(play)이 아니면(클리어·쓰러짐 뒤, 카드·상자 고르는 중) 아무 일도 없음: 처치·점수가 그때 늘지 않게"""
+        if e.dead or self.state != "play":
             return
         e.hp -= d
         e.flash = FLASH
