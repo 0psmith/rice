@@ -1,5 +1,6 @@
 """쌀먹 Qt - 순위 창 (대메뉴 > 순위). 친구 관리(찾기·요청·목록)는 마이페이지 '친구' 탭으로 옮겼습니다 (이슈 #158, ui/windows/friends.py).
-- 순위: 위에서 기간(누적 / 오늘 / 이번 주 / 이번 달)과 전체 / 친구를 고름. 내 줄은 강조. 나·친구 줄을 누르면 그 사람의 농장 요약
+- 순위: 위에서 기간(누적 / 오늘 / 이번 주 / 이번 달)과 전체 / 친구를 고름. 내 줄은 강조. 나·친구 줄과 전체 순위(이번 기간)의
+  1~5위 줄을 누르면 그 사람의 농장 요약 (이슈 #286, 규칙은 view.online.can_view_farm. 예전 서버가 not_friend 로 거절하면 창 안 안내만)
   - 누적: 순위, 닉네임, 레벨, 총 입력, 동물 수 (서버 leaderboard)
   - 오늘·이번 주·이번 달: 순위, 닉네임, 레벨(작게), 그 기간에 친 수 (서버 period_leaderboard). 위에 기간 날짜와
     내 오늘·이번 주·이번 달 친 수(my_periods), [◀ 지난주]로 바로 전 기간을 봄. 고른 기간은 앱이 켜 있는 동안만 기억합니다.
@@ -11,6 +12,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
+from ssalmeok.net.client import ApiError
 from ssalmeok.ui.quest import poke as poke_quest
 from ssalmeok.ui.theme.consts import SOCIAL_LIST_H
 from ssalmeok.ui.widgets.common import ClickCard, button, clear, label, set_tip
@@ -18,10 +20,12 @@ from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.account import warn_row
 from ssalmeok.ui.windows.friends import farm_card
-from ssalmeok.view.online import (PERIOD_EMPTY, PERIOD_TABS, TOTAL, back_button_text, flag_texts, has_back, kst_today,
-                                  my_periods_text, period_cells, period_head, period_range, rank_cells)
+from ssalmeok.view.online import (FARM_TIP, PERIOD_EMPTY, PERIOD_TABS, STRANGER_TIP, TOP_FARM_REFUSED, TOTAL,
+                                  back_button_text, can_view_farm, flag_texts, has_back, kst_today, my_periods_text,
+                                  period_cells, period_head, period_range, rank_cells)
 
 SCOPES = (("all", "전체"), ("friends", "친구"))
+REFUSED = object()      # 친구가 아닌 상위 줄의 농장을 서버가 not_friend 로 거절함 (예전 서버, 그새 5위 밖)
 
 
 class SocialWindow(RowsMixin, PopupWindow):
@@ -152,20 +156,32 @@ class SocialWindow(RowsMixin, PopupWindow):
                 self.friends = lists
         self._get("list", social.my_friends, done)
 
-    def show_farm(self, user_id, nickname):
+    def show_farm(self, user_id, nickname, friend=True):
+        """friend: 나·친구 줄 (거짓이면 전체 순위 1~5위라 누른 줄: 서버가 거절하면 오류 대신 안내 한 줄)"""
         if "farm" in self.loading:
             return                                  # 다른 농장을 불러오는 중이면 이번 누름은 넘김 (강조도 그대로)
         social = self.svc.social
         self.msg = ""
         self.picked = user_id
 
+        def work():
+            try:
+                return social.friend_farm(user_id)
+            except ApiError as e:
+                if not friend and e.matches("not_friend"):
+                    return REFUSED
+                raise
+
         def done(data, err):
-            if err:
+            if err or data is REFUSED:
                 self.farm = self.picked = None
+                if data is REFUSED:
+                    self.msg = TOP_FARM_REFUSED
                 return
             self.farm = {"user_id": user_id, "nickname": nickname, "data": data}
-            poke_quest(self.ctl)                    # 1회성 도전과제 '친구농장 구경해보기' (서버가 셈)
-        self._get("farm", lambda: social.friend_farm(user_id), done)
+            poke_quest(self.ctl)                    # 1회성 도전과제 '친구농장 구경해보기' (서버가 친구 농장일 때만 셈.
+                                                    # 친구 목록을 받기 전에 누른 친구 줄도 있어 늘 다시 읽음)
+        self._get("farm", work, done)
         self.refresh()                              # 누른 줄 강조와 '불러오는 중'을 바로 보임
 
     def close_farm(self):
@@ -340,8 +356,9 @@ class SocialWindow(RowsMixin, PopupWindow):
         return label(nick + (" (나)" if mine else ""), "tbold")
 
     def row_frame(self, r, mine, friend):
-        """순위 한 줄의 틀 (내 줄 강조, 농장을 보고 있는 줄은 굵은 테두리, 나·친구면 눌러서 농장 보기)"""
-        row = ClickCard(clickable=mine or friend)
+        """순위 한 줄의 틀 (내 줄 강조, 농장을 보고 있는 줄은 굵은 테두리, 나·친구·전체 순위 1~5위면 눌러서 농장 보기)"""
+        viewable = can_view_farm(r, mine, friend, self.scope, self.period, self.back)
+        row = ClickCard(clickable=viewable)
         if mine:
             row.setProperty("me", "true")
         if self.picked is not None and r.get("user_id") == self.picked:
@@ -350,11 +367,11 @@ class SocialWindow(RowsMixin, PopupWindow):
         gl.setContentsMargins(12, 6, 12, 6)
         gl.setHorizontalSpacing(10)
         uid, name = r.get("user_id"), r.get("nickname") or ""
-        if mine or friend:
-            set_tip(row, "눌러서 농장 보기")
-            row.clicked.connect(lambda: self.show_farm(uid, name))
+        if viewable:
+            set_tip(row, FARM_TIP)
+            row.clicked.connect(lambda: self.show_farm(uid, name, mine or friend))
         else:
-            set_tip(row, "친구가 되면 농장을 볼 수 있어요")
+            set_tip(row, STRANGER_TIP)
             row.setCursor(Qt.ArrowCursor)
         return row, gl
 

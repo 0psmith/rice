@@ -296,6 +296,20 @@ class PeriodViewTest(unittest.TestCase):
                          ("2", "가", "Lv. 7", "1,234번"))
         self.assertEqual(online.period_cells({}), ("0", "?", "Lv. 1", "0번"))
 
+    def test_can_view_farm(self):
+        """순위 줄을 눌러 농장 보기: 나·친구, 전체 순위(이번 기간) 1~5위 (이슈 #286)"""
+        view = online.can_view_farm
+        self.assertTrue(view({"rank": 1}, False, False, "all"))
+        self.assertTrue(view({"rank": 5}, False, False, "all", "week", 0))
+        self.assertFalse(view({"rank": 6}, False, False, "all"))
+        self.assertFalse(view({"rank": 1}, False, False, "friends"))          # 친구 순위의 등수는 친구끼리
+        self.assertFalse(view({"rank": 1}, False, False, "all", "day", 1))    # 지난 기간은 서버가 보지 않음
+        self.assertTrue(view({"rank": 1}, False, False, "all", online.TOTAL, 1))
+        self.assertTrue(view({"rank": 40}, True, False, "friends", "day", 1))  # 내 줄·친구 줄은 늘
+        self.assertTrue(view({"rank": 40}, False, True, "all"))
+        for bad in ({}, {"rank": None}, {"rank": 0}, {"rank": True}, {"rank": "1"}, None):
+            self.assertFalse(view(bad, False, False, "all"), bad)
+
 
 if __name__ == "__main__":
     unittest.main()
