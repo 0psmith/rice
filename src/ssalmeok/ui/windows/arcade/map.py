@@ -11,8 +11,12 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 from ssalmeok.core.balance.cosmetics import DEFAULT_FONT
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.main.mail_fx import EDGE, PAPER, SUB
+from ssalmeok.ui.theme.consts import PIXEL_SRC
+from ssalmeok.ui.theme.images import get_pixmap
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont
 from ssalmeok.ui.widgets.common import button, set_tip
+from ssalmeok.ui.widgets.pixel_button import PixelButton
+from ssalmeok.view import sound as sound_text
 from ssalmeok.view.arcade_map import (INPUT_TEXT, LIFT, MAP_H, MAP_W, SOON, SOON_TEXT, bubble_place, hit, layout,
                                       lift_step, outline, plaque_rect, step_slot)
 
@@ -34,6 +38,7 @@ BOARD_W, BOARD_H, BOARD_TOP = 400, 408, 20
 NICK_W = 220                    # 순위 판 닉네임 칸 (넘으면 … 으로 줄임)
 PRIVACY_HINT = "친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요."
 BOARD_LINK = "이번 주 순위 ›"
+SOUND_BTN = 32                  # 맵 오른쪽 위 소리 버튼 (16px 그림의 2배)
 START = "시작"
 
 
@@ -286,7 +291,7 @@ class MailStrip(PixelBox):
     def __init__(self, parent=None):
         self.text = _label("", "arcmap_text", wrap=True)
         super().__init__(parent, margins=(12, 8, 12, 8))
-        self.setFixedWidth(MAP_W - 12)
+        self.setFixedWidth(MAP_W - 12 - SOUND_BTN - 4)     # 오른쪽 위 소리 버튼 자리는 비움
         self.lay.addWidget(self.text)
         self.lay.addWidget(_row(button("우편함 열기", "arcmap_start", lambda _=False: self.open_mail.emit()),
                                 button("닫기", "arcmap_ghost", lambda _=False: self.dismiss.emit()), stretch_at=0))
@@ -300,8 +305,10 @@ class MailStrip(PixelBox):
 
 
 class ArcadeMap(QWidget):
-    """오락실 방 맵. picked(slot 또는 None): 고른 칸이 바뀜. 말풍선은 창이 내용을 넣은 뒤 place_bubble() 로 띄웁니다."""
+    """오락실 방 맵. picked(slot 또는 None): 고른 칸이 바뀜. 말풍선은 창이 내용을 넣은 뒤 place_bubble() 로 띄웁니다.
+    sound_clicked: 오른쪽 위 소리 버튼을 누름 (창이 설정 arcade_sound 를 바꾸고 set_sound 로 모양을 맞춤)"""
     picked = Signal(object)
+    sound_clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -330,6 +337,24 @@ class ArcadeMap(QWidget):
         self.board = BoardPanel(self)
         self.board.move((MAP_W - BOARD_W) // 2, BOARD_TOP)
         self.strip = MailStrip(self)
+        self.sound_btn = PixelButton(get_pixmap("btn_sound_off", PIXEL_SRC), get_pixmap("btn_sound_off_pressed", PIXEL_SRC),
+                                     SOUND_BTN, self)
+        self.sound_btn.move(MAP_W - SOUND_BTN - 6, 6)
+        self.sound_btn.clicked.connect(self.sound_clicked.emit)
+        self.sound_on = False
+        self.set_sound(False, False)
+
+    def set_sound(self, on, ok):
+        """소리 버튼 모양: 켜짐(초록 물결) / 꺼짐(빨간 X). 소리를 낼 수 없는 컴퓨터면 흐리게 막음"""
+        on = bool(on and ok)
+        name = "on" if on else "off"
+        btn = self.sound_btn
+        btn.normal = get_pixmap(f"btn_sound_{name}", PIXEL_SRC)
+        btn.pressed = get_pixmap(f"btn_sound_{name}_pressed", PIXEL_SRC)
+        btn.set_dimmed(not ok)
+        set_tip(btn, sound_text.TIP_ON if on else sound_text.TIP_OFF if ok else sound_text.SWITCH_NO)
+        self.sound_on = on
+        btn.update()
 
     # ----- 게임과 글꼴 -----
     def set_games(self, games):

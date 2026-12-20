@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.platform import autostart, elevation
 from ssalmeok.storage.save import export_name, read_import
+from ssalmeok.ui import sound as arcade_sound
 from ssalmeok.ui.theme.consts import MYPAGE_TABS, NORMAL_W, SETTINGS_LIST_H, SETTINGS_TABS
 from ssalmeok.ui.theme.skinart import ART
 from ssalmeok.ui.theme.style import has_art, skin_colors
@@ -26,6 +27,7 @@ from ssalmeok.view.monitors import monitor_label
 from ssalmeok.view.online import account_line, import_warning
 from ssalmeok.view import elevation as elevation_text
 from ssalmeok.view import hide, scale, tray
+from ssalmeok.view import sound as sound_text
 from ssalmeok.view.hide import crops_can_hide
 from ssalmeok.view.record import LIFETIME_DESC, LIFETIME_TITLE, lifetime_text
 
@@ -46,6 +48,7 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.lifetime_lbl = None                   # 기록 탭의 평생 기록 글자 (키 입력·클릭마다 글자만 고침)
         self.scale_btns = {}                       # 일반 탭의 화면 크기 버튼 {배율: 버튼}
         self.restart_btn = None                    # 화면 크기를 바꿨을 때 보이는 [지금 다시 켜기]
+        self.volume_sliders = {}                   # 소리 탭의 크기 슬라이더 {설정 키: 슬라이더}
         self.tab_btns = self.make_tabs(SETTINGS_TABS, self.select_tab)
         self.scroll = self.make_scroll(SETTINGS_LIST_H)
         self.outer.addWidget(self.scroll)
@@ -84,12 +87,13 @@ class SettingsWindow(RowsMixin, PopupWindow):
         self.take_pending()
         self.lifetime_lbl = None
         self.scale_btns, self.restart_btn = {}, None
+        self.volume_sliders = {}
         content = QWidget()
         lay = QVBoxLayout(content)
         lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
         [self.fill_general, self.fill_colors, self.fill_backgrounds, self.fill_fonts, self.fill_animals,
-         self.fill_record][self.tab](lay)
+         self.fill_sounds, self.fill_record][self.tab](lay)
         lay.addStretch(1)
         keep = 0 if self._to_top else None
         self._to_top = False
@@ -126,6 +130,30 @@ class SettingsWindow(RowsMixin, PopupWindow):
                     lambda on: ctl.set_switch(hide.CROPS_KEY, on), can)
         self.toggle(lay, hide.TOPBAR_NAME, hide.TOPBAR_DESC, ctl.topbar_hidden(),
                     lambda on: ctl.set_switch(hide.TOPBAR_KEY, on))
+
+    def fill_sounds(self, lay):
+        """소리 탭 (view/sound.py, 이슈 #299): 오락실 음소거(설정 arcade_sound 를 뒤집어 보임, 맵의 스피커 버튼과 같은 값),
+        효과음·배경음악 크기. 소리를 낼 수 없는 컴퓨터면 모두 막고 까닭을 적음"""
+        ctl, V = self.ctl, sound_text
+        snd = arcade_sound.ensure(ctl)
+        ok = snd.available()
+        self.section(lay, V.TAB_SECTION)
+        self.toggle(lay, V.MUTE_NAME, V.MUTE_DESC if ok else V.SWITCH_NO, not (ok and ctl.switch(V.KEY)),
+                    lambda on: ctl.set_switch(V.KEY, not on), ok)
+
+        def set_sfx(v):
+            ctl.set_sound_volume(V.SFX_VOL_KEY, v)
+            snd.sample()
+
+        rows = ((V.SFX_VOL_NAME, V.SFX_VOL_DESC, V.SFX_VOL_KEY, lambda v: None, set_sfx),
+                (V.MUSIC_VOL_NAME, V.MUSIC_VOL_DESC, V.MUSIC_VOL_KEY, snd.preview_music,
+                 lambda v: ctl.set_sound_volume(V.MUSIC_VOL_KEY, v)))
+        self.volume_sliders = {}
+        for name, desc, key, on_move, on_set in rows:
+            sl = self.slider(lay, name, desc, V.volume_of(ctl.settings, key), V.VOL_MAX, V.VOL_STEP, V.volume_text,
+                             on_move, on_set)
+            sl.setEnabled(ok)
+            self.volume_sliders[key] = sl
 
     def fill_walk_taskbar(self, lay):
         """작업표시줄(Mac 은 Dock 위) 동물 창을 이 컴퓨터에서 켜고 끄기 (컴퓨터마다 따로, 이슈 #133).

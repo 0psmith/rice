@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade.whack import GAME_SECONDS, HOLES, Whack, combo_mult
 from ssalmeok.paths import resource_path
+from ssalmeok.ui import sound
 from ssalmeok.ui.theme.consts import ARCADE_FPS, ARCADE_W, MACRO_RED
 from ssalmeok.ui.theme.style import font_spec, qfont, skin_colors
 from ssalmeok.ui.widgets.common import clear, label
@@ -57,6 +58,9 @@ SHADE = "#1b1208"       # 마당 위 글자 테두리
 SILVER = "#e8eef2"      # 헬멧 불꽃
 
 _FRAMES = {}            # (이름, 배수) -> 키운 프레임 목록
+
+
+TAP_SOUND = {"hit": "wh_hit", "helmet": "wh_helmet", "chick": "wh_chick"}     # 누른 결과 -> 효과음 (빈 곳은 소리 없음)
 
 
 def frames(name, scale=SCALE):
@@ -445,6 +449,7 @@ class WhackView(QWidget):
         self.paused = False
         self.pause_btns.hide()
         self.timer.stop()
+        sound.hold(self, False)
 
     def tick(self):
         now = self.clock()
@@ -472,6 +477,7 @@ class WhackView(QWidget):
     def finish(self):
         m = self.model
         self.stop()
+        sound.sfx(self, "over")
         self.field.update()
         self.ended.emit(int(m.score), dict(m.counts()), float(m.elapsed))
 
@@ -497,6 +503,8 @@ class WhackView(QWidget):
             return
         self.paused = True
         self.timer.stop()
+        sound.sfx(self, "pause")
+        sound.hold(self, True)
         self.pause_btns.show_at_center()
         self.field.update()
 
@@ -505,6 +513,7 @@ class WhackView(QWidget):
             return
         self.paused = False
         self.pause_btns.hide()
+        sound.hold(self, False)
         self._last = self.clock()
         self.timer.start()
         self.focus_input()
@@ -522,7 +531,12 @@ class WhackView(QWidget):
         m = self.model
         hole = self.field.hole_at(pos)
         target = next((t for t in m.targets if t.hole == hole and t.hittable()), None) if hole is not None else None
+        mult = combo_mult(m.combo)
         tap = m.tap(hole)
+        if tap.kind in TAP_SOUND:
+            sound.sfx(self, TAP_SOUND[tap.kind])
+        if combo_mult(m.combo) > mult:
+            sound.sfx(self, "wh_combo")             # 점수 배수가 오름
         if target is not None:
             r = self.field.hole_rect(target.hole)
             x, y = r.center().x(), self.field.lip_y(target.hole) - SPRITE + 6

@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade.word_rain import HP, WordRain
+from ssalmeok.ui import sound
 from ssalmeok.ui.theme.consts import ARCADE_FPS, ARCADE_W, MACRO_RED, MACRO_SWEAT
 from ssalmeok.ui.theme.style import font_css, font_spec, qfont, skin_colors
 from ssalmeok.ui.widgets.common import clear, label
@@ -269,6 +270,7 @@ class WordRainView(QWidget):
         self.timer.stop()
         self.edit.clear()
         self._preedit = ""
+        sound.hold(self, False)
 
     def tick(self):
         now = self.clock()
@@ -281,8 +283,12 @@ class WordRainView(QWidget):
         if not self.running or self.paused or self.model is None:
             return
         dt = max(0.0, min(MAX_DT, dt))
+        stage = self.model.stage
         landed = self.model.step(dt)
+        if self.model.stage > stage:
+            sound.sfx(self, "wr_stage")
         if landed:
+            sound.sfx(self, "wr_land")
             self.hit_left = HIT_SECONDS
         else:
             self.hit_left = max(0.0, self.hit_left - dt)
@@ -295,6 +301,7 @@ class WordRainView(QWidget):
     def finish(self):
         m = self.model
         self.stop()
+        sound.sfx(self, "over")
         self.ended.emit(int(m.score), dict(m.counts()), float(m.elapsed))
 
     def update_labels(self):
@@ -311,6 +318,8 @@ class WordRainView(QWidget):
             return
         self.paused = True
         self.timer.stop()
+        sound.sfx(self, "pause")
+        sound.hold(self, True)
         self.pause_btns.show_at_center()
         self.field.update()
 
@@ -319,6 +328,7 @@ class WordRainView(QWidget):
             return
         self.paused = False
         self.pause_btns.hide()
+        sound.hold(self, False)
         self._last = self.clock()
         self.timer.start()
         self.edit.setFocus()
@@ -354,6 +364,8 @@ class WordRainView(QWidget):
             return 0
         before = {id(d): d for d in self.model.drops}
         points = self.model.submit(text)
+        if text.strip():
+            sound.sfx(self, "wr_ok" if points else "wr_miss")
         if points:
             gone = [d for k, d in before.items() if k not in {id(x) for x in self.model.drops}]
             if gone:

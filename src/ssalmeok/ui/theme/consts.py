@@ -170,7 +170,7 @@ BG_FPS = 4                     # 배경 애니메이션 초당 프레임 수
 ART_CACHE_BYTES = 64 * 1024 * 1024   # 창 크기로 맞춘 배경·효과 그림 캐시 상한 (기본 화면 그림 하나가 약 13MB)
 SKIN_THUMB_W, SKIN_THUMB_H = 80, 32   # 상점 목록의 스킨 그림 썸네일
 # 내장 효과 그림: effects\<묶음>\<효과id>_<normal/mini>_sheet.png (예: effects\weather\rain_normal_sheet.png). EFFECT_DIR 는 core/content.py
-SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "기록"]     # 설정 창 탭 (효과는 마이페이지 효과 탭, 이슈 #263)
+SETTINGS_TABS = ["일반", "색상", "배경", "글꼴", "동물", "소리", "기록"]     # 설정 창 탭 (효과는 마이페이지 효과 탭, 이슈 #263. 소리는 이슈 #299)
 
 # ---- 별도 창 ----
 DRAG_START = 4                 # 이만큼(픽셀) 넘게 움직여야 창 끌기로 봄 (그보다 적으면 클릭)

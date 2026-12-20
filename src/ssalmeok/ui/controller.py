@@ -51,6 +51,7 @@ from ssalmeok.view.hide import crops_can_hide, crops_hidden, topbar_hidden
 from ssalmeok.view.level_design import moved_note
 from ssalmeok.view.monitors import monitor_setting
 from ssalmeok.view import scale
+from ssalmeok.view import sound as sound_view
 from ssalmeok.view.online import NICK_CHANGED
 
 KINDS = frozenset({"money", "crops", "animals", "cosmetics", "settings", "online", "pet_preview", "all"})
@@ -64,7 +65,7 @@ BUY_KINDS = {"crop": {"money", "crops"}, "level": {"money", "crops"}, "auto": {"
 # 켜고 끄는 창 설정 (설정 창 스위치) -> 기본값. 작물 칸 투명도(card_clear)는 스위치가 아니라 슬라이더 (view/cards.py)
 SWITCHES = {"topmost": False, "mini": False, "show_strip": True, "walk_normal": True, "walk_mini": True,
             "walk_taskbar": True, "bg_anim": True, "mini_crops": True, "auto_update": True, "dock_popups": False, "magnet_popups": False,
-            "hide_crops": False, "hide_topbar": False, "arcade_big": False}
+            "hide_crops": False, "hide_topbar": False, "arcade_big": False, "arcade_sound": False}
 
 
 class Controller(QObject):
@@ -669,6 +670,16 @@ class Controller(QObject):
         if key == "hide_crops" and not crops_can_hide(self.game.farm):
             return
         self.settings[key] = bool(on)
+        self.emit({"settings"}, save_now=True)
+
+    def set_sound_volume(self, key, value):
+        """오락실 효과음·배경음악 크기(%)를 바꾸고 저장합니다 (view/sound.py, 이슈 #299). 같은 값이면 아무것도 안 함."""
+        if key not in sound_view.VOLUME_KEYS:
+            return
+        value = sound_view.clean_volume(value)
+        if self.settings.get(key) == value:
+            return
+        self.settings[key] = value
         self.emit({"settings"}, save_now=True)
 
     def card_clear(self):
