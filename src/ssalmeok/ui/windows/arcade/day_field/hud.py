@@ -54,6 +54,20 @@ def card_rect(i, n=3):
     return QRect(left + i * (CARD_W + CARD_GAP), CARD_Y, CARD_W, CARD_H)
 
 
+def pet_span(n, pick):
+    """소개 화면에 보이는 동물 칸 번호들 (고른 칸 앞뒤로 3칸까지)"""
+    return range(max(0, pick - 3), min(n, pick + 4))
+
+
+def pet_rect(j, pick):
+    """소개 화면의 동물 칸 j 자리 (480x400, 고른 칸 pick 이 가운데)"""
+    x = W // 2 + (j - pick) * 60
+    return QRect(x - 26, 208, 52, 56)
+
+
+START_RECT = QRect(W // 2 - 130, 348, 260, 40)     # 소개 화면의 출발 글자 자리 (누르면 출발)
+
+
 def vignette(radius, inner, rgb):
     """화면 가장자리 색 (480x400, 가장자리 알파 255). 그릴 때 불투명도로 세기를 정함 (한 번만 만듦)"""
     img = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
@@ -553,10 +567,8 @@ class Hud:
         self.text(p, W // 2, 180, T.PET_TITLE, 14, CREAM, 0)
         n = len(pets)
         pick = min(max(pick, 0), n - 1) if n else 0
-        span = range(max(0, pick - 3), min(n, pick + 4))
-        for j in span:
-            x = W // 2 + (j - pick) * 60
-            r = QRect(x - 26, 208, 52, 56)
+        for j in pet_span(n, pick):
+            r = pet_rect(j, pick)
             on = j == pick
             self.panel(p, r, GOLD if on else QColor(110, 100, 150), QColor(50, 44, 84, 230) if on else QColor(40, 34, 70, 170))
             pm = self.pet_still(pets[j])
