@@ -55,7 +55,7 @@ def play(f, seconds, draw_every=30):
         pass
     w, fx, scene, hud = World(f, random.Random(1)), Fx(), Scene(art), Hud(art)
     img, n = canvas(), 0
-    while w.time < seconds and w.state not in ("over", "clear"):
+    while w.time < seconds and w.state not in ("over", "dusk"):
         if w.state == "pick":
             w.pick(0)
         elif w.state == "chest":
@@ -100,7 +100,8 @@ class DrawTest(unittest.TestCase):
         hud.draw_cards(p, w, 0.3)
         hud.draw_chest(p, w, 2.0)
         hud.draw_intro(p, w.field, ["no_such_pet", T.DEFAULT_PET], 0)
-        hud.draw_clear(p, 1.0)
+        hud.draw_dusk(p, 1.0)
+        hud.draw_over(p, 1.0, w, True)
         p.end()
         self.assertGreater(w.time, 7.9)
         self.assertGreater(colors(img), 10)
@@ -250,7 +251,7 @@ class FxTest(unittest.TestCase):
         events = [("spawn", e), ("boss_in", boss), ("hit", e, 2.5, "can"), ("kill", e, 1), ("boss_kill", boss),
                   ("gem", x, y, 5), ("pickup", "gem"), ("pickup", "food"), ("pickup", "magnet"), ("magnet",), ("merge", x, y),
                   ("level", 2), ("chest", ["seed"], False), ("hurt", 4), ("swing", x, y, 0.5), ("splash", x, y, 0.0, 110),
-                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("clear",), ("over",)]
+                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("stage", 2), ("dusk",), ("over",)]
         self.fx.feed(events, self.w)
         self.assertGreater(len(self.fx.parts), 50)
         self.assertGreater(len(self.fx.rings), 3)
@@ -297,9 +298,62 @@ class HudTest(unittest.TestCase):
         p = QPainter(img)
         self.hud.draw_cards(p, self.w, 0.6)
         self.hud.draw_intro(p, self.w.field, [T.DEFAULT_PET], 0)
-        self.hud.draw_clear(p, 2.0)
+        self.hud.draw_dusk(p, 2.0)
         p.end()
         self.assertGreater(colors(img), 10)
+
+    def drawn(self, fx=None, best=None, state="play"):
+        """HUD 한 장을 그리며 쓴 글자들"""
+        fx = fx or Fx()
+        got = []
+        real = Hud.text
+        with mock.patch.object(Hud, "text", lambda h, p, x, y, s, *a, **k: (got.append(s), real(h, p, x, y, s, *a, **k))):
+            img = canvas()
+            p = QPainter(img)
+            self.hud.draw(p, self.w, fx, best)
+            if state == "over":
+                self.hud.draw_over(p, 2.0, self.w, True)
+            p.end()
+        return got
+
+    def test_top_before_and_after_limit(self):
+        """5:00 전에는 지난 시간과 다음 보스, 뒤에는 한계 단계까지"""
+        self.w.time = 125.0
+        got = self.drawn()
+        self.assertIn("2:05", got)
+        self.assertIn("다음 보스까지 0:25", got)
+        self.assertFalse(any("한계" in s for s in got))
+        self.w.time = 462.9
+        got = self.drawn()
+        self.assertIn("7:42", got)
+        self.assertIn(T.stage_text(self.w.stage), got)
+
+    def test_best_line(self):
+        self.assertFalse(any("이번 주 최고" in s for s in self.drawn(best=None)))
+        self.assertIn(T.best_text(self.w.score, 500), self.drawn(best=500))
+
+    def test_banners_and_over(self):
+        fx = Fx()
+        fx.feed([("stage", 3)], self.w)
+        self.assertEqual(fx.banner[0], T.stage_banner(3))
+        self.assertGreater(fx.hurt, 0)
+        fx.banner_gold(T.BEST_BANNER)
+        fx.step(0.3)                                    # 띠가 다 펼쳐진 뒤에 글이 보임
+        got = self.drawn(fx)
+        self.assertIn(T.stage_banner(3), got)
+        self.assertIn(T.BEST_BANNER, got)
+        self.w.time = 462.0
+        got = self.drawn(state="over")
+        self.assertIn(T.over_line(self.w.alive, self.w.stage), got)
+        self.assertIn(T.NEW_BEST, got)
+
+    def test_boss_bar_shows_the_last_boss(self):
+        self.w.spawning = False
+        self.w.add("crow_king", self.w.x + 100, self.w.y)
+        self.w.add("toad", self.w.x - 100, self.w.y, final=True)
+        got = self.drawn()
+        self.assertIn(T.boss_name("toad"), got)
+        self.assertNotIn(T.boss_name("crow_king"), got)
 
 
 class ViewTextTest(unittest.TestCase):
@@ -310,20 +364,38 @@ class ViewTextTest(unittest.TestCase):
         self.assertEqual(T.pet_choices(["x"], set()), ["g_hamster"])
         self.assertEqual(T.pet_choices(["x", "cat", "cat", "dog"], {"cat", "dog"}), ["cat", "dog"])
         self.assertEqual(T.DEFAULT_PET, "g_hamster")
-        self.assertEqual(T.CLEAR_TEXT, "노을이 졌어요")
+        self.assertEqual(T.DUSK_TEXT, "해가 졌어요")
+        self.assertEqual(T.DUSK_SUB, "들판을 끝까지 지켜냈어요!")
+        self.assertFalse(hasattr(T, "CLEAR_TEXT"))
         lines = T.intro_lines(FIELD)
         self.assertTrue(any(MAPS[FIELD.map_id].name in s for s in lines))
         self.assertTrue(any(FIELD.rule["name"] in s for s in lines))
-        # 보스가 나오는 때는 HUD 시계(거꾸로 셈)와 같은 말로: 5분에 중간 보스 -> 남은 5:00, 9분에 오늘의 보스 -> 남은 1:00
-        mid = T.time_left(B.FIELD_SECONDS - B.MID_BOSS_AT)
-        last = T.time_left(B.FIELD_SECONDS - B.BOSS_AT)
-        self.assertEqual((mid, last), ("5:00", "1:00"))
-        self.assertEqual(T.boss_when(B.BOSS_AT), "남은 시간 1:00")
+        self.assertEqual(lines[-1], T.ENDLESS_LINE)
+        # 보스가 나오는 때는 HUD 시계(지난 시간)와 같은 말로: 2:30 에 중간 보스, 5:00 에 오늘의 보스
+        self.assertEqual(T.boss_when(B.MID_BOSS_AT), "2:30")
+        self.assertEqual(T.boss_when(B.BOSS_AT), "5:00")
         info = T.intro(FIELD)
-        self.assertEqual((info["mid_when"], info["boss_when"]), ("남은 시간 5:00", "남은 시간 1:00"))
-        self.assertIn(f"중간 보스: {T.boss_name(FIELD.mid_boss)} (남은 시간 5:00에 나와요)", lines)
-        self.assertIn(f"오늘의 보스: {T.boss_name(FIELD.boss)} (남은 시간 1:00에 나와요)", lines)
-        self.assertFalse(any("9:00" in s for s in lines))
+        self.assertEqual((info["mid_when"], info["boss_when"]), ("2:30", "5:00"))
+        self.assertIn(f"중간 보스: {T.boss_name(FIELD.mid_boss)} (2:30에 나와요)", lines)
+        self.assertIn(f"오늘의 보스: {T.boss_name(FIELD.boss)} (5:00에 나와요)", lines)
+
+    def test_endless_texts(self):
+        self.assertEqual(T.clock(462.9), "7:42")
+        self.assertEqual(T.clock(0), "0:00")
+        self.assertEqual(T.stage_text(2), "한계 2단계")
+        self.assertEqual(T.stage_banner(3), "한계 3단계 — 적이 더 세졌어요")
+        self.assertEqual(T.next_boss_text(41.2), "다음 보스까지 0:42")
+        self.assertIsNone(T.best_text(100, None))
+        self.assertIsNone(T.best_text(100, 0))
+        self.assertEqual(T.best_text(100, 100), "이번 주 최고까지 0")
+        self.assertEqual(T.best_text(100, 12345), "이번 주 최고까지 12,245")
+        self.assertEqual(T.best_text(101, 100), T.BEST_KEEP)
+        self.assertEqual(T.BEST_KEEP, "최고 기록 갱신 중")
+        self.assertEqual(T.BEST_BANNER, "최고 기록 갱신!")
+        self.assertEqual(T.over_line(462, 3), "버틴 시간 7:42 · 한계 3단계")
+        self.assertEqual(T.over_line(250, 0), "버틴 시간 4:10")
+        self.assertEqual(T.NEW_BEST, "최고 기록!")
+        self.assertEqual(T.ENDLESS_LINE, "그 뒤로는 끝없이 세져요. 얼마나 버틸 수 있을까요?")
 
     def test_boss_banner(self):
         self.assertEqual(T.boss_banner("crow_king"), "까마귀 대장이 나타났어요!")

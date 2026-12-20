@@ -3,7 +3,7 @@
 
 - 계약은 밤의 농장 NightFarmView 와 같습니다(ended, quit_asked, began, resized, start/stop/pause/resume ...).
   began: 소개 화면을 넘겨 판이 시작됨 (창이 이때 서버 판을 엶), resized: [크게] / [작게] (창이 크기를 다시 맞춤)
-- 화면 차례: 오늘의 들판 소개(그림을 조금씩 읽음, 함께 갈 동물 고르기) -> 판 -> 레벨업 카드·보물상자 -> 쓰러짐·노을 -> ended.
+- 화면 차례: 오늘의 들판 소개(그림을 조금씩 읽음, 함께 갈 동물 고르기) -> 판 -> 레벨업 카드·보물상자 -> 쓰러짐·해 질 녘(30분) -> ended.
   같은 날짜로 다시 시작하면 소개를 건너뜁니다. 들판은 판이 시작될 때의 한국 날짜로 정하고 도중에 자정이 지나도 그대로입니다.
 - 규칙은 늘 STEP(1/60초) 간격으로 돕니다: 화면이 지난 시간(한 프레임 MAX_FRAME 까지)에 이펙트의 time_scale(히트스톱·느린 동작)을
   곱해 모았다가 STEP 씩 World.step 을 부릅니다. 그래서 빠른 PC와 느린 PC의 규칙 결과가 같습니다.
@@ -41,7 +41,7 @@ TICK_MS = 16
 EPS = 1e-9                      # STEP 을 모으며 생기는 부동소수 오차
 LOAD_BUDGET = 0.008             # 소개 화면이 한 프레임에 그림을 읽는 시간 (초)
 LIMIT_MS = 110 * 60 * 1000      # 서버는 2시간 넘은 판을 받지 않으므로 그 전에 끝냄
-OVER_SECONDS, CLEAR_SECONDS = 2.2, 3.4      # 쓰러짐·노을 연출을 보여 주는 시간
+OVER_SECONDS, DUSK_SECONDS = 2.8, 3.4       # 쓰러짐·해 질 녘 연출을 보여 주는 시간
 SLOW_MS, SLOW_FRAMES = 14.0, 120
 BIG_KEY = "arcade_big"
 PET_KEY = "day_field_pet"       # 함께 갈 동물 (컴퓨터마다, storage/save.py 의 NOT_EXPORTED)
@@ -125,6 +125,8 @@ class DayFieldView(QWidget):
         self.hover, self.pick_t, self.chest_t, self.end_t, self.intro_t = 0, 0.0, 0.0, 0.0, 0.0
         self.cheated = False                # 이번 판에 디버그 키를 씀
         self.local_end = False              # 디버그 판이 끝나 이 화면에 결과만 보이는 중
+        self.best_score = None              # 이번 주 내 최고 점수 (창이 [시작] 때 넣음, 없으면 None)
+        self.new_best = False               # 이번 판이 그 최고를 넘음
         self.big = False
         self.costs, self.cost = [], 0.0
         self._last = None
@@ -210,6 +212,7 @@ class DayFieldView(QWidget):
             self.scene = Scene(self.art)
         self.costs, self.acc = [], 0.0
         self.cheated = False
+        self.new_best = False
         self.shown, self.hover = "play", 0
         self.pick_t = self.chest_t = self.end_t = 0.0
         self.cam = self.camera()
@@ -283,6 +286,7 @@ class DayFieldView(QWidget):
                     break
             if w.state != "play":
                 self.acc = 0.0
+            self.check_best()
         elif w.state == "pick":
             self.pick_t += dt
         elif w.state == "chest":
@@ -291,8 +295,16 @@ class DayFieldView(QWidget):
             self.end_t += dt
         fx.step(dt)
         self.sync()
-        if w.state in ("over", "clear") and self.end_t >= (CLEAR_SECONDS if w.state == "clear" else OVER_SECONDS):
+        if w.state in ("over", "dusk") and self.end_t >= (DUSK_SECONDS if w.state == "dusk" else OVER_SECONDS):
             self.finish()
+
+    def check_best(self):
+        """판 도중 처음으로 이번 주 최고를 넘은 순간 금색 띠 한 번 (최고가 없으면 띄우지 않음)"""
+        best = self.best_score
+        if self.new_best or not best or best <= 0 or self.world.score <= best:
+            return
+        self.new_best = True
+        self.fx.banner_gold(T.BEST_BANNER)
 
     def sync(self):
         """판의 상태가 바뀌었으면 그 화면의 시계를 처음부터"""
@@ -304,15 +316,15 @@ class DayFieldView(QWidget):
             self.pick_t, self.hover = 0.0, 0
         elif s == "chest":
             self.chest_t = 0.0
-        elif s in ("over", "clear"):
+        elif s in ("over", "dusk"):
             self.end_t = 0.0
 
     def settled(self):
-        """승패가 정해져 쓰러짐·노을 연출만 남았는지 (이때 나가거나 닫아도 점수는 보냄)"""
-        return self.running and self.world is not None and self.world.state in ("over", "clear")
+        """승패가 정해져 쓰러짐·해 질 녘 연출만 남았는지 (이때 나가거나 닫아도 점수는 보냄)"""
+        return self.running and self.world is not None and self.world.state in ("over", "dusk")
 
     def finish(self):
-        """판이 끝남 (쓰러짐, 노을, 110분). 디버그 키를 쓴 판은 끝을 보내지 않고(서버 판은 열린 채 순위에 안 들어감) 이 화면에 결과만"""
+        """판이 끝남 (쓰러짐, 해 질 녘, 110분). 디버그 키를 쓴 판은 끝을 보내지 않고(서버 판은 열린 채 순위에 안 들어감) 이 화면에 결과만"""
         if not self.running:
             return
         w = self.world
@@ -490,7 +502,7 @@ class DayFieldView(QWidget):
             return False
         self.cheated = True
         if key == Qt.Key_F5:
-            w.time = min(w.time + DEBUG_SKIP, B.FIELD_SECONDS - B.STEP)
+            w.time = min(w.time + DEBUG_SKIP, B.LIMIT_SECONDS - B.STEP)
         elif key == Qt.Key_F6:
             w.level += 1
             w.pending.append(w.level)
@@ -563,15 +575,15 @@ class DayFieldView(QWidget):
             return
         w, fx, hud = self.world, self.fx, self.hud
         self.scene.draw(p, w, fx, self.cam)
-        hud.draw(p, w, fx)
+        hud.draw(p, w, fx, self.best_score)
         if w.state == "pick":
             hud.draw_cards(p, w, self.pick_t, self.hover)
         elif w.state == "chest":
             hud.draw_chest(p, w, self.chest_t)
-        elif w.state == "clear":
-            hud.draw_clear(p, max(fx.clear_t, self.end_t))
+        elif w.state == "dusk":
+            hud.draw_dusk(p, max(fx.dusk_t, self.end_t))
         elif w.state == "over":
-            hud.draw_over(p, self.end_t)
+            hud.draw_over(p, self.end_t, w, self.new_best)
         if self.paused:
             p.fillRect(0, 0, W, H, QColor(13, 10, 30, 190))
             hud.text(p, W // 2, H // 2 - 44, NT.PAUSED, 33, CREAM, 0)
