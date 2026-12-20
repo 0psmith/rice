@@ -3,7 +3,7 @@
 -- 1. arcade_game_spec 에 day_field 의 swarm_kps(초당 최대 처치)를 더해 '아는 게임'으로 만듦. 서버 범위 1~200, 기본 40 (관리 창은 1~100).
 --    범위 칸 이름이 밤의 농장의 max_kps 와 겹치지 않게 swarm_kps 로 함. 앞의 네 줄은 그대로.
 -- 2. private.arcade_check_day_field 가 판을 확인함. 앱의 core/arcade/day_field/__init__.py 의 check 와 같은 식이고,
---    양쪽 시험이 같은 표본(tests/day_field_checks.json, supabase/tests/38_arcade_day_field.test.sql)을 씀.
+--    양쪽 시험이 같은 표본(tests/day_field_checks.json, supabase/tests/39_arcade_day_field.test.sql)을 씀.
 -- 3. 저장된 설정(app_config 'arcade')을 day_field 기본값이 든 모양으로 다시 씀(관리자가 바꾼 값은 그대로). 정책 번호가 한 번 오름.
 -- 새 표·칸은 없음. 예전 앱은 day_field 를 모르므로 부르지 않고, 설정에 든 모르는 게임 칸은 버림.
 

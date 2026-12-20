@@ -104,7 +104,7 @@ class CheckTest(unittest.TestCase):
     def test_server_formula_uses_the_table(self):
         """서버 private.arcade_check_day_field 의 숫자가 숫자표(B)와 같음 (한쪽만 고치면 걸림)"""
         root = pathlib.Path(__file__).parent.parent
-        sql = (root / "supabase" / "migrations" / "20270101000090_arcade_day_field.sql").read_text(encoding="utf-8")
+        sql = (root / "supabase" / "migrations" / "20270101000092_arcade_day_field.sql").read_text(encoding="utf-8")
         start = sql.index("create function private.arcade_check_day_field")
         body = " ".join(sql[start:sql.index("$$;", start)].split())
         for part in (f"coalesce((p_cfg ->> 'swarm_kps')::numeric, {B.KPS_DEFAULT:g})",

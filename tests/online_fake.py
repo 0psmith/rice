@@ -19,7 +19,7 @@ put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본
 policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
 검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버).
 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, 20261219000000_arcade_whack.sql,
-20270101000080_arcade_night_farm.sql, 20270101000090_arcade_day_field.sql 흉내):
+20270101000080_arcade_night_farm.sql, 20270101000092_arcade_day_field.sql 흉내):
 arcade_config / arcade_start / arcade_finish / arcade_board / arcade_inbox / arcade_mailbox / arcade_claim 을 서버와 같은 숫자·규칙으로
 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
 arcade_runs {id: 판}, arcade_daily (판 보석을 없앤 뒤로는 쓰지 않음, 20261231000001_arcade_no_gems.sql), arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
