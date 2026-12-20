@@ -4,7 +4,8 @@
 - "simple": 가장 가까운 적의 반대쪽으로 걷고(막힌 쪽은 피하고, 울타리 가까이서는 가운데 쪽으로 틂) 첫 카드·상자를 그대로
   받습니다. 보석을 일부러 줍지 않는, 게임을 처음 하는 사람.
 - "good": 둘레 적이 적은 쪽으로 돌며 보석·물건을 줍고 보스의 공격을 피합니다. 카드는 무기 칸을 먼저 채웁니다.
-사람처럼 THINK 프레임마다 한 번만 방향을 정합니다."""
+사람처럼 THINK 프레임마다 한 번만 방향을 정합니다. slip 은 그때 새 방향 대신 지난 방향을 그대로 두는 확률(0~1)로,
+사람마다 다른 실수(늦게 반응함)를 흉내 내 같은 실력 안에서도 버틴 시간이 퍼지게 합니다."""
 import math
 import random
 
@@ -24,15 +25,19 @@ PASSIVE_ORDER = ("rice", "busy", "compost", "wide", "magnet", "feet")
 
 
 class Bot:
-    def __init__(self, seed, skill="good"):
+    def __init__(self, seed, skill="good", slip=0.0):
         if skill not in ("simple", "good"):
             raise ValueError(skill)
-        self.seed, self.skill = seed, skill
+        if not 0.0 <= slip <= 1.0:
+            raise ValueError(slip)
+        self.seed, self.skill, self.slip = seed, skill, slip
         self.rng = random.Random(seed)
+        self.slips = random.Random(seed ^ 0x5EED)      # slip 은 따로 뽑음 (slip 0 이면 예전 판과 같게)
         self.inp, self.last, self.turn, self.turn_in = Input(), (1.0, 0.0), 1, 0.0
 
-    def play(self, day, max_seconds=700, on_step=None):
-        """그날의 들판을 끝까지(또는 max_seconds 초까지) 하고 World 를 돌려줌. on_step(world, events) 는 프레임마다 부름"""
+    def play(self, day, max_seconds=1900, on_step=None):
+        """그날의 들판을 끝까지(쓰러지거나 30분 해 질 녘, 또는 max_seconds 초까지) 하고 World 를 돌려줌.
+        on_step(world, events) 는 프레임마다 부름"""
         w = World(today(day), random.Random(self.rng.random()))
         n = 0
         while w.state in ("play", "pick", "chest") and w.time < max_seconds:
@@ -44,7 +49,7 @@ class Bot:
                 if not w.take_chest():
                     break
                 continue
-            if n % THINK == 0:
+            if n % THINK == 0 and not (self.slip and self.slips.random() < self.slip):
                 self.inp = self.simple(w) if self.skill == "simple" else self.good(w)
             n += 1
             ev = w.step(STEP, self.inp)

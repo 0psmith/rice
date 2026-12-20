@@ -33,8 +33,8 @@ select is(private.arcade_check_day_field(10, '{"alive": 149, "kills": 100, "elit
 select is(private.arcade_check_day_field(10, '{"alive": 150, "kills": 100, "elites": 0, "bosses": 1}', 160, '{"swarm_kps": 40}'), null, '2:30에 보스 하나');
 select is(private.arcade_check_day_field(10, '{"alive": 420, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), null, '7:00에 보스 셋');
 select is(private.arcade_check_day_field(10, '{"alive": 419, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), 'kills', '6:59에 보스 셋');
-select is(private.arcade_check_day_field(21150, '{"alive": 420, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), null, '점수가 상한 딱 맞음');
-select is(private.arcade_check_day_field(21151, '{"alive": 420, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), 'score', '점수가 상한 + 1');
+select is(private.arcade_check_day_field(26820, '{"alive": 420, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), null, '점수가 상한 딱 맞음');
+select is(private.arcade_check_day_field(26821, '{"alive": 420, "kills": 500, "elites": 10, "bosses": 3}', 425, '{"swarm_kps": 40}'), 'score', '점수가 상한 + 1');
 select is(private.arcade_check_day_field(-1, '{"alive": 430, "kills": 900, "elites": 12, "bosses": 3}', 435, '{"swarm_kps": 40}'), 'score', '음수 점수');
 select is(private.arcade_check_day_field(10, '{"alive": 100, "kills": 1101, "elites": 0, "bosses": 0}', 100, '{"swarm_kps": 10}'), 'kills', '설정이 다르면 처치 상한도 다름');
 select is(private.arcade_check_day_field(15000, '{"alive": 600, "kills": 900, "elites": 20, "bosses": 2, "clear": 1, "hp": 70}', 610, '{"swarm_kps": 40}'), null, '예전 앱 판(클리어 칸이 있음)은 예전 식');

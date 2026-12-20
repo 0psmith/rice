@@ -297,10 +297,10 @@ class World:
             self.ev.append(("over",))
 
     # ── 적이 나옴 ─────────────────────────────────────────
-    def add(self, kind, x, y, elite=False, final=False, boss_hp=1.0):
-        """적·보스 하나를 (x, y) 에 둠. 체력은 지금 분·한계 단계만큼 오른 값, boss_hp 는 보스 체력 배수 (시험도 씀)"""
+    def add(self, kind, x, y, elite=False, final=False, boss_hp=1.0, boss_dmg=1.0):
+        """적·보스 하나를 (x, y) 에 둠. 체력은 지금 분·한계 단계만큼 오른 값, boss_hp·boss_dmg 는 보스 체력·피해 배수 (시험도 씀)"""
         e = Enemy(kind, x, y, self.alive // 60, self.rule.get("speed", 1.0), elite, final, self.rng,
-                  stage=self.stage, boss_hp=boss_hp)
+                  stage=self.stage, boss_hp=boss_hp, boss_dmg=boss_dmg)
         self.en.append(e)
         self.ev.append(("spawn", e))
         return e
@@ -318,8 +318,8 @@ class World:
                 if alive >= B.MAX_ALIVE and far:            # 꽉 찼으면 가장 먼 일반 적 하나를 치움 (처치 아님)
                     far.dead = True
                     alive -= 1
-                kind, final, hp = self._boss_of(self.boss_next)
-                e = self.add(kind, *spot, final=final, boss_hp=hp)
+                kind, final, hp, dmg = self._boss_of(self.boss_next)
+                e = self.add(kind, *spot, final=final, boss_hp=hp, boss_dmg=dmg)
                 self.ev.append(("boss_in", e))
                 self.boss_next += 1
                 self.ease = B.BOSS_EASE_SECONDS
@@ -342,14 +342,14 @@ class World:
             self.acc[kind] = acc
 
     def _boss_of(self, n):
-        """n번째(0부터) 보스: (종류, 오늘의 보스처럼 부하를 부르는가, 체력 배수). 중간 보스, 오늘의 보스, 그 뒤 한계 보스는
-        보스 3종을 오늘의 보스 다음 차례부터 돌려 쓰고 k번째(1부터)가 LIMIT_BOSS_HP^k 배"""
+        """n번째(0부터) 보스: (종류, 오늘의 보스처럼 부하를 부르는가, 체력 배수, 피해 배수). 중간 보스는 몸풀기라 MID_BOSS_HP·DMG 배,
+        오늘의 보스, 그 뒤 한계 보스는 보스 3종을 오늘의 보스 다음 차례부터 돌려 쓰고 k번째(1부터)가 LIMIT_BOSS_HP^k 배"""
         if n == 0:
-            return self.field.mid_boss, False, 1.0
+            return self.field.mid_boss, False, B.MID_BOSS_HP, B.MID_BOSS_DMG
         if n == 1:
-            return self.field.boss, True, 1.0
+            return self.field.boss, True, 1.0, 1.0
         ids = B.BOSS_IDS
-        return ids[(ids.index(self.field.boss) + n - 1) % len(ids)], True, B.LIMIT_BOSS_HP ** (n - 1)
+        return ids[(ids.index(self.field.boss) + n - 1) % len(ids)], True, B.LIMIT_BOSS_HP ** (n - 1), 1.0
 
     def _put(self, kind, elite):
         h = min(B.ENEMIES[kind]["r"] * (B.ELITE_SIZE if elite else 1), B.COLLIDE_R)

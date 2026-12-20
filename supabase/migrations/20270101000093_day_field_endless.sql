@@ -51,7 +51,7 @@ insert into public.app_config (key, value) values ('day_field_endless_from', '2.
 
 -- ---------- 3. 새 식 ----------
 -- p_counts = {"alive": 버틴 초, "kills": 잡은 수(정예·보스 포함), "elites": 정예, "bosses": 보스}, p_cfg = 게임 설정 (swarm_kps 없으면 40)
--- secs = 서버가 잰 초 + 10, heat = 1 + 0.25 x (alive 의 분, 정수)
+-- secs = 서버가 잰 초 + 10, heat = 1 + 0.5 x (alive 의 분, 정수)
 --   네 횟수가 없거나 0 이상 정수가 아님                                                    → 'counts'
 --   alive <= 1800, alive <= secs                                                          → 아니면 'alive'
 --   kills <= secs x swarm_kps, elites + bosses <= kills, bosses <= 그때까지 나온 보스 수      → 아니면 'kills'
@@ -69,7 +69,7 @@ declare
   bosses bigint := private.arcade_int(p_counts -> 'bosses');
   kps    numeric := coalesce((p_cfg ->> 'swarm_kps')::numeric, 40);
   secs   numeric := greatest(coalesce(p_seconds, 0), 0) + 10;
-  heat numeric := 1 + 0.25 * (alive / 60);
+  heat numeric := 1 + 0.5 * (alive / 60);
   min_v  int[];
   from_v int[];
 begin

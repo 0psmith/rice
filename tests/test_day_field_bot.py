@@ -1,7 +1,8 @@
-"""낮의 들판 지키기: 자동 플레이 봇으로 '쉬움 기준'과 서버 점수 확인을 봅니다 (설계 '테스트'의 쉬움 기준).
+"""낮의 들판 지키기: 자동 플레이 봇으로 '쉬움 기준'과 서버 점수 확인을 봅니다 (설계 '밸런스 기준'의 일부).
 
-simple 은 날짜 6개(규칙 6개) x 3판(4분에서 멈춤), good 은 한 판이 10분(36,000 step)이라 날짜 4개 x 2판으로 줄였습니다(시험 시간).
-기준은 그대로이고, 30날짜 x 20판의 결과는 scripts/day_field_balance.py 로 잽니다."""
+끝없는 판이라 모든 판은 쓰러져 끝나야 합니다(30분 해 질 녘은 안전 상한). simple 은 날짜 6개(규칙 6개) x 3판(4분에서 멈춤)으로
+3분 기준을, good 은 한 판이 길어 날짜 2개 x 2판으로 끝까지 해 봅니다(시험 시간).
+나머지 기준(버틴 시간 분포, 5:00 레벨, 7:00 보스, 점수 퍼짐)은 30날짜 x 20판으로 scripts/day_field_balance.py 가 잽니다."""
 import statistics
 import unittest
 from unittest import mock
@@ -13,13 +14,13 @@ from ssalmeok.devtools import day_field_bot
 from ssalmeok.devtools.day_field_bot import Bot
 
 CFG = {"swarm_kps": B.KPS_DEFAULT}
-GOOD_DAYS = ("2026-12-20", "2026-12-24", "2026-12-28", "2027-01-05")   # 무더위·풍년·맑은 날·소나기, 맵 4개
+GOOD_DAYS = ("2026-12-20", "2026-12-24")       # 무더위·풍년
 SIMPLE_DAYS = ("2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-28")    # 규칙 6개
 _good = {}
 
 
 def good_runs():
-    """good 봇 판 (날짜 4개 x 2판, 시험끼리 같이 씀)"""
+    """good 봇 판 (날짜 2개 x 2판, 끝까지, 시험끼리 같이 씀)"""
     if not _good:
         for i, day in enumerate(GOOD_DAYS):
             _good[day] = [Bot(i * 100 + g, "good").play(day) for g in range(2)]
@@ -27,11 +28,19 @@ def good_runs():
 
 
 class BotTest(unittest.TestCase):
-    def test_bot_finishes(self):
+    def test_bot_falls_before_dusk(self):
+        """끝없는 판: good 봇도 30분 전에 쓰러지고, 점수는 서버 확인을 통과"""
         for day, runs in good_runs().items():
             for w in runs:
-                self.assertIn(w.state, ("over", "clear"), day)
+                self.assertEqual(w.state, "over", (day, round(w.time)))
+                self.assertLess(w.time, B.LIMIT_SECONDS)
                 self.assertIsNone(check(w.score, w.counts(), w.time, CFG), (day, w.score, w.counts()))
+
+    def test_simple_bot_falls(self):
+        for i, day in enumerate(SIMPLE_DAYS[:2]):
+            w = Bot(i * 100, "simple").play(day)
+            self.assertEqual(w.state, "over", (day, round(w.time)))
+            self.assertIsNone(check(w.score, w.counts(), w.time, CFG), (day, w.score, w.counts()))
 
     def test_simple_bot_survives_three_minutes(self):
         for i, day in enumerate(SIMPLE_DAYS):
@@ -40,10 +49,15 @@ class BotTest(unittest.TestCase):
                 self.assertIsNone(check(w.score, w.counts(), w.time, CFG), (day, w.score, w.counts()))
             self.assertGreaterEqual(statistics.median(w.time for w in runs), 180, (day, [w.time for w in runs]))
 
-    def test_good_bot_clears_often(self):
-        runs = [w for got in good_runs().values() for w in got]
-        clears = sum(w.state == "clear" for w in runs)
-        self.assertGreaterEqual(clears / len(runs), 0.5, [(w.field.day, w.state, round(w.time)) for w in runs])
+    def test_slip_changes_the_game(self):
+        """slip: 방향을 정할 때 지난 방향을 그대로 두는 확률. 같은 seed 라도 판이 달라지고, 0 이면 예전과 같음"""
+        a = Bot(7, "good").play("2026-12-22", max_seconds=60)
+        b = Bot(7, "good", slip=0.0).play("2026-12-22", max_seconds=60)
+        c = Bot(7, "good", slip=1.0).play("2026-12-22", max_seconds=60)
+        self.assertEqual((a.score, a.x, a.y), (b.score, b.x, b.y))
+        self.assertNotEqual((a.score, a.x, a.y), (c.score, c.x, c.y))
+        with self.assertRaises(ValueError):
+            Bot(1, "good", slip=1.5)
 
     def test_max_seconds_stops(self):
         w = Bot(1, "good").play("2026-12-20", max_seconds=20)

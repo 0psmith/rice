@@ -18,13 +18,14 @@ FLY = ("crow", "crow_king")
 
 class Enemy:
     """적이나 보스 하나. r 은 그림·맞는 크기, h 는 장애물에 부딪히는 크기, face 는 바라보는 쪽(-1 왼쪽, 1 오른쪽)"""
-    __slots__ = ("kind", "x", "y", "hp", "max_hp", "r", "h", "speed", "dmg", "points", "elite", "boss", "final", "minion",
+    __slots__ = ("kind", "x", "y", "hp", "max_hp", "r", "h", "speed", "dmg", "power", "points", "elite", "boss", "final", "minion",
                  "fly", "knock", "dead", "flash", "st", "t", "cd", "call", "summon", "spin", "face", "vx", "vy",
                  "tx", "ty", "sx", "sy", "path", "cut", "gi")
 
-    def __init__(self, kind, x, y, minutes=0, speed=1.0, elite=False, final=False, rng=None, stage=0, boss_hp=1.0):
+    def __init__(self, kind, x, y, minutes=0, speed=1.0, elite=False, final=False, rng=None, stage=0, boss_hp=1.0, boss_dmg=1.0):
         """minutes: 지난 분(체력이 오름), speed: 규칙의 속도 배수, stage: 한계 단계(보스가 아닌 적의 체력·피해·속도),
-        boss_hp: 보스 체력 배수(한계 보스). 보스 점수는 잡은 차례로 정하므로(World._kill) points 는 0"""
+        boss_hp: 보스 체력 배수(중간 보스·한계 보스), boss_dmg: 보스가 주는 모든 피해(몸·내려앉기·깃털)의 배수(중간 보스).
+        보스 점수는 잡은 차례로 정하므로(World._kill) points 는 0"""
         boss = kind in B.BOSSES
         spec = B.BOSSES[kind] if boss else B.ENEMIES[kind]
         self.kind, self.x, self.y = kind, float(x), float(y)
@@ -41,7 +42,8 @@ class Enemy:
         self.r = spec["r"] * (B.ELITE_SIZE if self.elite else 1)
         self.h = min(self.r, B.COLLIDE_R)
         self.speed = spec["speed"] * speed * min(1 + B.LIMIT_SPEED * stage, B.LIMIT_SPEED_MAX)
-        self.dmg = spec["dmg"] * B.LIMIT_DMG ** stage
+        self.power = boss_dmg if boss else 1.0      # 보스 공격(깃털)에도 곱함
+        self.dmg = spec["dmg"] * B.LIMIT_DMG ** stage * self.power
         self.fly = kind in FLY
         self.knock = 0.1 if boss else 0.5 if self.elite else 1.0      # 맞아서 밀리는 정도
         self.dead = False
@@ -244,7 +246,7 @@ def crow_king(w, e, dt):
             for i in range(P["n"]):
                 a = base + (i - (P["n"] - 1) / 2) * P["gap"]
                 w.bad.append(Shot("feather", e.x, e.y, math.cos(a) * P["speed"], math.sin(a) * P["speed"],
-                                  life=P["life"], dmg=P["dmg"], angle=a))
+                                  life=P["life"], dmg=P["dmg"] * e.power, angle=a))
             e.st, e.t, e.cd = "walk", 0.0, P["every"]
         return
     e.cd -= dt
