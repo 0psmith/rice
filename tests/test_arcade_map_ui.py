@@ -59,6 +59,24 @@ class PickTest(MapCase):
         self.assertIsNone(self.map.picked_slot)
         self.assertEqual(got, [2, None])
 
+    def test_click_day_field_cabinet_shows_bubble(self):
+        """칸 0 낮의 들판 게임기를 누르면 고르고, 말풍선이 맵 안에 이름·키보드·설명과 함께 보임"""
+        got = []
+        self.map.picked.connect(got.append)
+        self.click(self.point(0))
+        self.assertEqual(self.map.picked_slot, 0)
+        self.assertEqual(got, [0])
+        g = [x for x in GAMES if x["id"] == "day_field"][0]
+        b = self.map.bubble
+        b.show_game(g, "이번 주 기록 없음")
+        self.map.place_bubble()
+        APP.processEvents()
+        t = texts(b)
+        for x in (g["name"], "키보드", g["desc"]):
+            self.assertIn(x, t)
+        self.assertTrue(0 <= b.x() and b.x() + b.width() <= self.map.width())
+        self.assertTrue(0 <= b.y() and b.y() + b.height() <= self.map.height())
+
     def test_click_other_cabinet_moves(self):
         self.click(self.point(2))
         self.click(self.point(3))

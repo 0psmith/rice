@@ -102,7 +102,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(g["name"], "낮의 들판 지키기")
         self.assertEqual(g["icon"], "arcade/day_field/icon.png")
         self.assertIn(f"{B.FIELD_SECONDS // 60}분", g["desc"])
-        self.assertIn("10분", g["desc"])
+        self.assertEqual(g["desc"].count("."), 1)                   # 한 문장
         self.assertIn("키보드", g["desc"])
 
     def test_day_field_count_keys_match_rules(self):
@@ -114,6 +114,8 @@ class ConfigTest(unittest.TestCase):
     def test_day_field_setting(self):
         """초당 최대 처치(swarm_kps): 기본 40, 서버와 같은 1~100"""
         self.assertEqual(GAME_DEFAULTS["day_field"], {"swarm_kps": 40})
+        from ssalmeok.core.balance import day_field as B
+        self.assertEqual(GAME_DEFAULTS["day_field"]["swarm_kps"], B.KPS_DEFAULT)
         self.assertEqual(GAME_RANGES["swarm_kps"], (1, 100))
         self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 101}}})["games"]["day_field"], {"swarm_kps": 40})
         self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 100}}})["games"]["day_field"], {"swarm_kps": 100})

@@ -19,7 +19,7 @@ GAMES = [
      "desc": "밤마다 몰려오는 해충을 볍씨 산탄총으로 막아요. 맵과 규칙은 날마다 바뀌고, 웨이브가 끝날 때마다 강화를 하나 골라요. 20웨이브를 버티면 새벽이 와요.",
      "icon": "arcade/night_farm/icon.png", "slot": 4, "input": "both"},
     {"id": "day_field", "name": "낮의 들판 지키기",
-     "desc": "키보드만으로 즐겨요. 방향키로 움직이면 공격은 저절로 나가고, 레벨이 오를 때마다 강화를 하나 골라요. 몰려오는 해충을 10분 동안 버티면 클리어예요.",
+     "desc": "키보드만으로 움직이며 레벨이 오를 때마다 강화를 골라, 몰려오는 해충을 10분 동안 버티면 클리어예요.",
      "icon": "arcade/day_field/icon.png", "slot": 0, "input": "keyboard"},
 ]
 # slot: 오락실 맵의 게임기 자리 (view/arcade_map.py 의 SLOTS 번호, 겹치지 않음. 게임기 그림은 resources/arcade/<id>/cabinet.png)
