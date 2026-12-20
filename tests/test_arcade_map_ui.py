@@ -47,7 +47,8 @@ class PickTest(MapCase):
     def test_five_spots(self):
         self.assertEqual(len(self.map.spots), 5)
         self.assertEqual(self.map.spot(2).gid, "word_rain")
-        self.assertEqual(self.map.spot(0).gid, "soon")
+        self.assertEqual(self.map.spot(0).gid, "day_field")
+        self.assertEqual(self.map.spot(1).gid, "soon")
 
     def test_click_cabinet_picks_and_again_unpicks(self):
         got = []
@@ -57,6 +58,24 @@ class PickTest(MapCase):
         self.click(self.point(2))
         self.assertIsNone(self.map.picked_slot)
         self.assertEqual(got, [2, None])
+
+    def test_click_day_field_cabinet_shows_bubble(self):
+        """칸 0 낮의 들판 게임기를 누르면 고르고, 말풍선이 맵 안에 이름·키보드·설명과 함께 보임"""
+        got = []
+        self.map.picked.connect(got.append)
+        self.click(self.point(0))
+        self.assertEqual(self.map.picked_slot, 0)
+        self.assertEqual(got, [0])
+        g = [x for x in GAMES if x["id"] == "day_field"][0]
+        b = self.map.bubble
+        b.show_game(g, "이번 주 기록 없음")
+        self.map.place_bubble()
+        APP.processEvents()
+        t = texts(b)
+        for x in (g["name"], "키보드", g["desc"]):
+            self.assertIn(x, t)
+        self.assertTrue(0 <= b.x() and b.x() + b.width() <= self.map.width())
+        self.assertTrue(0 <= b.y() and b.y() + b.height() <= self.map.height())
 
     def test_click_other_cabinet_moves(self):
         self.click(self.point(2))
@@ -273,9 +292,9 @@ class HoverTest(MapCase):
         self.assertFalse(self.map.anim.isActive())
 
     def test_soon_cabinet_lifts_too(self):
-        self.move(self.point(0))
+        self.move(self.point(1))
         self.map.advance(LIFT_MS)
-        self.assertEqual(self.map.lift_of(0), LIFT)
+        self.assertEqual(self.map.lift_of(1), LIFT)
 
     def test_leave_settles(self):
         self.move(self.point(2))

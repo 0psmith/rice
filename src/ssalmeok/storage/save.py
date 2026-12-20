@@ -401,12 +401,13 @@ def save(total, settings, farm):
 
 # ---------- 내보내기 / 불러오기 ----------
 # 컴퓨터마다 다른 값: 내보내지 않음 (ui_scale·ui_scale_hint_seen: 화면 크기, view/scale.py, close_to_tray: 닫으면 트레이로, view/tray.py,
-# hide_topbar: 기본 화면 상단 바 숨기기, view/hide.py. 작은 화면에서 쓰는 모양이라 컴퓨터마다 다름)
+# hide_topbar: 기본 화면 상단 바 숨기기, view/hide.py. 작은 화면에서 쓰는 모양이라 컴퓨터마다 다름.
+# arcade_big: 오락실 [크게], day_field_pet: 낮의 들판에 함께 갈 동물. 그림이 있는 동물이 컴퓨터마다 다를 수 있음)
 NOT_EXPORTED = ("qt_pos", "qt_mini_pos", "walk_monitor", "walk_taskbar", "dock_popups", "magnet_popups", "ui_scale", "ui_scale_hint_seen",
-                "close_to_tray", "hide_topbar", "arcade_big")
+                "close_to_tray", "hide_topbar", "arcade_big", "day_field_pet")
 # 불러와도 지금 값을 유지하는 창 설정
 KEEP_ON_IMPORT = ("qt_pos", "qt_mini_pos", "walk_monitor", "walk_taskbar", "dock_popups", "magnet_popups", "topmost", "mini", "ui_scale",
-                  "ui_scale_hint_seen", "close_to_tray", "hide_topbar", "arcade_big")
+                  "ui_scale_hint_seen", "close_to_tray", "hide_topbar", "arcade_big", "day_field_pet")
 
 
 def export_name(now=None):

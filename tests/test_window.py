@@ -4,6 +4,7 @@
 import json
 import os
 import tempfile
+import time
 import traceback
 import unittest
 from unittest import mock
@@ -83,6 +84,14 @@ class NoSecretStore:
 
     def delete(self):
         pass
+
+
+def wait_until(cond, timeout=8.0):
+    """cond() 가 참이 될 때까지 이벤트를 돌림. 정한 시간만 기다리는 QTest.qWait 는 밀린 일이 많은 러너에서 타이머를 처리하지 못하고 끝날 수 있음 (이슈 #281)"""
+    end = time.monotonic() + timeout
+    while not cond() and time.monotonic() < end:
+        QTest.qWait(10)
+    return cond()
 
 
 class WindowCase(unittest.TestCase):
@@ -168,7 +177,7 @@ class SmokeTest(WindowCase):
         sw.update_banner()
         self.assertIn("(3초)", sw.banner_lbl.text())
         win.ctl.pv_timer.start(1)
-        QTest.qWait(50)
+        self.assertTrue(wait_until(lambda: not any(win.ctl.pv.values())))
         self.assertEqual(win.ctl.look_ids()[0], win.game.farm["skin"])
         self.assertFalse(sw.banner.isVisible() or sw.banner_tick.isActive())
 
