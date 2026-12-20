@@ -54,7 +54,7 @@ ELITE_FROM = 60             # 1분부터 정예
 ELITE_HP = 5                # 정예 체력 배수
 ELITE_SIZE = 1.5            # 정예 크기 배수
 ELITE_SCORE = 5             # 정예 처치 점수 배수
-BOSS_SCORE = 1000
+BOSS_SCORE = 1000           # 이번 판에서 n번째로 잡은 보스는 BOSS_SCORE x n
 FINAL_BOSS_HP = 2           # 9:00 오늘의 보스의 체력 배수
 MINION_MAX = 30             # 오늘의 보스가 부르는 부하 상한 (살아 있는 부하 수)
 ENEMY_HP_PER_MIN = 0.20     # 1분마다 적 체력이 오르는 비율 (키우는 구간이 5분이라 처음 설계의 두 배)
@@ -70,8 +70,7 @@ BIG_CHEST_FIVE = 1 / 3      # 큰 상자가 5칸일 확률 (아니면 3칸)
 
 # ── 점수 ──────────────────────────────────────────────────
 ALIVE_POINTS = 10           # 버틴 시간 초당
-CLEAR_BONUS = 5000
-HP_POINTS = 30              # 클리어 때 남은 체력 1%당
+HEAT_PER_MIN = 0.25         # 시간 배율: 일반 적·정예 처치 점수 x (1 + HEAT_PER_MIN x 지난 분)
 
 # ── 서버 점수 확인 (앱과 서버가 같은 식. 한쪽만 고치면 안 됨) ──
 CHECK_RULE_MULT = 1.2       # 규칙 배율의 가장 큰 값 (모든 규칙 mult 는 이 안)
