@@ -6,20 +6,26 @@
 (supabase/migrations 의 private.arcade_check_day_field)보다 커질 수 있습니다. 아래 CHECK_* 와 서버를 같이 고칩니다.
 맵·규칙·보스의 수나 순서를 바꾸면 날짜마다의 들판이 모두 달라집니다."""
 
-# ── 한 판 ─────────────────────────────────────────────────
-FIELD_SECONDS = 600         # 10분을 버티면 클리어
-MID_BOSS_AT = 300           # 5:00 중간 보스
-BOSS_AT = 540               # 9:00 오늘의 보스
+# ── 한 판 (끝없는 판, docs/plans/2026-12-20-낮의-들판-끝없는-판.md) ──
+# 0:00~5:00 키우는 구간, 5:00 뒤 한계 구간(1분마다 한계 단계가 오름). 클리어는 없고 쓰러지거나 30분에 끝남.
+LIMIT_SECONDS = 1800        # 안전 상한: 30분이면 '해가 졌어요'로 끝남 (점수 그대로)
+MID_BOSS_AT = 150           # 2:30 중간 보스
+BOSS_AT = 300               # 5:00 오늘의 보스
+LIMIT_FROM = 300            # 이때부터 한계 단계 1 (BOSS_AT 과 같음)
+LIMIT_BOSS_FROM = 420       # 7:00 부터
+LIMIT_BOSS_EVERY = 120      # 2분마다 한계 보스
 MAX_ALIVE = 250             # 동시에 살아 있는 적
 STEP = 1 / 60               # 규칙이 한 번에 나아가는 시간
 MAX_FRAME = 0.05            # 화면이 넘기는 시간의 상한 (느린 컴퓨터에서 한꺼번에 튀지 않게)
 CARD_LOCK = 0.4             # 카드가 뜬 뒤 이 시간 동안은 고를 수 없음 (실수로 누르는 것 막기)
 VIEW_W, VIEW_H = 480, 400   # 카메라(화면)에 보이는 크기. 적이 나오는 자리와 팝콘이 떨어지는 자리를 정함
 SPAWN_RING = (40, 120)      # 적은 카메라 바깥 이만큼(px) 떨어진 고리의 빈자리에서 나옴
-# 분마다(0분~9분) 초당 나오는 적 수. 처음 2분은 아주 적게(SPAWN_FROM 으로 진딧물·메뚜기만), 8~10분이 가장 많음
+SPAWN_STEP = 30             # 아래 표 한 칸의 길이(초). 10칸이 5분
+# 칸마다(0~9칸) 초당 나오는 적 수. 처음 1분은 아주 적게(SPAWN_FROM 으로 진딧물·메뚜기만), 4~5분이 가장 많음. 마지막 칸이 한계 구간의 시작값
 SPAWN_RATE = (0.45, 0.7, 0.8, 1.3, 2.0, 3.0, 3.6, 4.3, 5.2, 6.0)
-SPAWN_FROM = {"aphid": 0, "hopper": 0, "caterpillar": 2, "mouse": 2, "crow": 3, "boar": 4}     # 적마다 처음 나오는 분
-ELITE_EVERY = 30            # 2분부터 이 초마다 정예 하나 (장날은 두 배)
+SPAWN_FROM = {"aphid": 0, "hopper": 0, "caterpillar": 2, "mouse": 2, "crow": 3, "boar": 4}     # 적마다 처음 나오는 칸
+ELITE_EVERY = 30            # 1분부터 이 초마다 정예 하나 (장날은 두 배)
+LIMIT_ELITE_EVERY = 20      # 한계 구간에서는 이 초마다
 BOSS_EASE_SECONDS = 10.0    # 보스가 나온 뒤 이 시간 동안은
 BOSS_EASE = 0.3             # 일반 적이 이 배수만큼만 나옴
 
@@ -44,14 +50,21 @@ FOOD_CHANCE = 0.012         # 적을 잡았을 때 주먹밥이 떨어질 확률
 MAGNET_CHANCE = 0.003       # 자석(맵의 보석을 모두 끌어옴)이 떨어질 확률
 
 # ── 정예·보스 ─────────────────────────────────────────────
-ELITE_FROM = 120            # 2분부터 정예
+ELITE_FROM = 60             # 1분부터 정예
 ELITE_HP = 5                # 정예 체력 배수
 ELITE_SIZE = 1.5            # 정예 크기 배수
 ELITE_SCORE = 5             # 정예 처치 점수 배수
 BOSS_SCORE = 1000
 FINAL_BOSS_HP = 2           # 9:00 오늘의 보스의 체력 배수
 MINION_MAX = 30             # 오늘의 보스가 부르는 부하 상한 (살아 있는 부하 수)
-ENEMY_HP_PER_MIN = 0.10     # 1분마다 적 체력이 오르는 비율
+ENEMY_HP_PER_MIN = 0.20     # 1분마다 적 체력이 오르는 비율 (키우는 구간이 5분이라 처음 설계의 두 배)
+# 한계 단계 n 마다 곱하는 값 (일반 적·정예·부하만. 보스는 LIMIT_BOSS_HP 만)
+LIMIT_SPAWN = 1.25          # 나오는 양
+LIMIT_HP = 1.35             # 체력
+LIMIT_DMG = 1.15            # 닿으면 주는 피해
+LIMIT_SPEED = 0.04          # 속도 (+4%씩, LIMIT_SPEED_MAX 배에서 멈춤)
+LIMIT_SPEED_MAX = 1.4
+LIMIT_BOSS_HP = 1.5         # k번째 한계 보스의 체력 = 오늘의 보스 체력 x LIMIT_BOSS_HP^k
 HOT_WEIGHT = 1.5            # 오늘 많이 나오는 적 2종의 비중 배수
 BIG_CHEST_FIVE = 1 / 3      # 큰 상자가 5칸일 확률 (아니면 3칸)
 

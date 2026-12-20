@@ -6,6 +6,7 @@ import unittest
 
 from ssalmeok.core.arcade.day_field import COUNT_KEYS, check, spawn
 from ssalmeok.core.arcade.day_field.cards import chest, offer
+from ssalmeok.core.arcade.day_field.enemies import Enemy
 from ssalmeok.core.arcade.day_field.maps import CELL
 from ssalmeok.core.arcade.day_field.today import today
 from ssalmeok.core.arcade.day_field.weapons import spec
@@ -58,6 +59,41 @@ def alive(w):
 def raw_score(w, kill_points, clear=0, hp=0):
     return int(round((B.ALIVE_POINTS * min(int(w.time), B.FIELD_SECONDS) + kill_points
                       + clear * (B.CLEAR_BONUS + B.HP_POINTS * hp)) * w.field.mult, 6))
+
+
+class LimitTest(unittest.TestCase):
+    """5:00 뒤 한계 단계와 보스 시간표 (설계 docs/plans/2026-12-20-낮의-들판-끝없는-판.md)"""
+
+    def test_stage(self):
+        self.assertEqual([spawn.stage(t) for t in (0, 299.9, 300, 359.9, 360, 600)], [0, 0, 1, 1, 2, 6])
+
+    def test_boss_schedule(self):
+        self.assertEqual([spawn.boss_due(n) for n in range(5)], [150, 300, 420, 540, 660])
+        self.assertEqual([spawn.boss_count(a) for a in (149, 150, 300, 419, 420, 1800)], [0, 1, 2, 2, 3, 14])
+
+    def test_slots_are_half_minutes(self):
+        self.assertEqual(spawn.slot(29.9), 0)
+        self.assertEqual(spawn.slot(30), 1)
+        self.assertEqual(spawn.slot(10_000), len(B.SPAWN_RATE) - 1)
+
+    def test_rate_grows_after_limit(self):
+        base = sum(r for _, r in spawn.rate(299, FIELD))
+        self.assertAlmostEqual(sum(r for _, r in spawn.rate(360, FIELD)), base * B.LIMIT_SPAWN ** 2)
+
+    def test_elite_rate(self):
+        self.assertEqual(spawn.elite_rate(59, FIELD), 0)
+        self.assertAlmostEqual(spawn.elite_rate(60, FIELD), FIELD.rule.get("elite", 1.0) / B.ELITE_EVERY)
+        self.assertAlmostEqual(spawn.elite_rate(300, FIELD), FIELD.rule.get("elite", 1.0) / B.LIMIT_ELITE_EVERY)
+
+    def test_stage_makes_enemies_stronger_but_not_bosses(self):
+        e0, e3 = Enemy("aphid", 0, 0), Enemy("aphid", 0, 0, stage=3)
+        self.assertAlmostEqual(e3.max_hp, e0.max_hp * B.LIMIT_HP ** 3)
+        self.assertAlmostEqual(e3.dmg, e0.dmg * B.LIMIT_DMG ** 3)
+        self.assertAlmostEqual(e3.speed, e0.speed * (1 + 3 * B.LIMIT_SPEED))
+        self.assertAlmostEqual(Enemy("aphid", 0, 0, stage=50).speed, e0.speed * B.LIMIT_SPEED_MAX)
+        b = Enemy("toad", 0, 0, final=True, stage=5, boss_hp=B.LIMIT_BOSS_HP ** 2)
+        self.assertAlmostEqual(b.max_hp, B.BOSSES["toad"]["hp"] * B.FINAL_BOSS_HP * B.LIMIT_BOSS_HP ** 2)
+        self.assertEqual(b.points, 0)
 
 
 class FairMixin:

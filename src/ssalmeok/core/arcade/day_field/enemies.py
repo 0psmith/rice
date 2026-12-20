@@ -22,22 +22,26 @@ class Enemy:
                  "fly", "knock", "dead", "flash", "st", "t", "cd", "call", "summon", "spin", "face", "vx", "vy",
                  "tx", "ty", "sx", "sy", "path", "cut", "gi")
 
-    def __init__(self, kind, x, y, minutes=0, speed=1.0, elite=False, final=False, rng=None):
+    def __init__(self, kind, x, y, minutes=0, speed=1.0, elite=False, final=False, rng=None, stage=0, boss_hp=1.0):
+        """minutes: 지난 분(체력이 오름), speed: 규칙의 속도 배수, stage: 한계 단계(보스가 아닌 적의 체력·피해·속도),
+        boss_hp: 보스 체력 배수(한계 보스). 보스 점수는 잡은 차례로 정하므로(World._kill) points 는 0"""
         boss = kind in B.BOSSES
         spec = B.BOSSES[kind] if boss else B.ENEMIES[kind]
         self.kind, self.x, self.y = kind, float(x), float(y)
         self.boss, self.elite, self.final, self.minion = boss, elite and not boss, final and boss, False
         if boss:
-            self.hp = spec["hp"] * (B.FINAL_BOSS_HP if final else 1)
-            self.points = B.BOSS_SCORE
+            self.hp = spec["hp"] * (B.FINAL_BOSS_HP if final else 1) * boss_hp
+            self.points = 0
+            stage = 0
         else:
-            self.hp = spec["hp"] * (1 + B.ENEMY_HP_PER_MIN * minutes) * (B.ELITE_HP if self.elite else 1)
+            self.hp = (spec["hp"] * (1 + B.ENEMY_HP_PER_MIN * minutes) * (B.ELITE_HP if self.elite else 1)
+                       * B.LIMIT_HP ** stage)
             self.points = spec["points"] * (B.ELITE_SCORE if self.elite else 1)
         self.max_hp = self.hp
         self.r = spec["r"] * (B.ELITE_SIZE if self.elite else 1)
         self.h = min(self.r, B.COLLIDE_R)
-        self.speed = spec["speed"] * speed
-        self.dmg = spec["dmg"]
+        self.speed = spec["speed"] * speed * min(1 + B.LIMIT_SPEED * stage, B.LIMIT_SPEED_MAX)
+        self.dmg = spec["dmg"] * B.LIMIT_DMG ** stage
         self.fly = kind in FLY
         self.knock = 0.1 if boss else 0.5 if self.elite else 1.0      # 맞아서 밀리는 정도
         self.dead = False

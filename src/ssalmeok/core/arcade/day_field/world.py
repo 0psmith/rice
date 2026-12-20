@@ -287,7 +287,7 @@ class World:
     # ── 적이 나옴 ─────────────────────────────────────────
     def add(self, kind, x, y, elite=False, final=False):
         """적·보스 하나를 (x, y) 에 둠. 체력은 지금 분만큼 오른 값 (시험도 씀)"""
-        e = Enemy(kind, x, y, self.alive // 60, self.rule.get("speed", 1.0), elite, final, self.rng)
+        e = Enemy(kind, x, y, self.alive // 60, self.rule.get("speed", 1.0), elite, final, self.rng, stage=spawn.stage(self.time))
         self.en.append(e)
         self.ev.append(("spawn", e))
         return e
