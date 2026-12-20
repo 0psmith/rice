@@ -23,7 +23,7 @@ from ssalmeok.storage.save import KEEP_ON_IMPORT, NOT_EXPORTED  # noqa: E402
 from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
 from ssalmeok.ui.windows.arcade import window as AW  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import view as V  # noqa: E402
-from ssalmeok.ui.windows.arcade.day_field.hud import card_rect, chest_done  # noqa: E402
+from ssalmeok.ui.windows.arcade.day_field.hud import START_RECT, card_rect, chest_done, pet_rect  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.fx import SLOW_SCALE  # noqa: E402
 from ssalmeok.view.day_field import DEFAULT_PET  # noqa: E402
 
@@ -168,7 +168,8 @@ class FlowTest(DayFieldUICase):
         self.assertIn("키보드", t)
         self.assertIn(AW.GAME_BY_ID[GID]["desc"], t)
 
-    def test_retry_skips_intro_same_day(self):
+    def test_retry_shows_intro_same_day(self):
+        """같은 날 [다시] 도 소개(동물 고르기)부터라 동물을 다시 고를 수 있고, Enter 로 출발 (이슈 #295)"""
         _, aw, v = self.started()
         got = []
         v.began.connect(lambda: got.append(1))
@@ -179,8 +180,12 @@ class FlowTest(DayFieldUICase):
         again.click()
         v.timer.stop()
         self.assertEqual(aw.page_name(), "game")
+        self.assertTrue(v.intro)
+        self.assertFalse(v.running)
+        self.assertEqual(got, [])
+        QTest.keyClick(v.field, Qt.Key_Return)
+        v.timer.stop()
         self.assertTrue(v.running)
-        self.assertFalse(v.intro)
         self.assertEqual(got, [1])
         self.assertEqual((v.world.time, v.world.score), (0.0, 0))
         v.finish()
@@ -376,7 +381,8 @@ class FlowTest(DayFieldUICase):
         self.assertEqual(aw.page_name(), "list")
         self.assertFalse(v.running)
         self.assertFalse(v.timer.isActive())
-        aw.play(GID, rng=random.Random(2))           # 같은 날이라 소개 없이 바로 판
+        aw.play(GID, rng=random.Random(2))           # 같은 날도 소개부터 (이슈 #295)
+        QTest.keyClick(v.field, Qt.Key_Return)
         v.timer.stop()
         self.assertTrue(v.running)
         aw.confirm = mock.Mock(return_value=False)
@@ -516,8 +522,9 @@ class StepTest(DayFieldUICase):
         v.field.grab()
 
         def run(low):
-            aw.play(GID, rng=random.Random(7))       # 같은 날이라 소개 없이 바로 판
+            aw.play(GID, rng=random.Random(7))       # 같은 날도 소개부터 (이슈 #295)
             u = aw.view
+            QTest.keyClick(u.field, Qt.Key_Return)
             u.timer.stop()
             self.assertTrue(u.running)
             self.assertFalse(u.fx.low)                      # 판마다 원래대로
@@ -645,6 +652,30 @@ class PetTest(DayFieldUICase):
         self.assertIn(V.PET_KEY, NOT_EXPORTED)
         self.assertIn(V.PET_KEY, KEEP_ON_IMPORT)
 
+    def test_click_picks_pet_without_starting(self):
+        """소개에서 동물 칸을 누르면 고르기만 하고 출발하지 않음. 빈 곳도 출발하지 않고, 출발 글자를 누르면 출발 (이슈 #295)"""
+        a, b = self.known(2)
+        win, aw, v = self.open_game(farm_animals={a: 1, b: 1})
+        v.art.load_all()
+        aw.arcade.begin = mock.Mock()
+        self.assertEqual(v.pet, a)
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=pet_rect(1, 0).center())
+        self.assertTrue(v.intro)
+        self.assertFalse(v.running)
+        self.assertEqual(v.pet, b)
+        self.assertEqual(win.ctl.settings[V.PET_KEY], b)
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=pet_rect(0, 1).center())
+        self.assertEqual(v.pet, a)
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(20, 20))
+        self.assertTrue(v.intro)
+        aw.arcade.begin.assert_not_called()
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=START_RECT.center())
+        v.timer.stop()
+        self.assertFalse(v.intro)
+        self.assertTrue(v.running)
+        self.assertEqual(v.art.pet_id, a)
+        aw.arcade.begin.assert_called_once_with(GID)
+
     def test_remembered_pet_picked_next_time(self):
         a, b = self.known(2)
         _, _, v = self.open_game(farm_animals={a: 1, b: 1}, pet=b)
@@ -678,8 +709,11 @@ class PetTest(DayFieldUICase):
             del animals.ANIMAL_BY_ID[a]
             buttons(aw, "다시")[0].click()
             v.timer.stop()
-            self.assertTrue(v.running)                      # 같은 날이라 소개 없이
+            self.assertTrue(v.intro)                        # 같은 날도 소개부터
             self.assertEqual(v.pet, DEFAULT_PET)
+            QTest.keyClick(v.field, Qt.Key_Return)
+            v.timer.stop()
+            self.assertTrue(v.running)
             self.assertEqual(v.art.pet_id, DEFAULT_PET)
             v.advance(0.05)
 
