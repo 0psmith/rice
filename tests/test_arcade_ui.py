@@ -199,7 +199,7 @@ class ListTest(ArcadeUICase):
     def test_soon_slot_has_no_start(self):
         win = self.window()
         aw = self.open(win)
-        QTest.mouseClick(aw.map, Qt.LeftButton, pos=self.cab_point(aw, 0))
+        QTest.mouseClick(aw.map, Qt.LeftButton, pos=self.cab_point(aw, 1))
         APP.processEvents()
         self.assertIn(SOON_TEXT, texts(aw))
         self.assertEqual(buttons(aw, "시작"), [])
@@ -999,7 +999,7 @@ class WhackTest(ArcadeUICase):
     def test_whack_listed(self):
         win = self.window()
         aw = self.open(win)
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm", "day_field"])
         self.assertEqual(aw.map.spot([g for g in GAMES if g["id"] == "whack"][0]["slot"]).gid, "whack")
         aw.pick("whack")
         names = texts(aw.map.bubble)
