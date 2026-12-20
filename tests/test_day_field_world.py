@@ -95,6 +95,82 @@ class LimitTest(unittest.TestCase):
         self.assertEqual(b.points, 0)
 
 
+class SurgeTest(unittest.TestCase):
+    """3:00부터 40초마다 오는 해충 떼: 포위(사방에서 조여 옴)와 몰이(한쪽에서 빠른 무리), 보스 앞뒤는 쉼"""
+
+    def surge(self, t, seed=1, w=None):
+        """t 초의 떼 하나만 내보냄 (그 프레임에 저절로 나오는 적은 섞지 않음). (world, 떼 일, 떼로 나온 적)"""
+        w = w or make(seed=seed)
+        w.time = t
+        before = set(map(id, w.en))
+        w.ev = []
+        i = next(i for i in range(100) if spawn.surge_at(i) == t)
+        w._surge(i, len(alive(w)))
+        got = [e for e in w.ev if e[0] == "surge"]
+        return w, got, [e for e in w.en if id(e) not in before and not e.dead]
+
+    def test_schedule_skips_boss_time(self):
+        self.assertEqual(list(spawn.surge_times(500)), [180, 220, 260, 340, 380, 460, 500])
+        self.assertEqual(spawn.surge_kind(0), "ring")
+        self.assertEqual(spawn.surge_kind(1), "pack")
+        w = make()
+        w.spawning, w.iframe = True, 1e9
+        w.time, w.boss_next = B.SURGE_FROM - 0.5, 2
+        self.assertNotIn("surge", names(run(w, 0.4)))
+        self.assertEqual([e for e in run(w, 0.2) if e[0] == "surge"], [("surge", "ring", None)])
+
+    def test_ring_surrounds_with_a_gap(self):
+        w, got, new = self.surge(180)
+        self.assertEqual([g[1] for g in got], ["ring"])
+        ring = [e for e in new if abs(math.hypot(e.x - w.x, e.y - w.y) - B.SURGE_RING_R) < 1]
+        self.assertGreaterEqual(len(ring), B.SURGE_RING_N * 0.6)
+        for e in ring:
+            self.assertAlmostEqual(math.hypot(e.x - w.x, e.y - w.y), B.SURGE_RING_R, delta=1)
+        angles = sorted(math.atan2(e.y - w.y, e.x - w.x) for e in ring)
+        gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + math.tau - angles[-1]]
+        self.assertGreaterEqual(max(gaps), B.SURGE_GAP - 0.01)         # 빠져나갈 틈이 있음
+        self.assertGreater(math.tau - max(gaps), math.pi)               # 반 바퀴 넘게 둘러쌈
+
+    def test_pack_comes_from_one_side(self):
+        w, got, new = self.surge(220)
+        self.assertEqual([g[1] for g in got], ["pack"])
+        pack = new
+        self.assertTrue(all(e.kind == got[0][2] for e in pack))
+        self.assertGreaterEqual(len(pack), B.SURGE_PACK_N * 0.6)
+        fast = max((k for k, r in spawn.rate(220, w.field)), key=lambda k: B.ENEMIES[k]["speed"])
+        self.assertEqual(got[0][2], fast)
+        cx, cy = sum(e.x for e in pack) / len(pack), sum(e.y for e in pack) / len(pack)
+        for e in pack:
+            self.assertLess(math.hypot(e.x - cx, e.y - cy), B.SURGE_PACK_SPREAD * 1.5)
+            self.assertGreater(math.hypot(e.x - w.x, e.y - w.y), B.VIEW_H / 2)          # 화면 밖에서 옴
+            base = Enemy(e.kind, 0, 0, speed=w.rule.get("speed", 1.0), stage=w.stage).speed
+            self.assertAlmostEqual(e.speed, base * B.SURGE_PACK_SPEED)                  # 캐릭터보다 빠름
+
+    def test_surges_grow(self):
+        _, _, early = self.surge(180)
+        _, _, late = self.surge(340)
+        self.assertGreater(len(late), len(early))
+
+    def test_full_field_still_surges(self):
+        w = make(owned={})
+        w.time = 170
+        for _ in range(B.MAX_ALIVE):
+            x, y = spawn.ring_spot(w.map, w.x, w.y, 14, w.rng)
+            w.add("aphid", x, y)
+        w, got, new = self.surge(180, w=w)
+        self.assertEqual(len(got), 1)
+        self.assertGreaterEqual(len(new), B.SURGE_RING_N * 0.6)
+        self.assertLessEqual(len(alive(w)), B.MAX_ALIVE)
+
+    def test_time_skip_makes_one_surge(self):
+        w = make()
+        w.spawning, w.iframe = True, 1e9
+        w.time = 400
+        ev = w.step(DT, Input())
+        self.assertEqual(sum(1 for e in ev if e[0] == "surge"), 1)       # 밀린 떼를 한꺼번에 내보내지 않음
+        self.assertEqual([e for e in run(w, 1) if e[0] == "surge"], [])
+
+
 class FairMixin:
     def assertFair(self, w):
         self.assertIsNone(check(w.score, w.counts(), w.time, CFG), (w.score, w.counts(), w.time))
@@ -518,7 +594,7 @@ class RuleTest(unittest.TestCase):
         self.assertAlmostEqual(spawn.elite_rate(200, field("market")), 2 * spawn.elite_rate(200, field("sunny")))
         self.assertGreater(spawn.elite_rate(200, field("sunny")), 0)
         # 무더위: 적 10% 빠름, 주먹밥 두 배
-        self.assertAlmostEqual(make("heat").add("mouse", 0, 0).speed, B.ENEMIES["mouse"]["speed"] * 1.1)
+        self.assertAlmostEqual(make("heat").add("mouse", 0, 0).speed, B.ENEMIES["mouse"]["speed"] * B.RULES["heat"]["speed"])
         food = []
         for rule in ("sunny", "heat"):
             w = make(rule)
@@ -526,8 +602,9 @@ class RuleTest(unittest.TestCase):
                 w.damage(w.add("aphid", 500, 500), 99, "seed")
             food.append(sum(1 for i in w.items if i.kind == "food"))
         self.assertGreater(food[0], 20)
-        self.assertGreater(food[1] / food[0], 1.6)
-        self.assertLess(food[1] / food[0], 2.5)
+        f = B.RULES["heat"]["food"]
+        self.assertGreater(food[1] / food[0], f * 0.8)
+        self.assertLess(food[1] / food[0], f * 1.25)
 
 
 class EndTest(FairMixin, unittest.TestCase):

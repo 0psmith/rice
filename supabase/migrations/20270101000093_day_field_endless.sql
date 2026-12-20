@@ -8,7 +8,8 @@
 --      min_app_version >= day_field_endless_from 이면 'counts'(거절), 아니면 예전 식(_v1)으로 확인.
 --      그래서 게시 뒤 min_app_version 을 올리는 순간 예전 앱의 판도 저절로 막힘 (min_app_version 은 arcade_finish 를 막지 않음).
 --    - app_config 를 읽으므로 immutable 이 아니라 stable.
--- 설정(arcade_game_spec, swarm_kps)은 그대로이고 저장된 설정도 다시 쓰지 않음(정책 번호가 오르지 않음).
+-- 설정(arcade_game_spec, swarm_kps)은 그대로이고 저장된 설정도 다시 쓰지 않음. app_config 에 day_field_endless_from 행을 넣으므로
+-- 정책 번호는 한 번 오름(policy_bump: 켜 있는 앱이 한 번 전체를 다시 받을 뿐).
 
 -- ---------- 1. 예전 식 ----------
 create function private.arcade_check_day_field_v1(p_score int, p_counts jsonb, p_seconds numeric, p_cfg jsonb)

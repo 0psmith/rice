@@ -255,6 +255,15 @@ class FxTest(unittest.TestCase):
         self.assertEqual(self.fx.shake, (0.0, 0.0))
         self.assertIsNone(self.fx.banner)
 
+    def test_surge_banner_under_boss(self):
+        self.fx.banner = None
+        self.fx.feed([("surge", "pack", "hopper")], self.w)
+        self.assertEqual(self.fx.banner[0], "메뚜기 떼가 몰려와요!")
+        self.assertGreater(self.fx.hurt, 0)
+        boss = Enemy("toad", self.w.x + 200, self.w.y)
+        self.fx.feed([("boss_in", boss), ("surge", "ring", None)], self.w)
+        self.assertEqual(self.fx.banner[0], "왕두꺼비가 나타났어요!")      # 보스 띠를 덮지 않음
+
     def test_every_event_is_handled(self):
         """규칙이 내는 모든 일어난 일을 받아도 죽지 않고, 무기 일은 파티클을 만듦"""
         e, boss = self.enemy(), Enemy("beetle", self.w.x + 80, self.w.y)
@@ -262,7 +271,7 @@ class FxTest(unittest.TestCase):
         events = [("spawn", e), ("boss_in", boss), ("hit", e, 2.5, "can"), ("kill", e, 1), ("boss_kill", boss),
                   ("gem", x, y, 5), ("pickup", "gem"), ("pickup", "food"), ("pickup", "magnet"), ("magnet",), ("merge", x, y),
                   ("level", 2), ("chest", ["seed"], False), ("hurt", 4), ("swing", x, y, 0.5), ("splash", x, y, 0.0, 110),
-                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("stage", 2), ("dusk",), ("over",)]
+                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("stage", 2), ("surge", "ring", None), ("dusk",), ("over",)]
         self.fx.feed(events, self.w)
         self.assertGreater(len(self.fx.parts), 50)
         self.assertGreater(len(self.fx.rings), 3)
@@ -407,6 +416,8 @@ class ViewTextTest(unittest.TestCase):
         self.assertEqual(T.over_line(250, 0), "버틴 시간 4:10")
         self.assertEqual(T.NEW_BEST, "최고 기록!")
         self.assertEqual(T.ENDLESS_LINE, "그 뒤로는 끝없이 세져요. 얼마나 버틸 수 있을까요?")
+        self.assertEqual(T.surge_banner("ring", None), "해충이 사방에서 몰려와요!")
+        self.assertEqual(T.surge_banner("pack", "mouse"), "들쥐 떼가 몰려와요!")
 
     def test_boss_banner(self):
         self.assertEqual(T.boss_banner("crow_king"), "까마귀 대장이 나타났어요!")

@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor
 
 from ssalmeok.core.arcade.day_field import spawn
 from ssalmeok.ui.windows.arcade.day_field.sprites import ENEMY_COLORS, GEM_COLORS
-from ssalmeok.view.day_field import boss_banner, stage_banner
+from ssalmeok.view.day_field import boss_banner, stage_banner, surge_banner
 
 MAX_PARTS, MAX_NUMS, MAX_RINGS = 600, 40, 32
 LOW_PARTS = MAX_PARTS // 3          # 느린 PC: 파티클 상한 1/3, 피해 숫자 없음
@@ -21,6 +21,7 @@ GRAVITY = 520.0                      # 파편이 떨어지는 가속 (px/s²)
 NUM_LIFE = 0.7
 BANNER_SECONDS = 2.8
 STAGE_SECONDS = 1.0                   # 한계 단계 띠
+SURGE_SECONDS = 1.2                   # 해충 떼 띠
 GOLD_SECONDS = 2.0                    # 최고 기록 띠
 MARGIN = 80                          # 화면 밖 이만큼까지는 이펙트를 만듦
 
@@ -290,6 +291,12 @@ class Fx:
         self.hurt = max(self.hurt, 0.7)
         if self.banner is None or self.banner[1] < 0.4:
             self.say(stage_banner(n), STAGE_SECONDS)
+
+    def on_surge(self, kind, enemy):
+        """해충 떼: 가장자리를 살짝 붉게, 띠는 보스 띠가 떠 있지 않을 때만"""
+        self.hurt = max(self.hurt, 0.5)
+        if self.banner is None or self.banner[1] < 0.4:
+            self.say(surge_banner(kind, enemy), SURGE_SECONDS)
 
     def on_dusk(self):
         self.dusk_t = 0.0

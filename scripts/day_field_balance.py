@@ -3,7 +3,7 @@
 - simple: 날짜마다 버틴 시간 중간 3분 이상
 - good (판마다 slip 0~0.35 로 사람마다 다른 실수):
   날짜마다 버틴 시간 중간 6~9분, 전체 90번째 백분위 12분 이하·최대 15분 미만, 날짜마다 중간 점수가 전체의 ±20%,
-  5:00 레벨 중간 18~22, 7:00 보스를 잡은 판 절반 이상, 날짜마다 점수 75번째 / 25번째 1.3 이상
+  5:00 레벨 중간 13~18, 7:00 보스를 잡은 판 절반 이상, 날짜마다 점수 75번째 / 25번째 1.3 이상
 - 둘 다: 점수 확인(check) 실패 0, 초당 처치 최대가 KPS_DEFAULT 의 절반 이하
 몇 분 걸려서 check.py 에는 없습니다. 사람이 읽는 도구라 기준을 벗어나도 종료 코드는 0 입니다.
 
@@ -92,7 +92,7 @@ def main():
             misses.append("90번째 시간")
         if max(times) >= 900:
             misses.append("최대 시간")
-        if levels and not 18 <= statistics.median(levels) <= 22:
+        if levels and not 13 <= statistics.median(levels) <= 18:
             misses.append("5:00 레벨")
         if boss_part < 0.5:
             misses.append("7:00 보스")

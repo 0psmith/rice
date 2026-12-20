@@ -111,6 +111,13 @@ def stage_banner(n):
     return f"{stage_text(n)} — 적이 더 세졌어요"
 
 
+def surge_banner(kind, enemy):
+    """해충 떼가 올 때 띠 글자. kind 'ring'(포위) 또는 'pack'(몰이, enemy 는 그 적 id)"""
+    if kind == "pack" and enemy in B.ENEMIES:
+        return f"{B.ENEMIES[enemy]['name']} 떼가 몰려와요!"
+    return "해충이 사방에서 몰려와요!"
+
+
 def next_boss_text(left):
     """다음 보스까지 남은 초 -> '다음 보스까지 0:42' (초 아래는 올림)"""
     return f"다음 보스까지 {time_left(left)}"

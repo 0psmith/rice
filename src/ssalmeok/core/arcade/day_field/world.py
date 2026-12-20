@@ -5,13 +5,14 @@
 그것을 보고 이펙트를 만들고, 여기서는 그림을 모릅니다. 화면은 늘 STEP(1/60초)으로 부르고, 더 큰 dt 는 MAX_FRAME 으로 자릅니다.
 state: play 버티는 중 / pick 레벨업 카드 고르기 / chest 보물상자 연출 / over 쓰러짐 / dusk 30분(LIMIT_SECONDS)이 되어 해가 짐(끝).
 클리어는 없습니다. 5:00 뒤 1분마다 한계 단계가 오르고(spawn.stage), 보스는 spawn.boss_due 의 차례로 끝없이 나옵니다.
+3:00부터는 해충 떼(spawn.surge_times: 포위와 몰이가 번갈아)가 와서 잘 피하는 사람도 체력이 빠집니다.
 
 날짜로 정해지는 것(카드, 상자, 보스, 규칙, 물웅덩이, 바람 방향)은 Field·cards·seed 로, 판마다 다른 것(적이 나오는 자리,
 떨어지는 주먹밥·자석, 팝콘 자리)은 넘겨받은 rng 로 정합니다.
 
 일어난 일 (e 는 Enemy):
 ("spawn", e) 적이 나옴 ("boss_in", e) 보스가 나옴 ("hit", e, 피해, 무기 id) ("kill", e, 처치 점수(오늘의 배율 전))
-("boss_kill", e) ("gem", x, y, 값) 보석이 떨어짐 ("pickup", 종류 "gem"·"food"·"magnet") ("magnet",) 맵의 보석을 모두 끌어옴
+("boss_kill", e) ("surge", "ring"|"pack", 몰이면 적 id) 해충 떼 ("gem", x, y, 값) 보석이 떨어짐 ("pickup", 종류 "gem"·"food"·"magnet") ("magnet",) 맵의 보석을 모두 끌어옴
 ("merge", x, y) 오래된 보석을 합친 자리 ("level", 새 레벨) ("chest", 내용 목록, 큰 상자인가) ("hurt", 피해)
 ("swing", x, y, 각도) 낫이 벰 ("splash", x, y, 각도, 길이) 물뿌리개 ("pop", x, y, 반지름) 팝콘 ("sting", x, y) 꿀벌
 ("boom", x, y, 반지름) 허수아비 ("slam", x, y, 반지름) 왕두꺼비 충격파 ("stun", e) 장수풍뎅이가 장애물에 박혀 기절
@@ -90,6 +91,7 @@ class World:
         self.spawning = True                                        # 시험이 끄는 스위치 (적·보스가 저절로 나옴)
         self.acc, self.elite_acc = {}, 0.0
         self.boss_next, self.ease = 0, 0.0
+        self.surge_next = 0                                         # 다음 해충 떼 자리 번호
         self._stage = 0                                             # 마지막으로 알린 한계 단계
         self.flow, self.goal, self.flow_in, self._dirs = None, None, 0.0, {}
         strength = self.rule.get("wind", 0.0)
@@ -324,6 +326,12 @@ class World:
                 self.boss_next += 1
                 self.ease = B.BOSS_EASE_SECONDS
                 alive += 1
+        due = None
+        while t >= spawn.surge_at(self.surge_next):                 # 밀린 자리는 마지막 하나만 (디버그로 시간을 건너뛸 때)
+            due = self.surge_next
+            self.surge_next += 1
+        if due is not None and spawn.surge_on(spawn.surge_at(due)):
+            alive = self._surge(due, alive)
         kinds = spawn.rate(t, self.field)
         self.elite_acc += spawn.elite_rate(t, self.field) * dt
         while self.elite_acc >= 1:
@@ -340,6 +348,51 @@ class World:
                 if alive < B.MAX_ALIVE and self._put(kind, False):
                     alive += 1
             self.acc[kind] = acc
+
+    def _surge(self, i, alive):
+        """i번째 해충 떼를 내보내고 살아 있는 적 수를 돌려줌. 포위는 캐릭터 둘레에 틈 하나를 두고 고르게,
+        몰이는 지금 나오는 적 중 가장 빠른 것이 화면 밖 한쪽에서 무리로. 꽉 찼으면 가장 먼 일반 적을 치움(처치 아님)"""
+        t, minutes, rng = self.time, self.alive // 60, self.rng
+        kinds = spawn.rate(t, self.field)
+        size = self.map.size * CELL
+        spots = []
+        if spawn.surge_kind(i) == "ring":
+            what = None
+            n = B.SURGE_RING_N + B.SURGE_RING_PER_MIN * minutes
+            start, span = rng.uniform(0, math.tau), math.tau - B.SURGE_GAP
+            ring = [(k, B.HOT_WEIGHT if k in self.field.hot else 1.0) for k in B.SURGE_RING_KINDS]
+            names_ = rng.choices([k for k, _ in ring], [r for _, r in ring], k=n)
+            for j in range(n):
+                a = start + B.SURGE_GAP + span * (j + 0.5) / n
+                spots.append((names_[j], self.x + math.cos(a) * B.SURGE_RING_R, self.y + math.sin(a) * B.SURGE_RING_R))
+        else:
+            what = max((k for k, _ in kinds), key=lambda k: B.ENEMIES[k]["speed"])
+            center = spawn.ring_spot(self.map, self.x, self.y, B.COLLIDE_R, rng)
+            if center is None:
+                return alive
+            out = math.atan2(center[1] - self.y, center[0] - self.x)       # 캐릭터에서 먼 쪽 반원에만 흩음 (화면 밖에서 옴)
+            for _ in range(B.SURGE_PACK_N + B.SURGE_PACK_PER_MIN * minutes):
+                a, d = out + rng.uniform(-math.pi / 2, math.pi / 2), rng.uniform(0, B.SURGE_PACK_SPREAD)
+                spots.append((what, center[0] + math.cos(a) * d, center[1] + math.sin(a) * d))
+        ok = []
+        for kind, x, y in spots:
+            h = min(B.ENEMIES[kind]["r"], B.COLLIDE_R)
+            if h < x < size - h and h < y < size - h and not self.map.solid(x, y, h):
+                ok.append((kind, x, y))
+        extra = alive + len(ok) - B.MAX_ALIVE
+        if extra > 0:
+            far = sorted((e for e in self.en if not (e.dead or e.boss)),
+                         key=lambda e: (e.x - self.x) ** 2 + (e.y - self.y) ** 2, reverse=True)
+            for e in far[:extra]:
+                e.dead = True
+                alive -= 1
+        ok = ok[:max(B.MAX_ALIVE - alive, 0)]
+        for kind, x, y in ok:
+            e = self.add(kind, x, y)
+            if what is not None:
+                e.speed *= B.SURGE_PACK_SPEED
+        self.ev.append(("surge", spawn.surge_kind(i), what))
+        return alive + len(ok)
 
     def _boss_of(self, n):
         """n번째(0부터) 보스: (종류, 오늘의 보스처럼 부하를 부르는가, 체력 배수, 피해 배수). 중간 보스는 몸풀기라 MID_BOSS_HP·DMG 배,
@@ -376,7 +429,7 @@ class World:
     # ── 피해와 처치 ───────────────────────────────────────
     def damage(self, e, d, weapon, px=0.0, py=0.0):
         """무기 weapon 이 적 e 에게 피해 d. (px, py) 는 밀어내는 거리. 체력이 다하면 처치.
-        버티는 중(play)이 아니면(클리어·쓰러짐 뒤, 카드·상자 고르는 중) 아무 일도 없음: 처치·점수가 그때 늘지 않게"""
+        버티는 중(play)이 아니면(쓰러짐·해 질 녘 뒤, 카드·상자 고르는 중) 아무 일도 없음: 처치·점수가 그때 늘지 않게"""
         if e.dead or self.state != "play":
             return
         e.hp -= d

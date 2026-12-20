@@ -33,6 +33,35 @@ def boss_count(alive):
     return n
 
 
+def surge_at(i):
+    """i번째(0부터) 해충 떼 자리의 초 (보스 앞뒤라 쉬는 자리도 셈)"""
+    return B.SURGE_FROM + i * B.SURGE_EVERY
+
+
+def surge_on(t):
+    """t 초의 떼 자리에 떼가 오는가 (보스가 나오는 때와 SURGE_BOSS_GAP 초 안이면 쉼)"""
+    n = 0
+    while boss_due(n) < t + B.SURGE_BOSS_GAP:
+        if abs(boss_due(n) - t) < B.SURGE_BOSS_GAP:
+            return False
+        n += 1
+    return True
+
+
+def surge_kind(i):
+    """i번째 떼 자리의 종류: 짝수 'ring'(포위), 홀수 'pack'(몰이)"""
+    return "ring" if i % 2 == 0 else "pack"
+
+
+def surge_times(until):
+    """until 초까지 떼가 오는 초들"""
+    i = 0
+    while surge_at(i) <= until:
+        if surge_on(surge_at(i)):
+            yield surge_at(i)
+        i += 1
+
+
 def rate(t, field):
     """그 시각에 나올 일반 적 [(종류, 초당 수)]. 처음 나오는 칸이 지난 적만, 비중은 weight (오늘 많이 나오는 적은 HOT_WEIGHT 배).
     한계 단계마다 양이 LIMIT_SPAWN 배"""
