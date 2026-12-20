@@ -11,7 +11,9 @@
 - 캐시 폴더 하나를 여러 스레드(자동 확인, 콘텐츠 관리 창의 펫 탭)가 같이 써도 되게 sync 는 폴더마다 한 줄로 세웁니다.
 - 바꿔치기 막기 (net/filecheck.py): 받아 둔 그림이 서버 지문(없으면 받을 때 적어 둔 sha256)과 다르면 그 펫은 그림이 없는
   것처럼 쓰지 않고(animals), verify / sync 가 그 파일을 지워 다시 받습니다. 확인한 파일의 크기·시각은 index.json 의
-  "checked" 에 적어 두어, 그대로인 파일은 다시 읽지 않습니다."""
+  "checked" 에 적어 두어, 그대로인 파일은 다시 읽지 않습니다.
+- 출력 크기(pets.size, 64/96/128, 이슈 #287): 행의 size 를 캐시 목록에 적고 core.animals 항목의 "size" 로 넘깁니다(64 는 안 적음).
+  size 칸이 없는 예전 서버(20270101000090_pet_size.sql 전)면 예전 열(OLD_COLUMNS)로 다시 읽고 모두 64 로 씁니다 (select_rows)."""
 import json
 import os
 import re
@@ -21,11 +23,12 @@ import time
 from ssalmeok.core import animals as core_animals
 from ssalmeok.core.petfiles import PetError, gif_info_bytes as _gif_info_bytes, png_info_bytes, sha_of
 from ssalmeok.net import filecheck
-from ssalmeok.net.client import NetError, OnlineError
+from ssalmeok.net.client import ApiError, NetError, OnlineError
 
 BUCKET = "pets"
 TABLE = "pets"
-COLUMNS = "id,name,weight,status,fps,motions,rev,updated_at"
+OLD_COLUMNS = "id,name,weight,status,fps,motions,rev,updated_at"     # 출력 크기 칸이 없는 예전 서버
+COLUMNS = OLD_COLUMNS + ",size"
 CACHE_DIR = "pets"
 INDEX_NAME = "index.json"
 INDEX_VERSION = 1
@@ -96,6 +99,25 @@ def check_file(kind, data, sha=None):
 
 
 # ---------- 서버 행 ----------
+def old_columns(e):
+    """예전 서버라 pets.size 칸이 없다는 오류인지 (PostgREST 42703 / PGRST204 / PGRST100, 글에 size)"""
+    if not isinstance(e, ApiError):
+        return False
+    text = f"{e.message} {e.details or ''}".lower()
+    return e.code in ("42703", "PGRST204", "PGRST100") and "size" in text
+
+
+def select_rows(client, filters=None, columns=COLUMNS, old=OLD_COLUMNS):
+    """pets 행 읽기 (id 순서). (행 목록, size 칸이 있는 서버인지). 예전 서버면 예전 열로 다시 읽습니다"""
+    try:
+        return client.select(TABLE, columns, filters, order="id.asc"), True
+    except ApiError as e:
+        if not old_columns(e):
+            raise
+    return client.select(TABLE, old, filters, order="id.asc"), False
+
+
+
 def _pos_int(v, default):
     try:
         n = int(v)
@@ -132,7 +154,7 @@ def _sha(v):
 
 def parse_row(row):
     """pets 행 하나를 정리합니다. 쓸 수 없는 행(id 모양이 이상함, 쓸 그림이 없음)이면 None.
-    {"id", "name", "weight", "status", "fps", "rev", "updated_at",
+    {"id", "name", "weight", "status", "fps", "rev", "updated_at", "size"(출력 크기, 없거나 이상하면 64),
      "motions": {모션: {"path", "size", "frames", "sha", "fps"}, "sheet": {"path", "sha", "frames": {...}, "fps": {...}}}}"""
     if not isinstance(row, dict):
         return None
@@ -164,7 +186,7 @@ def parse_row(row):
     return {"id": aid, "name": str(row.get("name") or aid), "weight": weight if weight > 0 else 1.0,
             "status": HIDDEN if row.get("status") == HIDDEN else ACTIVE,
             "fps": _pos_int(row.get("fps"), 0), "rev": _pos_int(row.get("rev"), 0),
-            "updated_at": row.get("updated_at"), "motions": motions}
+            "updated_at": row.get("updated_at"), "size": core_animals.clean_size(row.get("size")), "motions": motions}
 
 
 def wanted(p):
@@ -221,7 +243,7 @@ def _entry_files(aid, e):
 
 
 def to_animal(entry, root):
-    """캐시 목록 항목 -> core.animals 모양 항목 (+ hidden, dir, files, server, rev)"""
+    """캐시 목록 항목 -> core.animals 모양 항목 (+ hidden, dir, files, server, rev, 64 가 아니면 size)"""
     files = {m: os.path.join(root, *path.split("/")) for m, path in entry.get("files", {}).items() if m in KINDS}
     out = {"id": entry["id"], "name": entry.get("name") or entry["id"], "weight": float(entry.get("weight") or 1.0),
            "hidden": entry.get("status") == HIDDEN or bool(entry.get("gone")),
@@ -240,6 +262,9 @@ def to_animal(entry, root):
         out["fps"] = fps
     if frames:
         out["frames"] = frames
+    size = core_animals.clean_size(entry.get("size"))
+    if size != core_animals.DEFAULT_PET_SIZE:
+        out["size"] = size
     return out
 
 
@@ -302,8 +327,8 @@ class PetCache:
         os.replace(tmp, self.index_path)
 
     def fetch_rows(self):
-        """서버의 pets 행 (정리 전)"""
-        return self.client.select(TABLE, COLUMNS, order="id.asc")
+        """서버의 pets 행 (정리 전). size 칸이 없는 예전 서버면 예전 열로"""
+        return select_rows(self.client)[0]
 
     def _download_pet(self, p, checked=None):
         """펫 하나의 그림을 모두 받아 확인한 뒤 제자리에 둡니다. {모션: 프레임 수} (시트 제외).
@@ -381,6 +406,7 @@ class PetCache:
                     entries[p["id"]]["rev"] = p["rev"]
                 entries[p["id"]].update({"name": p["name"], "weight": p["weight"], "status": p["status"],
                                          "fps": p["fps"], "updated_at": p["updated_at"], "gone": False,
+                                         "size": p["size"],
                                          "motion_fps": {m: it["fps"] for m, it in p["motions"].items()
                                                         if m in MOTIONS and it.get("fps")},
                                          "sheet_frames": sheet.get("frames") or {}, "sheet_fps": sheet.get("fps") or {}})

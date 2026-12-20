@@ -61,6 +61,10 @@ select is(public.friend_farm('b3200000-0000-0000-0000-00000000000b') -> 'skin_co
 select is(public.friend_farm('b3200000-0000-0000-0000-00000000000b') -> 'effect_count', '0'::jsonb, '효과 칸이 배열이 아니면 0');
 
 -- ---------- 친구가 아니면 못 봄 ----------
+-- 전체 순위 1~5위면 친구가 아니어도 보이므로(20270101000091_top_farm.sql, 이슈 #286) C 를 전체 순위에서 뺌
+reset role;
+update public.profiles set public_rank = false where user_id = 'c3200000-0000-0000-0000-00000000000c';
+set local role authenticated;
 select throws_ok($$ select public.friend_farm('c3200000-0000-0000-0000-00000000000c') $$, 'P0001', 'not_friend',
                  '모르는 사람 농장은 못 봄');
 reset role;

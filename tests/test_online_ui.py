@@ -502,8 +502,12 @@ class SocialWindowTest(OnlineUICase):
         rows = [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
         self.assertEqual([r.property("sel") for r in rows], [None, "true", None])    # 농장을 보는 줄만 굵은 테두리 (이슈 #258)
         self.assertEqual(rows[2].property("me"), "true")
-        rows[0].clicked.emit()                                     # 친구가 아니면 눌리지 않음 (연결 안 됨)
+        self.assertTrue(rows[0].clickable)                         # 친구가 아니어도 전체 순위 1위라 눌림 (이슈 #286)
+        rows[0].clicked.emit()                                     # 서버가 not_friend 로 거절(여기서는 농장을 넣지 않음): 안내만
         self.idle()
+        self.assertEqual(sw.msg, V.TOP_FARM_REFUSED)
+        self.assertIsNone(sw.farm)
+        self.assertIsNone(sw.picked)
         self.assertEqual(sw.windowTitle(), "순위")                 # 친구 탭은 마이페이지로 (이슈 #158)
         self.assertFalse(getattr(sw, "tab_btns", None))
         self.assertFalse(buttons(sw, "친구 요청") or buttons(sw, "찾기"))
@@ -531,6 +535,91 @@ class SocialWindowTest(OnlineUICase):
         self.idle()
         self.assertIn("친구 요청을 보냈어요.", texts(mp))
         self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/send_friend_request")[0].json(), {"target": "u3"})
+
+    def setup_top(self):
+        """전체 순위 7줄: 1~5위와 6위는 친구가 아닌 사람(u3, u6~u10), 7위가 나. 1위(u3)·6위(u10)는 서버에 농장이 있음"""
+        c = self.cloud
+        c.add_user("u1", "쌀먹왕")
+        names = {"u3": "일등", "u6": "이등", "u7": "삼등", "u8": "사등", "u9": "오등", "u10": "육등"}
+        for uid, nick in names.items():
+            c.add_user(uid, nick)
+        c.leaders = [{"rank": i + 1, "user_id": uid, "nickname": nick, "level": 40 - i, "total": 9000 - i,
+                      "animal_count": 1} for i, (uid, nick) in enumerate(names.items())]
+        c.leaders.append({"rank": 7, "user_id": "u1", "nickname": "쌀먹왕", "level": 3, "total": 500, "animal_count": 1})
+        for uid in ("u3", "u10"):
+            c.farms[uid] = {"user_id": uid, "nickname": names[uid], "level": 40, "total": 9000, "animal_count": 1,
+                            "animals": ["cat"], "skin": "green"}
+            c.strangers.add(uid)
+
+    def visible_rows(self, sw):
+        return [r for r in sw.findChildren(ClickCard) if r.isVisibleTo(sw)]
+
+    def test_top_ranks_farm(self):
+        """전체 순위 1~5위 줄은 친구가 아니어도 눌러서 농장 카드, 6위 아래 친구 아닌 줄은 못 누름 (이슈 #286)"""
+        self.setup_top()
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        rows = self.visible_rows(sw)
+        self.assertEqual([r.clickable for r in rows], [True] * 5 + [False, True])   # 1~5위, 6위(못 누름), 나
+        rows[5].clicked.emit()                                     # 6위: 연결 안 됨
+        self.idle()
+        self.assertIsNone(sw.farm)
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/friend_farm"), [])
+        rows[0].clicked.emit()                                     # 1위: 친구가 아니어도 농장 카드
+        self.idle()
+        self.assertIn("일등님의 농장", texts(sw))
+        self.assertEqual(sw.msg, "")
+        self.assertEqual(self.cloud.quest_marks, set())            # 친구 농장 구경 과제로 세지 않음
+        self.shot(sw, "social_top_farm")
+        self.assertEqual(self.cloud.srv.find("POST", "/rest/v1/rpc/friend_farm")[-1].json(), {"other": "u3"})
+        # 친구 순위 목록에서는 등수가 친구끼리라 예전처럼 나·친구만
+        sw.set_scope("friends")
+        self.idle()
+        self.assertFalse(V.can_view_farm({"rank": 1, "user_id": "u3"}, False, False, "friends"))
+
+    def test_top_ranks_period(self):
+        """기간 순위(이번 기간)의 1~5위도 눌림, 지난 기간 순위는 친구가 아니면 못 누름"""
+        self.setup_top()
+        c = self.cloud
+        c.leaders = []
+        c.period_rows = {("global", "day", 0): [{"rank": 1, "user_id": "u10", "nickname": "육등", "presses": 500, "level": 1}],
+                         ("global", "day", 1): [{"rank": 1, "user_id": "u10", "nickname": "육등", "presses": 300, "level": 1}]}
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        sw.set_period("day")
+        self.idle()
+        [row] = self.visible_rows(sw)
+        self.assertTrue(row.clickable)
+        row.clicked.emit()
+        self.idle()
+        self.assertIn("육등님의 농장", texts(sw))
+        sw.close_farm()
+        sw.toggle_back()                                           # 어제 순위: 서버가 이번 기간만 보므로 못 누름
+        self.idle()
+        [row] = self.visible_rows(sw)
+        self.assertFalse(row.clickable)
+
+    def test_top_ranks_old_server(self):
+        """마이그레이션 전 서버: 상위 줄을 눌러도 not_friend 라 오류 대신 안내 한 줄"""
+        self.setup_top()
+        self.cloud.top_farm_old = True
+        win = self.window()
+        self.login_as("u1")
+        win.open_social()
+        self.idle()
+        sw = win.social_win
+        self.visible_rows(sw)[0].clicked.emit()
+        self.idle()
+        self.assertEqual(sw.msg, V.TOP_FARM_REFUSED)
+        self.assertIsNone(sw.farm)
+        self.assertIn(V.TOP_FARM_REFUSED, texts(sw))
+        self.assertNotIn("친구에게만 할 수 있어요.", texts(sw))                # 서버 오류 글은 보이지 않음
 
     def test_logout_clears(self):
         self.setup_social()

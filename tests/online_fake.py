@@ -115,6 +115,8 @@ class FakeCloud:
         self.leaders = []
         self.friend_rows = []
         self.farms = {}
+        self.strangers = set()      # farms 에 넣었지만 친구가 아닌 사람 (전체 순위 1~5위면 볼 수 있음, 20270101000091_top_farm.sql)
+        self.top_farm_old = False   # 참이면 친구 농장만 보이는 예전 서버 (strangers 는 늘 not_friend)
         self.merged = []
         self.inbox = {}             # uid -> {device_id: 우편함 줄}  (같이 치기)
         self.lock = threading.RLock()   # 두 앱이 같은 가짜 서버를 동시에 쓸 때
@@ -875,7 +877,8 @@ class FakeCloud:
             for row in req.json():
                 if row.get("id") in self.pet_rows:
                     return 409, {"code": "23505", "message": "duplicate key value violates unique constraint"}
-                self.pet_rows[row["id"]] = dict({"status": "active", "fps": None}, **row, rev=1, updated_at=iso())
+                # size: 출력 크기 (20270101000090_pet_size.sql, 안 보내면 64)
+                self.pet_rows[row["id"]] = dict({"status": "active", "fps": None, "size": 64}, **row, rev=1, updated_at=iso())
                 self.policy_version += 1
         return 201, None
 
@@ -1511,12 +1514,17 @@ class FakeCloud:
         동물은 대표(지금도 가진 것) 또는 앞 5마리, 대표를 정했으면 showcase 칸 (작물은 그 사람 서버 기록에 있을 때만, 레벨과 같이).
         회차 prestige 칸은 예전 앱을 위해 서버가 계속 주지만 프레스티지를 없앴으므로 늘 0 (이 앱은 읽지 않음).
         농장 카드 칸(keys_all·crop_count 등, 20270101000020_friend_card.sql)은 self.farms 에 넣은 그대로 (넣지 않으면 예전 서버).
-        테두리 frame 칸(20270101000030_frame.sql)은 frame_old 가 아니면 고른 테두리 중 그 사람 서버 기록 frames 에 있는 것"""
+        테두리 frame 칸(20270101000030_frame.sql)은 frame_old 가 아니면 고른 테두리 중 그 사람 서버 기록 frames 에 있는 것.
+        strangers 에 넣은 사람(친구 아님)은 지금 전체 순위 1~5위일 때만 (20270101000091_top_farm.sql, top_farm_old 면 늘 not_friend),
+        친구 농장 구경 표시는 친구 농장일 때만"""
         other = (req.json() or {}).get("other")
         if other not in self.farms:
             return err("not_friend")
         uid = self.uid_of(req)
-        if uid is not None and other != uid:        # 20270101000040_quest_items.sql: 친구 농장을 본 표시
+        friend = other not in self.strangers
+        if other != uid and not friend and (self.top_farm_old or not self.in_top_ranks(other)):
+            return err("not_friend")
+        if uid is not None and other != uid and friend:     # 20270101000040_quest_items.sql: 친구 농장을 본 표시
             self.quest_marks.add((uid, "friend_visit"))
         data = self.farms[other]
         if self.showcase_old or not isinstance(data, dict):
@@ -1539,6 +1547,12 @@ class FakeCloud:
             out["frame"] = fid if fid and fid in (farm.get("frames") or []) else None
         out.setdefault("prestige", 0)
         return 200, out
+
+    def in_top_ranks(self, uid, n=5):
+        """private.in_top_ranks 흉내: 누적 전체 순위(leaders)나 이번 기간 전체 순위(period_rows 의 global, back 0)에서 n 위 안"""
+        lists = [self.leaders] + [self.period_rows.get(("global", p, 0), []) for p in ("day", "week", "month")]
+        return any(isinstance(r, dict) and r.get("user_id") == uid and isinstance(r.get("rank"), int) and 1 <= r["rank"] <= n
+                   for rows in lists for r in rows)
 
     def _showcase_user(self, req):
         if self.showcase_old:

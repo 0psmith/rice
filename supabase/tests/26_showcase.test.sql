@@ -70,9 +70,16 @@ select is(public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'showcas
 -- ---------- 친구가 봄 ----------
 select set_config('request.jwt.claims', '{"sub":"b2600000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
 select is((public.friend_farm('a2600000-0000-0000-0000-00000000000a') -> 'showcase') ->> 'crop', '쌀', '친구도 대표 작물을 봄');
+-- 전체 순위 1~5위면 친구가 아니어도 보이므로(20270101000091_top_farm.sql, 이슈 #286) 이 검사 동안만 A 를 전체 순위에서 뺌
+reset role;
+update public.profiles set public_rank = false where user_id = 'a2600000-0000-0000-0000-00000000000a';
+set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"c2600000-0000-0000-0000-00000000000c","role":"authenticated"}', true);
 select throws_ok($$ select public.friend_farm('a2600000-0000-0000-0000-00000000000a') $$, 'P0001', 'not_friend',
                  '친구가 아니면 여전히 못 봄');
+reset role;
+update public.profiles set public_rank = true where user_id = 'a2600000-0000-0000-0000-00000000000a';
+set local role authenticated;
 
 -- ---------- 대표가 더는 없음 (기록이 바뀜) ----------
 reset role;
