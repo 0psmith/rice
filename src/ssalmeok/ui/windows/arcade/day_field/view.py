@@ -28,6 +28,7 @@ from ssalmeok.core.arcade.day_field.today import today as field_of
 from ssalmeok.core.arcade.day_field.world import Input, World
 from ssalmeok.core.balance import day_field as B
 from ssalmeok.net.policy import server_now
+from ssalmeok.ui import sound
 from ssalmeok.ui.widgets.common import button, clear, set_tip
 from ssalmeok.ui.windows.arcade.day_field.fx import Fx
 from ssalmeok.ui.windows.arcade.day_field.hud import START_RECT, CREAM, GOLD, GREY, Hud, card_rect, chest_done, pet_rect, pet_span
@@ -229,6 +230,7 @@ class DayFieldView(QWidget):
         self.limit.stop()
         self.pause_btns.hide()
         self.release()
+        sound.hold(self, False)
 
     def forget(self):
         """창을 닫음: 그림을 놓아 주고 다음에는 소개부터"""
@@ -278,6 +280,7 @@ class DayFieldView(QWidget):
             while self.acc >= B.STEP - EPS and w.state == "play":
                 self.acc -= B.STEP
                 events = w.step(B.STEP, inp)
+                sound.events(self, "day_field", events)
                 self.cam = self.camera()
                 was = fx.time_scale
                 fx.feed(events, w, self.cam)
@@ -342,6 +345,8 @@ class DayFieldView(QWidget):
             return
         self.paused = True
         self.timer.stop()
+        sound.sfx(self, "pause")
+        sound.hold(self, True)
         self.pause_btns.area_h = self.field.height()
         self.pause_btns.show_at_center()
         self.field.update()
@@ -352,6 +357,7 @@ class DayFieldView(QWidget):
         self.paused = False
         self.pause_btns.hide()
         self.release()
+        sound.hold(self, False)
         self.acc = 0.0
         self._last = self.clock()
         self.timer.start()
@@ -473,6 +479,7 @@ class DayFieldView(QWidget):
         w = self.world
         if w.state != "pick" or self.pick_t < B.CARD_LOCK or not w.pick(i):
             return
+        sound.sfx(self, "df_card")
         if w.state == "pick":               # 레벨이 더 남음: 새 카드도 잠깐 잠금
             self.pick_t, self.hover = 0.0, 0
         self.sync()

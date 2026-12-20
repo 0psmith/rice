@@ -27,6 +27,7 @@ from ssalmeok.core.arcade import GAME_BY_ID, GAMES, week_end
 from ssalmeok.core.arcade.word_rain import load_words
 from ssalmeok.net.policy import server_now
 from ssalmeok.paths import resource_path
+from ssalmeok.ui import sound as arcade_sound
 from ssalmeok.ui.online import message
 from ssalmeok.ui.theme.consts import ARCADE_TABS, ARCADE_W
 from ssalmeok.ui.theme.style import font_spec, qfont
@@ -43,6 +44,8 @@ from ssalmeok.ui.windows.arcade.word_rain import FIELD_H, WordRainView
 from ssalmeok.view.arcade import (board_rows, card_lines, countdown_text, last_podium_rows, last_text, podium_rows, quest_target,
                                   quest_text, result_lines, rules_text)
 from ssalmeok.view.arcade_map import SOON
+from ssalmeok.view import sound as sound_text
+from ssalmeok.view.sound import music_for, new_best
 
 GAMES_TAB, HALL_TAB = (ARCADE_TABS.index(n) for n in ("게임", "명예의 전당"))   # 탭 번호는 이름으로 찾음
 LIST_H = FIELD_H + 90           # 목록 화면 높이 (게임 화면과 비슷하게: 화면을 바꿔도 창 크기가 그대로)
@@ -65,7 +68,7 @@ def game_words(game_id):
 
 
 class ArcadeWindow(RowsMixin, PopupWindow):
-    KINDS = frozenset({"online", "cosmetics"})
+    KINDS = frozenset({"online", "cosmetics", "settings"})
 
     def __init__(self, win):
         super().__init__(win, "오락실", "arcadewin")
@@ -73,6 +76,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade.changed.connect(self.on_config)
         self.arcade.finished.connect(self.on_finished)
         self.arcade.mail_arrived.connect(self.on_mail)
+        self.sound = arcade_sound.ensure(self.ctl)     # 오락실 소리 (설정 arcade_sound, 이슈 #299)
+        self.sound.hold(True, "window")                 # 창이 보일 때(showEvent)부터 냄
         self.state = "list"             # list / game / waiting(서버 답을 기다림) / result
         self.tab = GAMES_TAB            # 목록 화면의 탭 (ARCADE_TABS 의 번호). 창을 닫으면 게임 탭으로
         self.gid = None                 # 지금(마지막) 게임 id
@@ -122,6 +127,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.map.board.start.connect(lambda: self.play(self.expanded))
         self.map.strip.open_mail.connect(self.open_mail)
         self.map.strip.dismiss.connect(self.clear_notice)
+        self.map.sound_clicked.connect(self.toggle_sound)
+        self.sync_sound_btn()
         self.map_page = clear(QWidget())
         map_lay = QVBoxLayout(self.map_page)
         map_lay.setContentsMargins(0, 0, 0, 0)
@@ -172,6 +179,20 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if page is not self.game_page and hasattr(self.view, "fold"):
             self.view.fold()
         self.stack.setCurrentWidget(page)
+        self.sync_music()
+
+    # ----- 소리 -----
+    def sync_music(self):
+        """지금 화면의 배경음악 (목록·맵 / 게임마다 / 결과는 없음)"""
+        self.sound.music(music_for(self.page_name(), self.gid))
+
+    def toggle_sound(self):
+        """맵의 소리 버튼: 설정 arcade_sound 를 뒤집음 (설정 창 스위치와 같은 값, 바뀜 알림으로 버튼·소리가 따름)"""
+        if self.sound.available():
+            self.ctl.set_switch(sound_text.KEY, not self.ctl.switch(sound_text.KEY))
+
+    def sync_sound_btn(self):
+        self.map.set_sound(self.ctl.switch(sound_text.KEY), self.sound.available())
 
     def fit_stack(self):
         """[크게] / [작게]: 창을 게임 화면 크기에 맞추고, 화면 밖으로 나가지 않게 옮김 (작아지면 있던 자리로)"""
@@ -221,6 +242,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                     "night_farm": lambda: NightFarmView(self.ctl, random.Random()),
                     "day_field": lambda: DayFieldView(self.ctl, random.Random())}
             view = make[game_id]()
+            view.sound = self.sound
             view.ended.connect(self.on_ended)
             view.quit_asked.connect(self.ask_quit)
             if hasattr(view, "began"):
@@ -256,6 +278,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.gid = game_id
         self.view = view
         self.state = "game"
+        self.sound.prepare(game_id)
+        self.sound.sfx("ui_start")
         self.set_page(self.game_page)
         if not hasattr(view, "began"):
             self.arcade.begin(game_id)
@@ -306,6 +330,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.arcade.end(self.gid, score, counts, seconds)
 
     def on_finished(self, res):
+        if self.state == "waiting" and self.is_mine(res) and new_best(res, self.best.get(self.gid)):
+            self.sound.sfx("best")
         if res.get("best") is not None and self.gid is not None:     # 서버가 알려 준 이번 주 내 최고
             self.best[self.gid] = res["best"]
             self.boards.pop(self.gid, None)                              # 순위는 다음에 펼칠 때 다시 받음
@@ -431,6 +457,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if slot is None:
             self._map_shape = None
             return
+        self.sound.sfx("ui_pick")
         if gid is None:
             self.map.bubble.show_soon()
         else:
@@ -676,6 +703,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
 
     # ----- 바뀜 -----
     def on_changed(self, kinds):
+        if "settings" in kinds or "all" in kinds:
+            self.sync_sound_btn()
         changed_user = self._check_user()
         if changed_user and self.user is not None:
             for g in GAMES:
@@ -733,8 +762,14 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                 return
         super().keyPressEvent(e)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.sync_music()
+        self.sound.hold(False, "window")
+
     def hideEvent(self, e):
         self.pause_game()
+        self.sound.hold(True, "window")
         super().hideEvent(e)
 
     def closeEvent(self, e):
@@ -747,5 +782,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.tab = GAMES_TAB                        # 다시 열면 게임 탭 (말풍선·순위 판 없이 맵만)
         self.close_map()
         self.style_tabs()
+        self.sound.hold(True, "window")
         self.set_page(self.list_page)
+        self.sound.close()                          # 곡을 멈추고 장치를 닫음 (다시 열면 showEvent 가 맵 곡부터)
+        self.sound.hold(True, "window")
         super().closeEvent(e)

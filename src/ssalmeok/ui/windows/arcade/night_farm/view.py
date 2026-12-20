@@ -21,6 +21,7 @@ from ssalmeok.core.arcade import kst_day
 from ssalmeok.core.arcade.night_farm.tonight import tonight
 from ssalmeok.core.arcade.night_farm.world import Input, World
 from ssalmeok.net.policy import server_now
+from ssalmeok.ui import sound
 from ssalmeok.ui.widgets.common import button, clear, set_tip
 from ssalmeok.ui.windows.arcade.night_farm.fx import Fx
 from ssalmeok.ui.windows.arcade.night_farm.hud import Hud, card_rect
@@ -205,6 +206,7 @@ class NightFarmView(QWidget):
         self.pause_btns.hide()
         self.release()
         self.pointer.release()
+        sound.hold(self, False)
 
     def forget(self):
         """창을 닫음: 그림을 놓아 주고 다음에는 소개부터"""
@@ -254,7 +256,9 @@ class NightFarmView(QWidget):
             h = self.held
             inp = Input(fwd=("w" in h) - ("s" in h), side=("d" in h) - ("a" in h), turn=self.turn, fire=self.fire, dash=self.dash, gun=self.want)
             self.turn, self.dash, self.want = 0.0, False, None
-            fx.feed(w.step(dt * speed, inp), w)
+            evs = w.step(dt * speed, inp)
+            sound.events(self, "night_farm", evs)
+            fx.feed(evs, w)
         fx.step(dt, w, turn)
         if w.state == "pick":
             self.pick_t, self.hover, self.fire = 0.0, -1, False
@@ -284,6 +288,8 @@ class NightFarmView(QWidget):
         self.paused = True
         self.timer.stop()
         self.pointer.release()
+        sound.sfx(self, "pause")
+        sound.hold(self, True)
         self.pause_btns.area_h = self.field.height()
         self.pause_btns.show_at_center()
         self.field.update()
@@ -294,6 +300,7 @@ class NightFarmView(QWidget):
         self.paused = False
         self.pause_btns.hide()
         self.release()
+        sound.hold(self, False)
         self._last = self.clock()
         self.timer.start()
         self.focus_input()
@@ -386,6 +393,7 @@ class NightFarmView(QWidget):
         if self.pick_t < PICK_GUARD or not 0 <= i < len(w.offers):
             return
         w.pick(w.offers[i])
+        sound.sfx(self, "nf_pick")
         self.fire = self.dash = False
         self.want, self.turn = None, 0.0
         self.pointer.grab()
