@@ -26,7 +26,7 @@ from ssalmeok.view.rates import rates_badge
 # 없으면 글자 버튼. 그림 버튼은 글자가 안 보이므로 마우스를 올리면 말풍선으로 이름을 보여 줍니다.
 # 상점·뽑기·공지 같은 창 버튼은 대메뉴 하나로 묶었습니다 (누르면 펼침 판, 목록은 view/menu.py)
 # 우편함 버튼은 로그인했을 때만 보이고 받을 우편이 있으면 오른쪽 위에 빨간 도트 점 (set_mail, 이슈 #100)
-BUTTONS = [("menu", "대메뉴", "대메뉴", True), ("mail", "우편함", "우편함", False), ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False),
+BUTTONS = [("menu", "메뉴", "메뉴", True), ("mail", "우편함", "우편함", False), ("settings", "설정", "설정", False), ("minimize", "최소화", "최소화", False),
            ("close", "닫기", "닫기", False)]
 BOOST_TIPS = {"crop": "작물 부스트", "level": "레벨 부스터"}      # 부스트 그림 말풍선
 

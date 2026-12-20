@@ -374,7 +374,7 @@ class TipsTest(Case):
         """F3: 상단 아이콘 버튼마다 이름 말풍선. QToolTip 이 아니라 앱 말풍선(스킨 색·글꼴)으로 뜸.
         이슈 #28: 상점·뽑기·공지 버튼은 대메뉴 하나로 묶음 (판 안의 버튼 말풍선은 test_main_menu)"""
         win = self.window()
-        want = {"menu": "대메뉴", "settings": "설정", "minimize": "최소화", "close": "닫기"}
+        want = {"menu": "메뉴", "settings": "설정", "minimize": "최소화", "close": "닫기"}
         self.assertEqual({k for k, *_ in BUTTONS}, set(want) | {"mail"})     # 우편함은 로그인했을 때만 (test_mail_button)
         self.assertEqual(win.topbar.buttons["mail"].toolTip(), "우편함")
         for key, name in want.items():
