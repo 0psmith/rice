@@ -33,7 +33,7 @@ BOARD_MAX = 50              # 순위표에 보이는 줄 수 (서버와 같음)
 PODIUM_MAX = 3              # 주간 보상을 받는 등수 (1~3등)
 COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage"),
               "night_farm": ("wave", "kills", "elites", "bosses"),
-              "day_field": ("alive", "kills", "elites", "bosses", "clear", "hp")}             # 게임마다 보내는 횟수 칸 (day_field 는 core.arcade.day_field.COUNT_KEYS 와 같음, 시험이 확인)
+              "day_field": ("alive", "kills", "elites", "bosses")}             # 게임마다 보내는 횟수 칸 (day_field 는 core.arcade.day_field.COUNT_KEYS 와 같음, 시험이 확인)
 STATUSES = ("done", "rejected")
 
 

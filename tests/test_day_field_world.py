@@ -349,7 +349,7 @@ class LootTest(FairMixin, unittest.TestCase):
         self.assertAlmostEqual(e.r, spec_["r"] * B.ELITE_SIZE)
         self.assertAlmostEqual(e.max_hp, spec_["hp"] * (1 + 3 * B.ENEMY_HP_PER_MIN) * B.ELITE_HP)
         w.damage(e, e.hp + 1, "seed")
-        self.assertIn(("kill", e, spec_["points"] * B.ELITE_SCORE), w.ev)
+        self.assertIn(("kill", e, spec_["points"] * B.ELITE_SCORE * w.heat), w.ev)
         self.assertEqual((w.kills, w.elites, w.bosses), (1, 1, 0))
         box = [i for i in w.items if i.kind == "chest"]
         self.assertEqual(len(box), 1)
@@ -578,6 +578,7 @@ class EndTest(FairMixin, unittest.TestCase):
     def test_boss_points_by_kill_order(self):
         """보스 점수는 잡은 차례로: 1번째 1,000, 2번째 2,000 (어느 보스든)"""
         w = make(owned={})
+        w.time = B.LIMIT_BOSS_FROM                       # 보스 셋이 나왔을 때
         late, early = w.add("toad", w.x + 300, w.y, final=True), w.add("beetle", w.x - 300, w.y)
         w.damage(late, 1e9, "seed")
         w.damage(early, 1e9, "seed")
@@ -691,7 +692,7 @@ class EndTest(FairMixin, unittest.TestCase):
                 self.assertFair(w)
             self.assertNotEqual(w.state, "over")
         self.assertTrue({"boss_in", "chest", "level", "kill", "stage"} <= seen, seen)
-        self.assertEqual(w.boss_next, 4)
+        self.assertEqual(w.boss_next, 3)                 # 2:30, 5:00, 7:00 (다음은 9:00)
         self.assertGreater(w.level, 10)
         self.assertGreater(w.elites, 0)
 
