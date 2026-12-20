@@ -24,6 +24,7 @@ from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
 from ssalmeok.ui.windows.arcade import window as AW  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import view as V  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.hud import card_rect, chest_done  # noqa: E402
+from ssalmeok.ui.windows.arcade.day_field.fx import SLOW_SCALE  # noqa: E402
 from ssalmeok.view.day_field import DEFAULT_PET  # noqa: E402
 
 GID = "day_field"
@@ -57,10 +58,13 @@ def spy_steps(v):
 
 
 class DayFieldUICase(ArcadeUICase):
-    def open_game(self, debug=True, day=DAY, fake_day=True, farm_animals=None, pet=None):
-        """오락실 창을 열고 보통 길(play)로 소개 화면까지 (debug: 기본 창이 디버그 모드인지). 그림을 모두 읽은 상태. fake_day=False 면 server_now 를 쓰는 진짜 날짜"""
+    def open_game(self, debug=True, day=DAY, fake_day=True, farm_animals=None, pet=None, login=False):
+        """오락실 창을 열고 보통 길(play)로 소개 화면까지 (debug: 기본 창이 디버그 모드인지). 그림을 모두 읽은 상태. fake_day=False 면 server_now 를 쓰는 진짜 날짜.
+        login=True 면 가짜 서버에 로그인하고 서버 판 열기를 가짜로 바꾸지 않음 (판이 정말 가짜 서버로 감)"""
         win = self.window()
         win.debug = debug
+        if login:
+            self.login_as("u1")
         if farm_animals is not None:
             win.ctl.game.farm["animals"] = dict(farm_animals)
         if pet is not None:
@@ -72,7 +76,8 @@ class DayFieldUICase(ArcadeUICase):
         self.day = day
         if fake_day:
             v.today = lambda: self.day
-        aw.arcade.begin = mock.Mock()       # 서버 판 열기는 시험이 따로 봄
+        if not login:
+            aw.arcade.begin = mock.Mock()   # 서버 판 열기는 시험이 따로 봄
         aw.play(GID, rng=random.Random(1))
         v.timer.stop()                      # 시간은 advance / tick 으로만
         v.art.load_all()
@@ -279,6 +284,78 @@ class FlowTest(DayFieldUICase):
         self.assertEqual(got[0][1]["clear"], 0)
         self.assertIsNone(check(*got[0], CFG))
 
+    # ----- 가짜 서버까지 (begin 을 가짜로 바꾸지 않음) -----
+    def runs(self):
+        self.idle()
+        return list(self.cloud.arcade_runs.values())
+
+    def server_started(self):
+        """로그인한 채 소개 화면까지: 서버 판은 아직 없고, 넘기면(began) arcade_start 로 하나 열림"""
+        win, aw, v = self.open_game(debug=False, login=True)
+        self.idle()
+        self.assertEqual(self.cloud.arcade_runs, {})        # 소개 화면에서는 서버 판이 없음
+        QTest.keyClick(v.field, Qt.Key_Return)
+        v.timer.stop()
+        self.assertTrue(v.running)
+        v.world.spawning = False
+        [run] = self.runs()
+        self.assertEqual((run["game"], run["status"]), (GID, "open"))
+        return win, aw, v
+
+    def assert_done(self, w):
+        [run] = self.runs()
+        self.assertEqual((run["status"], run["reason"]), ("done", None), run)
+        self.assertEqual(run["score"], w.score)
+        self.assertEqual(run["counts"], w.counts())
+        self.assertIsNone(check(run["score"], run["counts"], run["seconds"], CFG))
+        return run
+
+    def test_clear_reaches_the_server(self):
+        """10분을 버팀 -> 노을 뒤 arcade_finish 가 done (점수·횟수가 서버에 닿고 check 를 통과)"""
+        _, aw, v = self.server_started()
+        self.cloud.time_shift += B.FIELD_SECONDS
+        w = v.world
+        w.kills, w.kill_points = 40, 40
+        w.time = B.FIELD_SECONDS - 0.01
+        v.advance(0.05)
+        self.assertEqual(w.state, "clear")
+        for _ in range(200):
+            v.advance(0.05)
+            if not v.running:
+                break
+        self.assertFalse(v.running)
+        run = self.assert_done(w)
+        self.assertEqual(run["counts"]["clear"], 1)
+        self.assertGreater(run["score"], B.CLEAR_BONUS)
+        self.assertEqual(aw.page_name(), "result")
+
+    def test_falling_reaches_the_server(self):
+        _, aw, v = self.server_started()
+        self.cloud.time_shift += 60
+        w = v.world
+        w.time, w.kills, w.kill_points = 50.0, 12, 12
+        w.hurt(999)
+        for _ in range(100):
+            v.advance(0.05)
+        self.assertFalse(v.running)
+        run = self.assert_done(w)
+        self.assertEqual(run["counts"]["clear"], 0)
+        self.assertEqual(aw.page_name(), "result")
+
+    def test_closing_during_the_fall_keeps_the_score(self):
+        """쓰러진 뒤 연출 중에 창을 닫아도 점수는 서버로 감 (done)"""
+        _, aw, v = self.server_started()
+        self.cloud.time_shift += 60
+        w = v.world
+        w.time, w.kills, w.kill_points = 50.0, 12, 12
+        w.hurt(999)
+        v.advance(0.05)
+        self.assertEqual(w.state, "over")
+        self.assertTrue(v.settled())
+        aw.close()
+        self.assert_done(w)
+        self.assertIsNone(v.art)
+
     def test_pause_quit_buttons(self):
         _, aw, v = self.started()
         QTest.keyClick(v.field, Qt.Key_Escape)
@@ -368,6 +445,22 @@ class StepTest(DayFieldUICase):
         for _ in range(4):
             v.advance(0.03)
         self.assertGreater(len(calls), 0)
+
+    def test_slowmo_same_pace_at_any_refresh(self):
+        """느린 동작이 이어지는 동안 규칙이 나아가는 빠르기는 60Hz·144Hz 화면에서 같음 (한 STEP 안)"""
+        steps = {}
+        for hz in (60, 144):
+            _, aw, v = self.started()
+            calls = spy_steps(v)
+            v.fx.slow = 100.0                               # 1초 내내 느린 동작
+            for _ in range(hz):
+                v.advance(1 / hz)
+            steps[hz] = len(calls)
+            aw.close()
+        expect = 1.0 * SLOW_SCALE / B.STEP
+        for hz, n in steps.items():
+            self.assertAlmostEqual(n, expect, delta=1, msg=steps)
+        self.assertLessEqual(abs(steps[60] - steps[144]), 1, steps)
 
     def test_keys_move(self):
         _, _, v = self.started()
@@ -532,9 +625,15 @@ class PetTest(DayFieldUICase):
         win, aw, v = self.open_game(farm_animals={a: 1, b: 2})
         self.assertEqual(v.pets, [a, b])
         self.assertEqual(v.pet, a)
+        seen = []
+        win.ctl.changed.connect(seen.append)
+        win.ctl.unsaved = False
         QTest.keyClick(v.field, Qt.Key_Right)
         self.assertEqual(v.pet, b)
         self.assertEqual(win.ctl.settings[V.PET_KEY], b)
+        self.assertTrue(win.ctl.unsaved)                    # 자동 저장이 씀
+        self.assertEqual(seen, [])                          # 기본 창 전체를 다시 맞추지 않음
+        win.ctl.changed.disconnect(seen.append)
         v.field.grab()
         QTest.keyClick(v.field, Qt.Key_Left)
         self.assertEqual(win.ctl.settings[V.PET_KEY], a)
@@ -630,6 +729,31 @@ class DebugTest(DayFieldUICase):
         aw.play(GID, rng=random.Random(1))
         self.assertEqual(aw.page_name(), "game")
         aw.view.timer.stop()
+
+    def test_play_leaves_the_running_game(self):
+        """다른 게임(밤의 농장) 판 도중에 바로 이 게임을 열면(디버그 창의 시험 등) 하던 판은 [목록으로]처럼 버림:
+        숨은 채 타이머가 돌거나 나중의 끝 알림이 새 게임 이름으로 가지 않게"""
+        win = self.window()
+        win.open_arcade()
+        self.idle()
+        aw = win.arcade_win
+        aw.arcade.begin = mock.Mock()
+        aw.arcade.cancel = mock.Mock()
+        aw.arcade.end = mock.Mock()
+        nv = aw.view_for("night_farm")
+        nv.pointer = mock.Mock(held=False)
+        aw.play("night_farm", rng=random.Random(1))
+        nv.art.load_all()
+        nv.begin()
+        self.assertTrue(nv.running)
+        aw.play(GID, rng=random.Random(1))
+        aw.view.timer.stop()
+        self.assertIs(aw.view, aw.view_for(GID))
+        self.assertFalse(nv.running)
+        self.assertFalse(nv.timer.isActive())
+        aw.arcade.cancel.assert_called_once_with()
+        nv.finish()                                         # 멈춘 판은 끝을 보내지 않음
+        aw.arcade.end.assert_not_called()
 
     def test_play_debug_only_in_debug(self):
         """DEBUG_GAMES 의 공개 전 게임(시험이 낮의 들판으로 바꿔 끼움)은 디버그 모드에서만 열림"""

@@ -67,7 +67,9 @@ class FairMixin:
 
 class SpawnTest(FairMixin, unittest.TestCase):
     def test_calm_start(self):
-        for t in range(0, B.CALM_SECONDS, 5):
+        calm = min(m for m in B.SPAWN_FROM.values() if m) * 60     # 처음 2분: 진딧물·메뚜기만
+        self.assertEqual(calm, 120)
+        for t in range(0, calm, 5):
             kinds = {k for k, r in spawn.rate(t, FIELD) if r > 0}
             self.assertEqual(kinds, {"aphid", "hopper"}, t)
         self.assertEqual({k for k, _ in spawn.rate(450, FIELD)}, set(B.ENEMIES))
@@ -77,7 +79,7 @@ class SpawnTest(FairMixin, unittest.TestCase):
 
         def watch(w):
             peak[0] = max(peak[0], len(alive(w)))
-        run(w, B.CALM_SECONDS - 1, each=watch)
+        run(w, calm - 1, each=watch)
         self.assertEqual(w.state, "play")
         self.assertGreater(peak[0], 0)
         self.assertLessEqual(peak[0], 30)

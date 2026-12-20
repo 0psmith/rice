@@ -280,9 +280,10 @@ class DayFieldView(QWidget):
                 self.acc -= B.STEP
                 events = w.step(B.STEP, inp)
                 self.cam = self.camera()
+                was = fx.time_scale
                 fx.feed(events, w, self.cam)
-                if fx.time_scale < 1:       # 방금 히트스톱·느린 동작이 걸림: 남은 몫은 버림
-                    self.acc = 0.0
+                if fx.time_scale < was:     # 방금 히트스톱·느린 동작이 걸림: 그 전 빠르기로 모은 남은 몫만 버림
+                    self.acc = 0.0          # (느린 동작이 이어지는 동안에는 버리지 않아 화면 빠르기와 상관없이 같게 흐름)
                     break
             if w.state != "play":
                 self.acc = 0.0
@@ -315,7 +316,7 @@ class DayFieldView(QWidget):
         return self.running and self.world is not None and self.world.state in ("over", "clear")
 
     def finish(self):
-        """판이 끝남 (쓰러짐, 노을, 110분). 디버그 키를 쓴 판은 알리지 않고 이 화면에 결과만"""
+        """판이 끝남 (쓰러짐, 노을, 110분). 디버그 키를 쓴 판은 끝을 보내지 않고(서버 판은 열린 채 순위에 안 들어감) 이 화면에 결과만"""
         if not self.running:
             return
         w = self.world
@@ -413,12 +414,13 @@ class DayFieldView(QWidget):
         return bool(place)
 
     def step_pet(self, d):
-        """소개에서 함께 갈 동물을 바꾸고 기억함"""
+        """소개에서 함께 갈 동물을 바꾸고 기억함. 다른 화면에 상관없는 설정이라 바뀜은 알리지 않고 저장할 것으로만 표시
+        (누를 때마다 기본 창 전체를 다시 맞추지 않게, 자동 저장이 곧 씀)"""
         if len(self.pets) < 2:
             return
         self.pick_i = (self.pick_i + d) % len(self.pets)
         self.ctl.settings[PET_KEY] = self.pet
-        self.ctl.emit({"settings"})
+        self.ctl.unsaved = True
         self.field.update()
 
     def card_at(self, pos):

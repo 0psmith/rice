@@ -246,6 +246,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if game_id not in GAME_BY_ID and not (debug and self.debug_mode() and game_id in DEBUG_GAMES):
             return
         view = self.view_for(game_id)
+        if self.view is not None and self.view is not view:     # 다른 게임 화면에서 바로 옴 (디버그 창의 시험 등): [목록으로]처럼
+            self.leave_game()                                   # 하던 판은 버림 (숨은 채 타이머가 돌다 끝을 새 게임 이름으로 보내지 않게)
         if words is not None and game_id == "word_rain":
             view.words = list(words)
         view.rng = rng if rng is not None else random.Random()

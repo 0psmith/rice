@@ -93,6 +93,33 @@ class CheckTest(unittest.TestCase):
                     f"'{json.dumps(c['cfg'])}'), {want}, '{c['name']}');")
             self.assertIn(line, sql, c["name"])
 
+    def test_check_bounds_cover_the_table(self):
+        """CHECK_* 가 숫자표의 점수를 덮음: 적 처치 점수·정예 추가 점수·보스 점수·규칙 배율을 올리면 여기서 걸림"""
+        top = max(e["points"] for e in B.ENEMIES.values())
+        self.assertLessEqual(top, B.CHECK_KILL_POINTS)
+        self.assertLessEqual((B.ELITE_SCORE - 1) * top, B.CHECK_ELITE_EXTRA)
+        for rule_id, rule in B.RULES.items():
+            self.assertLessEqual(rule["mult"], B.CHECK_RULE_MULT, rule_id)
+
+    def test_server_formula_uses_the_table(self):
+        """서버 private.arcade_check_day_field 의 숫자가 숫자표(B)와 같음 (한쪽만 고치면 걸림)"""
+        root = pathlib.Path(__file__).parent.parent
+        sql = (root / "supabase" / "migrations" / "20270101000090_arcade_day_field.sql").read_text(encoding="utf-8")
+        start = sql.index("create function private.arcade_check_day_field")
+        body = " ".join(sql[start:sql.index("$$;", start)].split())
+        for part in (f"coalesce((p_cfg ->> 'swarm_kps')::numeric, {B.KPS_DEFAULT:g})",
+                     "greatest(coalesce(p_seconds, 0), 0) + 10",
+                     f"alive > {B.FIELD_SECONDS} or alive > secs",
+                     f"(clr = 1 and alive <> {B.FIELD_SECONDS})",
+                     f"when alive >= {B.MID_BOSS_AT} then 1",
+                     f"when alive >= {B.BOSS_AT} then 1",
+                     f"p_score > {B.CHECK_RULE_MULT:g} * ({B.ALIVE_POINTS} * alive + {B.CHECK_KILL_POINTS} * kills"
+                     f" + {B.CHECK_ELITE_EXTRA} * elites + {B.BOSS_SCORE} * bosses + clr * ({B.CLEAR_BONUS} + {B.HP_POINTS} * hp))"):
+            self.assertIn(part, body)
+        self.assertEqual((B.FIELD_SECONDS, B.MID_BOSS_AT, B.BOSS_AT, B.ALIVE_POINTS, B.BOSS_SCORE, B.CLEAR_BONUS,
+                          B.HP_POINTS, B.CHECK_RULE_MULT, B.CHECK_KILL_POINTS, B.CHECK_ELITE_EXTRA),
+                         (600, 300, 540, 10, 1000, 5000, 30, 1.2, 5, 20))
+
     def test_cases_cover_every_answer(self):
         self.assertEqual({c["want"] for c in CASES}, {None, "counts", "alive", "kills", "score"})
 
