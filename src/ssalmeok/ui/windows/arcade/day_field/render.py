@@ -69,7 +69,7 @@ class Scene:
         self.markers(p, w)
         self.enemies(p, w, fx)
         self.player(p, w, fx)
-        if not (w.state == "clear" and fx.clear_t > 0.6):     # 노을이 지면 무기도 거둠
+        if not (w.state == "dusk" and fx.dusk_t > 0.6):     # 노을이 지면 무기도 거둠
             self.shots(p, w)
             self.feathers(p, w)
         self.rings(p, fx, under=False)
@@ -77,7 +77,7 @@ class Scene:
         self.particles(p, fx)
         self.numbers(p, fx)
         p.restore()
-        if "puddle_slow" in w.rule and w.state != "clear":
+        if "puddle_slow" in w.rule and w.state != "dusk":
             self.rain(p, fx)
 
     def inside(self, x, y):
@@ -202,7 +202,7 @@ class Scene:
         v0, v1, v2, v3 = self.view
         seen = [e for e in w.en if not e.dead and v0 < e.x < v2 and v1 < e.y < v3]
         seen.sort(key=lambda e: e.y + (40 if e.fly else 0))
-        fade = fx.clear_t if w.state == "clear" and fx.clear_t >= 0 else -1.0
+        fade = fx.dusk_t if w.state == "dusk" and fx.dusk_t >= 0 else -1.0
         if fade > 0.6:
             return
         for e in seen:

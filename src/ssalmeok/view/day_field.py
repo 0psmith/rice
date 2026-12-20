@@ -7,9 +7,13 @@ from ssalmeok.core.arcade.day_field.maps import MAPS
 from ssalmeok.core.balance import day_field as B
 
 DEFAULT_PET = "g_hamster"           # 가진 동물이 없거나 그림을 못 받았을 때 함께 가는 동물
-CLEAR_TEXT = "노을이 졌어요"
-CLEAR_SUB = "들판을 끝까지 지켜냈어요!"
+DUSK_TEXT = "해가 졌어요"                   # 30분을 다 버팀 (안전 상한, 보통은 그 전에 쓰러짐)
+DUSK_SUB = "들판을 끝까지 지켜냈어요!"
 OVER_TEXT = "쓰러졌어요"
+NEW_BEST = "최고 기록!"                    # 쓰러진 화면: 이번 주 내 최고를 넘은 판
+BEST_BANNER = "최고 기록 갱신!"            # 판 도중 이번 주 최고를 처음 넘은 순간의 띠
+BEST_KEEP = "최고 기록 갱신 중"            # 넘은 뒤 점수 아래 줄
+ENDLESS_LINE = "그 뒤로는 끝없이 세져요. 얼마나 버틸 수 있을까요?"
 LOADING = "들판을 준비하는 중…"
 START_HINT = "Enter · Space 로 출발"     # 이 글자를 눌러도 출발
 PET_TITLE = "함께 갈 동물"
@@ -72,8 +76,8 @@ def boss_banner(boss_id):
 
 
 def boss_when(at):
-    """판이 시작한 뒤 at 초에 나오는 보스를 화면의 남은 시간으로: 300 -> '남은 시간 5:00' (HUD 시계는 거꾸로 셈)"""
-    return f"남은 시간 {time_left(B.FIELD_SECONDS - at)}"
+    """판이 시작한 뒤 at 초에 나오는 보스를 HUD 시계(지난 시간)와 같은 말로: 150 -> '2:30'"""
+    return clock(at)
 
 
 def intro(field):
@@ -89,7 +93,49 @@ def intro_lines(field):
     i = intro(field)
     return [i["title"], f"맵: {i['map']}", f"오늘의 규칙: {i['rule']} ({i['mult']})", i["desc"],
             f"{MID_LABEL}: {i['mid_boss']} ({i['mid_when']}에 나와요)",
-            f"{BOSS_LABEL}: {i['boss']} ({i['boss_when']}에 나와요)"]
+            f"{BOSS_LABEL}: {i['boss']} ({i['boss_when']}에 나와요)", ENDLESS_LINE]
+
+
+def clock(seconds):
+    """지난 시간 '7:42'. 초 아래는 버림"""
+    s = max(0, int(seconds + 1e-9))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def stage_text(n):
+    return f"한계 {n}단계"
+
+
+def stage_banner(n):
+    """한계 단계가 오를 때 띠 글자"""
+    return f"{stage_text(n)} — 적이 더 세졌어요"
+
+
+def surge_banner(kind, enemy):
+    """해충 떼가 올 때 띠 글자. kind 'ring'(포위) 또는 'pack'(몰이, enemy 는 그 적 id)"""
+    if kind == "pack" and enemy in B.ENEMIES:
+        return f"{B.ENEMIES[enemy]['name']} 떼가 몰려와요!"
+    return "해충이 사방에서 몰려와요!"
+
+
+def next_boss_text(left):
+    """다음 보스까지 남은 초 -> '다음 보스까지 0:42' (초 아래는 올림)"""
+    return f"다음 보스까지 {time_left(left)}"
+
+
+def best_text(score, best):
+    """점수 아래 줄: 이번 주 최고가 없으면(None·0) 없음, 못 넘었으면 남은 점수, 넘었으면 BEST_KEEP"""
+    if best is None or best <= 0:
+        return None
+    if score <= best:
+        return f"이번 주 최고까지 {best - score:,}"
+    return BEST_KEEP
+
+
+def over_line(alive, stage):
+    """쓰러진 화면 한 줄: '버틴 시간 7:42 · 한계 3단계' (한계 전이면 시간만)"""
+    line = f"버틴 시간 {clock(alive)}"
+    return f"{line} · {stage_text(stage)}" if stage > 0 else line
 
 
 def time_left(seconds):

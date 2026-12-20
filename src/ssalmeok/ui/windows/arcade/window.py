@@ -259,6 +259,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.set_page(self.game_page)
         if not hasattr(view, "began"):
             self.arcade.begin(game_id)
+        if hasattr(view, "best_score"):                     # 낮의 들판: 이번 주 내 최고를 넘는 순간을 알림
+            view.best_score = self.best.get(game_id)
         view.start()
         self.activateWindow()
         view.focus_input()

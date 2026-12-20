@@ -1,12 +1,18 @@
-"""낮의 들판 지키기 밸런스 확인: 봇(devtools/day_field_bot.py)이 날짜마다 여러 판을 하고 점수·시간·클리어·레벨을 모읍니다.
-기준(설계 문서): simple 봇은 날짜마다 중간 시간 3분 이상, good 봇은 날마다의 중간 점수가 전체 중간 점수의 ±20% 안이고
-10분 레벨 25~35, 점수 확인(check) 실패 0, 초당 처치 최대가 KPS_DEFAULT 의 절반 이하. 몇 분 걸려서 check.py 에는 없습니다.
+"""낮의 들판 지키기 밸런스 확인: 봇(devtools/day_field_bot.py)이 날짜마다 여러 판을 하고 버틴 시간·점수·레벨을 모읍니다.
+기준은 설계 문서(docs/plans/2026-12-20-낮의-들판-끝없는-판.md)의 '밸런스 기준' 표입니다.
+- simple: 날짜마다 버틴 시간 중간 3분 이상
+- good (판마다 slip 0~0.35 로 사람마다 다른 실수):
+  날짜마다 버틴 시간 중간 6~9분, 전체 90번째 백분위 12분 이하·최대 15분 미만, 날짜마다 중간 점수가 전체의 ±20%,
+  5:00 레벨 중간 13~18, 7:00 보스를 잡은 판 절반 이상, 날짜마다 점수 75번째 / 25번째 1.3 이상
+- 둘 다: 점수 확인(check) 실패 0, 초당 처치 최대가 KPS_DEFAULT 의 절반 이하
+몇 분 걸려서 check.py 에는 없습니다. 사람이 읽는 도구라 기준을 벗어나도 종료 코드는 0 입니다.
 
-사용법: uv run python scripts/day_field_balance.py [--days 30] [--games 20] [--skill good|simple] [--start 2026-12-20] [--limit 700]
---limit 은 한 판의 최대 초입니다. simple 의 3분 기준만 빨리 볼 때 300 처럼 줄입니다(점수는 그 초에서 멈춘 값)."""
+사용법: uv run python scripts/day_field_balance.py [--days 30] [--games 20] [--skill good|simple] [--start 2026-12-20] [--limit 1900]
+--limit 은 한 판의 최대 초입니다. simple 의 3분 기준만 빨리 볼 때 400 처럼 줄입니다(그 초에서 멈춘 판은 그때까지 버틴 것으로 셈)."""
 import argparse
 import datetime
 import multiprocessing
+import random
 import statistics
 import time
 from collections import defaultdict
@@ -16,12 +22,34 @@ from ssalmeok.core.arcade.day_field.today import today
 from ssalmeok.core.balance import day_field as B
 from ssalmeok.devtools.day_field_bot import Bot
 
+SLIP_MAX = 0.35             # good 봇이 판마다 뽑는 slip 의 끝
+
 
 def one(job):
+    """한 판: (날짜, 점수, 버틴 초, 끝 상태, 레벨, 점수 확인 문제, 초당 처치, 5:00 레벨, 7:00 보스를 잡았는지)"""
     day, seed, skill, limit = job
-    w = Bot(seed, skill).play(day, max_seconds=limit)
+    slip = random.Random(seed).uniform(0, SLIP_MAX) if skill == "good" else 0.0
+    seen = {"level": None, "boss": None, "n": 0}
+
+    def on_step(w, events):
+        if seen["level"] is None and w.time >= B.BOSS_AT:
+            seen["level"] = w.level
+        for ev in events:
+            if ev[0] == "boss_in":
+                seen["n"] += 1
+                if seen["n"] == 3:                  # 3번째 보스 = 7:00 에 나오는 첫 한계 보스
+                    seen["boss"] = ev[1]
+
+    w = Bot(seed, skill, slip).play(day, max_seconds=limit, on_step=on_step)
     bad = check(w.score, w.counts(), w.time, {"swarm_kps": B.KPS_DEFAULT})
-    return day, w.score, w.time, w.state, w.level, bad, w.kills / max(w.time, 1)
+    killed = seen["boss"] is not None and seen["boss"].dead
+    return day, w.score, w.time, w.state, w.level, bad, w.kills / max(w.time, 1), seen["level"], killed
+
+
+def pct(values, q):
+    """q 번째 백분위 (0~100, 가까운 순위)"""
+    v = sorted(values)
+    return v[min(len(v) - 1, max(0, round(q / 100 * (len(v) - 1))))]
 
 
 def main():
@@ -30,7 +58,7 @@ def main():
     ap.add_argument("--games", type=int, default=20)
     ap.add_argument("--skill", choices=("good", "simple"), default="good")
     ap.add_argument("--start", default="2026-12-20")
-    ap.add_argument("--limit", type=float, default=700, help="한 판의 최대 초 (simple 을 빨리 볼 때 줄임)")
+    ap.add_argument("--limit", type=float, default=1900, help="한 판의 최대 초 (simple 을 빨리 볼 때 줄임)")
     a = ap.parse_args()
     first = datetime.date.fromisoformat(a.start)
     days = [(first + datetime.timedelta(days=i)).isoformat() for i in range(a.days)]
@@ -41,43 +69,66 @@ def main():
     by = defaultdict(list)
     for r in rows:
         by[r[0]].append(r)
-    total = statistics.median(r[1] for r in rows)
-    clears = [r for r in rows if r[3] == "clear"]
-    print(f"{a.skill} · 날짜 {a.days} x {a.games}판 · {time.monotonic() - began:.0f}초")
-    print(f"전체 중간 점수 {total:,.0f} · 시간 {statistics.median(r[2] for r in rows):.0f}초 · "
-          f"클리어 {len(clears)}/{len(rows)} · 클리어 레벨 중간 "
-          f"{statistics.median(r[4] for r in clears) if clears else '-'} "
-          f"(범위 {min((r[4] for r in clears), default='-')}~{max((r[4] for r in clears), default='-')}) · "
-          f"초당 처치 최대 {max(r[6] for r in rows):.2f} · 점수 확인 실패 {sum(r[5] is not None for r in rows)}")
-    groups = {"규칙": defaultdict(list), "맵": defaultdict(list), "보스": defaultdict(list)}
     good = a.skill == "good"
-    out = {"점수": [], "시간": [], "레벨": []}
+    times = [r[2] for r in rows]
+    total = statistics.median(r[1] for r in rows)
+    levels = [r[7] for r in rows if r[7] is not None]
+    boss_part = sum(r[8] for r in rows) / len(rows)
+    kps = max(r[6] for r in rows)
+    fails = sum(r[5] is not None for r in rows)
+    dusk = sum(r[3] == "dusk" for r in rows)
+    print(f"{a.skill} · 날짜 {a.days} x {a.games}판 · {time.monotonic() - began:.0f}초")
+    print(f"버틴 시간 중간 {statistics.median(times):.0f}초 · 90번째 {pct(times, 90):.0f}초 · 최대 {max(times):.0f}초 · "
+          f"해 질 녘 {dusk}/{len(rows)} · 중간 점수 {total:,.0f} · "
+          f"5:00 레벨 중간 {statistics.median(levels) if levels else '-'} (범위 {min(levels, default='-')}~{max(levels, default='-')}) · "
+          f"7:00 보스 잡음 {boss_part:.0%} · 초당 처치 최대 {kps:.2f} · 점수 확인 실패 {fails}")
+    misses = []
+    if fails:
+        misses.append("점수 확인 실패")
+    if kps > B.KPS_DEFAULT / 2:
+        misses.append("초당 처치")
+    if good:
+        if pct(times, 90) > 720:
+            misses.append("90번째 시간")
+        if max(times) >= 900:
+            misses.append("최대 시간")
+        if levels and not 13 <= statistics.median(levels) <= 18:
+            misses.append("5:00 레벨")
+        if boss_part < 0.5:
+            misses.append("7:00 보스")
+    groups = {"규칙": defaultdict(list), "맵": defaultdict(list), "보스": defaultdict(list)}
+    out = defaultdict(list)
     for d in days:
         f, got = today(d), by[d]
-        med = statistics.median(r[1] for r in got)
+        scores = [r[1] for r in got]
+        med = statistics.median(scores)
         secs = statistics.median(r[2] for r in got)
-        level = statistics.median(r[4] for r in got)
         ratio = med / total if total else 0
-        groups["규칙"][f.rule_id].append(ratio)
-        groups["맵"][f.map_id].append(ratio)
-        groups["보스"][f.boss].append(ratio)
+        spread = pct(scores, 75) / max(1, pct(scores, 25))
+        for name, key in (("규칙", f.rule_id), ("맵", f.map_id), ("보스", f.boss)):
+            groups[name][key].append(ratio)
         mark = []
-        if good and not 0.8 <= ratio <= 1.2:            # 점수 차이와 레벨은 good 봇의 기준
-            mark.append("점수 벗어남")
-            out["점수"].append(d)
-        if good and not 25 <= level <= 35:
-            mark.append("레벨 벗어남")
-            out["레벨"].append(d)
-        if secs < 180:
+        if good:
+            if not 360 <= secs <= 540:
+                mark.append("시간 벗어남")
+                out["시간"].append(d)
+            if not 0.8 <= ratio <= 1.2:
+                mark.append("점수 벗어남")
+                out["점수"].append(d)
+            if spread < 1.3:
+                mark.append("점수 퍼짐 작음")
+                out["퍼짐"].append(d)
+        elif secs < 180:
             mark.append("3분 못 버팀")
             out["시간"].append(d)
-        print(f"{d} {f.map_id:10}{f.rule_id:8}{f.mid_boss:9}{f.boss:9} {med:8,.0f} {ratio:5.2f} "
-              f"{secs:5.0f}초 클리어 {sum(r[3] == 'clear' for r in got)}/{len(got)} 레벨 {level:4.1f}  {' '.join(mark)}")
+        print(f"{d} {f.map_id:10}{f.rule_id:8}{f.mid_boss:9}{f.boss:9} {med:8,.0f} {ratio:5.2f} {secs:5.0f}초 "
+              f"퍼짐 {spread:4.2f}  {' '.join(mark)}")
     for name, g in groups.items():
         print(name, "  ".join(f"{k} {statistics.mean(v):.2f}" for k, v in sorted(g.items())))
     for name, got in out.items():
-        if good or name == "시간":
-            print(f"{name} 벗어난 날짜 {len(got)}: {' '.join(got)}")
+        print(f"{name} 벗어난 날짜 {len(got)}: {' '.join(got)}")
+        misses.append(f"날짜별 {name}")
+    print("기준 통과" if not misses else "벗어난 기준: " + ", ".join(misses))
 
 
 if __name__ == "__main__":

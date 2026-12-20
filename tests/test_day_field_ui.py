@@ -16,15 +16,16 @@ from PySide6.QtTest import QTest  # noqa: E402
 
 from ssalmeok.core import animals  # noqa: E402
 from ssalmeok.core.arcade import KST  # noqa: E402
-from ssalmeok.core.arcade.day_field import check  # noqa: E402
+from ssalmeok.core.arcade.day_field import COUNT_KEYS, check  # noqa: E402
 from ssalmeok.core.arcade.day_field.world import Input  # noqa: E402
 from ssalmeok.core.balance import day_field as B  # noqa: E402
 from ssalmeok.storage.save import KEEP_ON_IMPORT, NOT_EXPORTED  # noqa: E402
 from ssalmeok.ui.theme.consts import ARCADE_W  # noqa: E402
 from ssalmeok.ui.windows.arcade import window as AW  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import view as V  # noqa: E402
-from ssalmeok.ui.windows.arcade.day_field.hud import START_RECT, card_rect, chest_done, pet_rect  # noqa: E402
+from ssalmeok.ui.windows.arcade.day_field.hud import START_RECT, Hud, card_rect, chest_done, pet_rect  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.fx import SLOW_SCALE  # noqa: E402
+from ssalmeok.view import day_field as T  # noqa: E402
 from ssalmeok.view.day_field import DEFAULT_PET  # noqa: E402
 
 GID = "day_field"
@@ -249,15 +250,15 @@ class FlowTest(DayFieldUICase):
         self.assertFalse(v.running)
         self.assertFalse(v.limit.isActive())
 
-    def test_clear_emits_ended(self):
-        """10분을 버팀 -> 노을 연출 뒤 ended(점수, 횟수, 초). 횟수는 check 를 통과"""
+    def test_dusk_emits_ended(self):
+        """30분을 버팀 -> 해 질 녘 연출 뒤 ended(점수, 횟수, 초). 횟수는 네 칸이고 check 를 통과"""
         _, aw, v = self.started()
         got = []
         v.ended.connect(lambda *a: got.append(a))
         w = v.world
-        w.time = B.FIELD_SECONDS - 0.01
+        w.time = B.LIMIT_SECONDS - 0.01
         v.advance(0.05)
-        self.assertEqual(w.state, "clear")
+        self.assertEqual(w.state, "dusk")
         self.assertTrue(v.settled())
         self.assertEqual(got, [])                           # 연출이 먼저
         for _ in range(200):
@@ -266,11 +267,10 @@ class FlowTest(DayFieldUICase):
                 break
         self.assertEqual(len(got), 1)
         score, counts, seconds = got[0]
-        self.assertEqual(counts["clear"], 1)
-        self.assertEqual(counts["alive"], B.FIELD_SECONDS)
+        self.assertEqual(set(counts), set(COUNT_KEYS))
+        self.assertEqual(counts["alive"], B.LIMIT_SECONDS)
         self.assertEqual(score, w.score)
-        self.assertGreater(score, B.CLEAR_BONUS)
-        self.assertEqual(seconds, B.FIELD_SECONDS)
+        self.assertEqual(seconds, B.LIMIT_SECONDS)
         self.assertIsNone(check(score, counts, seconds, CFG))
         self.assertFalse(v.running)
         self.idle()
@@ -286,8 +286,57 @@ class FlowTest(DayFieldUICase):
         for _ in range(100):
             v.advance(0.05)
         self.assertEqual(len(got), 1)
-        self.assertEqual(got[0][1]["clear"], 0)
+        self.assertEqual(set(got[0][1]), set(COUNT_KEYS))
         self.assertIsNone(check(*got[0], CFG))
+
+    def test_play_passes_best(self):
+        """[시작]하면 이번 주 내 최고를 게임 화면에 넘김 (없으면 None)"""
+        win = self.window()
+        win.open_arcade()
+        self.idle()
+        aw = win.arcade_win
+        v = aw.view_for(GID)
+        aw.arcade.begin = mock.Mock()
+        aw.best[GID] = 777
+        aw.play(GID, rng=random.Random(1))
+        v.timer.stop()
+        self.assertEqual(v.best_score, 777)
+        aw.best.pop(GID)
+        aw.play(GID, rng=random.Random(1))
+        v.timer.stop()
+        self.assertIsNone(v.best_score)
+
+    def test_best_banner_once(self):
+        """판 도중 처음으로 이번 주 최고를 넘으면 금색 띠 한 번, 그 뒤로는 다시 안 뜸"""
+        _, aw, v = self.started()
+        w = v.world
+        v.best_score = w.score + 1000
+        v.advance(B.STEP)
+        self.assertIsNone(v.fx.gold)
+        self.assertFalse(v.new_best)
+        w.kill_points += 2000
+        v.advance(B.STEP)
+        self.assertEqual(v.fx.gold[0], T.BEST_BANNER)
+        self.assertTrue(v.new_best)
+        v.fx.gold = None
+        w.kill_points += 2000
+        v.advance(B.STEP)
+        self.assertIsNone(v.fx.gold)
+
+    def test_no_best_line_without_best(self):
+        _, aw, v = self.started()
+        got = []
+        real = Hud.text
+        for best in (None, 0):
+            v.best_score = best
+            with mock.patch.object(Hud, "text", lambda h, p, x, y, s, *a, **k: (got.append(s), real(h, p, x, y, s, *a, **k))):
+                v.field.grab()
+            self.assertTrue(got)
+            self.assertFalse(any("이번 주 최고" in s for s in got))
+        v.best_score = 10 ** 9
+        with mock.patch.object(Hud, "text", lambda h, p, x, y, s, *a, **k: (got.append(s), real(h, p, x, y, s, *a, **k))):
+            v.field.grab()
+        self.assertTrue(any("이번 주 최고" in s for s in got))
 
     # ----- 가짜 서버까지 (begin 을 가짜로 바꾸지 않음) -----
     def runs(self):
@@ -315,23 +364,23 @@ class FlowTest(DayFieldUICase):
         self.assertIsNone(check(run["score"], run["counts"], run["seconds"], CFG))
         return run
 
-    def test_clear_reaches_the_server(self):
-        """10분을 버팀 -> 노을 뒤 arcade_finish 가 done (점수·횟수가 서버에 닿고 check 를 통과)"""
+    def test_dusk_reaches_the_server(self):
+        """30분을 버팀 -> 해 질 녘 뒤 arcade_finish 가 done (점수·네 칸 횟수가 서버에 닿고 check 를 통과)"""
         _, aw, v = self.server_started()
-        self.cloud.time_shift += B.FIELD_SECONDS
+        self.cloud.time_shift += B.LIMIT_SECONDS
         w = v.world
         w.kills, w.kill_points = 40, 40
-        w.time = B.FIELD_SECONDS - 0.01
+        w.time = B.LIMIT_SECONDS - 0.01
         v.advance(0.05)
-        self.assertEqual(w.state, "clear")
+        self.assertEqual(w.state, "dusk")
         for _ in range(200):
             v.advance(0.05)
             if not v.running:
                 break
         self.assertFalse(v.running)
         run = self.assert_done(w)
-        self.assertEqual(run["counts"]["clear"], 1)
-        self.assertGreater(run["score"], B.CLEAR_BONUS)
+        self.assertEqual(run["counts"]["alive"], B.LIMIT_SECONDS)
+        self.assertNotIn("clear", run["counts"])
         self.assertEqual(aw.page_name(), "result")
 
     def test_falling_reaches_the_server(self):
@@ -344,7 +393,7 @@ class FlowTest(DayFieldUICase):
             v.advance(0.05)
         self.assertFalse(v.running)
         run = self.assert_done(w)
-        self.assertEqual(run["counts"]["clear"], 0)
+        self.assertEqual(set(run["counts"]), set(COUNT_KEYS))
         self.assertEqual(aw.page_name(), "result")
 
     def test_closing_during_the_fall_keeps_the_score(self):

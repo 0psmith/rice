@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor
 
 from ssalmeok.core.arcade.day_field import spawn
 from ssalmeok.ui.windows.arcade.day_field.sprites import ENEMY_COLORS, GEM_COLORS
-from ssalmeok.view.day_field import boss_banner
+from ssalmeok.view.day_field import boss_banner, stage_banner, surge_banner
 
 MAX_PARTS, MAX_NUMS, MAX_RINGS = 600, 40, 32
 LOW_PARTS = MAX_PARTS // 3          # 느린 PC: 파티클 상한 1/3, 피해 숫자 없음
@@ -20,6 +20,9 @@ SLOW_SCALE = 0.3                     # 느린 동작 동안 판이 흐르는 빠
 GRAVITY = 520.0                      # 파편이 떨어지는 가속 (px/s²)
 NUM_LIFE = 0.7
 BANNER_SECONDS = 2.8
+STAGE_SECONDS = 1.0                   # 한계 단계 띠
+SURGE_SECONDS = 1.2                   # 해충 떼 띠
+GOLD_SECONDS = 2.0                    # 최고 기록 띠
 MARGIN = 80                          # 화면 밖 이만큼까지는 이펙트를 만듦
 
 # 파티클 모양 (render.py 가 그림)
@@ -52,10 +55,11 @@ class Fx:
         self.parts, self.nums, self.rings, self.beams = [], [], [], []
         self.pops = {}                  # 상자가 튀어나온 자리 (x, y) -> 흐른 초
         self.banner = None              # [글, 남은 초, 전체 초]
+        self.gold = None                # 금색 띠 (최고 기록) [글, 남은 초, 전체 초]
         self.freeze = self.slow = 0.0
         self.power = 0.0                # 흔들림 세기 (px)
         self.hurt = self.bright = self.flash = 0.0
-        self.clear_t = -1.0             # 클리어 뒤 흐른 초 (아직이면 음수)
+        self.dusk_t = -1.0              # 해가 진 뒤 흐른 초 (아직이면 음수)
         self.w = self.cam = None
         self._ring = 0
         self._calls = 0
@@ -121,6 +125,11 @@ class Fx:
 
     def say(self, text, seconds=BANNER_SECONDS):
         self.banner = [text, seconds, seconds]
+
+    def banner_gold(self, text, seconds=GOLD_SECONDS):
+        """금색 띠 (보스 띠와 다른 자리라 같이 떠도 겹치지 않음)"""
+        self.gold = [text, seconds, seconds]
+        self.bright = max(self.bright, 0.6)
 
     def seen(self, x, y):
         """카메라 안팎 MARGIN 안인지. 카메라는 feed 에 받은 cam, 없으면 마지막 world 로 셈. 둘 다 모르면 늘 참"""
@@ -277,8 +286,20 @@ class Fx:
         self.burst(e.x, e.y, 14, DUST, 160, 100, 0.7, 5)
         self.quake(6)
 
-    def on_clear(self):
-        self.clear_t = 0.0
+    def on_stage(self, n):
+        """한계 단계가 오름: 가장자리가 잠깐 붉어지고 띠 1초 (보스 띠가 떠 있으면 그것을 덮지 않음)"""
+        self.hurt = max(self.hurt, 0.7)
+        if self.banner is None or self.banner[1] < 0.4:
+            self.say(stage_banner(n), STAGE_SECONDS)
+
+    def on_surge(self, kind, enemy):
+        """해충 떼: 가장자리를 살짝 붉게, 띠는 보스 띠가 떠 있지 않을 때만"""
+        self.hurt = max(self.hurt, 0.5)
+        if self.banner is None or self.banner[1] < 0.4:
+            self.say(surge_banner(kind, enemy), SURGE_SECONDS)
+
+    def on_dusk(self):
+        self.dusk_t = 0.0
         self.banner = None
         self.flash = max(self.flash, 0.6)
         w = self.w
@@ -333,12 +354,16 @@ class Fx:
         self.hurt = max(0.0, self.hurt - dt * 2.2)
         self.bright = max(0.0, self.bright - dt * 2.5)
         self.flash = max(0.0, self.flash - dt * 3.0)
-        if self.clear_t >= 0:
-            self.clear_t += dt
+        if self.dusk_t >= 0:
+            self.dusk_t += dt
         if self.banner:
             self.banner[1] -= dt
             if self.banner[1] <= 0:
                 self.banner = None
+        if self.gold:
+            self.gold[1] -= dt
+            if self.gold[1] <= 0:
+                self.gold = None
         g = dt * (0.2 if self.freeze > 0 else 0.35 if self.slow > 0 else 1.0)
         fall, keep = GRAVITY * g, []
         for q in self.parts:

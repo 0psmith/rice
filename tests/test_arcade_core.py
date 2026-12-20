@@ -96,12 +96,12 @@ class ConfigTest(unittest.TestCase):
         self.assertIn(f"{LAST_WAVE}웨이브", GAME_BY_ID["night_farm"]["desc"])
 
     def test_day_field_desc_matches_rules(self):
-        """설명에 10분과 키보드만 쓴다는 것이 드러나고, 숫자가 숫자표(판 길이)와 같음"""
-        from ssalmeok.core.balance import day_field as B
+        """설명에 끝없이 버티는 판이고 키보드만 쓴다는 것이 드러남"""
         g = GAME_BY_ID["day_field"]
         self.assertEqual(g["name"], "낮의 들판 지키기")
         self.assertEqual(g["icon"], "arcade/day_field/icon.png")
-        self.assertIn(f"{B.FIELD_SECONDS // 60}분", g["desc"])
+        self.assertIn("끝없이", g["desc"])
+        self.assertNotIn("10분", g["desc"])
         self.assertEqual(g["desc"].count("."), 1)                   # 한 문장
         self.assertIn("키보드", g["desc"])
 

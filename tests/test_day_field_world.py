@@ -6,6 +6,7 @@ import unittest
 
 from ssalmeok.core.arcade.day_field import COUNT_KEYS, check, spawn
 from ssalmeok.core.arcade.day_field.cards import chest, offer
+from ssalmeok.core.arcade.day_field.enemies import Enemy
 from ssalmeok.core.arcade.day_field.maps import CELL
 from ssalmeok.core.arcade.day_field.today import today
 from ssalmeok.core.arcade.day_field.weapons import spec
@@ -55,9 +56,119 @@ def alive(w):
     return [e for e in w.en if not e.dead]
 
 
-def raw_score(w, kill_points, clear=0, hp=0):
-    return int(round((B.ALIVE_POINTS * min(int(w.time), B.FIELD_SECONDS) + kill_points
-                      + clear * (B.CLEAR_BONUS + B.HP_POINTS * hp)) * w.field.mult, 6))
+def raw_score(w, kill_points):
+    return int(round((B.ALIVE_POINTS * min(int(w.time), B.LIMIT_SECONDS) + kill_points) * w.field.mult, 6))
+
+
+class LimitTest(unittest.TestCase):
+    """5:00 뒤 한계 단계와 보스 시간표 (설계 docs/plans/2026-12-20-낮의-들판-끝없는-판.md)"""
+
+    def test_stage(self):
+        self.assertEqual([spawn.stage(t) for t in (0, 299.9, 300, 359.9, 360, 600)], [0, 0, 1, 1, 2, 6])
+
+    def test_boss_schedule(self):
+        self.assertEqual([spawn.boss_due(n) for n in range(5)], [150, 300, 420, 540, 660])
+        self.assertEqual([spawn.boss_count(a) for a in (149, 150, 300, 419, 420, 1800)], [0, 1, 2, 2, 3, 14])
+
+    def test_slots_are_half_minutes(self):
+        self.assertEqual(spawn.slot(29.9), 0)
+        self.assertEqual(spawn.slot(30), 1)
+        self.assertEqual(spawn.slot(10_000), len(B.SPAWN_RATE) - 1)
+
+    def test_rate_grows_after_limit(self):
+        base = sum(r for _, r in spawn.rate(299, FIELD))
+        self.assertAlmostEqual(sum(r for _, r in spawn.rate(360, FIELD)), base * B.LIMIT_SPAWN ** 2)
+
+    def test_elite_rate(self):
+        self.assertEqual(spawn.elite_rate(B.ELITE_FROM - 1, FIELD), 0)
+        self.assertAlmostEqual(spawn.elite_rate(B.ELITE_FROM, FIELD), FIELD.rule.get("elite", 1.0) / B.ELITE_EVERY)
+        self.assertAlmostEqual(spawn.elite_rate(300, FIELD), FIELD.rule.get("elite", 1.0) / B.LIMIT_ELITE_EVERY)
+
+    def test_stage_makes_enemies_stronger_but_not_bosses(self):
+        e0, e3 = Enemy("aphid", 0, 0), Enemy("aphid", 0, 0, stage=3)
+        self.assertAlmostEqual(e3.max_hp, e0.max_hp * B.LIMIT_HP ** 3)
+        self.assertAlmostEqual(e3.dmg, e0.dmg * B.LIMIT_DMG ** 3)
+        self.assertAlmostEqual(e3.speed, e0.speed * (1 + 3 * B.LIMIT_SPEED))
+        self.assertAlmostEqual(Enemy("aphid", 0, 0, stage=50).speed, e0.speed * B.LIMIT_SPEED_MAX)
+        b = Enemy("toad", 0, 0, final=True, stage=5, boss_hp=B.LIMIT_BOSS_HP ** 2)
+        self.assertAlmostEqual(b.max_hp, B.BOSSES["toad"]["hp"] * B.FINAL_BOSS_HP * B.LIMIT_BOSS_HP ** 2)
+        self.assertEqual(b.points, 0)
+
+
+class SurgeTest(unittest.TestCase):
+    """3:00부터 40초마다 오는 해충 떼: 포위(사방에서 조여 옴)와 몰이(한쪽에서 빠른 무리), 보스 앞뒤는 쉼"""
+
+    def surge(self, t, seed=1, w=None):
+        """t 초의 떼 하나만 내보냄 (그 프레임에 저절로 나오는 적은 섞지 않음). (world, 떼 일, 떼로 나온 적)"""
+        w = w or make(seed=seed)
+        w.time = t
+        before = set(map(id, w.en))
+        w.ev = []
+        i = next(i for i in range(100) if spawn.surge_at(i) == t)
+        w._surge(i, len(alive(w)))
+        got = [e for e in w.ev if e[0] == "surge"]
+        return w, got, [e for e in w.en if id(e) not in before and not e.dead]
+
+    def test_schedule_skips_boss_time(self):
+        self.assertEqual(list(spawn.surge_times(500)), [180, 220, 260, 340, 380, 460, 500])
+        self.assertEqual(spawn.surge_kind(0), "ring")
+        self.assertEqual(spawn.surge_kind(1), "pack")
+        w = make()
+        w.spawning, w.iframe = True, 1e9
+        w.time, w.boss_next = B.SURGE_FROM - 0.5, 2
+        self.assertNotIn("surge", names(run(w, 0.4)))
+        self.assertEqual([e for e in run(w, 0.2) if e[0] == "surge"], [("surge", "ring", None)])
+
+    def test_ring_surrounds_with_a_gap(self):
+        w, got, new = self.surge(180)
+        self.assertEqual([g[1] for g in got], ["ring"])
+        ring = [e for e in new if abs(math.hypot(e.x - w.x, e.y - w.y) - B.SURGE_RING_R) < 1]
+        self.assertGreaterEqual(len(ring), B.SURGE_RING_N * 0.6)
+        for e in ring:
+            self.assertAlmostEqual(math.hypot(e.x - w.x, e.y - w.y), B.SURGE_RING_R, delta=1)
+        angles = sorted(math.atan2(e.y - w.y, e.x - w.x) for e in ring)
+        gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + math.tau - angles[-1]]
+        self.assertGreaterEqual(max(gaps), B.SURGE_GAP - 0.01)         # 빠져나갈 틈이 있음
+        self.assertGreater(math.tau - max(gaps), math.pi)               # 반 바퀴 넘게 둘러쌈
+
+    def test_pack_comes_from_one_side(self):
+        w, got, new = self.surge(220)
+        self.assertEqual([g[1] for g in got], ["pack"])
+        pack = new
+        self.assertTrue(all(e.kind == got[0][2] for e in pack))
+        self.assertGreaterEqual(len(pack), B.SURGE_PACK_N * 0.6)
+        fast = max((k for k, r in spawn.rate(220, w.field)), key=lambda k: B.ENEMIES[k]["speed"])
+        self.assertEqual(got[0][2], fast)
+        cx, cy = sum(e.x for e in pack) / len(pack), sum(e.y for e in pack) / len(pack)
+        for e in pack:
+            self.assertLess(math.hypot(e.x - cx, e.y - cy), B.SURGE_PACK_SPREAD * 1.5)
+            self.assertGreater(math.hypot(e.x - w.x, e.y - w.y), B.VIEW_H / 2)          # 화면 밖에서 옴
+            base = Enemy(e.kind, 0, 0, speed=w.rule.get("speed", 1.0), stage=w.stage).speed
+            self.assertAlmostEqual(e.speed, base * B.SURGE_PACK_SPEED)                  # 캐릭터보다 빠름
+
+    def test_surges_grow(self):
+        _, _, early = self.surge(180)
+        _, _, late = self.surge(340)
+        self.assertGreater(len(late), len(early))
+
+    def test_full_field_still_surges(self):
+        w = make(owned={})
+        w.time = 170
+        for _ in range(B.MAX_ALIVE):
+            x, y = spawn.ring_spot(w.map, w.x, w.y, 14, w.rng)
+            w.add("aphid", x, y)
+        w, got, new = self.surge(180, w=w)
+        self.assertEqual(len(got), 1)
+        self.assertGreaterEqual(len(new), B.SURGE_RING_N * 0.6)
+        self.assertLessEqual(len(alive(w)), B.MAX_ALIVE)
+
+    def test_time_skip_makes_one_surge(self):
+        w = make()
+        w.spawning, w.iframe = True, 1e9
+        w.time = 400
+        ev = w.step(DT, Input())
+        self.assertEqual(sum(1 for e in ev if e[0] == "surge"), 1)       # 밀린 떼를 한꺼번에 내보내지 않음
+        self.assertEqual([e for e in run(w, 1) if e[0] == "surge"], [])
 
 
 class FairMixin:
@@ -67,8 +178,8 @@ class FairMixin:
 
 class SpawnTest(FairMixin, unittest.TestCase):
     def test_calm_start(self):
-        calm = min(m for m in B.SPAWN_FROM.values() if m) * 60     # 처음 2분: 진딧물·메뚜기만
-        self.assertEqual(calm, 120)
+        calm = min(m for m in B.SPAWN_FROM.values() if m) * B.SPAWN_STEP     # 처음 1분 30초: 진딧물·메뚜기만
+        self.assertEqual(calm, 90)
         for t in range(0, calm, 5):
             kinds = {k for k, r in spawn.rate(t, FIELD) if r > 0}
             self.assertEqual(kinds, {"aphid", "hopper"}, t)
@@ -95,7 +206,8 @@ class SpawnTest(FairMixin, unittest.TestCase):
         boss = ev[0][1]
         self.assertTrue(boss.boss)
         self.assertEqual(boss.kind, FIELD.mid_boss)
-        self.assertEqual(boss.max_hp, B.BOSSES[FIELD.mid_boss]["hp"])
+        self.assertEqual(boss.max_hp, B.BOSSES[FIELD.mid_boss]["hp"] * B.MID_BOSS_HP)     # 중간 보스는 몸풀기
+        self.assertAlmostEqual(boss.dmg, B.BOSSES[FIELD.mid_boss]["dmg"] * B.MID_BOSS_DMG)
         w.time = B.BOSS_AT - 0.5
         ev = [e for e in run(w, 1.0) if e[0] == "boss_in"]
         self.assertEqual(len(ev), 1)
@@ -144,17 +256,17 @@ class SpawnTest(FairMixin, unittest.TestCase):
         ev = run(w, 2.1)
         self.assertIn("boss_in", names(ev))
         after = normal(run(w, 8))
-        self.assertGreater(before, 10)
+        self.assertGreater(before, 5)
         self.assertLess(after, before * 0.6)
 
     def test_enemy_hp_grows(self):
         w = make()
         hp = []
-        for t in (0, 60, 125, 599):
+        for t in (0, 60, 125, 299):
             w.time = t
             hp.append(w.add("aphid", w.x + 200, w.y).hp)
         base = B.ENEMIES["aphid"]["hp"]
-        for got, minutes in zip(hp, (0, 1, 2, 9)):
+        for got, minutes in zip(hp, (0, 1, 2, 4)):
             self.assertAlmostEqual(got, base * (1 + B.ENEMY_HP_PER_MIN * minutes))
 
 
@@ -314,7 +426,7 @@ class LootTest(FairMixin, unittest.TestCase):
         self.assertAlmostEqual(e.r, spec_["r"] * B.ELITE_SIZE)
         self.assertAlmostEqual(e.max_hp, spec_["hp"] * (1 + 3 * B.ENEMY_HP_PER_MIN) * B.ELITE_HP)
         w.damage(e, e.hp + 1, "seed")
-        self.assertIn(("kill", e, spec_["points"] * B.ELITE_SCORE), w.ev)
+        self.assertIn(("kill", e, spec_["points"] * B.ELITE_SCORE * w.heat), w.ev)
         self.assertEqual((w.kills, w.elites, w.bosses), (1, 1, 0))
         box = [i for i in w.items if i.kind == "chest"]
         self.assertEqual(len(box), 1)
@@ -408,14 +520,15 @@ class LootTest(FairMixin, unittest.TestCase):
         ev = w.step(DT, Input())
         self.assertIn(("pickup", "food"), ev)
         self.assertAlmostEqual(w.hp, 40 + B.FOOD_HEAL, delta=0.1)
-        for i in range(10):                     # 첫 레벨업(11) 아래
+        n = B.XP_BASE + B.XP_STEP - 1          # 첫 레벨업 바로 아래
+        for i in range(n):
             w.add_gem(w.x + 600 + i, w.y, 1)
         w.add_item(w.x, w.y, "magnet")
         ev = w.step(DT, Input())
         self.assertIn(("magnet",), ev)
         run(w, 3)
         self.assertEqual(w.gems, [])
-        self.assertEqual(w.xp, 10)
+        self.assertEqual(w.xp, n)
 
     def test_gem_merge(self):
         w = make(owned={})
@@ -456,11 +569,12 @@ class RuleTest(unittest.TestCase):
         self.assertAlmostEqual(moved[0], moved[1] * B.RULES["shower"]["puddle_slow"], delta=0.5)
         for rule, hit in (("sunny", False), ("shower", True)):
             w = make(rule, owned={"can": 1})
-            reach = B.WEAPONS["can"][0]["range"] * 1.15
+            reach = B.WEAPONS["can"][0]["range"] * B.RULES["shower"]["spray_range"]     # 맑은 날 닿는 끝(범위 + 몸) 너머
             e = w.add("caterpillar", w.x + reach, w.y)
             ev = run(w, 0.2)
             self.assertEqual(any(x[0] == "hit" and x[1] is e for x in ev), hit, rule)
-        self.assertAlmostEqual(spec(make("shower"), "can")["range"], spec(make("sunny"), "can")["range"] * 1.3)
+        self.assertAlmostEqual(spec(make("shower"), "can")["range"],
+                               spec(make("sunny"), "can")["range"] * B.RULES["shower"]["spray_range"])
         # 바람: 볍씨가 바람 쪽으로 휨, 줍는 범위 +50%
         for rule in ("sunny", "windy"):
             w = make(rule)
@@ -480,7 +594,7 @@ class RuleTest(unittest.TestCase):
         self.assertAlmostEqual(spawn.elite_rate(200, field("market")), 2 * spawn.elite_rate(200, field("sunny")))
         self.assertGreater(spawn.elite_rate(200, field("sunny")), 0)
         # 무더위: 적 10% 빠름, 주먹밥 두 배
-        self.assertAlmostEqual(make("heat").add("mouse", 0, 0).speed, B.ENEMIES["mouse"]["speed"] * 1.1)
+        self.assertAlmostEqual(make("heat").add("mouse", 0, 0).speed, B.ENEMIES["mouse"]["speed"] * B.RULES["heat"]["speed"])
         food = []
         for rule in ("sunny", "heat"):
             w = make(rule)
@@ -488,29 +602,87 @@ class RuleTest(unittest.TestCase):
                 w.damage(w.add("aphid", 500, 500), 99, "seed")
             food.append(sum(1 for i in w.items if i.kind == "food"))
         self.assertGreater(food[0], 20)
-        self.assertGreater(food[1] / food[0], 1.6)
-        self.assertLess(food[1] / food[0], 2.5)
+        f = B.RULES["heat"]["food"]
+        self.assertGreater(food[1] / food[0], f * 0.8)
+        self.assertLess(food[1] / food[0], f * 1.25)
 
 
 class EndTest(FairMixin, unittest.TestCase):
-    def test_clear_at_600(self):
+    def test_dusk_at_limit(self):
+        """30분이면 해가 짐: 남은 적·보스는 처치로 세지 않고, 그때까지의 점수 그대로 확인 통과"""
         w = make(owned={})
         w.iframe = 1e9
-        w.time = B.FIELD_SECONDS - 0.1
-        for i in range(5):
-            w.add("aphid", w.x + 100 + 10 * i, w.y)
+        w.time = B.LIMIT_SECONDS - 0.01
         w.add(FIELD.boss, w.x - 150, w.y, final=True)
-        w.hp = 77.0
-        ev = run(w, 0.5)
-        self.assertIn(("clear",), ev)
-        self.assertEqual(w.state, "clear")
-        self.assertEqual(w.time, B.FIELD_SECONDS)
-        self.assertEqual((w.kills, w.bosses), (0, 0))
-        hp = int(100 * w.hp / w.max_hp)
-        self.assertEqual(w.counts(), {"alive": 600, "kills": 0, "elites": 0, "bosses": 0, "clear": 1, "hp": hp})
-        self.assertEqual(w.score, raw_score(w, 0, clear=1, hp=hp))
-        self.assertFair(w)
+        ev = w.step(DT, Input())
+        self.assertIn(("dusk",), ev)
+        self.assertEqual((w.state, w.alive), ("dusk", B.LIMIT_SECONDS))
+        self.assertEqual(w.counts(), {"alive": 1800, "kills": 0, "elites": 0, "bosses": 0})
+        self.assertEqual(w.score, raw_score(w, 0))
+        self.assertIsNone(check(w.score, w.counts(), B.LIMIT_SECONDS, CFG))
         self.assertEqual(w.step(DT, Input()), [])
+
+    def test_no_dusk_while_picking(self):
+        """카드를 고르는 동안은 시간이 흐르지 않아 30분이 되지 않음"""
+        w = make()
+        w.time = B.LIMIT_SECONDS - 0.01
+        w.level += 1
+        w.pending.append(w.level)
+        w._menu()
+        self.assertEqual(w.state, "pick")
+        w.step(DT, Input())
+        self.assertEqual(w.state, "pick")
+
+    def test_stage_event_once(self):
+        w = make()
+        w.time = B.LIMIT_FROM - 0.01
+        self.assertIn(("stage", 1), w.step(DT, Input()))
+        self.assertNotIn(("stage", 1), w.step(DT, Input()))
+        self.assertEqual(w.stage, 1)
+
+    def test_bosses_in_order_and_two_alive(self):
+        """보스는 차례대로 나오고, 앞 보스가 살아 있어도 다음 보스가 나옴. 한계 보스는 오늘의 보스 다음 차례부터"""
+        w = make(owned={})
+        w.spawning, w.iframe = True, 1e9
+        for at in (150, 300, 420):
+            w.time = at - 0.001
+            run(w, 0.2, auto=False)
+        bosses = [e for e in w.en if e.boss and not e.dead]
+        self.assertEqual([e.kind for e in bosses][:2], [FIELD.mid_boss, FIELD.boss])
+        nxt = B.BOSS_IDS[(B.BOSS_IDS.index(FIELD.boss) + 1) % 3]
+        self.assertEqual(len(bosses), 3)
+        self.assertEqual(bosses[2].kind, nxt)
+        self.assertTrue(bosses[2].final)
+        self.assertAlmostEqual(bosses[2].max_hp, B.BOSSES[nxt]["hp"] * B.FINAL_BOSS_HP * B.LIMIT_BOSS_HP)
+
+    def test_boss_points_by_kill_order(self):
+        """보스 점수는 잡은 차례로: 1번째 1,000, 2번째 2,000 (어느 보스든)"""
+        w = make(owned={})
+        w.time = B.LIMIT_BOSS_FROM                       # 보스 셋이 나왔을 때
+        late, early = w.add("toad", w.x + 300, w.y, final=True), w.add("beetle", w.x - 300, w.y)
+        w.damage(late, 1e9, "seed")
+        w.damage(early, 1e9, "seed")
+        self.assertEqual(w.kill_points, B.BOSS_SCORE * (1 + 2))
+        self.assertIn(("kill", early, 2 * B.BOSS_SCORE), w.ev)
+        self.assertFair(w)
+
+    def test_heat_multiplies_kill_points(self):
+        w = make(owned={})
+        w.time = 125.0                                   # 2분째: x(1 + 2 x HEAT_PER_MIN)
+        self.assertEqual(w.heat, 1 + 2 * B.HEAT_PER_MIN)
+        self.assertEqual(w.heat, 2.0)
+        w.damage(w.add("boar", w.x + 300, w.y), 1e9, "seed")
+        self.assertEqual(w.kill_points, B.ENEMIES["boar"]["points"] * w.heat)
+
+    def test_debug_skip_over_many_bosses(self):
+        """시간을 한꺼번에 건너뛰면(디버그 F5) 밀린 보스가 프레임마다 하나씩 나오고 단계도 맞음"""
+        w = make(owned={})
+        w.spawning, w.iframe = True, 1e9
+        w.time = 700.0                                   # 150·300·420·540·660 이 밀림
+        for _ in range(30):                              # 프레임마다 하나 (자리를 못 찾은 프레임은 다음에)
+            w.step(DT, Input())
+        self.assertEqual(w.boss_next, 5)
+        self.assertEqual(w.stage, spawn.stage(w.time))
 
     def test_over_counts_alive(self):
         w = make(owned={})
@@ -521,7 +693,7 @@ class EndTest(FairMixin, unittest.TestCase):
         self.assertIn(("over",), ev)
         self.assertEqual(w.state, "over")
         self.assertEqual(w.hp, 0)
-        self.assertEqual(w.counts(), {"alive": 123, "kills": 0, "elites": 0, "bosses": 0, "clear": 0, "hp": 0})
+        self.assertEqual(w.counts(), {"alive": 123, "kills": 0, "elites": 0, "bosses": 0})
         self.assertEqual(w.score, raw_score(w, 0))
         self.assertFair(w)
         self.assertEqual(w.step(DT, Input()), [])
@@ -534,16 +706,16 @@ class EndTest(FairMixin, unittest.TestCase):
         w.damage(w.add("aphid", w.x + 300, w.y, elite=True), 1e6, "seed")
         points = 4 * B.ENEMIES["boar"]["points"] + B.ENEMIES["aphid"]["points"] * B.ELITE_SCORE
         self.assertEqual(points, 25)
-        # 배율은 합에 한 번: (1000 + 25) x 1.05 = 1076.25 -> 1076 (처치마다 버리면 1075)
-        self.assertEqual(w.score, int((B.ALIVE_POINTS * 100 + points) * B.RULES["harvest"]["mult"]))
-        self.assertEqual(w.score, 1076)
+        # 1분째라 처치 점수 x1.5, 배율은 합에 한 번: (1000 + 37.5) x 1.05 = 1089.375 -> 1089
+        self.assertEqual(w.score, int((B.ALIVE_POINTS * 100 + points * (1 + B.HEAT_PER_MIN)) * B.RULES["harvest"]["mult"]))
+        self.assertEqual(w.score, 1089)
         self.assertEqual(w.counts()["kills"], 5)
         self.assertEqual(w.counts()["elites"], 1)
         self.assertFair(w)
 
     def test_damage_only_while_playing(self):
-        """버티는 중(play)이 아니면 피해·처치·점수가 늘지 않음 (클리어·쓰러짐 뒤, 카드·상자 고르는 중)"""
-        for state in ("clear", "over", "pick", "chest"):
+        """버티는 중(play)이 아니면 피해·처치·점수가 늘지 않음 (해 질 녘·쓰러짐 뒤, 카드·상자 고르는 중)"""
+        for state in ("dusk", "over", "pick", "chest"):
             w = make(owned={})
             w.time = 100.0
             e = w.add("aphid", w.x + 300, w.y)
@@ -570,7 +742,7 @@ class EndTest(FairMixin, unittest.TestCase):
         for day in ("2026-12-20", "2026-12-21", "2026-12-24", "2027-01-03"):
             w = World(today(day), random.Random(7))
             mark = 60
-            while w.state in ("play", "pick", "chest") and w.time < B.FIELD_SECONDS:
+            while w.state in ("play", "pick", "chest") and w.time < B.LIMIT_SECONDS:
                 if w.state == "pick":
                     w.pick(0)
                 elif w.state == "chest":
@@ -580,17 +752,17 @@ class EndTest(FairMixin, unittest.TestCase):
                 if w.time >= mark:
                     self.assertFair(w)
                     mark += 60
-            self.assertIn(w.state, ("over", "clear"))
+            self.assertIn(w.state, ("over", "dusk"))
             self.assertEqual(tuple(w.counts()), COUNT_KEYS)
-            self.assertLessEqual(w.counts()["alive"], B.FIELD_SECONDS)
+            self.assertLessEqual(w.counts()["alive"], B.LIMIT_SECONDS)
             self.assertFair(w)
 
     def test_full_run_passes_check(self):
-        """맞지 않는 캐릭터가 원을 그리며 10분: 보스 둘이 나오고 클리어, 내내 check() 통과"""
+        """맞지 않는 캐릭터가 원을 그리며 8분: 보스 셋과 한계 단계가 지나가고, 내내 check() 통과"""
         w = World(today("2026-12-21"), random.Random(3))
         w.iframe = 1e12
         seen, i = set(), 0
-        while w.state != "clear":
+        while w.time < 8 * 60:
             if w.state == "pick":
                 w.pick(0)
             elif w.state == "chest":
@@ -600,10 +772,10 @@ class EndTest(FairMixin, unittest.TestCase):
                 seen |= set(names(w.step(B.MAX_FRAME, Input(round(math.cos(i / 40)), round(math.sin(i / 40))))))
                 self.assertFair(w)
             self.assertNotEqual(w.state, "over")
-        self.assertTrue({"boss_in", "chest", "level", "kill", "clear"} <= seen, seen)
+        self.assertTrue({"boss_in", "chest", "level", "kill", "stage"} <= seen, seen)
+        self.assertEqual(w.boss_next, 3)                 # 2:30, 5:00, 7:00 (다음은 9:00)
         self.assertGreater(w.level, 10)
         self.assertGreater(w.elites, 0)
-        self.assertEqual(w.counts()["clear"], 1)
 
     def test_same_seed_same_run(self):
         def play():

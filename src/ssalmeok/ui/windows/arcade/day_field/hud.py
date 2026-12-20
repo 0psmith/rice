@@ -1,5 +1,5 @@
-"""낮의 들판 지키기 - 장면 위에 그리는 것: 남은 시간·체력·경험치·레벨·점수·보스 체력(Hud.draw), 레벨업 카드, 보물상자 연출,
-오늘의 들판 소개, 노을(클리어).
+"""낮의 들판 지키기 - 장면 위에 그리는 것: 지난 시간·한계 단계·다음 보스·체력·경험치·레벨·점수·이번 주 최고·보스 체력(Hud.draw),
+레벨업 카드, 보물상자 연출, 오늘의 들판 소개, 해 질 녘(30분)과 쓰러짐.
 
 자리는 모두 480x400 기준이고, [크게]에서는 화면이 QPainter 를 두 배로 키워 부릅니다. 글꼴은 도트 글꼴(갈무리)을 씁니다.
 글은 view/day_field.py 가 만듭니다. 보물상자 연출은 흐른 시간 t 만으로 정해지므로(상태 없음) 화면은 t 만 넘기면 되고,
@@ -10,6 +10,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (QColor, QConicalGradient, QFont, QFontMetrics, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF,
                            QRadialGradient)
 
+from ssalmeok.core.arcade.day_field import spawn
 from ssalmeok.core.arcade.day_field.cards import CHOICES, ITEMS
 from ssalmeok.core.balance import day_field as B
 from ssalmeok.ui.theme.style import FAMILY
@@ -174,16 +175,18 @@ class Hud:
             p.setOpacity(1)
 
     # ── 판 ────────────────────────────────────────────────
-    def draw(self, p, w, fx):
+    def draw(self, p, w, fx, best=None):
+        """best: 이번 주 내 최고 점수 (없으면 None)"""
         if not self.art.ready:                       # 그림을 읽는 중이거나 놓은 뒤 (장면도 비어 있음)
             return
         p.setOpacity(1)
         p.setCompositionMode(Over)
         self.tints(p, w, fx)
-        self.top(p, w, fx)
+        self.top(p, w, fx, best)
         self.boss_bar(p, w)
         self.owned(p, w)
         self.banner(p, fx)
+        self.gold_banner(p, fx)
 
     def tints(self, p, w, fx):
         """맞음(가장자리 붉게), 체력이 적을 때, 무더위, 레벨업(밝게), 보스 처치(하얗게)"""
@@ -201,8 +204,8 @@ class Hud:
         if fx.flash > 0.01:
             p.fillRect(0, 0, W, H, QColor(255, 255, 255, int(170 * fx.flash)))
 
-    def top(self, p, w, fx):
-        """위: 경험치 줄(맨 위), 레벨, 남은 시간(가운데, 크게), 점수, 체력"""
+    def top(self, p, w, fx, best=None):
+        """위: 경험치 줄(맨 위), 레벨, 지난 시간(가운데, 크게)과 한계 단계, 다음 보스까지, 점수와 이번 주 최고, 체력"""
         part = w.xp / w.xp_next if w.xp_next else 0
         p.fillRect(0, 0, W, 9, INK)
         p.fillRect(1, 1, W - 2, 7, QColor(40, 50, 90))
@@ -211,24 +214,34 @@ class Hud:
         if fx.bright > 0.01:
             p.fillRect(1, 1, W - 2, 7, QColor(255, 255, 255, int(220 * fx.bright)))
         self.text(p, 10, 14, T.level_text(w.level), 14, GOLD)
-        left = B.FIELD_SECONDS - w.time
-        hurry = left <= 60 and w.state == "play"
-        self.text(p, W // 2, 12, T.time_left(left), 22,
-                  (RED if int(fx.t * 2) % 2 == 0 else CREAM) if hurry else CREAM, 0)
+        clock = T.clock(w.time)
+        self.text(p, W // 2, 12, clock, 22, CREAM, 0)
+        if w.stage > 0:
+            self.text(p, W // 2 + self.fm[22].horizontalAdvance(clock) // 2 + 8, 18, T.stage_text(w.stage), 11, RED)
+        due = spawn.boss_due(w.boss_next)
+        if w.state == "play" and due < B.LIMIT_SECONDS:
+            left = due - w.time
+            blink = left <= 10 and int(fx.t * 4) % 2 == 0
+            color = (CREAM if blink else GOLD) if left <= 30 else GREY
+            self.text(p, W // 2, 38, T.next_boss_text(left), 11, color, 0)
         self.text(p, W - 10, 14, f"{w.score:,}", 14, GOLD, 1)
         self.text(p, W - 10, 32, f"처치 {w.kills:,}", 11, GREY, 1)
+        line = T.best_text(w.score, best)
+        if line:
+            self.text(p, W - 10, 46, line, 11, GOLD if line == T.BEST_KEEP else GREY, 1)
         hp = w.hp / w.max_hp if w.max_hp else 0
         shake = int(math.sin(fx.t * 70) * 3 * fx.hurt)
         self.bar(p, 10 + shake, 36, 110, 8, hp, RED if hp <= WARN_HP else GREEN)
         self.text(p, 126 + shake, 32, f"{max(0, math.ceil(w.hp))}", 11, RED if hp <= WARN_HP else CREAM)
 
     def boss_bar(self, p, w):
-        boss = next((e for e in w.en if e.boss and not e.dead), None)
+        """살아 있는 보스 중 가장 나중에 나온 것의 이름과 체력"""
+        boss = next((e for e in reversed(w.en) if e.boss and not e.dead), None)
         if boss is None or w.state != "play":
             return
-        self.text(p, W // 2, 40, T.boss_name(boss.kind), 11, CREAM, 0)
+        self.text(p, W // 2, 54, T.boss_name(boss.kind), 11, CREAM, 0)
         stun = boss.st == "stun"
-        self.bar(p, W // 2 - 110, 56, 220, 7, boss.hp / boss.max_hp, SKY if stun else QColor("#e0483c"))
+        self.bar(p, W // 2 - 110, 70, 220, 7, boss.hp / boss.max_hp, SKY if stun else QColor("#e0483c"))
 
     def owned(self, p, w):
         """아래 왼쪽: 가진 무기·보조 그림과 단계"""
@@ -268,6 +281,22 @@ class Hud:
         if k >= 1:
             on = int(fx.t * 6) % 2 == 0
             self.text(p, W // 2, y - 12, text, 22, GOLD if on else CREAM, 0)
+
+    def gold_banner(self, p, fx):
+        """최고 기록 띠: 금색 띠가 펼쳐졌다 접힘 (보스 띠보다 아래)"""
+        if not fx.gold:
+            return
+        text, left, total = fx.gold
+        k = min(1.0, (total - left) / 0.15, left / 0.3)
+        if k <= 0:
+            return
+        y, h = 214, int(40 * k)
+        top = y - h // 2
+        p.fillRect(0, top - 2, W, h + 4, INK)
+        p.fillRect(0, top, W, h, QColor(255, 210, 62, 230))
+        p.fillRect(0, top, W, max(1, h // 5), QColor(255, 246, 200, 230))
+        if k >= 1:
+            self.text(p, W // 2, y - 11, text, 22, CREAM, 0)
 
     # ── 레벨업 카드 ───────────────────────────────────────
     def draw_cards(self, p, w, t, hover=-1):
@@ -554,7 +583,7 @@ class Hud:
         p.drawEllipse(QPointF(W - 70, 50), 20, 20)
         self.text(p, W // 2, 14, info["title"], 22, GOLD, 0)
         self.text(p, W // 2, 44, info["map"], 14, CREAM, 0)
-        box = QRect(40, 70, W - 80, 104)
+        box = QRect(40, 66, W - 80, 120)
         self.panel(p, box, GOLD)
         self.text(p, box.x() + 12, box.y() + 10, info["rule"], 22, CREAM)
         self.text(p, box.right() - 12, box.y() + 14, info["mult"], 14, GOLD, 1)
@@ -564,7 +593,8 @@ class Hud:
         self.text(p, col, box.y() + 62, f"{T.MID_LABEL}  {info['mid_boss']}", 11, CREAM)
         self.text(p, box.x() + 12, box.y() + 82, info["boss_when"], 11, GREY)
         self.text(p, col, box.y() + 80, f"{T.BOSS_LABEL}  {info['boss']}", 14, RED)
-        self.text(p, W // 2, 180, T.PET_TITLE, 14, CREAM, 0)
+        self.text(p, box.x() + 12, box.y() + 100, T.ENDLESS_LINE, 11, GOLD)
+        self.text(p, W // 2, 190, T.PET_TITLE, 11, CREAM, 0)
         n = len(pets)
         pick = min(max(pick, 0), n - 1) if n else 0
         for j in pet_span(n, pick):
@@ -599,8 +629,8 @@ class Hud:
             self.text(p, W // 2, 356, T.START_HINT, 22, CREAM, 0)
 
     # ── 끝 ────────────────────────────────────────────────
-    def draw_clear(self, p, t):
-        """노을: 하늘이 노을빛으로 물들고 '노을이 졌어요'. t: 클리어 뒤 흐른 초"""
+    def draw_dusk(self, p, t):
+        """해 질 녘: 하늘이 노을빛으로 물들고 '해가 졌어요'. t: 30분이 된 뒤 흐른 초"""
         k = min(1.0, t / 1.6)
         g = QLinearGradient(0, 0, 0, H)
         g.setColorAt(0, QColor(255, 120, 60, int(170 * k)))
@@ -614,15 +644,20 @@ class Hud:
         p.drawEllipse(QPointF(sun_x, sun_y), 26, 26)
         if t > 0.8:
             s = back_out((t - 0.8) / 0.4)
-            self.text(p, W // 2, int(110 - (1 - s) * 30), T.CLEAR_TEXT, 33, GOLD, 0)
+            self.text(p, W // 2, int(110 - (1 - s) * 30), T.DUSK_TEXT, 33, GOLD, 0)
         if t > 1.4:
-            self.text(p, W // 2, 158, T.CLEAR_SUB, 14, CREAM, 0)
+            self.text(p, W // 2, 158, T.DUSK_SUB, 14, CREAM, 0)
 
-    def draw_over(self, p, t):
-        """쓰러짐: 붉게 물들고 '쓰러졌어요'"""
+    def draw_over(self, p, t, w=None, new_best=False):
+        """쓰러짐: 붉게 물들고 '쓰러졌어요', 버틴 시간·한계 단계, 이번 주 최고를 넘었으면 '최고 기록!'"""
         p.fillRect(0, 0, W, H, QColor(70, 0, 10, int(170 * min(1.0, t / 1.0))))
         if t > 0.4:
             self.text(p, W // 2, H // 2 - 40, T.OVER_TEXT, 33, CREAM, 0)
+        if t > 0.8 and w is not None:
+            self.text(p, W // 2, H // 2 + 4, T.over_line(w.alive, w.stage), 14, CREAM, 0)
+        if t > 1.1 and new_best:
+            s = back_out(min(1.0, (t - 1.1) / 0.3))
+            self.text(p, W // 2, int(H // 2 + 30 + (1 - s) * 10), T.NEW_BEST, 22, GOLD, 0)
 
 
 SHADOWS_MAX = 96

@@ -240,7 +240,8 @@ class Art:
         yield (self._ground_done,)
         for kind in B.ENEMIES:
             yield self._enemy, kind
-        for kind in dict.fromkeys((self.field.mid_boss, self.field.boss)):
+        # 한계 보스는 세 종류가 돌아가며 나오므로 오늘 보스부터 모두 굽는다
+        for kind in dict.fromkeys((self.field.mid_boss, self.field.boss) + tuple(B.BOSS_IDS)):
             yield self._boss, kind
         yield (self._weapons,)
         yield (self._cards,)
