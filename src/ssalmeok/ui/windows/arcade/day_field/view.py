@@ -30,7 +30,7 @@ from ssalmeok.core.balance import day_field as B
 from ssalmeok.net.policy import server_now
 from ssalmeok.ui.widgets.common import button, clear, set_tip
 from ssalmeok.ui.windows.arcade.day_field.fx import Fx
-from ssalmeok.ui.windows.arcade.day_field.hud import CREAM, GOLD, GREY, Hud, card_rect, chest_done
+from ssalmeok.ui.windows.arcade.day_field.hud import START_RECT, CREAM, GOLD, GREY, Hud, card_rect, chest_done, pet_rect, pet_span
 from ssalmeok.ui.windows.arcade.day_field.render import H, W, Scene
 from ssalmeok.ui.windows.arcade.day_field.sprites import Art
 from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
@@ -117,7 +117,6 @@ class DayFieldView(QWidget):
         self.art = self.hud = self.world = self.fx = self.scene = None
         self.frame = None                   # [크게] 에서 키우기 전의 한 장
         self.field_day = None               # 지금 소개·판의 날짜
-        self.seen_day = None                # 소개를 이미 본 날짜
         self.pets, self.pick_i = [T.DEFAULT_PET], 0
         self.held = set()
         self.acc = 0.0                      # 규칙에 아직 넘기지 않은 시간
@@ -160,7 +159,7 @@ class DayFieldView(QWidget):
 
     # ----- 판 -----
     def start(self):
-        """소개 화면부터. 오늘 소개를 이미 봤고 그림이 있으면 바로 판으로 (지난번 동물로)"""
+        """소개 화면부터. [다시]로 다시 시작해도 늘 소개부터라 함께 갈 동물을 다시 고를 수 있음 (이슈 #295)"""
         self.stop()
         self.local_end = False
         self.set_big(self.ctl.switch(BIG_KEY) and self.can_big())
@@ -169,8 +168,6 @@ class DayFieldView(QWidget):
         if self.art is None or self.field_day != day:
             self.prepare(day)
         self.intro, self.intro_t = True, 0.0
-        if self.art.ready and self.seen_day == day:
-            self.begin()
         self._last = self.clock()
         self.timer.start()
         self.focus_input()
@@ -206,7 +203,6 @@ class DayFieldView(QWidget):
         if self.art.pet_id != self.pet:     # 소개에서 동물을 바꿈: 동물 그림만 다시 구움
             self.art.pet_id = self.pet
             self.art._pet()
-        self.seen_day = day
         self.intro = False
         self.world = World(self.art.field, self.rng)
         self.fx = Fx()                      # 이펙트는 따로 난수를 씀 (판의 난수를 건드리지 않게)
@@ -237,7 +233,7 @@ class DayFieldView(QWidget):
         if self.art is not None:
             self.art.forget()
         self.art = self.hud = self.world = self.fx = self.scene = self.frame = None
-        self.seen_day = self.field_day = None
+        self.field_day = None
         self.local_end = False
 
     def camera(self):
@@ -414,23 +410,39 @@ class DayFieldView(QWidget):
         return bool(place)
 
     def step_pet(self, d):
-        """소개에서 함께 갈 동물을 바꾸고 기억함. 다른 화면에 상관없는 설정이라 바뀜은 알리지 않고 저장할 것으로만 표시
+        """소개에서 함께 갈 동물을 옆으로 바꿈"""
+        if len(self.pets) >= 2:
+            self.set_pet((self.pick_i + d) % len(self.pets))
+
+    def set_pet(self, i):
+        """소개에서 함께 갈 동물을 고르고 기억함. 다른 화면에 상관없는 설정이라 바뀜은 알리지 않고 저장할 것으로만 표시
         (누를 때마다 기본 창 전체를 다시 맞추지 않게, 자동 저장이 곧 씀)"""
-        if len(self.pets) < 2:
+        if i == self.pick_i or not 0 <= i < len(self.pets):
             return
-        self.pick_i = (self.pick_i + d) % len(self.pets)
+        self.pick_i = i
         self.ctl.settings[PET_KEY] = self.pet
         self.ctl.unsaved = True
         self.field.update()
 
     def card_at(self, pos):
-        k = self.field.width() / W
+        x, y = self.field_pos(pos)
         n = len(self.world.offers)
-        return next((i for i in range(n) if card_rect(i, n).contains(int(pos.x() / k), int(pos.y() / k))), -1)
+        return next((i for i in range(n) if card_rect(i, n).contains(x, y)), -1)
+
+    def field_pos(self, pos):
+        """위젯 좌표 -> 480x400 좌표"""
+        k = self.field.width() / W
+        return int(pos.x() / k), int(pos.y() / k)
 
     def press(self, pos):
         if self.intro:
-            self.begin()
+            # 동물 칸은 고르기만 하고, 출발은 출발 글자를 눌렀을 때만 (실수로 누른 클릭이 바로 출발이 되지 않게, 이슈 #295)
+            x, y = self.field_pos(pos)
+            j = next((j for j in pet_span(len(self.pets), self.pick_i) if pet_rect(j, self.pick_i).contains(x, y)), -1)
+            if j >= 0:
+                self.set_pet(j)
+            elif START_RECT.contains(x, y):
+                self.begin()
         elif self.paused:
             self.resume()
         elif self.running and self.world.state == "pick":
