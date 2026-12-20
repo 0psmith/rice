@@ -290,6 +290,27 @@ WEEKDAYS = "월화수목금토일"
 KST = datetime.timezone(datetime.timedelta(hours=9))
 
 
+# ----- 순위 줄을 눌러 농장 보기 (이슈 #286) -----
+# 내 줄·친구 줄, 그리고 전체 순위(누적·오늘·이번 주·이번 달의 이번 기간)에서 1~5위인 줄. 서버 friend_farm 도 같은 규칙
+# (supabase/migrations/20270101000091_top_farm.sql 의 private.in_top_ranks). 친구 순위의 등수는 친구끼리라 넣지 않고,
+# 지난 기간 순위는 서버가 이번 기간만 보므로 넣지 않습니다.
+TOP_FARM_RANK = 5
+FARM_TIP = "눌러서 농장 보기"
+STRANGER_TIP = f"친구가 되면 농장을 볼 수 있어요 (전체 순위 1~{TOP_FARM_RANK}위는 누구나)"
+TOP_FARM_REFUSED = "이 농장은 지금 볼 수 없어요. 그새 순위가 바뀌었을 수 있어요."   # 예전 서버이거나 5위 밖으로 밀려 not_friend
+
+
+def can_view_farm(row, mine, friend, scope, period=TOTAL, back=0):
+    """순위 줄을 눌러 그 사람 농장을 볼 수 있는지. scope: 순위 창의 'all'(전체) / 'friends', period: TOTAL / 'day' / 'week' /
+    'month', back: 0 = 이번 기간, 1 = 지난번"""
+    if mine or friend:
+        return True
+    if scope != "all" or (period != TOTAL and back):
+        return False
+    rank = (row or {}).get("rank")
+    return isinstance(rank, int) and not isinstance(rank, bool) and 1 <= rank <= TOP_FARM_RANK
+
+
 def kst_today(now=None):
     """지금 한국 시각 날짜 (서버의 기간 계산과 같은 기준). now: 벽시계 초 (테스트용)"""
     t = datetime.datetime.now(KST) if now is None else datetime.datetime.fromtimestamp(now, KST)
