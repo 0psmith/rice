@@ -876,7 +876,8 @@ class FakeCloud:
             for row in req.json():
                 if row.get("id") in self.pet_rows:
                     return 409, {"code": "23505", "message": "duplicate key value violates unique constraint"}
-                self.pet_rows[row["id"]] = dict({"status": "active", "fps": None}, **row, rev=1, updated_at=iso())
+                # size: 출력 크기 (20270101000090_pet_size.sql, 안 보내면 64)
+                self.pet_rows[row["id"]] = dict({"status": "active", "fps": None, "size": 64}, **row, rev=1, updated_at=iso())
                 self.policy_version += 1
         return 201, None
 

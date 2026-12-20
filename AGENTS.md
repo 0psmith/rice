@@ -412,7 +412,8 @@ Windows 구현이 기본이고, macOS 구현은 `platform/mac/`에 있습니다.
 ## 그림 파일과 규칙
 
 - 그림·글꼴·아이콘은 모두 `ssalmeok.paths.resource_path("images/…")`로 불러옵니다(`resources/` 기준). 공지·패치노트는 `ssalmeok.paths.release_path()`(`releases/` 기준)로 읽습니다. py로 실행할 때는 프로젝트 폴더 아래, exe일 때는 `_MEIPASS` 아래에 같은 모양으로 있습니다.
-- `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
+- `resources/animals/animals.json`에 뽑기 동물 목록이 있습니다(`id` = 폴더 이름, 선택 항목 `weight`, `fps`, `frames`, `size`).
+  `size`는 **출력 크기**(이슈 #287): 기본 화면 동물 줄과 작업표시줄 위를 걷는 그림의 높이 64/96/128px(없거나 이상하면 64, `core/animals.py`의 `PET_SIZES`·`clean_size`·`pet_size`). 서버 펫은 `pets.size`(`supabase/migrations/20270101000090_pet_size.sql`, 칸이 없는 예전 서버면 `net/pets.py`가 예전 열로 다시 읽음)이고 펫 편집기의 '출력 크기' 버튼 줄로 고릅니다. 걷는 그림은 `AnimalAssets.walk_frames`(64는 예전과 같은 `fit_plan`, 96·128은 높이가 꼭 그 크기가 되게 정수 배 또는 가까운 픽셀로, `view/sprites.py`의 `walk_plan`), 도감·마이페이지·뽑기 결과 등 다른 곳은 늘 64인 `frames`. 큰 펫이 켜지면 동물 줄(`strip_height`)과 창 높이가 그만큼 늘었다가 빠지면 돌아오고, 작업표시줄 창 높이도 걷는 펫 중 가장 큰 크기 + `WALK_PAD`(아래 끝 그대로라 발은 같은 바닥선). 웹은 이 칸을 읽지 않습니다(예전 앱처럼 64). 파일이 없으면 `DEFAULT_ANIMALS`의 기본 20마리를 씁니다. 동물 폴더마다 `<id>_sheet.png`(줄 순서: walk/idle/rest) 또는 `<id>_{idle,walk,rest}_32px.gif`가 있습니다(일부는 `_64px`).
 - 아래는 **내장** 스킨·효과·글꼴·작물 그림입니다. 서버 콘텐츠 그림은 `<저장 폴더>/content/<kind>/<id>/<파일>`에 받아 두고, 어느 쪽이든 `core/content.py`의 `file_of`/`crop_file`로 찾습니다(서버 그림 크기 규칙은 같음: 기본 화면 1008×400, 미니 216×216 프레임의 배수이고 여러 줄도 됨, 작물 PNG 정사각형 16~128px).
 - `resources/skins/<스킨id>_normal_sheet.png`(프레임 비율 1008×400)와 `<스킨id>_mini_sheet.png`(216×216)는 프레임을 가로로 이어 붙인 그림이고, 프레임이 많으면 여러 줄(왼쪽 위부터 오른쪽으로, 줄이 끝나면 다음 줄, 빈칸 없이)로 둘 수 있습니다(이슈 #265). 프레임 자리는 `core/content.py`의 `sheet_grid`·`sheet_cell`이 시트 크기로 계산하고(웹은 `theme.ts`의 `sheetGrid`), 파일이 없으면 단색 배경이 됩니다.
 - `resources/effects/<묶음>/<id>_{normal,mini}_sheet.png`도 같은 방식입니다.

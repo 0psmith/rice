@@ -1,10 +1,12 @@
 """쌀먹 - 뽑기 동물 목록. resources/animals/animals.json 이 있으면 그 목록을, 없으면 기본 20마리를 씁니다 (내장 펫).
 2.4부터는 서버 펫(net/pets.py 의 캐시)을 내장 펫과 합쳐 그 자리에서 바꿔 끼웁니다 (apply_server, ui/pet_sync.py 가 부름).
 - ANIMALS / ANIMAL_BY_ID 는 여러 모듈이 import 해 들고 있으므로 새 객체로 바꾸지 않고 내용만 바꿉니다.
-- 항목 모양: {"id", "name", "weight"} + 선택 "fps", "frames" (시트용) + 서버 펫이면 "hidden", "files"({모션/"sheet": 파일 경로}),
+- 항목 모양: {"id", "name", "weight"} + 선택 "fps", "frames" (시트용), "size" (출력 크기 px, 아래) + 서버 펫이면 "hidden", "files"({모션/"sheet": 파일 경로}),
   "server", "rev", "dir". 모르는 키도 그대로 둡니다.
 - hidden 펫: 뽑기(gacha_pool)와 도감의 전체 수·안 가진 칸에서 빠지고, 이미 가진 사람에게는 그대로 보이고 걷습니다.
 - 목록에서 사라진 id 는 저장 기록(farm)에 그대로 남고 화면에만 안 보입니다 (다시 나타나면 돌아옴, core/farm.py).
+- 출력 크기 "size": 기본 화면 동물 줄과 작업표시줄 위를 걷는 그림의 높이(px) PET_SIZES 중 하나. 없거나 이상하면 64(기본, 2.15까지와 같음).
+  도감·마이페이지·뽑기 결과 같은 다른 곳의 그림 크기는 이 값과 상관없습니다. 정리는 clean_size, 읽기는 pet_size.
 - generation(): 목록이 바뀔 때마다 1씩 오르는 수. 그림 캐시(ui/main/animals.AnimalAssets)가 이것을 보고 스스로 비웁니다."""
 import json
 import os
@@ -16,6 +18,8 @@ ANIMAL_DIR = "animals"          # animals/<id>/<id>_idle_32px.gif (_walk_, _rest
 #   위에서부터 1행 걷기(walk), 2행 멈춤(idle), 3행 쉬기(rest). 가로로 프레임이 이어지고 프레임은 정사각형(높이/3).
 #   행마다 비어 있는 뒤쪽 칸은 자동으로 빼므로 프레임 수는 안 적어도 됩니다 (필요하면 animals.json의 "frames"로 지정).
 SHEET_ROWS = ("walk", "idle", "rest")
+PET_SIZES = (64, 96, 128)       # 고를 수 있는 출력 크기 (px). 서버 pets.size 검사와 같음
+DEFAULT_PET_SIZE = 64           # 기본 출력 크기 (view/sprites.py 의 ANIMAL_DISPLAY 와 같음)
 
 DEFAULT_ANIMALS = [
     ("bear_moon", "반달곰"), ("bear_polar", "북극곰"), ("beaver", "비버"), ("cat", "고양이"),
@@ -26,12 +30,26 @@ DEFAULT_ANIMALS = [
 ]
 
 
+def clean_size(v):
+    """출력 크기 값 정리: PET_SIZES 중 하나인 정수(또는 정수와 같은 소수)면 그 값, 아니면 기본 64"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return DEFAULT_PET_SIZE
+    return int(v) if v in PET_SIZES else DEFAULT_PET_SIZE
+
+
+def pet_size(aid, table=None):
+    """그 펫의 출력 크기 (px). 목록에 없는 펫도 기본 64"""
+    a = (ANIMAL_BY_ID if table is None else table).get(aid)
+    return clean_size(a.get("size")) if isinstance(a, dict) else DEFAULT_PET_SIZE
+
+
 def load_animals(path=None):
     """동물 목록. animals/animals.json 이 있으면 그 목록을, 없으면 기본 20마리를 씁니다.
     json 모양: [{"id": "cat", "name": "고양이"}, {"id": "turtle", "name": "거북이", "weight": 0.1},
                {"id": "bear_moon", "name": "반달곰", "fps": {"walk": 10}, "frames": {"walk": 4}}, ...]
     id = animals 안의 폴더 이름, weight = 뽑힐 상대 가중치 (없으면 1, 작을수록 희귀)
     fps / frames = 스프라이트 시트용 선택 항목 (상태별 프레임 속도 / 프레임 수)
+    size = 선택 항목, 출력 크기 (64 / 96 / 128, 없으면 64)
     path: 읽을 json (생략하면 resources/animals/animals.json)"""
     try:
         path = path or resource_path(os.path.join(ANIMAL_DIR, "animals.json"))
@@ -53,6 +71,8 @@ def load_animals(path=None):
                         if isinstance(it.get(key), dict):
                             ent[key] = {k: v for k, v in it[key].items()
                                         if k in SHEET_ROWS and isinstance(v, (int, float)) and v > 0}
+                    if "size" in it:
+                        ent["size"] = clean_size(it["size"])
                     out.append(ent)
             if out:
                 return out
@@ -92,6 +112,8 @@ def _clean_entry(a):
     except (TypeError, ValueError):
         w = 1.0
     out["weight"] = w if w > 0 and w != float("inf") else 1.0
+    if "size" in out:
+        out["size"] = clean_size(out["size"])
     return out
 
 

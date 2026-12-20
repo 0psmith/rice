@@ -2,7 +2,10 @@
 Tk 버전의 animal_sheet / cut_sheet / animal_frames / sync_animals / animal_tick / animal_step 자리입니다.
 자르기·크기 맞춤 계획과 움직임 규칙(step_sprites)은 view/sprites.py 에 있고, 작업표시줄 동물도 같은 규칙을 씁니다.
 그림 파일 찾기: 서버 펫이면 받아 둔 파일(ANIMAL_BY_ID[id]["files"], 저장 폴더의 pets/)을 먼저 쓰고, 없으면 exe 에 든
-resources/animals 의 파일을 씁니다. 동물 목록이 바뀌면(core.animals.generation) 읽어 둔 그림을 스스로 비웁니다."""
+resources/animals 의 파일을 씁니다. 동물 목록이 바뀌면(core.animals.generation) 읽어 둔 그림을 스스로 비웁니다.
+걷는 그림(동물 줄·작업표시줄)은 펫마다의 출력 크기(core.animals.pet_size, 64/96/128)로 맞춘 walk_frames 를 쓰고,
+다른 곳(뽑기 결과·마이페이지·도감·친구 농장 카드)은 늘 64 로 맞춘 frames 를 씁니다 (이슈 #287).
+동물 줄 높이는 켜 둔 펫 중 가장 큰 출력 크기에 맞춰 늘고 줄며(기본 STRIP_H), 발은 늘 줄 아래에서 2px 위입니다."""
 import glob
 import os
 import time
@@ -12,14 +15,20 @@ from PySide6.QtGui import QColor, QMovie, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from ssalmeok.core import animals as core_animals
-from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMAL_DIR
+from ssalmeok.core.animals import ANIMAL_BY_ID, ANIMAL_DIR, pet_size
 from ssalmeok.paths import resource_path
 from ssalmeok.ui.theme.consts import ANIMAL_TICK_MS
 from ssalmeok.view.pet_preview import TAG as PET_TAG
-from ssalmeok.view.sprites import (ANIMAL_BASE, ANIMAL_DISPLAY, ANIMAL_ZOOM, SHEET_FPS, cut_plan, fit_plan, new_sprite,
-                                   step_sprites)
+from ssalmeok.view.sprites import (ANIMAL_DISPLAY, SHEET_FPS, cut_plan, new_sprite, step_sprites,
+                                   walk_plan)
 
-STRIP_H = ANIMAL_BASE * ANIMAL_ZOOM + 6       # 동물 줄 높이 (동물이 없어도 자리는 그대로)
+STRIP_PAD = 6                                 # 동물 줄 높이 = 가장 큰 걷는 그림 높이 + 이 여유
+STRIP_H = ANIMAL_DISPLAY + STRIP_PAD          # 기본 동물 줄 높이 (동물이 없거나 모두 64px 일 때, 동물이 없어도 자리는 그대로)
+
+
+def strip_height(sizes):
+    """동물 줄 높이: 켜 둔 펫 출력 크기 중 가장 큰 것 + 여유. 64 보다 작게 하지 않음 (예전 높이 그대로)"""
+    return max([ANIMAL_DISPLAY] + [int(s) for s in sizes]) + STRIP_PAD
 
 
 # ---------- 그림 불러오기 ----------
@@ -30,11 +39,14 @@ def _zoom(pm, z):
     return pm.scaled(pm.width() * z, pm.height() * z, Qt.IgnoreAspectRatio, Qt.FastTransformation)
 
 
-def fit_pixmap(pm, target=ANIMAL_DISPLAY):
-    """동물 프레임 그림을 fit_plan에 따라 화면 크기로 맞춥니다."""
-    plan = fit_plan(pm.width(), pm.height(), target)
+def walk_pixmap(pm, size=ANIMAL_DISPLAY):
+    """동물 그림 한 장을 출력 크기 size 로 맞춥니다 (view/sprites.walk_plan, 64 면 예전 fit_plan 그대로).
+    키울 때는 가까운 픽셀로 (도트가 흐려지지 않게)"""
+    plan = walk_plan(pm.width(), pm.height(), size)
     if plan[0] == "zoom":
         return _zoom(pm, plan[1])
+    if plan[0] == "pixel":
+        return pm.scaled(plan[1], plan[2], Qt.IgnoreAspectRatio, Qt.FastTransformation)
     return pm.scaled(plan[1], plan[2], Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
 
@@ -85,7 +97,7 @@ class AnimalAssets:
 
     def __init__(self):
         self.sheets = {}        # 동물 id -> {"frames": {상태: [QPixmap]}, "fps": {...}} 또는 None
-        self.cache = {}         # (id, 상태, 좌우반전) -> 확대·반전한 프레임 목록
+        self.cache = {}         # (id, 상태, 좌우반전[, 출력 크기]) -> 확대·반전한 프레임 목록 (64 는 크기를 키에 안 넣음)
         self.gen = core_animals.generation()
 
     def _fresh(self):
@@ -150,9 +162,21 @@ class AnimalAssets:
         return (1.0 / max(sh["fps"].get(state, 8), 0.5)) if sh else None
 
     def frames(self, aid, state, flip):
-        """동물 동작(idle/walk/rest) 프레임 목록(확대·반전 적용). 시트가 있으면 시트, 없으면 GIF. 없으면 []."""
+        """동물 동작(idle/walk/rest) 프레임 목록(64px 에 맞춤·반전 적용). 시트가 있으면 시트, 없으면 GIF. 없으면 [].
+        출력 크기와 상관없는 곳(뽑기 결과·마이페이지·도감 등)이 씁니다. 걷는 그림은 walk_frames."""
+        return self._frames(aid, state, flip, ANIMAL_DISPLAY)
+
+    def walk_size(self, aid):
+        """그 펫이 동물 줄·작업표시줄에서 걷는 출력 크기 (px, core.animals.pet_size)"""
+        return pet_size(aid)
+
+    def walk_frames(self, aid, state, flip):
+        """동물 줄·작업표시줄에서 걷는 그림: 그 펫의 출력 크기(64/96/128)로 맞춘 프레임 목록. 64 면 frames 와 같은 목록"""
+        return self._frames(aid, state, flip, self.walk_size(aid))
+
+    def _frames(self, aid, state, flip, size):
         self._fresh()
-        key = (aid, state, flip)
+        key = (aid, state, flip) if size == ANIMAL_DISPLAY else (aid, state, flip, size)
         if key in self.cache:
             return self.cache[key]
         frames = []
@@ -160,7 +184,7 @@ class AnimalAssets:
             sh = self.sheet(aid)
             if sh:
                 for pm in sh["frames"].get(state, []):
-                    pm = fit_pixmap(pm)
+                    pm = walk_pixmap(pm, size)
                     frames.append(_flip(pm) if flip else pm)
             else:
                 path = gif_path(aid, state)
@@ -168,7 +192,7 @@ class AnimalAssets:
                     mv = QMovie(path)
                     i = 0
                     while i < 60 and mv.jumpToFrame(i):
-                        pm = fit_pixmap(mv.currentPixmap())
+                        pm = walk_pixmap(mv.currentPixmap(), size)
                         frames.append(_flip(pm) if flip else pm)
                         i += 1
         except Exception:
@@ -247,7 +271,9 @@ class AnimalStrip(QWidget):
             self.timer.stop()
 
     def sync(self, want_ids, preview=None):
-        """켜 둔 동물 목록에 맞춥니다 (그림이 없는 동물은 빼고). 끄면 동물만 사라지고 줄 높이는 그대로.
+        """켜 둔 동물 목록에 맞춥니다 (그림이 없는 동물은 빼고). 끄면 동물만 사라지고 줄 높이는 기본 높이 그대로.
+        출력 크기가 64 보다 큰 펫이 있으면 줄 높이를 그만큼 키웁니다 (strip_height). 줄 높이가 바뀌었으면 True
+        (MainWindow 가 창 높이를 다시 맞춤).
         preview: 펫 탭에서 걸어 보는 펫 id (want_ids 에 들어 있어야 걷고, 작은 '미리보기' 표시가 붙음)"""
         self.preview = preview
         want = [aid for aid in want_ids if self.assets.available(aid)]
@@ -257,8 +283,13 @@ class AnimalStrip(QWidget):
         for aid in want:
             if aid not in self.sprites:
                 self.sprites[aid] = new_sprite()
+        h = strip_height(self.assets.walk_size(aid) for aid in want)
+        grew = self.minimumHeight() != h           # 고정 높이 (setFixedHeight 는 최소 = 최대)
+        if grew:
+            self.setFixedHeight(h)
         self.sync_timer()
         self.update()
+        return grew
 
     def tick(self):
         """50ms마다 동물 위치·동작을 갱신 (걷는 동물이 없어지면 멈춤). 미니 화면이나 최소화 중엔 타이머가 꺼져 있습니다."""
@@ -272,7 +303,7 @@ class AnimalStrip(QWidget):
             return
         g = self.game
         if step_sprites(self.sprites, self.width(), dt, g.idle_secs(), g.cur_cps,
-                        self.assets.frames, self.assets.period):
+                        self.assets.walk_frames, self.assets.period, size_of=self.assets.walk_size):
             self.update()
 
     def paintEvent(self, e):
@@ -286,7 +317,8 @@ class AnimalStrip(QWidget):
             p.end()
 
     def _draw_tag(self, p, sp):
-        """미리보기 동물 머리 위(줄 맨 위)에 작은 '미리보기' 표시를 겹쳐 그립니다 (동물 가운데, 줄 밖으로 나가지 않게)"""
+        """미리보기 동물 머리 위에 작은 '미리보기' 표시를 겹쳐 그립니다 (동물 가운데, 줄 밖으로 나가지 않게).
+        세로는 그 동물 그림 윗변에서 4px 위 (줄을 꽉 채운 동물이면 줄 맨 위: 예전과 같음)"""
         font = p.font()
         font.setPixelSize(10)
         font.setBold(True)
@@ -297,6 +329,7 @@ class AnimalStrip(QWidget):
         x = max(0, min(self.width() - w, x))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
-        p.drawRoundedRect(x, 0, w, h, 4, 4)
+        y = max(0, self.height() - 2 - sp["img"].height() - (STRIP_PAD - 2))
+        p.drawRoundedRect(x, y, w, h, 4, 4)
         p.setPen(QColor(255, 255, 255))
-        p.drawText(x, 0, w, h, Qt.AlignCenter, PET_TAG)
+        p.drawText(x, y, w, h, Qt.AlignCenter, PET_TAG)

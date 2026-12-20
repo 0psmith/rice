@@ -13,6 +13,9 @@ class FakeAssets:
     def available(self, aid):
         return True
 
+    def walk_size(self, aid):           # 걷는 출력 크기 (이슈 #287): 모두 기본 64
+        return 64
+
 
 class FakeGame:
     def __init__(self):
