@@ -10,9 +10,9 @@
   주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내(게임 탭은 맵 위 띠)와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
 - 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView).
-  창이 포커스를 잃거나 최소화되면 멈춥니다. 아직 GAMES 에 없는 게임(낮의 들판 지키기)은 디버그 모드에서만 play_debug 로 엽니다
+  창이 포커스를 잃거나 최소화되면 멈춥니다. 공개 전 게임이 생기면 DEBUG_GAMES 에 적어 디버그 모드에서만 play_debug 로 엽니다
   (서버가 모르는 게임이라 서버 판을 열지 않고, 끝나면 결과만 이 컴퓨터에서 보임).
-  게임 화면에 began 시그널이 있으면(밤의 농장 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
+  게임 화면에 began 시그널이 있으면(밤의 농장·낮의 들판 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
 - 결과: 점수, 이번 주 내 순위 (글자는 view/arcade.py 의 result_lines), 서버가 알려 준 오늘 판 수와 일일 퀘스트 목표
   ('오늘 오락실 2 / 3판 (일일 퀘스트)', quest_text) -> [다시] / [목록으로].
 판 시작·끝·서버는 모두 ctl.arcade (ui/arcade.py 의 ArcadeService)가 맡고, 이 창은 부르고 결과(finished)를 보여 주기만 합니다.
@@ -54,7 +54,7 @@ FAME_GAP = 16                   # 명예의 전당 두 칸(이번 주 | 지난 �
 FAME_GAME_GAP = 16              # 명예의 전당 게임과 게임 사이 (이슈 #246, 어디까지가 한 게임인지 보이게)
 FAME_COL_W = (ARCADE_W - 24 - 28 - 12 - FAME_GAP) // 2   # 한 칸 너비: 목록 여백 24, 카드 여백 28, 스크롤 막대 몫 12를 뺀 절반
 _WORDS = {}                     # 게임 id -> 읽어 둔 단어 목록
-DEBUG_GAMES = ("day_field",)    # 공개 전이라 디버그 모드에서만 여는 게임 (GAMES 에 올리면 보통 길로도 열림)
+DEBUG_GAMES = ()    # 공개 전이라 디버그 모드에서만 여는 게임 (GAMES 에 올리면 보통 길로도 열림. 낮의 들판 지키기는 공개해서 비어 있음)
 
 
 def game_words(game_id):

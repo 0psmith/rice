@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from ssalmeok.core.arcade import GAME_BY_ID, GAMES, bonus_for, clean_config, kst_day, week_end
-from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net import sync as S
@@ -55,7 +55,7 @@ class PrizeAndWeekTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm", "day_field"])
         g = GAME_BY_ID["word_rain"]
         self.assertEqual(g["name"], "단어 소나기")
         self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
@@ -85,6 +85,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(GAME_BY_ID["whack"]["input"], "mouse")
         self.assertEqual(GAME_BY_ID["night_farm"]["slot"], 4)
         self.assertEqual(GAME_BY_ID["night_farm"]["input"], "both")
+        self.assertEqual(GAME_BY_ID["day_field"]["slot"], 0)
+        self.assertEqual(GAME_BY_ID["day_field"]["input"], "keyboard")
         self.assertEqual(INPUT_TEXT["both"], "키보드 + 마우스")
         self.assertTrue({g["input"] for g in GAMES} <= set(INPUT_TEXT))
 
@@ -92,6 +94,29 @@ class ConfigTest(unittest.TestCase):
         """설명의 웨이브 수가 숫자표와 같음"""
         from ssalmeok.core.balance.night_farm import LAST_WAVE
         self.assertIn(f"{LAST_WAVE}웨이브", GAME_BY_ID["night_farm"]["desc"])
+
+    def test_day_field_desc_matches_rules(self):
+        """설명에 10분과 키보드만 쓴다는 것이 드러나고, 숫자가 숫자표(판 길이)와 같음"""
+        from ssalmeok.core.balance import day_field as B
+        g = GAME_BY_ID["day_field"]
+        self.assertEqual(g["name"], "낮의 들판 지키기")
+        self.assertEqual(g["icon"], "arcade/day_field/icon.png")
+        self.assertIn(f"{B.FIELD_SECONDS // 60}분", g["desc"])
+        self.assertIn("10분", g["desc"])
+        self.assertIn("키보드", g["desc"])
+
+    def test_day_field_count_keys_match_rules(self):
+        """서버로 보내는 횟수 칸이 규칙 쪽(점수 확인)과 같은 이름·순서"""
+        from ssalmeok.core.arcade import day_field
+        from ssalmeok.net.arcade import COUNT_KEYS
+        self.assertEqual(COUNT_KEYS["day_field"], day_field.COUNT_KEYS)
+
+    def test_day_field_setting(self):
+        """초당 최대 처치(swarm_kps): 기본 40, 서버와 같은 1~100"""
+        self.assertEqual(GAME_DEFAULTS["day_field"], {"swarm_kps": 40})
+        self.assertEqual(GAME_RANGES["swarm_kps"], (1, 100))
+        self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 101}}})["games"]["day_field"], {"swarm_kps": 40})
+        self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 100}}})["games"]["day_field"], {"swarm_kps": 100})
 
     def test_cabinet_images(self):
         """맵 배경은 240x224, '준비 중'과 게임마다의 게임기 그림은 72x80 이하"""
@@ -117,7 +142,8 @@ class ConfigTest(unittest.TestCase):
         cfg = clean_config({})
         for k, v in DEFAULT_CONFIG.items():
             self.assertEqual(cfg[k], v)
-        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8}})
+        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8},
+                                       "day_field": {"swarm_kps": 40}})
         self.assertEqual(GAME_DEFAULTS["word_rain"], {"max_lps": 10, "stage_words": 15})
 
     def test_not_dict_is_default(self):
@@ -127,7 +153,7 @@ class ConfigTest(unittest.TestCase):
     def test_good_values_kept(self):
         raw = {"weekly_bonus": 1000, "weekly_bonus_2": 1000, "weekly_bonus_3": 0,
                "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30},
-                                         "night_farm": {"max_kps": 30}}}
+                                         "night_farm": {"max_kps": 30}, "day_field": {"swarm_kps": 100}}}
         self.assertEqual(clean_config(raw), raw)
 
     def test_old_gem_keys_dropped(self):
@@ -178,7 +204,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_unknown_game_dropped(self):
         cfg = clean_config({"games": {"ghost": {"max_lps": 5}}})
-        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm"])
+        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm", "day_field"])
 
     def test_json_round_trip(self):
         cfg = clean_config({"weekly_bonus": 80})

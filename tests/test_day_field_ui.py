@@ -1,12 +1,12 @@
 """낮의 들판 지키기 화면(ui/windows/arcade/day_field/view.py)과 오락실 창 연결 테스트 (offscreen, 가짜 서버, 임시 저장 폴더):
 소개 -> 판(그때 서버 판이 열림) -> 카드·상자 -> 끝, 고정 간격 규칙, 멈춤·나가기, 포커스 잃음, 자정, 110분, [크게], 느린 PC,
-캐릭터 고르기, 디버그 모드에서만 여는 길과 디버그 키."""
+캐릭터 고르기, 디버그 키(디버그 모드에서만), 공개 전 게임을 디버그 모드에서만 여는 길(DEBUG_GAMES, 지금은 비어 있어 시험이 바꿔 끼움)."""
 import datetime
 import random
 import unittest
 from unittest import mock
 
-from test_arcade_ui import ArcadeUICase, buttons
+from test_arcade_ui import ArcadeUICase, buttons, texts
 from test_window import APP
 
 from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
@@ -58,7 +58,7 @@ def spy_steps(v):
 
 class DayFieldUICase(ArcadeUICase):
     def open_game(self, debug=True, day=DAY, fake_day=True, farm_animals=None, pet=None):
-        """오락실 창을 열고 디버그 길로 소개 화면까지. 그림을 모두 읽은 상태. fake_day=False 면 server_now 를 쓰는 진짜 날짜"""
+        """오락실 창을 열고 보통 길(play)로 소개 화면까지 (debug: 기본 창이 디버그 모드인지). 그림을 모두 읽은 상태. fake_day=False 면 server_now 를 쓰는 진짜 날짜"""
         win = self.window()
         win.debug = debug
         if farm_animals is not None:
@@ -72,7 +72,8 @@ class DayFieldUICase(ArcadeUICase):
         self.day = day
         if fake_day:
             v.today = lambda: self.day
-        aw.play_debug(GID, rng=random.Random(1))
+        aw.arcade.begin = mock.Mock()       # 서버 판 열기는 시험이 따로 봄
+        aw.play(GID, rng=random.Random(1))
         v.timer.stop()                      # 시간은 advance / tick 으로만
         v.art.load_all()
         v.advance(0.01)
@@ -97,53 +98,70 @@ class DayFieldUICase(ArcadeUICase):
 
 class FlowTest(DayFieldUICase):
     def test_intro_then_began(self):
-        """소개 화면에서는 서버 판이 열리지 않고, Enter 로 넘기면 began 한 번과 함께 판이 시작됨 (공개된 뒤의 길)"""
-        entry = {"id": GID, "name": "낮의 들판 지키기", "slot": 0, "input": "keyboard"}
-        with mock.patch.dict(AW.GAME_BY_ID, {GID: entry}):
-            win = self.window()
-            win.open_arcade()
-            self.idle()
-            aw = win.arcade_win
-            v = aw.view_for(GID)
-            v.today = lambda: DAY
-            aw.arcade.begin = mock.Mock()
-            got = []
-            v.began.connect(lambda: got.append(1))
-            aw.play(GID, rng=random.Random(1))
-            v.timer.stop()
-            self.assertEqual(aw.page_name(), "game")
-            self.assertTrue(v.intro)
-            self.assertFalse(v.running)
-            v.art.load_all()
-            v.advance(0.01)
-            aw.arcade.begin.assert_not_called()
-            QTest.keyClick(v.field, Qt.Key_Return)
-            v.timer.stop()
-            self.assertEqual(got, [1])
-            self.assertTrue(v.running)
-            self.assertFalse(v.intro)
-            self.assertEqual(v.world.field.day, DAY)
-            aw.arcade.begin.assert_called_once_with(GID)
-            QTest.keyClick(v.field, Qt.Key_Return)          # 판 중의 Enter 는 다시 시작하지 않음
-            self.assertEqual(got, [1])
+        """소개 화면에서는 서버 판이 열리지 않고, Enter 로 넘기면 began 한 번과 함께 판이 시작됨 (보통 길)"""
+        win = self.window()
+        win.open_arcade()
+        self.idle()
+        aw = win.arcade_win
+        v = aw.view_for(GID)
+        v.today = lambda: DAY
+        aw.arcade.begin = mock.Mock()
+        got = []
+        v.began.connect(lambda: got.append(1))
+        aw.play(GID, rng=random.Random(1))
+        v.timer.stop()
+        self.assertEqual(aw.page_name(), "game")
+        self.assertTrue(v.intro)
+        self.assertFalse(v.running)
+        v.art.load_all()
+        v.advance(0.01)
+        aw.arcade.begin.assert_not_called()
+        QTest.keyClick(v.field, Qt.Key_Return)
+        v.timer.stop()
+        self.assertEqual(got, [1])
+        self.assertTrue(v.running)
+        self.assertFalse(v.intro)
+        self.assertEqual(v.world.field.day, DAY)
+        aw.arcade.begin.assert_called_once_with(GID)
+        QTest.keyClick(v.field, Qt.Key_Return)          # 판 중의 Enter 는 다시 시작하지 않음
+        self.assertEqual(got, [1])
 
     def test_debug_run_never_calls_the_server_to_begin(self):
-        """공개 전(GAMES 에 없음) 디버그 길에서는 서버 판을 열지 않음 (모르는 게임이라 서버가 받지 않음)"""
+        """공개 전(GAMES 에 없음) 게임을 디버그 길로 열면 서버 판을 열지 않음 (모르는 게임이라 서버가 받지 않음).
+        낮의 들판은 공개했으므로 DEBUG_GAMES 와 GAME_BY_ID 를 시험이 공개 전처럼 바꿔 끼움"""
         win = self.window()
         win.debug = True
         win.open_arcade()
         self.idle()
         aw = win.arcade_win
         aw.arcade.begin = mock.Mock()
-        aw.play_debug(GID, rng=random.Random(1))
-        v = aw.view
-        v.timer.stop()
-        v.art.load_all()
-        v.advance(0.01)
-        QTest.keyClick(v.field, Qt.Key_Space)
-        v.timer.stop()
-        self.assertTrue(v.running)
-        aw.arcade.begin.assert_not_called()
+        with mock.patch.dict(AW.GAME_BY_ID), mock.patch.object(AW, "DEBUG_GAMES", (GID,)):
+            AW.GAME_BY_ID.pop(GID)
+            aw.play_debug(GID, rng=random.Random(1))
+            v = aw.view
+            v.timer.stop()
+            v.art.load_all()
+            v.advance(0.01)
+            QTest.keyClick(v.field, Qt.Key_Space)
+            v.timer.stop()
+            self.assertTrue(v.running)
+            aw.arcade.begin.assert_not_called()
+
+    def test_result_screen_shows_game_name_and_list_card(self):
+        """공개한 게임이라 결과 화면 제목이 게임 이름이고, 오락실 맵의 말풍선에도 이름·조작·설명이 보임"""
+        _, aw, v = self.started()
+        v.finish()
+        self.idle()
+        self.assertEqual(aw.page_name(), "result")
+        self.assertIn("낮의 들판 지키기", texts(aw))
+        aw.show_list()
+        self.idle()
+        aw.pick(GID)
+        self.idle()
+        t = texts(aw)
+        self.assertIn("낮의 들판 지키기", t)
+        self.assertIn("키보드", t)
+        self.assertIn(AW.GAME_BY_ID[GID]["desc"], t)
 
     def test_retry_skips_intro_same_day(self):
         _, aw, v = self.started()
@@ -281,7 +299,7 @@ class FlowTest(DayFieldUICase):
         self.assertEqual(aw.page_name(), "list")
         self.assertFalse(v.running)
         self.assertFalse(v.timer.isActive())
-        aw.play_debug(GID, rng=random.Random(2))           # 같은 날이라 소개 없이 바로 판
+        aw.play(GID, rng=random.Random(2))           # 같은 날이라 소개 없이 바로 판
         v.timer.stop()
         self.assertTrue(v.running)
         aw.confirm = mock.Mock(return_value=False)
@@ -405,7 +423,7 @@ class StepTest(DayFieldUICase):
         v.field.grab()
 
         def run(low):
-            aw.play_debug(GID, rng=random.Random(7))       # 같은 날이라 소개 없이 바로 판
+            aw.play(GID, rng=random.Random(7))       # 같은 날이라 소개 없이 바로 판
             u = aw.view
             u.timer.stop()
             self.assertTrue(u.running)
@@ -599,22 +617,39 @@ class SizeTest(DayFieldUICase):
 
 
 class DebugTest(DayFieldUICase):
-    def test_play_debug_only_in_debug(self):
+    def test_published_game_is_not_debug_only(self):
+        """공개한 뒤에는 DEBUG_GAMES 가 비어 있고, 디버그 모드가 아니어도 보통 길로 열림"""
+        self.assertEqual(AW.DEBUG_GAMES, ())
         win = self.window()
         self.assertFalse(win.debug)
         win.open_arcade()
         self.idle()
         aw = win.arcade_win
-        aw.play_debug(GID)
+        aw.play_debug(GID)                                  # 비어 있으니 아무 일 없음
         self.assertEqual(aw.page_name(), "list")
-        self.assertNotIn(GID, aw.views)
-        aw.play(GID)                                        # 목록에 없는 게임은 보통 길로도 열리지 않음
-        self.assertEqual(aw.page_name(), "list")
-        win.debug = True
-        aw.play_debug(GID, rng=random.Random(1))
+        aw.play(GID, rng=random.Random(1))
         self.assertEqual(aw.page_name(), "game")
-        self.assertIs(aw.view, aw.views[GID])
         aw.view.timer.stop()
+
+    def test_play_debug_only_in_debug(self):
+        """DEBUG_GAMES 의 공개 전 게임(시험이 낮의 들판으로 바꿔 끼움)은 디버그 모드에서만 열림"""
+        win = self.window()
+        self.assertFalse(win.debug)
+        win.open_arcade()
+        self.idle()
+        aw = win.arcade_win
+        with mock.patch.dict(AW.GAME_BY_ID), mock.patch.object(AW, "DEBUG_GAMES", (GID,)):
+            AW.GAME_BY_ID.pop(GID)
+            aw.play_debug(GID)
+            self.assertEqual(aw.page_name(), "list")
+            self.assertNotIn(GID, aw.views)
+            aw.play(GID)                                    # 목록에 없는 게임은 보통 길로도 열리지 않음
+            self.assertEqual(aw.page_name(), "list")
+            win.debug = True
+            aw.play_debug(GID, rng=random.Random(1))
+            self.assertEqual(aw.page_name(), "game")
+            self.assertIs(aw.view, aw.views[GID])
+            aw.view.timer.stop()
 
     def test_debug_window_button(self):
         win = self.window()

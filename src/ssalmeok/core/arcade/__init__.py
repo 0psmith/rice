@@ -1,5 +1,5 @@
 """쌀먹 - 미니게임 오락실 (Qt 없음). 게임 목록, 서버 설정 정리, 주간 보상 계산이 여기 있습니다.
-게임 하나의 규칙은 같은 폴더의 파일(word_rain.py, whack.py, night_farm/)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
+게임 하나의 규칙은 같은 폴더의 파일(word_rain.py, whack.py, night_farm/, day_field/)에 있고, 이 파일은 그 파일들을 import 하지 않습니다.
 
 하루는 한국 시간(KST, UTC+9) 자정에, 주는 한국 시간 월요일 0시에 바뀝니다(kst_day, week_end).
 판마다 주던 보석과 하루 상한은 없앴습니다(이슈 #162: 일일 퀘스트 '오락실 3회 완료'가 대신함). 주간 1~3등 보상(우편)만 남았습니다."""
@@ -18,6 +18,9 @@ GAMES = [
     {"id": "night_farm", "name": "밤의 농장 지키기",
      "desc": "밤마다 몰려오는 해충을 볍씨 산탄총으로 막아요. 맵과 규칙은 날마다 바뀌고, 웨이브가 끝날 때마다 강화를 하나 골라요. 20웨이브를 버티면 새벽이 와요.",
      "icon": "arcade/night_farm/icon.png", "slot": 4, "input": "both"},
+    {"id": "day_field", "name": "낮의 들판 지키기",
+     "desc": "키보드만으로 즐겨요. 방향키로 움직이면 공격은 저절로 나가고, 레벨이 오를 때마다 강화를 하나 골라요. 몰려오는 해충을 10분 동안 버티면 클리어예요.",
+     "icon": "arcade/day_field/icon.png", "slot": 0, "input": "keyboard"},
 ]
 # slot: 오락실 맵의 게임기 자리 (view/arcade_map.py 의 SLOTS 번호, 겹치지 않음. 게임기 그림은 resources/arcade/<id>/cabinet.png)
 # input: 말풍선에 보일 조작 ("keyboard" / "mouse" / "both", 글자는 view/arcade_map.py 의 INPUT_TEXT)
