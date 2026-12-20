@@ -1,16 +1,19 @@
 """오락실 소리: 소리 목록, 게임 일 -> 소리, 화면 -> 배경음악, 같은 소리 쿨다운 (Qt 없음, 설계 docs/plans/2026-12-21-오락실-소리.md)
 
 소리 파일은 resources/sounds/<id>.wav (scripts/sound/make_sounds.py 가 합성). 재생은 platform/sound.py, 켜고 끄기와 흐름은 ui/sound.py.
-설정(모두 컴퓨터마다): arcade_sound(소리 켜짐, 기본 꺼짐 = 음소거), arcade_sfx_volume·arcade_music_volume(0~100 %, 기본 100).
+설정(모두 컴퓨터마다): arcade_sound(소리 켜짐, 기본 꺼짐 = 음소거), arcade_sfx_volume·arcade_music_volume(0~100 %, 기본 50).
+크기 %는 dB 로 고르게 나눕니다(gain_of: 100% = 파일 그대로, 50% = -20 dB, 10% = -36 dB, 0% = 무음). 합성한 파일이 최대치 가까이라
+그대로는 너무 커서(효과음 400ms RMS 약 -9 dBFS, 게임 믹스 권고 -24 LUFS 보다 10~15 dB 큼) 기본은 50% 입니다(주인 확인 2026-12-21).
 설정 창 '소리' 탭의 음소거 스위치는 arcade_sound 를 뒤집어 보이고, 오락실 맵의 스피커 버튼도 같은 값을 바꿈."""
 
 KEY = "arcade_sound"
 SFX_VOL_KEY = "arcade_sfx_volume"
 MUSIC_VOL_KEY = "arcade_music_volume"
 VOLUME_KEYS = (SFX_VOL_KEY, MUSIC_VOL_KEY)
-VOL_DEFAULT = 100
+VOL_DEFAULT = 50
 VOL_MAX = 100
 VOL_STEP = 10
+VOL_RANGE_DB = 40       # 1% ~ 100% 가 덮는 dB 범위 (100% = 0 dB, 0% 는 무음)
 
 TAB_SECTION = "오락실"
 MUTE_NAME = "음소거"
@@ -40,6 +43,14 @@ def volume_text(v):
     return f"{int(v)}%"
 
 
+def gain_of(pct):
+    """크기 % -> 파일에 곱할 진폭 배수. 사람 귀는 dB 로 느끼므로 칸마다 같은 dB 만큼 (100 -> 1, 50 -> 0.1, 0 -> 0)"""
+    pct = max(0.0, min(float(VOL_MAX), float(pct)))
+    if pct <= 0:
+        return 0.0
+    return 10 ** ((pct - VOL_MAX) / VOL_MAX * VOL_RANGE_DB / 20)
+
+
 # 효과음 id -> (쿨다운 초, 동시에 낼 수). 쿨다운 안에 같은 소리를 또 부르면 내지 않음 (한 프레임에 적 50마리가 맞아도 한 번)
 SFX = {
     # 맵·공통
@@ -57,8 +68,9 @@ SFX = {
     "df_stage": (0.5, 1), "df_surge": (0.5, 1), "df_dusk": (0.5, 1),
 }
 
-# 배경음악 id -> 크기(0~1). 반복해서 냄
-MUSIC = {"bgm_map": 0.35, "bgm_word_rain": 0.3, "bgm_whack": 0.3, "bgm_night_farm": 0.3, "bgm_day_field": 0.3}
+# 배경음악 id -> 크기(0~1, 파일에 곱함, gain_of(설정 %)를 또 곱함). 반복해서 냄.
+# 곡 파일(400ms RMS 약 -17 dBFS)이 효과음(약 -9)보다 작게 합성돼 있어 1 이면 기본 50%에서 효과음보다 10 dB 쯤 아래
+MUSIC = {"bgm_map": 1.0, "bgm_word_rain": 0.86, "bgm_whack": 0.86, "bgm_night_farm": 0.86, "bgm_day_field": 0.86}
 
 ALL = tuple(SFX) + tuple(MUSIC)
 

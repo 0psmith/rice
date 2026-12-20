@@ -200,7 +200,7 @@ view/                    화면에 보일 줄·글자 계산 (Qt 없음): shop, 
                          tray(닫기(X)를 누르면 트레이로: 설정 close_to_tray, 닫을 때 할 일 close_action, 묻는 상자·스위치 글자),
                          sound(오락실 소리: 소리 목록 SFX·MUSIC과 쿨다운 Gate, 게임 일 -> 효과음 event_sounds, 화면 -> 배경음악 music_for, 새 최고 기록 new_best, 설정 arcade_sound·크기 volume_of와 소리 탭 글자)
 platform/                운영체제 API: keys, single_instance, log, autostart, elevation, pointer(오락실 1인칭 게임의 커서 읽기·가두기),
-                         sound(오락실 소리 재생: Windows MCI(winmm)를 소리 전용 스레드 ThreadedPlayer 에서(효과음 크기는 크기를 곱한 사본 scaled_wav), macOS NSSound, 화면 없는 실행은 NullPlayer) (Windows 기준, 아래 "운영체제 API")
+                         sound(오락실 소리 재생: Windows MCI(winmm)를 소리 전용 스레드 ThreadedPlayer 에서(크기는 효과음·배경음악 모두 크기를 곱한 사본 scaled_wav, 배경음악은 크기를 바꾸면 그 자리부터 이어 틂), macOS NSSound, 화면 없는 실행은 NullPlayer) (Windows 기준, 아래 "운영체제 API")
   mac/                   macOS 전용: events(순수), keys, permission, single, launch_agent, windows, pointer(오락실 1인칭 게임의 마우스 잡기)
 ui/                      Qt 화면
   controller.py          모든 동작의 입구, 바뀜 알림 changed(kinds)
@@ -217,9 +217,9 @@ ui/                      Qt 화면
                          도전과제 보상 물건(이슈 #224, 설계 `docs/plans/2026-12-13-도전과제-물건-보상.md`)은 `quest_bonus(…, items)` → `Game.mail_bonus` → `Game.grant`(우편과 같은 길).
                          서버가 세는 1회성 과제(대표 동물·작물, 테두리, 첫 친구, 친구 농장 구경: `SERVER_KINDS`)는 `quest_state.progress`로 받고, 그 일을 한 창이 `poke(ctl)`로 곧 다시 읽게 함
   realtime.py            RealtimeBridge: RealtimeClient 콜백을 화면 스레드 Qt 시그널로 (live.py 의 LiveLink 가 하나 만듦)
-  sound.py               ArcadeSound (ensure(ctl)): 오락실 소리 흐름(이슈 #299, 설계 `docs/plans/2026-12-21-오락실-소리.md`). 설정 `arcade_sound`(기본 꺼짐 = 음소거)·`arcade_sfx_volume`·`arcade_music_volume`(%)
+  sound.py               ArcadeSound (ensure(ctl)): 오락실 소리 흐름(이슈 #299, 설계 `docs/plans/2026-12-21-오락실-소리.md`). 설정 `arcade_sound`(기본 꺼짐 = 음소거)·`arcade_sfx_volume`·`arcade_music_volume`(%, 기본 50, dB 곡선 `view/sound.py`의 `gain_of`: 50% = -20 dB)
                          (모두 컴퓨터마다 `NOT_EXPORTED`·`KEEP_ON_IMPORT`. 오락실 맵 오른쪽 위 스피커 버튼과 설정 > 소리 탭의 음소거 스위치가 같은 값, 크기 슬라이더는 `Controller.set_sound_volume`)를 따르고,
-                         끄면 곡을 멈추고 장치를 닫음. 효과음 sfx(쿨다운, 크기 0이면 없음), 배경음악 music(화면마다, 곡 크기 × 설정), sample·preview_music(설정 창 슬라이더),
+                         끄면 곡을 멈추고 장치를 닫음. 효과음 sfx(쿨다운, 크기 0이면 없음), 배경음악 music(화면마다, 곡 크기 × gain_of(설정)), sample·preview_music(설정 창 슬라이더),
                          hold(까닭 game·window), 판 시작 때 prepare. 게임 화면은 `view.sound`로 도우미 sfx·events·hold 를 부름(없으면 조용히)
   gc_guard.py            GuiGc: 자동 순환 GC 를 끄고 화면 스레드 타이머로 모음 (app.py·tests/test_window.py 가 켬, 이슈 #120)
   live.py                LiveLink (ctl.online.live): 실시간 초인종. 앱에 연결 하나, 'policy'·'user:<id>' 채널, 역할별 구독, Presence, 토큰 갱신, 빨리 닫기. Bell(알림 모으기)

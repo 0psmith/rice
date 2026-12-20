@@ -8,12 +8,18 @@ from ssalmeok.platform import sound as P
 
 
 class FakeSend:
-    def __init__(self, fail=()):
+    """send(명령) -> 오류 코드, query(명령) -> 답 글자 (answers 에서, 없으면 '')"""
+    def __init__(self, fail=(), answers=None):
         self.cmds, self.fail = [], tuple(fail)
+        self.answers = dict(answers or {})
 
     def __call__(self, cmd):
         self.cmds.append(cmd)
         return 263 if any(f in cmd for f in self.fail) else 0
+
+    def query(self, cmd):
+        self.cmds.append(cmd)
+        return self.answers.get(cmd, "")
 
 
 def quiet():
@@ -33,15 +39,19 @@ class MciTest(unittest.TestCase):
         p.open("df_kill", "x.wav", voices=2)         # 이미 열었으면 다시 열지 않음
         self.assertEqual(len(s.cmds), 3)
 
-    def test_music_loops_with_volume(self):
+    def test_music_loops_at_full_level(self):
+        """크기 1 이면 원본 파일 그대로, setaudio 는 쓰지 않음 (0~1000 이 진폭인지 dB 인지 문서에 없음)"""
         s = FakeSend()
-        p = P.MciPlayer(send=s)
+        p = P.MciPlayer(send=s, query=s.query)
         p.open("bgm_map", "m.wav", voices=3, loop=True)
-        p.loop("bgm_map", 0.35)
+        self.assertEqual(s.cmds, [])                    # 배경음악은 크기를 알 때(loop) 엶
+        self.assertTrue(p.opened("bgm_map"))
+        p.loop("bgm_map", 1.0)
         p.pause("bgm_map"); p.resume("bgm_map"); p.stop("bgm_map")
-        self.assertEqual(s.cmds, ['open "m.wav" type mpegvideo alias ss_bgm_map_0', "setaudio ss_bgm_map_0 volume to 350",
+        self.assertEqual(s.cmds, ['open "m.wav" type mpegvideo alias ss_bgm_map_0',
                                   "play ss_bgm_map_0 from 0 repeat", "pause ss_bgm_map_0", "resume ss_bgm_map_0",
                                   "stop ss_bgm_map_0"])
+        self.assertFalse(any("setaudio" in c for c in s.cmds))
 
     def test_failed_open_is_skipped_once(self):
         s = FakeSend(fail=("open",))
@@ -63,7 +73,7 @@ class MciTest(unittest.TestCase):
         p.open("bgm", "b.wav", loop=True)
         s.cmds.clear()
         p.close()
-        self.assertEqual(sorted(s.cmds), ["close ss_a_0", "close ss_a_1", "close ss_bgm_0"])
+        self.assertEqual(sorted(s.cmds), ["close ss_a_0", "close ss_a_1"])     # 틀지 않은 배경음악은 열지도 않았음
         self.assertFalse(p.opened("a"))
 
     def test_send_raising_is_an_error(self):
@@ -212,13 +222,124 @@ class ScaledWavTest(unittest.TestCase):
         self.assertIn("close ss_hit_0", s.cmds)
         self.assertNotIn("close ss_bgm_0", s.cmds)
         p.open("hit", src, 1)
-        self.assertIn("hit_50.wav", s.cmds[-1])
-        p.volume("bgm", 0.25)
-        self.assertEqual(s.cmds[-1], "setaudio ss_bgm_0 volume to 250")
+        self.assertIn("hit_5000.wav", s.cmds[-1])
         n = len(s.cmds)
         p.sfx_volume(0.5)                                           # 같은 값이면 아무것도 안 함
         self.assertEqual(len(s.cmds), n)
         self.assertTrue(p.opened("hit"))
+
+    def player(self, answers=None):
+        import os
+        s = FakeSend(answers=answers)
+        return s, P.MciPlayer(send=s, query=s.query, cache=os.path.join(self.tmp.name, "c"))
+
+    def test_music_level_is_a_scaled_copy(self):
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player()
+        p.open("bgm", src, loop=True)
+        p.loop("bgm", 0.25)
+        opened = s.cmds[0]
+        self.assertIn("bgm_2500.wav", opened)
+        self.assertIn("type mpegvideo alias ss_bgm_0", opened)
+        self.assertEqual(s.cmds[1], "play ss_bgm_0 from 0 repeat")
+        path = opened.split('"')[1]
+        self.assertEqual(self.read(path), [250] * 10)
+
+    def test_music_volume_change_resumes_where_it_was(self):
+        """크기를 바꾸면 새 사본으로 다시 열고 같은 자리부터 이어 틂 (repeat 는 끝에서 곡 처음으로 돌아감)"""
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player({"status ss_bgm_0 position": "5123"})
+        p.open("bgm", src, loop=True)
+        p.loop("bgm", 0.5)
+        s.cmds.clear()
+        p.volume("bgm", 0.2)
+        self.assertEqual(s.cmds[:2], ["status ss_bgm_0 position", "close ss_bgm_0"])
+        self.assertIn("bgm_2000.wav", s.cmds[2])
+        self.assertEqual(s.cmds[3:], ["play ss_bgm_0 from 5123 repeat"])
+        s.cmds.clear()
+        p.volume("bgm", 0.2)                                        # 같은 크기면 아무것도 안 함
+        self.assertEqual(s.cmds, [])
+
+    def test_unknown_position_restarts_the_song(self):
+        """위치를 못 읽어도 곡은 멈추지 않음 (처음부터)"""
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player()
+        p.open("bgm", src, loop=True)
+        p.loop("bgm", 0.5)
+        p.volume("bgm", 0.2)
+        self.assertEqual(s.cmds[-1], "play ss_bgm_0 from 0 repeat")
+
+    def test_music_volume_change_while_paused_stays_paused(self):
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player({"status ss_bgm_0 position": "800"})
+        p.open("bgm", src, loop=True)
+        p.loop("bgm", 0.5)
+        p.pause("bgm")
+        s.cmds.clear()
+        p.volume("bgm", 0.3)
+        self.assertEqual(s.cmds[-2:], ["play ss_bgm_0 from 800 repeat", "pause ss_bgm_0"])
+        s.cmds.clear()
+        p.resume("bgm")
+        self.assertEqual(s.cmds, ["resume ss_bgm_0"])
+
+    def test_music_volume_change_while_stopped_only_reopens(self):
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player({"status ss_bgm_0 position": "0"})
+        p.open("bgm", src, loop=True)
+        p.loop("bgm", 0.5)
+        p.stop("bgm")
+        s.cmds.clear()
+        p.volume("bgm", 0.3)
+        self.assertFalse(any(c.startswith(("play", "status")) for c in s.cmds))
+        s.cmds.clear()
+        p.loop("bgm", 0.3)                                          # 그 크기로 이미 열려 있으면 다시 열지 않음
+        self.assertEqual(s.cmds, ["play ss_bgm_0 from 0 repeat"])
+
+    def test_music_volume_before_loop_is_remembered(self):
+        src = self.write("bgm.wav", [1000] * 10)
+        s, p = self.player()
+        p.open("bgm", src, loop=True)
+        p.volume("bgm", 0.4)                                        # 아직 틀지 않음: 열지도 않음
+        self.assertEqual(s.cmds, [])
+        p.close()
+        self.assertEqual(s.cmds, [])
+
+    def test_music_copies_keep_one_per_song(self):
+        """배경음악 사본은 곡마다 하나만 남김 (곡이 커서 크기마다 쌓이면 임시 폴더가 큼)"""
+        import os
+        src = self.write("bgm.wav", [1000] * 10)
+        out = os.path.join(self.tmp.name, "cache")
+        a = P.scaled_wav(src, 0.5, out, keep_one=True)
+        b = P.scaled_wav(src, 0.3, out, keep_one=True)
+        self.assertFalse(os.path.exists(a))
+        self.assertTrue(os.path.exists(b))
+        other = self.write("bgm2.wav", [1000] * 10)
+        c = P.scaled_wav(other, 0.5, out, keep_one=True)            # 이름이 비슷한 다른 곡은 지우지 않음
+        self.assertTrue(os.path.exists(b) and os.path.exists(c))
+
+    def test_small_gains_get_their_own_copy(self):
+        """dB 곡선의 아래쪽(-36 dB = 0.0158)도 칸마다 다른 사본 (0.01 단위로 뭉개지 않음)"""
+        import os
+        src = self.write("a.wav", [10000] * 4)
+        out = os.path.join(self.tmp.name, "cache")
+        lo, hi = P.scaled_wav(src, 0.0158, out), P.scaled_wav(src, 0.0251, out)
+        self.assertNotEqual(lo, hi)
+        self.assertEqual(self.read(lo), [158] * 4)
+
+    def test_threaded_volume_keeps_only_the_latest(self):
+        """슬라이더를 끄는 동안 쌓인 크기 바꾸기는 마지막 것만 (사본을 만드는 데 시간이 걸림)"""
+        rec = Recorder()
+        gate = __import__("threading").Event()
+        p = P.ThreadedPlayer(lambda: (gate.wait(2), rec)[1])
+        for v in (0.1, 0.2, 0.3):
+            p.volume("bgm", v)
+        p.volume("other", 0.5)
+        gate.set()
+        self.assertTrue(p.wait())
+        self.assertEqual(rec.calls, [("volume", "bgm", 0.3), ("volume", "other", 0.5)])
+        p.volume("bgm", 0.4)
+        self.assertTrue(p.wait())
+        self.assertEqual(rec.calls[-1], ("volume", "bgm", 0.4))
 
     def test_threaded_sfx_volume_forgets_sfx(self):
         rec = Recorder()

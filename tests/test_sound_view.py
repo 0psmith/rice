@@ -127,3 +127,26 @@ class VolumeTest(unittest.TestCase):
         self.assertEqual(S.volume_text(70), "70%")
         self.assertEqual(S.VOLUME_KEYS, (S.SFX_VOL_KEY, S.MUSIC_VOL_KEY))
         self.assertEqual(S.clean_volume(105), 100)
+
+    def test_gain_curve_is_decibels(self):
+        """슬라이더 % -> 진폭 배수: 0 은 무음, 100 은 그대로, 그 사이는 dB 로 고르게 (VOL_RANGE_DB 40: 50% = -20 dB)"""
+        self.assertEqual(S.gain_of(0), 0.0)
+        self.assertEqual(S.gain_of(100), 1.0)
+        self.assertAlmostEqual(S.gain_of(50), 0.1)
+        self.assertAlmostEqual(S.gain_of(10), 10 ** (-36 / 20))
+        steps = [S.gain_of(v) for v in range(0, 101, S.VOL_STEP)]
+        self.assertEqual(steps, sorted(set(steps)))                         # 칸마다 커짐
+        ratios = [b / a for a, b in zip(steps[1:], steps[2:])]
+        for r in ratios:
+            self.assertAlmostEqual(r, ratios[0])                            # 칸마다 같은 dB 만큼
+        self.assertEqual(S.gain_of(-3), 0.0)
+        self.assertEqual(S.gain_of(140), 1.0)
+
+    def test_default_is_half(self):
+        """기본 50% (= -20 dB). 합성한 파일이 최대치 가까이라 100% 는 너무 큼 (주인 확인 2026-12-21)"""
+        self.assertEqual(S.VOL_DEFAULT, 50)
+
+    def test_music_levels(self):
+        """곡마다 크기는 가장 큰 곡이 1 (파일 크기에 곱함, 1 을 넘으면 깨짐)"""
+        self.assertEqual(max(S.MUSIC.values()), 1.0)
+        self.assertTrue(all(0 < v <= 1 for v in S.MUSIC.values()))

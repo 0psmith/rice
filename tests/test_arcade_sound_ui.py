@@ -77,14 +77,14 @@ class ButtonTest(SoundCase):
         sfx.setValue(40)                                        # 방향키·누름처럼 끌지 않고 바꿈 -> 바로 저장
         APP.processEvents()
         self.assertEqual(win.ctl.settings[V.SFX_VOL_KEY], 40)
-        self.assertIn(("sfx_volume", 0.4), self.player.calls)
+        self.assertIn(("sfx_volume", V.gain_of(40)), self.player.calls)
         self.assertEqual(calls(self.player, "play")[-1], "ui_start")
         aw.show()
         APP.processEvents()
-        sw.volume_sliders[V.MUSIC_VOL_KEY].setValue(50)
+        sw.volume_sliders[V.MUSIC_VOL_KEY].setValue(70)
         APP.processEvents()
-        self.assertEqual(win.ctl.settings[V.MUSIC_VOL_KEY], 50)
-        self.assertEqual(self.player.calls[-1], ("volume", "bgm_map", V.MUSIC["bgm_map"] * 50 / 100))
+        self.assertEqual(win.ctl.settings[V.MUSIC_VOL_KEY], 70)
+        self.assertEqual(self.player.calls[-1], ("volume", "bgm_map", V.MUSIC["bgm_map"] * V.gain_of(70)))
 
     def test_sound_tab_listed(self):
         self.assertIn("소리", SETTINGS_TABS)

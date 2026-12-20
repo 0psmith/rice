@@ -10,7 +10,7 @@ from ssalmeok.core.farm import new_farm
 from ssalmeok.core.game import Game
 from ssalmeok.ui import sound as S
 from ssalmeok.ui.controller import Controller
-from ssalmeok.view.sound import KEY, MUSIC, MUSIC_VOL_KEY, SFX_VOL_KEY
+from ssalmeok.view.sound import KEY, MUSIC, MUSIC_VOL_KEY, SFX_VOL_KEY, VOL_DEFAULT, gain_of
 
 app = QApplication.instance() or QApplication([])
 
@@ -70,7 +70,7 @@ class SfxTest(unittest.TestCase):
     def test_sfx_opens_lazily_and_plays(self):
         _, snd, p, _ = make()
         snd.sfx("df_gem")
-        self.assertEqual(p.calls, [("open", "df_gem", 3, False), ("play", "df_gem")])
+        self.assertEqual(p.calls, [("sfx_volume", gain_of(VOL_DEFAULT)), ("open", "df_gem", 3, False), ("play", "df_gem")])
 
     def test_cooldown_and_held(self):
         _, snd, p, clock = make()
@@ -116,8 +116,8 @@ class MusicTest(unittest.TestCase):
         snd.music("bgm_whack")
         snd.music(None)
         self.assertEqual([c for c in p.calls if c[0] != "open"],
-                         [("loop", "bgm_map", MUSIC["bgm_map"]), ("stop", "bgm_map"),
-                          ("loop", "bgm_whack", MUSIC["bgm_whack"]), ("stop", "bgm_whack")])
+                         [("loop", "bgm_map", MUSIC["bgm_map"] * gain_of(VOL_DEFAULT)), ("stop", "bgm_map"),
+                          ("loop", "bgm_whack", MUSIC["bgm_whack"] * gain_of(VOL_DEFAULT)), ("stop", "bgm_whack")])
         self.assertIn(("open", "bgm_map", 1, True), p.calls)
 
     def test_hold_pauses_and_resumes(self):
@@ -142,7 +142,7 @@ class MusicTest(unittest.TestCase):
         ctl.set_switch(KEY, False)               # 설정이 바뀌면 저절로 따름
         self.assertEqual(p.calls[-2:], [("stop", "bgm_map"), ("close",)])
         ctl.set_switch(KEY, True)
-        self.assertEqual(p.calls[-1], ("loop", "bgm_map", MUSIC["bgm_map"]))
+        self.assertEqual([c for c in p.calls if c[0] == "loop"][-1], ("loop", "bgm_map", MUSIC["bgm_map"] * gain_of(VOL_DEFAULT)))
         self.assertTrue(p.opened("bgm_map"))
 
     def test_close_forgets_track(self):
@@ -185,9 +185,9 @@ class VolumeTest(unittest.TestCase):
         ctl, snd, p, _ = make()
         ctl.settings[SFX_VOL_KEY] = 40
         snd.sfx("ui_pick")
-        self.assertEqual(p.calls[:2], [("sfx_volume", 0.4), ("open", "ui_pick", 1, False)])
+        self.assertEqual(p.calls[:2], [("sfx_volume", gain_of(40)), ("open", "ui_pick", 1, False)])
         snd.sfx("ui_start")
-        self.assertEqual(names(p, "sfx_volume"), [0.4])           # 같은 크기면 다시 알리지 않음
+        self.assertEqual(names(p, "sfx_volume"), [gain_of(40)])           # 같은 크기면 다시 알리지 않음
 
     def test_zero_sfx_is_silent(self):
         ctl, snd, p, _ = make()
@@ -199,20 +199,20 @@ class VolumeTest(unittest.TestCase):
         ctl, snd, p, _ = make()
         ctl.settings[MUSIC_VOL_KEY] = 50
         snd.music("bgm_map")
-        self.assertEqual(p.calls[-1], ("loop", "bgm_map", MUSIC["bgm_map"] * 50 / 100))
+        self.assertEqual(p.calls[-1], ("loop", "bgm_map", MUSIC["bgm_map"] * gain_of(50)))
         ctl.set_sound_volume(MUSIC_VOL_KEY, 100)
         self.assertEqual(p.calls[-1], ("volume", "bgm_map", MUSIC["bgm_map"]))
         ctl.set_sound_volume(SFX_VOL_KEY, 30)
-        self.assertEqual(p.calls[-1], ("sfx_volume", 0.3))
+        self.assertEqual(p.calls[-1], ("sfx_volume", gain_of(30)))
 
     def test_music_preview_while_dragging(self):
         ctl, snd, p, _ = make()
         snd.music("bgm_map")
         snd.preview_music(20)
-        self.assertEqual(p.calls[-1], ("volume", "bgm_map", MUSIC["bgm_map"] * 20 / 100))
+        self.assertEqual(p.calls[-1], ("volume", "bgm_map", MUSIC["bgm_map"] * gain_of(20)))
         self.assertNotIn(MUSIC_VOL_KEY, ctl.settings)              # 끄는 동안은 저장하지 않음
-        snd.preview_music(None)                                    # 끄다 말면 저장한 값으로
-        self.assertEqual(p.calls[-1], ("volume", "bgm_map", MUSIC["bgm_map"]))
+        snd.preview_music(None)                                    # 끄다 말면 저장한 값으로 (기본 50%)
+        self.assertEqual(p.calls[-1], ("volume", "bgm_map", MUSIC["bgm_map"] * gain_of(50)))
 
     def test_sample_ignores_window_hold(self):
         """설정 창에서 크기를 바꾸면 오락실 창이 숨어 있어도 한 번 들려 줌 (음소거면 없음)"""

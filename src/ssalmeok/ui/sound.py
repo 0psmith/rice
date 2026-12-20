@@ -7,7 +7,8 @@ ArcadeSound 하나가 ctl 에 붙어(ensure) 설정 arcade_sound 를 따릅니�
 - music(id 또는 None): 지금 화면의 곡. 같은 곡이면 그대로 둠
 - hold(True/False, 까닭): 판을 멈춤("game")·창이 숨음("window") -> 곡을 잠시 멈추고 효과음을 내지 않음. 까닭이 모두 풀려야 다시 냄
 - prepare(게임 id): 판을 시작할 때 그 게임 효과음을 미리 열어 둠 (판 중에 여는 시간이 없게)
-- 크기: 설정 arcade_sfx_volume·arcade_music_volume(%)을 따름. 효과음 0%면 내지 않음, 배경음악은 곡마다 크기(MUSIC) × 설정.
+- 크기: 설정 arcade_sfx_volume·arcade_music_volume(%)을 따름. %는 dB 곡선 gain_of 로 진폭 배수가 됨.
+  효과음 0%면 내지 않음, 배경음악은 곡마다 크기(MUSIC) × gain_of(설정).
   sample(): 설정 창에서 효과음 크기를 바꾸면 한 번 들려 줌, preview_music(%): 슬라이더를 끄는 동안 곡 크기만 바꿔 봄
 - close(): 오락실 창을 닫음 -> 곡을 잊고 장치를 닫음"""
 import time
@@ -17,7 +18,7 @@ from PySide6.QtGui import QGuiApplication
 
 from ssalmeok.paths import resource_path
 from ssalmeok.platform.sound import make_player
-from ssalmeok.view.sound import KEY, MUSIC, MUSIC_VOL_KEY, SFX, SFX_VOL_KEY, Gate, event_sounds, volume_of
+from ssalmeok.view.sound import KEY, MUSIC, MUSIC_VOL_KEY, SFX, SFX_VOL_KEY, Gate, event_sounds, gain_of, volume_of
 
 COMMON = ("ui_pick", "ui_start", "pause", "over", "best")
 PREFIX = {"word_rain": "wr_", "whack": "wh_", "night_farm": "nf_", "day_field": "df_"}
@@ -88,14 +89,17 @@ class ArcadeSound(QObject):
     def _volume(self, key):
         return volume_of(self.ctl.settings, key)
 
+    def _sfx_target(self):
+        return gain_of(self._volume(SFX_VOL_KEY))
+
     def _apply_sfx_gain(self):
-        gain = self._volume(SFX_VOL_KEY) / 100
+        gain = self._sfx_target()
         if gain != self.sfx_gain:
             self.sfx_gain = gain
             self.player.sfx_volume(gain)
 
     def _music_level(self, sid, pct):
-        return MUSIC[sid] * pct / 100
+        return MUSIC[sid] * gain_of(pct)
 
     def prepare(self, game):
         if not self.enabled():
@@ -174,7 +178,7 @@ class ArcadeSound(QObject):
             return
         if self.enabled():
             self._sync()
-            if self.sfx_gain != self._volume(SFX_VOL_KEY) / 100:
+            if self.sfx_gain != self._sfx_target():
                 self._apply_sfx_gain()
             self.preview_music(None)
         elif self._player is not None:
