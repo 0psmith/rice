@@ -160,6 +160,17 @@ class DrawTest(unittest.TestCase):
         p.end()
         self.assertEqual((w.x, w.y, w.hp, w.score, len(w.en), w.en[0].x), before)
 
+    def test_every_limit_boss_has_art(self):
+        """한계 보스는 세 종류가 돌아가며 나오므로, 오늘 보스가 아닌 종류도 그림이 있어야 보임."""
+        f = field()
+        art = sprites.Art(f, T.DEFAULT_PET)
+        while art.load_step() > 0:
+            pass
+        w = World(f, random.Random(1))
+        kinds = {w._boss_of(n)[0] for n in range(5)}
+        self.assertEqual(set(art.bosses), set(B.BOSS_IDS))
+        self.assertTrue(kinds <= set(art.bosses))
+
     def test_forget_releases_and_draw_survives(self):
         art = sprites.Art(field(), T.DEFAULT_PET)
         while art.load_step() > 0:
