@@ -128,6 +128,44 @@ class PlayTest(GardenUICase):
         self.assertFalse(v.paused)
         self.assertEqual(v.world.drops, 0)
 
+    def test_guide_follows_still_mouse_when_crop_shrinks(self):
+        """벽 옆에 마우스를 둔 채 큰 것 다음에 작은 것이 나와도 안내선·스페이스·클릭이 모두 같은 자리"""
+        _, _, v = self.started()
+        v.world.now, v.world.next = 4, 0            # 감 다음 블루베리
+        QTest.mouseMove(v.field, self.at(v, 3))
+        v.on_press(3)
+        self.assertEqual(v.world.now, 0)
+        self.assertEqual(v.world.clamp(v.aim), B.RADII[0])
+        self.run_for(v, 1.0)
+        self.key(v, QEvent.KeyPress, Qt.Key_Space)
+        self.assertEqual(v.world.drops, 2)
+        self.assertAlmostEqual(v.world.balls()[-1][1], B.RADII[0], delta=0.5)
+
+    def test_esc_pauses_then_resumes(self):
+        """Esc 두 번에 창이 닫혀 판을 잃지 않음 (밤의 농장·낮의 들판과 같음)"""
+        _, aw, v = self.started()
+        QTest.keyClick(v.field, Qt.Key_Escape)
+        self.assertTrue(v.paused)
+        QTest.keyClick(v.field, Qt.Key_Escape)
+        v.timer.stop()
+        self.assertFalse(v.paused)
+        self.assertTrue(v.running)
+        self.assertTrue(aw.isVisible())
+
+    def test_double_click_on_pause_only_resumes(self):
+        _, _, v = self.started()
+        now = [100.0]
+        v.clock = lambda: now[0]
+        v.pause()
+        v.on_press(100)
+        now[0] += 0.15
+        v.on_press(100)
+        v.timer.stop()
+        self.assertEqual((v.paused, v.world.drops), (False, 0))
+        now[0] += 0.5
+        v.on_press(100)
+        self.assertEqual(v.world.drops, 1)
+
     def test_long_frame_is_capped(self):
         _, _, v = self.started()
         n = [0]
@@ -219,6 +257,16 @@ class SizeTest(GardenUICase):
         self.assertTrue(v.paused)
         self.assertTrue(v.field.rect().contains(v.pause_btns.geometry()))
         self.assertFalse(v.field.grab().isNull())
+
+    def test_pause_buttons_below_text(self):
+        """멈춤 버튼이 안내 글을 가리지 않음 (작게·크게)"""
+        self.big()
+        _, _, v = self.started()
+        v.pause()
+        for on in (False, True):
+            v.set_big(on)
+            top, bh, sh = v.field.pause_text()
+            self.assertGreaterEqual(v.pause_btns.y(), (top + bh + 8 + sh) * v.field.k, on)
 
     def test_big_blocked_on_small_screen(self):
         self.big(False)

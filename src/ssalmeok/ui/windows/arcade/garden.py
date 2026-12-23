@@ -4,7 +4,7 @@
 - 맨 위: [‹ 나가기](quit_asked) · 점수 · 이번 주 최고. 마당(GardenField): 왼쪽은 텃밭, 오른쪽은 오늘의 규칙·다음 작물·합치는 순서.
 - 규칙은 화면 속도와 상관없이 늘 B.STEP(1/120초) 간격으로 돕니다. 지난 시간을 모았다가 그만큼 step 을 부르고,
   한 프레임은 B.MAX_FRAME 까지만 셉니다(잠깐 멈췄던 프레임에 한꺼번에 쏟아지지 않게).
-- 마우스를 움직이면 놓을 자리(aim)가 따라오고 왼쪽 클릭으로 놓습니다. ←/→ 는 누르고 있는 동안 움직이고 스페이스로 놓습니다
+- 마우스를 움직이면 놓을 자리(aim)가 따라오고 왼쪽 클릭으로 놓습니다. Esc 는 멈춤, 멈춘 뒤에는 이어 하기입니다. ←/→ 는 누르고 있는 동안 움직이고 스페이스로 놓습니다
   (꾹 눌러 생기는 반복은 놓기로 치지 않음). 멈춘 동안의 클릭은 이어 하기만 합니다.
 - 오늘의 텃밭은 시작할 때의 한국 날짜(서버 시각)로 정하고 판이 끝날 때까지 그대로입니다.
 - 그림은 resources/arcade/garden/ (만든 방법 docs/garden-art/). 작물은 판정 원 그대로의 크기로 굽고, 굴러가면 무늬만 돌고 빛은 늘 왼쪽 위에서 옵니다(baked).
@@ -44,6 +44,8 @@ MOVE_SPEED = 260.0              # ←/→ 를 누르는 동안 움직이는 빠�
 PAD = 9                         # 안내판 안쪽 여백
 TEXT_W = SIDE_W - 2 * PAD
 ORDER_COLS, ORDER_R, ORDER_ROW = 4, 14, 32      # 합치는 순서: 한 줄 수, 그림 반지름, 줄 높이
+PAUSE_GAP = 36                  # 멈춤 버튼이 마당 가운데에서 내려온 거리 (pause.py 와 같음)
+RESUME_GUARD = 0.3              # 눌러서 이어 한 뒤 이만큼은 누름을 놓기로 치지 않음 (더블클릭, 초)
 END_SECONDS = 1.2               # 넘친 모습을 보이는 시간
 POP_SECONDS = 0.8               # '+점수' 글자가 떠 있는 시간
 RING_SECONDS = 0.25             # 합쳐질 때 퍼지는 고리 시간
@@ -168,7 +170,7 @@ class GardenField(QWidget):
         self.view = view
         self.setObjectName("clear")
         self.setFixedSize(FIELD_W, FIELD_H)
-        self.setFocusPolicy(Qt.ClickFocus)          # 키보드를 받아 둠 (Esc 는 창이 멈춤으로)
+        self.setFocusPolicy(Qt.ClickFocus)          # 키보드를 받아 둠
         self.setMouseTracking(True)
         self.back = None            # 배경·텃밭 틀·안내판을 그려 둔 한 장
         self.back_key = None
@@ -398,14 +400,20 @@ class GardenField(QWidget):
         p.setPen(color)
         p.drawText(rect, Qt.AlignCenter, text)
 
+    def pause_text(self):
+        """멈춤 안내 두 줄의 (위 끝, 첫 줄 높이, 둘째 줄 높이). 배율을 곱하기 전 값"""
+        fid = self.view.font_id()
+        bh = QFontMetrics(qfont(font_spec(fid, 14, "bold"))).height()
+        sh = QFontMetrics(qfont(font_spec(fid, 10))).height()
+        return (FIELD_H - bh - sh - 8) / 2, bh, sh
+
     def paint_pause(self, p):
         """멈춤 화면: 텃밭을 가리고(멈춰 놓고 궁리하지 못하게) 안내. 버튼은 마당 가운데(PauseButtons)"""
         c = skin_colors(self.view.skin_id())
         p.fillRect(QRect(0, 0, FIELD_W, FIELD_H), QColor(c["BG"]))
         big = qfont(font_spec(self.view.font_id(), 14, "bold"))
         small = qfont(font_spec(self.view.font_id(), 10))
-        bh, sh = QFontMetrics(big).height(), QFontMetrics(small).height()
-        top = (FIELD_H - bh - sh - 8) / 2
+        top, bh, sh = self.pause_text()
         p.setFont(big)
         p.setPen(QColor(c["TEXT"]))
         p.drawText(QRectF(0, top, FIELD_W, bh), Qt.AlignCenter, "멈췄어요")
@@ -435,6 +443,7 @@ class GardenView(QWidget):
         self.fx = []                # 합쳐진 자리의 효과 [(x, y, 반지름, 점수 글, 연쇄 글, 지난 초)]
         self.big = False
         self.to_bake = []           # 아직 미리 굽지 않은 (종류, 각도 번호)
+        self.resumed = None         # 마당을 눌러 이어 한 때
         self.end_t = 0.0
         self.acc = 0.0
         self._last = None
@@ -512,7 +521,7 @@ class GardenView(QWidget):
             self.set_big(False)
 
     def place_pause(self):
-        self.pause_btns.area_h = self.field.height()
+        self.pause_btns.area_h = self.field.height() + 2 * PAUSE_GAP * (self.field.k - 1)      # 글이 커진 만큼 더 아래로
         self.pause_btns.show_at_center()
 
     def forget(self):
@@ -530,6 +539,7 @@ class GardenView(QWidget):
         self.held.clear()
         self.fx = []
         self.end_t = self.acc = 0.0
+        self.resumed = None
         self.paused = False
         self.running = True
         self.pause_btns.hide()
@@ -594,7 +604,7 @@ class GardenView(QWidget):
             return
         way = (Qt.Key_Right in self.held) - (Qt.Key_Left in self.held)
         if way:
-            self.aim_at(w.clamp(self.aim) + way * MOVE_SPEED * dt)
+            self.aim_at(w.clamp(w.clamp(self.aim) + way * MOVE_SPEED * dt))
         self.acc += dt
         while self.acc >= B.STEP - 1e-9 and w.state == "play":
             self.acc -= B.STEP
@@ -649,15 +659,19 @@ class GardenView(QWidget):
 
     # ----- 입력 -----
     def aim_at(self, x):
-        """놓을 자리를 옮김 (텃밭 안으로 맞춤)"""
+        """놓을 자리를 옮김. 텃밭 안으로 맞추는 것은 그릴 때와 놓을 때 그때 든 작물로 함
+        (여기서 자르면 벽 옆에서 큰 작물 다음에 작은 것이 나왔을 때 안내선이 옛 자리에 남음)"""
         if self.running and not self.paused:
-            self.aim = self.world.clamp(x)
+            self.aim = x
             self.field.update()
 
     def on_press(self, x):
         """마당을 누름: 멈춤이면 이어 하기만, 아니면 그 자리에 놓기"""
         if self.paused:
             self.resume()
+            self.resumed = self.clock()
+            return
+        if self.resumed is not None and self.clock() - self.resumed < RESUME_GUARD:
             return
         self.focus_input()
         self.aim_at(x)
@@ -674,6 +688,10 @@ class GardenView(QWidget):
                 self.held.add(key)
             elif not down and not repeat:
                 self.held.discard(key)
+            return True
+        if key == Qt.Key_Escape and self.running and not self.settled():      # 멈춤 <-> 이어 하기 (두 번 눌러 창이 닫히며 판을 잃지 않게)
+            if down and not repeat:
+                self.resume() if self.paused else self.pause()
             return True
         if key == Qt.Key_Space:
             if down and not repeat:
