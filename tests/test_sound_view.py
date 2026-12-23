@@ -49,19 +49,35 @@ class EventSoundTest(unittest.TestCase):
         self.assertIsNone(S.event_sound("night_farm", ("wave", 4, "normal", None)))
         self.assertIsNone(S.event_sound("word_rain", ("kill",)))
 
+    def test_garden_events(self):
+        ev = lambda *e: S.event_sounds("garden", [e])  # noqa: E731
+        self.assertEqual(ev("drop", 0), ["gd_drop"])
+        for kind, sid in ((1, "gd_merge1"), (4, "gd_merge1"), (5, "gd_merge2"), (7, "gd_merge2"), (8, "gd_merge3"),
+                          (10, "gd_merge3"), (None, "gd_merge3")):        # None: 호박 둘이 사라짐
+            self.assertEqual(ev("merge", kind, 10.0, 20.0, 30, 1), [sid], kind)
+        self.assertEqual(ev("merge", 3, 10.0, 20.0, 30, 2), ["gd_merge1", "gd_chain"])
+        self.assertEqual(ev("danger"), ["gd_danger"])
+        self.assertEqual(ev("over"), ["over"])
+        self.assertEqual(ev("limit"), ["over"])
+        for sid in ("gd_drop", "gd_merge1", "gd_merge2", "gd_merge3", "gd_chain", "gd_danger"):
+            self.assertIn(sid, S.SFX)
+
     def test_mapped_names_are_real_events(self):
         """표에 적은 일 이름이 규칙 코드에 실제로 있는지 (이름이 바뀌면 소리가 조용히 사라지지 않게)"""
         import inspect
         from ssalmeok.core.arcade import day_field, night_farm
         from ssalmeok.core.arcade.day_field import enemies as df_en, weapons as df_wp, world as df_world
+        from ssalmeok.core.arcade.garden import world as gd_world
         from ssalmeok.core.arcade.night_farm import world as nf_world
         src = {"day_field": "".join(inspect.getsource(m) for m in (df_world, df_en, df_wp, day_field)),
-               "night_farm": "".join(inspect.getsource(m) for m in (nf_world, night_farm))}
+               "night_farm": "".join(inspect.getsource(m) for m in (nf_world, night_farm)),
+               "garden": inspect.getsource(gd_world)}
         for game, table in S._EVENTS.items():
             for name in table:
                 self.assertIn(f'("{name}"', src[game], (game, name))
         self.assertIn('("pickup"', src["day_field"])
         self.assertIn('("wave"', src["night_farm"])
+        self.assertIn('("merge"', src["garden"])
 
     def test_event_sounds_once_each(self):
         evs = [("hit", 1, 2, "seed"), ("hit", 1, 2, "seed"), ("kill", 1, 1), ("hit", 1, 1, "seed")]

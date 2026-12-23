@@ -21,7 +21,7 @@ from ssalmeok.platform.sound import make_player
 from ssalmeok.view.sound import KEY, MUSIC, MUSIC_VOL_KEY, SFX, SFX_VOL_KEY, Gate, event_sounds, gain_of, volume_of
 
 COMMON = ("ui_pick", "ui_start", "pause", "over", "best")
-PREFIX = {"word_rain": "wr_", "whack": "wh_", "night_farm": "nf_", "day_field": "df_"}
+PREFIX = {"word_rain": "wr_", "whack": "wh_", "night_farm": "nf_", "day_field": "df_", "garden": "gd_"}
 
 
 def sfx(view, sid):
