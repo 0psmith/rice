@@ -55,7 +55,7 @@ class GardenUICase(ArcadeUICase):
         APP.sendEvent(v.field, QKeyEvent(kind, key, Qt.NoModifier, "", repeat))
 
     def overflow(self, v):
-        """멜론을 선 위까지 쌓아 넘치게 함 (서로 다른 종류라 합쳐지지 않게)"""
+        """복숭아를 선 위까지 쌓아 넘치게 함 (서로 다른 종류라 합쳐지지 않게)"""
         for i in range(5):
             v.world.put(8 if i % 2 else 9, 130, 260 - 125 * i)
         for _ in range(400):
