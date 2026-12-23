@@ -20,19 +20,31 @@ def shared():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--only", nargs="+", metavar="NAME", help="지정한 이름의 원화만 굽고 검사")
     args = parser.parse_args()
     art = shared()
     names = {name: dims for name, dims in art.specs().items()
              if name not in art.CREATURES and not name.startswith("ground_")}
+    if args.only:
+        unknown = set(args.only) - names.keys()
+        if unknown:
+            parser.error(f"소품 목록에 없는 이름: {', '.join(sorted(unknown))}")
+        names = {name: names[name] for name in args.only}
     if not args.check_only:
         for name, dims in names.items():
             source = "projectile_can" if name == "weapon_can" else None
             if name.startswith("card_"):
                 suffix = name.removeprefix("card_")
-                if suffix in {"seed", "sickle", "can", "popcorn", "bees", "scarecrow"}:
+                if suffix in {"seed", "sickle", "can", "popcorn", "bees", "scarecrow", "pumpkin"}:
                     source = f"weapon_{suffix}"
+                elif suffix == "ducks":
+                    # 걷기 시트의 첫 자세를 카드 원화로 재사용한다.
+                    with Image.open(art.WORK / "weapon_ducks-source.png") as raw:
+                        raw.crop((0, 0, round(raw.width / 2), raw.height)).save(
+                            art.WORK / "card_ducks-source.png")
                 elif suffix == "riceball":
                     source = "riceball"
+                # 고추·먹구름·밀짚모자·클로버는 각 카드 전용 원화를 쓴다.
             art.build(name, *dims, source=source, bottom=name == "cabinet")
     art.validate(names)
     room = Image.open(art.ROOT / "resources/arcade/room.png").convert("RGBA")
