@@ -62,6 +62,19 @@ class SpaceTest(unittest.TestCase):
         sp.add(135, 310, 20, 4)
         self.assertEqual(run(sp, 60), set())
 
+    def test_big_crop_does_not_crush_small(self):
+        """호박·수박이 구석의 작은 작물을 눌러도, 멎은 뒤 겹침과 벽 뚫림이 2px 안"""
+        sp = Space(260, 330)
+        for x, r, kind in ((245, 13, 1), (234, 26, 4), (180, 78, 10), (190, 66, 9), (90, 56, 8)):
+            sp.add(x, -r, r, kind)
+            run(sp, 120)
+        run(sp, 360)
+        balls = sp.balls()
+        for i, (_, x, y, _, r, _) in enumerate(balls):
+            self.assertTrue(r - 2 <= x <= 260 - r + 2 and y <= 330 - r + 2, (x, y, r))
+            for _, bx, by, _, br, _ in balls[i + 1:]:
+                self.assertLessEqual(r + br - ((x - bx) ** 2 + (y - by) ** 2) ** 0.5, 2)
+
     def test_removed_ball_is_gone(self):
         sp = Space(260, 330)
         a, b = sp.add(100, 310, 20, 3), sp.add(135, 310, 20, 3)

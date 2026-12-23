@@ -97,7 +97,7 @@ class DropTest(unittest.TestCase):
             w = world("narrow")
             w.drop(x)
             _, bx, _, _, r, _ = w.balls()[0]
-            self.assertTrue(r <= bx <= 232 - r, bx)
+            self.assertTrue(r <= bx <= w.width - r, bx)
         self.assertEqual(world().clamp(-50), B.RADII[world().now])
 
     def test_only_first_five_kinds(self):

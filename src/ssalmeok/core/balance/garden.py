@@ -25,6 +25,7 @@ DPS_DEFAULT = 2         # 초당 최대 놓기 (core/balance/arcade.py 의 GAME_
 # ----- 날마다 바뀌는 텃밭 -----
 # 순서와 수를 바꾸면 날짜마다의 텃밭이 달라집니다(게시한 뒤에는 바꾸지 않음). 숫자는 바꿔도 됩니다.
 # gx: 옆으로 쏠리는 힘(px/초²), weights: 떨어지는 다섯 종류가 나올 비율, width: 텃밭 폭, peg: 박힌 돌 (x, y, 반지름) 또는 None
+# (돌은 바닥에 반쯤 묻음. 떠 있으면 큰 작물이 돌과 벽 사이에 쐐기처럼 끼어 작은 작물을 찌그러뜨림)
 RULE_IDS = ("plain", "tilt", "slip", "bounce", "chestnut", "narrow", "stone")
 
 
@@ -35,10 +36,10 @@ def _rule(name, desc, *, gx=0.0, friction=0.4, elasticity=0.1, weights=(1, 1, 1,
 
 RULES = {
     "plain": _rule("보통 밭", "평평하고 얌전한 밭이에요."),
-    "tilt": _rule("기운 밭", "밭이 기울어서 오른쪽으로 굴러가요.", gx=110.0),
+    "tilt": _rule("기운 밭", "밭이 기울어서 오른쪽으로 굴러가요.", gx=60.0),
     "slip": _rule("미끄러운 밭", "비가 와서 작물이 잘 미끄러져요.", friction=0.02),
-    "bounce": _rule("통통 튀는 밭", "작물이 통통 튀어요.", elasticity=0.55),
-    "chestnut": _rule("밤 풍년", "밤이 자주 나와요.", weights=(2, 6, 2, 1, 1)),
-    "narrow": _rule("좁은 밭", "밭이 조금 좁아요.", width=232),
-    "stone": _rule("돌멩이 밭", "가운데에 돌이 박혀 있어요.", peg=(W / 2, H - 90, 14)),
+    "bounce": _rule("통통 튀는 밭", "작물이 통통 튀어요.", elasticity=0.4),
+    "chestnut": _rule("밤 풍년", "밤이 자주 나와요.", weights=(2, 4, 2, 2, 2)),
+    "narrow": _rule("좁은 밭", "밭이 좁은 대신 작은 작물이 자주 나와요.", weights=(2, 2, 2, 1, 1), width=240),
+    "stone": _rule("돌멩이 밭", "바닥 가운데에 돌이 박혀 있어요.", peg=(W / 2, H, 30)),
 }

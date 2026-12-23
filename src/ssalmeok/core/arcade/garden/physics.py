@@ -8,8 +8,9 @@ import pymunk
 from ssalmeok.core.balance.garden import STEP
 
 GRAVITY = 900.0         # 아래로 당기는 빠르기 (px/초²)
-ITERATIONS = 12         # 한 스텝에 겹침을 푸는 횟수
-DENSITY = 0.001         # 넓이당 무게 (모든 작물이 같음: 큰 작물이 무거움)
+ITERATIONS = 30         # 한 스텝에 겹침을 푸는 횟수
+BIAS = 0.7 ** 60        # 1초 뒤에 남는 겹침의 비율 (1/60초마다 30%씩 풂)
+MASS = 0.06             # 반지름 1px 당 무게. 넓이가 아니라 반지름에 비례: 큰 작물이 너무 무거우면 작은 작물을 찌그러뜨림
 WALL = 20               # 벽·바닥 두께의 반. 안쪽 면이 0·width·height 에 오도록 바깥에 둠
 WALL_UP = 400           # 벽이 텃밭 위로 더 올라가는 높이
 
@@ -23,6 +24,7 @@ class Space:
         self._sp = pymunk.Space()
         self._sp.gravity = (gx, GRAVITY)
         self._sp.iterations = ITERATIONS
+        self._sp.collision_bias = BIAS
         self._shapes = {}       # 번호 -> (pymunk.Circle, 반지름, 종류) (넣은 차례)
         self._kinds = set()     # 콜백을 걸어 둔 종류
         self._pairs = set()     # 이번 스텝에 닿은 같은 종류의 번호 쌍
@@ -48,7 +50,7 @@ class Space:
         body = pymunk.Body()
         body.position = (x, y)
         shape = pymunk.Circle(body, r)
-        shape.density = DENSITY
+        shape.mass = MASS * r
         shape.friction, shape.elasticity = self.friction, self.elasticity
         shape.no = no
         shape.collision_type = kind + 1         # 0 은 벽·돌. 같은 종류끼리만 콜백이 불리게 종류마다 다르게 둠(콜백이 가장 비쌈)
