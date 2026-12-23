@@ -18,6 +18,7 @@ from ssalmeok.core.arcade.day_field.enemies import Enemy  # noqa: E402
 from ssalmeok.core.arcade.day_field.maps import MAPS  # noqa: E402
 from ssalmeok.core.arcade.day_field.today import today  # noqa: E402
 from ssalmeok.core.arcade.day_field.world import Gem, Input, Item, World  # noqa: E402
+from ssalmeok.core.arcade.day_field.weapons import Shot  # noqa: E402
 from ssalmeok.core.balance import day_field as B  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import sprites  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.fx import MAX_NUMS, MAX_PARTS, SLOW_SCALE, Fx  # noqa: E402
@@ -271,10 +272,37 @@ class FxTest(unittest.TestCase):
         events = [("spawn", e), ("boss_in", boss), ("hit", e, 2.5, "can"), ("kill", e, 1), ("boss_kill", boss),
                   ("gem", x, y, 5), ("pickup", "gem"), ("pickup", "food"), ("pickup", "magnet"), ("magnet",), ("merge", x, y),
                   ("level", 2), ("chest", ["seed"], False), ("hurt", 4), ("swing", x, y, 0.5), ("splash", x, y, 0.0, 110),
-                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("stage", 2), ("surge", "ring", None), ("dusk",), ("over",)]
+                  ("pop", x, y, 50), ("sting", x, y), ("boom", x, y, 70), ("slam", x, y, 100), ("stun", boss), ("stage", 2), ("surge", "ring", None),
+                  ("quack", x, y), ("bounce", x, y), ("sprinkle", x, y, 22), ("zap", [(x, y - 90), (x, y), (x + 40, y)]), ("dusk",), ("over",)]
         self.fx.feed(events, self.w)
         self.assertGreater(len(self.fx.parts), 50)
         self.assertGreater(len(self.fx.rings), 3)
+
+
+class NewWeaponDrawTest(unittest.TestCase):
+    def test_new_shots_are_drawn(self):
+        """오리·호박·고춧가루·번개가 저마다 화면에 보임 (그림 파일이 있든 없든)"""
+        for missing in (False, True):
+            with mock.patch.object(sprites, "load", return_value=None) if missing else mock.patch.object(sprites, "FAKE", 1, create=True):
+                art = sprites.Art(field(), T.DEFAULT_PET)
+                while art.load_step() > 0:
+                    pass
+            w = World(art.field, random.Random(1))
+
+            def shot():
+                img, fx = canvas(), Fx()
+                fx.feed([], w)
+                p = QPainter(img)
+                Scene(art).draw(p, w, fx, cam_of(w))
+                p.end()
+                return img
+            empty = shot()
+            x, y = w.x + 70, w.y + 40
+            for kind in ("duck", "pumpkin", "pepper", "bolt"):
+                s = Shot(kind, x, y, vx=100, life=0.1, r=20)
+                s.pts = [(x, y - 90), (x, y), (x + 40, y + 10)]
+                w.shots = [s]
+                self.assertNotEqual(shot(), empty, (kind, missing))
 
 
 class HudTest(unittest.TestCase):
@@ -287,6 +315,20 @@ class HudTest(unittest.TestCase):
     def setUp(self):
         self.w = World(self.art.field, random.Random(1))
         self.hud = Hud(self.art)
+
+    def test_intro_shows_start_weapon(self):
+        seen = set()
+        for wid, level in B.START_WEAPONS.items():
+            f = dataclasses.replace(self.art.field, start=wid)
+            want = B.NAMES[wid] + (" Lv 2" if level == 2 else "")
+            self.assertEqual(T.intro(f)["start"], want)
+            self.assertIn(f"시작 무기: {want}", T.intro_lines(f))
+            img = canvas()
+            p = QPainter(img)
+            self.hud.draw_intro(p, f, [T.DEFAULT_PET], 0)
+            p.end()
+            seen.add(bytes(img.constBits()))
+        self.assertEqual(len(seen), len(B.START_WEAPONS))
 
     def test_chest_animation_ends(self):
         self.w.chest_items, self.w.chest_big = ["sickle", "rice", "riceball", "bees", "wide"], True
@@ -436,6 +478,10 @@ class ViewTextTest(unittest.TestCase):
             for lv in range(B.ITEM_MAX):
                 with self.subTest(i=i, lv=lv):
                     self.assertTrue(all(T.card_text(i, lv)))
+                    if i in B.WEAPON_IDS and lv:
+                        self.assertNotEqual(T.card_text(i, lv)[1], "더 강해져요")     # 무엇이 오르는지 보임
+        self.assertEqual(T.card_text("spark", 1)[1], "맞는 적 +1 · 피해 +1 · 거리 +10")
+        self.assertIn("받는 피해", T.card_text("boots", 2)[1])
 
 
 class PerfShape(unittest.TestCase):

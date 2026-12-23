@@ -20,7 +20,7 @@ class Enemy:
     """적이나 보스 하나. r 은 그림·맞는 크기, h 는 장애물에 부딪히는 크기, face 는 바라보는 쪽(-1 왼쪽, 1 오른쪽)"""
     __slots__ = ("kind", "x", "y", "hp", "max_hp", "r", "h", "speed", "dmg", "power", "points", "elite", "boss", "final", "minion",
                  "fly", "knock", "dead", "flash", "st", "t", "cd", "call", "summon", "spin", "face", "vx", "vy",
-                 "tx", "ty", "sx", "sy", "path", "cut", "gi")
+                 "tx", "ty", "sx", "sy", "path", "cut", "burn", "gi")
 
     def __init__(self, kind, x, y, minutes=0, speed=1.0, elite=False, final=False, rng=None, stage=0, boss_hp=1.0, boss_dmg=1.0):
         """minutes: 지난 분(체력이 오름), speed: 규칙의 속도 배수, stage: 한계 단계(보스가 아닌 적의 체력·피해·속도),
@@ -58,6 +58,7 @@ class Enemy:
         self.tx = self.ty = self.sx = self.sy = 0.0
         self.path = 0.0                 # 벽에 걸린 뒤 이 시간 동안은 흐름 표를 따라감
         self.cut = 0.0                  # 회전 낫에 다시 베일 수 있는 시각
+        self.burn = 0.0                 # 고춧가루에 다시 피해를 받을 수 있는 시각
         self.gi = 0                     # 칸 격자 목록 안의 자리 (서로 밀어내기에 씀)
 
 

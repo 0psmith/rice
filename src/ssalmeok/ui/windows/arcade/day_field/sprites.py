@@ -583,6 +583,24 @@ class Art:
         self.weapons["popcorn"] = QPixmap.fromImage(self._weapon_img("popcorn", 24, "#ffe07a"))
         self.weapons["scarecrow"] = QPixmap.fromImage(self._weapon_img("scarecrow", 32, "#e0b050"))
         self.weapons["drops"] = rotations(self._weapon_img("can", 24, "#6ad0ff"))
+        sheet = load("weapon_ducks", 64, 32)
+        ducks = cut(sheet, 2) if sheet is not None else [icon_box(28, "#fff8e8", "#ffa030")] * 2
+        self.weapons["duck"] = [[QPixmap.fromImage(flipped(d) if flip else d) for d in ducks] for flip in (0, 1)]
+        self.weapons["pumpkin"] = rotations(self._weapon_img("pumpkin", 32, "#f08a2a"))
+        self.weapons["pepper"] = QPixmap.fromImage(self._pepper_img())
+
+    @staticmethod
+    def _pepper_img():
+        """바닥에 뿌린 고춧가루: 가운데가 짙은 붉은 가루 (64px, 2px 도트, 늘 같은 모양)"""
+        rng, img = random.Random(3), blank(64, 64)
+        p = QPainter(img)
+        for y in range(0, 64, 2):
+            for x in range(0, 64, 2):
+                d = math.hypot(x - 31, y - 31) / 32
+                if rng.random() < 0.85 * (1 - d * d):
+                    p.fillRect(x, y, 2, 2, QColor(rng.choice(("#d8321e", "#b02014", "#f05a2a", "#8a1a10", "#ff9a4a"))))
+        p.end()
+        return img
 
     def _cards(self):
         from ssalmeok.core.arcade.day_field.cards import ITEMS

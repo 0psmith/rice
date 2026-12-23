@@ -24,6 +24,7 @@ CHEST_TITLE, BIG_CHEST_TITLE = "보물상자!", "큰 보물상자!"
 CONTINUE = "계속 (Enter)"
 NEW_TAG = "새로!"
 MID_LABEL, BOSS_LABEL = "중간 보스", "오늘의 보스"
+START_LABEL = "시작 무기"
 CONTROLS = (("방향키 · W A S D", "이동"), ("1 2 3 · Enter", "카드 고르기"), ("Enter · Space", "상자 빨리 넘기기"), ("Esc", "멈춤"))
 
 # 처음 받을 때의 설명 (무기는 무엇을 하는지, 보조는 한 단계에 오르는 만큼)
@@ -34,18 +35,24 @@ DESC = {
     "popcorn": "화면 어딘가에서 팝콘이 펑 터져요",
     "bees": "꿀벌이 가까운 적을 쫓아가 쏘아요",
     "scarecrow": "허수아비가 적을 모았다가 펑!",
+    "ducks": "오리 떼가 줄지어 화면을 가로질러요",
+    "pumpkin": "호박이 굴러가다 벽에 통통 튕겨요",
+    "pepper": "지나온 길에 뿌려 밟은 적이 매워해요",
+    "spark": "번개가 가까운 적부터 옆으로 튀어요",
     "rice": "최대 체력 +20",
     "feet": "이동 속도 +8%",
     "magnet": "줍는 범위 +25%",
     "compost": "모든 피해 +10%",
     "busy": "공격 간격 -8%",
     "wide": "공격 범위 +10%",
+    "boots": "받는 피해 -6%",
+    "clover": "주먹밥 +10% · 자석 +30%",
     B.FOOD_ID: f"체력을 {B.FOOD_HEAL} 채워요",
 }
 # 무기 단계가 오를 때 늘어나는 칸의 이름 (무기마다 '개수'의 말이 다름)
-COUNT_WORD = {"seed": "알", "sickle": "낫", "popcorn": "팝콘", "bees": "벌"}
+COUNT_WORD = {"seed": "알", "sickle": "낫", "popcorn": "팝콘", "bees": "벌", "ducks": "오리", "pumpkin": "호박", "spark": "맞는 적"}
 STAT_WORD = {"damage": "피해", "pierce": "관통", "speed": "속도", "range": "거리", "spin": "회전", "radius": "범위",
-             "arc": "각도", "push": "밀기", "life": "시간", "pull": "끌기"}
+             "arc": "각도", "push": "밀기", "life": "시간", "pull": "끌기", "jump": "튀는 거리"}
 
 
 def josa(word, with_final, without_final):
@@ -80,12 +87,19 @@ def boss_when(at):
     return clock(at)
 
 
+def start_weapon(field):
+    """오늘의 시작 무기: '꿀벌통', 2단계로 시작하면 '회전 낫 Lv 2'"""
+    level = B.START_WEAPONS[field.start]
+    return B.NAMES[field.start] + (f" Lv {level}" if level > 1 else "")
+
+
 def intro(field):
-    """소개 화면 글자 dict: 제목, 맵, 규칙 이름·설명·배율, 중간 보스와 나오는 때, 오늘의 보스와 나오는 때"""
+    """소개 화면 글자 dict: 제목, 맵, 규칙 이름·설명·배율, 중간 보스와 나오는 때, 오늘의 보스와 나오는 때, 시작 무기"""
     r = field.rule
     return {"title": field_title(field.day), "map": MAPS[field.map_id].name, "rule": r["name"], "desc": r["desc"],
             "mult": mult_text(r["mult"]), "mid_boss": boss_name(field.mid_boss), "boss": boss_name(field.boss),
-            "mid_when": boss_when(B.MID_BOSS_AT), "boss_when": boss_when(B.BOSS_AT)}
+            "mid_when": boss_when(B.MID_BOSS_AT), "boss_when": boss_when(B.BOSS_AT),
+            "start": start_weapon(field)}
 
 
 def intro_lines(field):
@@ -93,7 +107,7 @@ def intro_lines(field):
     i = intro(field)
     return [i["title"], f"맵: {i['map']}", f"오늘의 규칙: {i['rule']} ({i['mult']})", i["desc"],
             f"{MID_LABEL}: {i['mid_boss']} ({i['mid_when']}에 나와요)",
-            f"{BOSS_LABEL}: {i['boss']} ({i['boss_when']}에 나와요)", ENDLESS_LINE]
+            f"{BOSS_LABEL}: {i['boss']} ({i['boss_when']}에 나와요)", f"{START_LABEL}: {i['start']}", ENDLESS_LINE]
 
 
 def clock(seconds):
@@ -153,7 +167,7 @@ def _upgrade(item, level):
     rows = B.WEAPONS[item]
     a, b = rows[level - 1], rows[min(level, B.ITEM_MAX - 1)]
     out = []
-    for key in ("count", "damage", "pierce", "radius", "range", "arc", "pull", "spin", "speed", "push", "life"):
+    for key in ("count", "damage", "pierce", "radius", "range", "arc", "pull", "jump", "spin", "speed", "push", "life"):
         if key not in a or b[key] == a[key]:
             continue
         diff = b[key] - a[key]

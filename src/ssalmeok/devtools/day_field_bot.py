@@ -5,7 +5,8 @@
   받습니다. 보석을 일부러 줍지 않는, 게임을 처음 하는 사람.
 - "good": 둘레 적이 적은 쪽으로 돌며 보석·물건을 줍고 보스의 공격을 피합니다. 카드는 무기 칸을 먼저 채웁니다.
 사람처럼 THINK 프레임마다 한 번만 방향을 정합니다. slip 은 그때 새 방향 대신 지난 방향을 그대로 두는 확률(0~1)로,
-사람마다 다른 실수(늦게 반응함)를 흉내 내 같은 실력 안에서도 버틴 시간이 퍼지게 합니다."""
+사람마다 다른 실수(늦게 반응함)를 흉내 내 같은 실력 안에서도 버틴 시간이 퍼지게 합니다.
+cards="random" 이면 카드를 아무거나 골라(무기끼리 세기를 비교할 때), start=(무기 id, 단계) 는 오늘의 시작 무기 대신 그것으로 시작합니다."""
 import math
 import random
 
@@ -20,25 +21,30 @@ UNIT = [(dx / math.hypot(dx, dy), dy / math.hypot(dx, dy)) for dx, dy in DIRS]
 SEE = 230                   # good 봇이 피할 적을 보는 거리
 EDGE = 200                  # 맵 가장자리에서 이 거리 안이면 가운데 쪽으로 틂
 EDGE_PUSH = 1.5             # 울타리에 닿았을 때 가운데 쪽으로 미는 몫 (적을 피하는 몫 1 보다 커서 울타리에 붙어 갇히지 않음)
-WEAPON_ORDER = ("sickle", "bees", "popcorn", "can", "scarecrow", "seed")
-PASSIVE_ORDER = ("rice", "busy", "compost", "wide", "magnet", "feet")
+WEAPON_ORDER = ("sickle", "bees", "spark", "popcorn", "pepper", "pumpkin", "ducks", "can", "scarecrow", "seed")
+PASSIVE_ORDER = ("rice", "busy", "compost", "boots", "wide", "magnet", "clover", "feet")
 
 
 class Bot:
-    def __init__(self, seed, skill="good", slip=0.0):
+    def __init__(self, seed, skill="good", slip=0.0, cards="best", start=None):
         if skill not in ("simple", "good"):
             raise ValueError(skill)
         if not 0.0 <= slip <= 1.0:
             raise ValueError(slip)
-        self.seed, self.skill, self.slip = seed, skill, slip
+        if cards not in ("best", "random"):
+            raise ValueError(cards)
+        self.seed, self.skill, self.slip, self.cards, self.start = seed, skill, slip, cards, start
         self.rng = random.Random(seed)
         self.slips = random.Random(seed ^ 0x5EED)      # slip 은 따로 뽑음 (slip 0 이면 예전 판과 같게)
+        self.deal = random.Random(seed ^ 0xCA2D)       # 카드를 아무거나 고를 때
         self.inp, self.last, self.turn, self.turn_in = Input(), (1.0, 0.0), 1, 0.0
 
     def play(self, day, max_seconds=1900, on_step=None):
         """그날의 들판을 끝까지(쓰러지거나 30분 해 질 녘, 또는 max_seconds 초까지) 하고 World 를 돌려줌.
         on_step(world, events) 는 프레임마다 부름"""
         w = World(today(day), random.Random(self.rng.random()))
+        if self.start:
+            w.owned = {self.start[0]: self.start[1]}
         n = 0
         while w.state in ("play", "pick", "chest") and w.time < max_seconds:
             if w.state == "pick":
@@ -60,6 +66,8 @@ class Bot:
     # ── 카드 ──────────────────────────────────────────────
     def choose(self, w):
         offers = w.offers
+        if self.cards == "random":
+            return self.deal.randrange(len(offers))
         if self.skill == "simple":
             return 0
         if B.FOOD_ID in offers and w.hp < 0.4 * w.max_hp:

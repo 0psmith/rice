@@ -6,7 +6,7 @@
 - today.py: 날짜 -> 오늘의 들판
 - maps.py: 맵 다섯, 장애물 판정, 적이 따라갈 흐름 표
 - cards.py: 레벨업 카드, 보물상자
-- world.py: 한 판 (World.step -> 일어난 일 목록), enemies.py: 적·보스 행동, weapons.py: 무기 6종,
+- world.py: 한 판 (World.step -> 일어난 일 목록), enemies.py: 적·보스 행동, weapons.py: 무기 10종,
   spawn.py: 적이 나오는 양과 자리, 한계 단계, 보스 시간표
 숫자는 core/balance/day_field.py 에 있습니다. 화면은 ui/windows/arcade/day_field/ 입니다."""
 from ssalmeok.core.arcade.day_field import spawn

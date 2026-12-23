@@ -30,6 +30,8 @@ SQUARE, GLOW, STAR, KERNEL, DROP, STREAK = range(6)
 GOLD = ("#ffd23e", "#fff0a0", "#ffae2a")
 STRAW = ("#e8c060", "#c89a3a", "#fff0b0")
 DUST = ("#c8b08a", "#a89070", "#e8dcc0")
+PUMPKIN = ("#ff9a3a", "#ffc23a", "#6ab04a")
+PEPPER = ("#e03a20", "#ff6a3a", "#b02014")
 WATERS = ("#6ad0ff", "#bff0ff", "#3a9ae0")
 RAINBOW = ("#ff6a6a", "#ffb03a", "#ffe04a", "#6ae07a", "#5ab0ff", "#b07aff")
 
@@ -274,6 +276,27 @@ class Fx:
         self.burst(x, y, 26, STRAW + ("#ff9a3a",), r * 3, 260, 0.9, 4)
         self.burst(x, y, 8, ("#ffb03a", "#ffd23e"), r, 80, 0.5, r * 0.8, GLOW, 0.1)
         self.quake(5)
+
+    def on_quack(self, x, y):
+        if self.seen(x, y):
+            self.burst(x, y, 3, ("#ffffff", "#fff4d8"), 70, 60, 0.35, 3, STAR, 0.0, 8)
+
+    def on_bounce(self, x, y):
+        if self.seen(x, y):
+            self.burst(x, y, 6, PUMPKIN + DUST[:1], 90, 160, 0.35, 3)
+
+    def on_sprinkle(self, x, y, r):
+        if self.seen(x, y):
+            self.burst(x, y, 5, PEPPER, r * 1.6, 60, 0.4, 2, SQUARE, 0.2, 4)
+
+    def on_zap(self, pts):
+        for x, y in pts[1:]:
+            if self.seen(x, y):
+                self.burst(x, y, 4, ("#ffe04a", "#ffffff"), 110, 60, 0.25, 3, STAR, 0.0, 6)
+        x, y = pts[1]
+        if self.seen(x, y):
+            self.burst(x, y, 1, ("#ffe04a",), 0, 0, 0.18, 40, GLOW, 0.0)
+            self.quake(1.0)
 
     def on_slam(self, x, y, r):
         self.ring(x, y, r, 0.45, "#c8a878", 7)

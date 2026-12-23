@@ -8,6 +8,9 @@
 몇 분 걸려서 check.py 에는 없습니다. 사람이 읽는 도구라 기준을 벗어나도 종료 코드는 0 입니다.
 
 사용법: uv run python scripts/day_field_balance.py [--days 30] [--games 20] [--skill good|simple] [--start 2026-12-20] [--limit 1900]
+        [--cards best|random] [--start-weapon bees 또는 sickle:2]
+--cards random 은 카드를 아무거나 골라 '무기' 줄(그 무기를 가진 판의 중간 점수 / 전체 중간, 기준 0.75~1.25)을 볼 때 씁니다.
+--start-weapon 은 날마다의 시작 무기 대신 그 무기로 시작합니다(START_WEAPONS 를 정할 때).
 --limit 은 한 판의 최대 초입니다. simple 의 3분 기준만 빨리 볼 때 400 처럼 줄입니다(그 초에서 멈춘 판은 그때까지 버틴 것으로 셈)."""
 import argparse
 import datetime
@@ -26,8 +29,9 @@ SLIP_MAX = 0.35             # good 봇이 판마다 뽑는 slip 의 끝
 
 
 def one(job):
-    """한 판: (날짜, 점수, 버틴 초, 끝 상태, 레벨, 점수 확인 문제, 초당 처치, 5:00 레벨, 7:00 보스를 잡았는지)"""
-    day, seed, skill, limit = job
+    """한 판: (날짜, 점수, 버틴 초, 끝 상태, 레벨, 점수 확인 문제, 초당 처치, 5:00 레벨, 7:00 보스를 잡았는지,
+    가진 무기들, 시작 무기)"""
+    day, seed, skill, limit, cards, start = job
     slip = random.Random(seed).uniform(0, SLIP_MAX) if skill == "good" else 0.0
     seen = {"level": None, "boss": None, "n": 0}
 
@@ -40,10 +44,11 @@ def one(job):
                 if seen["n"] == 3:                  # 3번째 보스 = 7:00 에 나오는 첫 한계 보스
                     seen["boss"] = ev[1]
 
-    w = Bot(seed, skill, slip).play(day, max_seconds=limit, on_step=on_step)
+    w = Bot(seed, skill, slip, cards, start).play(day, max_seconds=limit, on_step=on_step)
     bad = check(w.score, w.counts(), w.time, {"swarm_kps": B.KPS_DEFAULT})
     killed = seen["boss"] is not None and seen["boss"].dead
-    return day, w.score, w.time, w.state, w.level, bad, w.kills / max(w.time, 1), seen["level"], killed
+    return day, w.score, w.time, w.state, w.level, bad, w.kills / max(w.time, 1), seen["level"], killed, \
+        [i for i in w.owned if i in B.WEAPON_IDS], start[0] if start else w.field.start
 
 
 def pct(values, q):
@@ -59,10 +64,18 @@ def main():
     ap.add_argument("--skill", choices=("good", "simple"), default="good")
     ap.add_argument("--start", default="2026-12-20")
     ap.add_argument("--limit", type=float, default=1900, help="한 판의 최대 초 (simple 을 빨리 볼 때 줄임)")
+    ap.add_argument("--cards", choices=("best", "random"), default="best")
+    ap.add_argument("--start-weapon", default=None, help="무기 id 또는 id:단계")
     a = ap.parse_args()
+    start = None
+    if a.start_weapon:
+        wid, _, level = a.start_weapon.partition(":")
+        if wid not in B.WEAPON_IDS:
+            ap.error(f"모르는 무기: {wid}")
+        start = (wid, int(level or 1))
     first = datetime.date.fromisoformat(a.start)
     days = [(first + datetime.timedelta(days=i)).isoformat() for i in range(a.days)]
-    jobs = [(d, i * 1000 + g, a.skill, a.limit) for i, d in enumerate(days) for g in range(a.games)]
+    jobs = [(d, i * 1000 + g, a.skill, a.limit, a.cards, start) for i, d in enumerate(days) for g in range(a.games)]
     began = time.monotonic()
     with multiprocessing.Pool() as pool:
         rows = pool.map(one, jobs, chunksize=1)
@@ -125,6 +138,14 @@ def main():
               f"퍼짐 {spread:4.2f}  {' '.join(mark)}")
     for name, g in groups.items():
         print(name, "  ".join(f"{k} {statistics.mean(v):.2f}" for k, v in sorted(g.items())))
+    for name, has in (("시작 무기", lambda r, i: r[10] == i), ("무기", lambda r, i: i in r[9])):
+        line = []
+        for i in B.WEAPON_IDS:
+            got = [r for r in rows if has(r, i)]
+            if got:
+                mid = statistics.median(r[1] for r in got) / total if total else 0
+                line.append(f"{i} {mid:.2f} ({statistics.median(r[2] for r in got):.0f}초, {sum(r[2] < 120 for r in got)}/{len(got)}판 2분 전)")
+        print(name, " · ".join(line))
     for name, got in out.items():
         print(f"{name} 벗어난 날짜 {len(got)}: {' '.join(got)}")
         misses.append(f"날짜별 {name}")
