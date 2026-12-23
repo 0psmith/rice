@@ -12,7 +12,6 @@ ITERATIONS = 12         # 한 스텝에 겹침을 푸는 횟수
 DENSITY = 0.001         # 넓이당 무게 (모든 작물이 같음: 큰 작물이 무거움)
 WALL = 20               # 벽·바닥 두께의 반. 안쪽 면이 0·width·height 에 오도록 바깥에 둠
 WALL_UP = 400           # 벽이 텃밭 위로 더 올라가는 높이
-BALL = 1                # 작물의 충돌 종류
 
 
 class Space:
@@ -24,7 +23,8 @@ class Space:
         self._sp = pymunk.Space()
         self._sp.gravity = (gx, GRAVITY)
         self._sp.iterations = ITERATIONS
-        self._shapes = {}       # 번호 -> pymunk.Circle (넣은 차례)
+        self._shapes = {}       # 번호 -> (pymunk.Circle, 반지름, 종류) (넣은 차례)
+        self._kinds = set()     # 콜백을 걸어 둔 종류
         self._pairs = set()     # 이번 스텝에 닿은 같은 종류의 번호 쌍
         self._next = 0
         w, h, t = width, height, WALL
@@ -33,7 +33,6 @@ class Space:
         if peg is not None:
             x, y, r = peg
             self._static(pymunk.Circle(self._sp.static_body, r, (x, y)))
-        self._sp.on_collision(BALL, BALL, begin=self._touch, post_solve=self._touch)
 
     def _static(self, shape):
         shape.friction, shape.elasticity = self.friction, self.elasticity
@@ -41,8 +40,7 @@ class Space:
 
     def _touch(self, arbiter, space, data):
         a, b = arbiter.shapes
-        if a.kind == b.kind:
-            self._pairs.add((min(a.no, b.no), max(a.no, b.no)))
+        self._pairs.add((min(a.no, b.no), max(a.no, b.no)))
 
     def add(self, x, y, r, kind):
         """(x, y) 에 반지름 r 인 작물을 놓고 그 번호를 돌려줌"""
@@ -52,14 +50,17 @@ class Space:
         shape = pymunk.Circle(body, r)
         shape.density = DENSITY
         shape.friction, shape.elasticity = self.friction, self.elasticity
-        shape.collision_type = BALL
-        shape.no, shape.kind = no, kind
+        shape.no = no
+        shape.collision_type = kind + 1         # 0 은 벽·돌. 같은 종류끼리만 콜백이 불리게 종류마다 다르게 둠(콜백이 가장 비쌈)
+        if kind not in self._kinds:
+            self._kinds.add(kind)
+            self._sp.on_collision(kind + 1, kind + 1, begin=self._touch, post_solve=self._touch)
         self._sp.add(body, shape)
-        self._shapes[no] = shape
+        self._shapes[no] = shape, r, kind
         return no
 
     def remove(self, no):
-        shape = self._shapes.pop(no)
+        shape = self._shapes.pop(no)[0]
         self._sp.remove(shape, shape.body)
 
     def step(self):
@@ -71,7 +72,8 @@ class Space:
     def balls(self):
         """작물 목록 [(번호, x, y, 각도(라디안), 반지름, 종류)] (넣은 차례)"""
         out = []
-        for no, s in self._shapes.items():
-            x, y = s.body.position
-            out.append((no, x, y, s.body.angle, s.radius, s.kind))
+        for no, (s, r, kind) in self._shapes.items():
+            body = s.body
+            x, y = body.position
+            out.append((no, x, y, body.angle, r, kind))
         return out
