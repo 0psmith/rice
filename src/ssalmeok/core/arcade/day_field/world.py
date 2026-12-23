@@ -7,8 +7,8 @@ state: play 버티는 중 / pick 레벨업 카드 고르기 / chest 보물상자
 클리어는 없습니다. 5:00 뒤 1분마다 한계 단계가 오르고(spawn.stage), 보스는 spawn.boss_due 의 차례로 끝없이 나옵니다.
 3:00부터는 해충 떼(spawn.surge_times: 포위와 몰이가 번갈아)가 와서 잘 피하는 사람도 체력이 빠집니다.
 
-날짜로 정해지는 것(카드, 상자, 보스, 규칙, 물웅덩이, 바람 방향)은 Field·cards·seed 로, 판마다 다른 것(적이 나오는 자리,
-떨어지는 주먹밥·자석, 팝콘 자리)은 넘겨받은 rng 로 정합니다.
+날짜로 정해지는 것(보스, 규칙, 물웅덩이, 바람 방향)은 Field·seed 로, 판마다 다른 것(카드, 상자, 적이 나오는 자리,
+떨어지는 주먹밥·자석, 팝콘 자리)은 넘겨받은 rng 로 정합니다. 카드와 상자는 rng 로 뽑은 이번 판의 열쇠 deck 으로 섞습니다(cards.py).
 
 일어난 일 (e 는 Enemy):
 ("spawn", e) 적이 나옴 ("boss_in", e) 보스가 나옴 ("hit", e, 피해, 무기 id) ("kill", e, 처치 점수(오늘의 배율 전))
@@ -68,6 +68,7 @@ class Item:
 class World:
     def __init__(self, field, rng):
         self.field, self.rng = field, rng
+        self.deck = rng.getrandbits(64)                              # 이번 판의 카드·상자 순서를 정하는 열쇠
         self.map = MAPS[field.map_id]
         self.rule = field.rule
         self.state = "play"
@@ -523,7 +524,7 @@ class World:
                 if self.state != "play":                   # 한 프레임에 상자 하나
                     left.append(it)
                     continue
-                self.chest_items = chest(self.field, self.chests, self.owned, it.big)
+                self.chest_items = chest(self.deck, self.chests, self.owned, it.big)
                 self.chest_big = it.big
                 self.chests += 1
                 self.state = "chest"
@@ -561,7 +562,7 @@ class World:
     def _menu(self):
         """고를 레벨이 남았으면 카드, 없으면 다시 버티기"""
         if self.pending:
-            self.state, self.offers = "pick", offer(self.field, self.pending[0], self.owned)
+            self.state, self.offers = "pick", offer(self.deck, self.pending[0], self.owned)
         else:
             self.state, self.offers = "play", []
 

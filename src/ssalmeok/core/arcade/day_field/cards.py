@@ -1,7 +1,8 @@
 """낮의 들판 지키기 - 무기·보조 목록, 레벨업 카드, 보물상자 (Qt 없음)
 
 카드와 상자는 점수를 주지 않습니다(서버 점수 확인을 단순하게 두려는 것). 단계별 숫자는 core/balance/day_field.py 의 WEAPONS·PASSIVES 입니다.
-owned 는 {무기·보조 id: 지금 단계}입니다."""
+owned 는 {무기·보조 id: 지금 단계}, deck 은 판마다 하나씩 뽑는 카드 열쇠(World.deck)입니다.
+카드와 상자는 날짜가 아니라 deck 으로 정해져 같은 날에도 판마다 다릅니다(이슈 #314)."""
 from ssalmeok.core.arcade.seed import chance, shuffled
 from ssalmeok.core.balance import day_field as B
 
@@ -34,22 +35,22 @@ def apply(owned, item):
     return got
 
 
-def offer(field, n, owned):
-    """레벨 n 이 되었을 때 보일 카드 (최대 3개). 날짜와 레벨로 정한 순서에서 지금 받을 수 있는 앞의 것들.
+def offer(deck, n, owned):
+    """레벨 n 이 되었을 때 보일 카드 (최대 3개). 판의 열쇠와 레벨로 정한 순서에서 지금 받을 수 있는 앞의 것들.
     하나도 없으면 주먹밥만"""
-    order = shuffled(CHOICES, "day_field|card", field.day, n)
+    order = shuffled(CHOICES, "day_field|card", deck, n)
     got = [i for i in order if can_take(owned, i)][:OFFERS]
     return got or [B.FOOD_ID]
 
 
-def chest(field, k, owned, big):
+def chest(deck, k, owned, big):
     """k 번째 상자의 내용 (작은 상자 1개, 큰 상자 3개 또는 5개). 큰 상자가 5개일 확률은 BIG_CHEST_FIVE.
-    날짜와 상자 번호로 정한 순서를 앞에서부터 돌며 받을 수 있는 것을 하나씩 받고(받을 때마다 owned 사본에 더함),
+    판의 열쇠와 상자 번호로 정한 순서를 앞에서부터 돌며 받을 수 있는 것을 하나씩 받고(받을 때마다 owned 사본에 더함),
     한 바퀴를 돌고도 모자라면 다시 돌아 같은 것이 다음 단계로 오릅니다. 더는 받을 것이 없으면 남은 칸은 주먹밥"""
     size = 1
     if big:
-        size = 5 if chance("day_field|five", field.day, k) < B.BIG_CHEST_FIVE else 3
-    order = shuffled(CHOICES, "day_field|chest", field.day, k)
+        size = 5 if chance("day_field|five", deck, k) < B.BIG_CHEST_FIVE else 3
+    order = shuffled(CHOICES, "day_field|chest", deck, k)
     cur, got = dict(owned), []
     while len(got) < size:
         before = len(got)

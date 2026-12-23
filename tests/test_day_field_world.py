@@ -656,7 +656,7 @@ class LootTest(FairMixin, unittest.TestCase):
         w.x, w.y = box[0].x, box[0].y
         ev = w.step(DT, Input())
         self.assertEqual(w.state, "chest")
-        self.assertEqual(w.chest_items, chest(w.field, 0, owned, False))
+        self.assertEqual(w.chest_items, chest(w.deck, 0, owned, False))
         self.assertEqual(len(w.chest_items), 1)
         self.assertFalse(w.chest_big)
         self.assertIn(("chest", w.chest_items, False), ev)
@@ -683,7 +683,7 @@ class LootTest(FairMixin, unittest.TestCase):
         self.assertEqual(w.state, "chest")
         self.assertIn(len(w.chest_items), (3, 5))
         self.assertTrue(w.chest_big)
-        self.assertEqual(w.chest_items, chest(w.field, 0, owned, True))
+        self.assertEqual(w.chest_items, chest(w.deck, 0, owned, True))
         w.take_chest()
         self.assertEqual(w.state, "play")
         self.assertFair(w)
@@ -695,7 +695,7 @@ class LootTest(FairMixin, unittest.TestCase):
         ev = w.step(DT, Input())
         self.assertIn(("level", 2), ev)
         self.assertEqual(w.state, "pick")
-        self.assertEqual(w.offers, offer(w.field, 2, {"seed": 1}))
+        self.assertEqual(w.offers, offer(w.deck, 2, {"seed": 1}))
         self.assertEqual(w.step(DT, Input()), [])
         got = w.offers[0]
         self.assertTrue(w.pick(0))
@@ -706,13 +706,24 @@ class LootTest(FairMixin, unittest.TestCase):
         w.add_gem(w.x, w.y, w.xp_next + B.XP_BASE + (w.level + 1) * B.XP_STEP)
         ev = w.step(DT, Input())
         self.assertEqual([e for e in ev if e[0] == "level"], [("level", 3), ("level", 4)])
-        self.assertEqual(w.offers, offer(w.field, 3, w.owned))
+        self.assertEqual(w.offers, offer(w.deck, 3, w.owned))
         w.pick(1)
         self.assertEqual(w.state, "pick")
-        self.assertEqual(w.offers, offer(w.field, 4, w.owned))
+        self.assertEqual(w.offers, offer(w.deck, 4, w.owned))
         w.pick(0)
         self.assertEqual(w.state, "play")
         self.assertEqual(w.level, 4)
+
+    def test_deck_differs_each_game(self):
+        """같은 날이라도 판마다 카드·상자가 다르고, 같은 씨앗이면 같음"""
+        a, same, b = make(seed=1), make(seed=1), make(seed=2)
+
+        def cards(w):
+            return [offer(w.deck, n, {"seed": 1}) for n in range(2, 12)], [chest(w.deck, k, {"seed": 1}, True) for k in range(5)]
+        self.assertEqual(a.field, b.field)
+        self.assertEqual(cards(a), cards(same))
+        self.assertNotEqual(cards(a)[0], cards(b)[0])
+        self.assertNotEqual(cards(a)[1], cards(b)[1])
 
     def test_card_and_chest_no_score(self):
         w = make()
