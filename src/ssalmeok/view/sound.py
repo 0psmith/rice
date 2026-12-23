@@ -66,11 +66,15 @@ SFX = {
     "df_hit": (0.06, 2), "df_kill": (0.05, 3), "df_boss_down": (0.3, 1), "df_gem": (0.04, 3), "df_item": (0.1, 1),
     "df_level": (0.3, 1), "df_card": (0.1, 1), "df_chest": (0.3, 1), "df_hurt": (0.3, 1), "df_boss": (0.5, 1),
     "df_stage": (0.5, 1), "df_surge": (0.5, 1), "df_dusk": (0.5, 1),
+    # 또르르 텃밭 (merge1~3: 합쳐서 생긴 작물이 클수록 낮고 묵직하게)
+    "gd_drop": (0.1, 2), "gd_merge1": (0.05, 3), "gd_merge2": (0.05, 2), "gd_merge3": (0.1, 2), "gd_chain": (0.1, 2),
+    "gd_danger": (1.5, 1),
 }
 
 # 배경음악 id -> 크기(0~1, 파일에 곱함, gain_of(설정 %)를 또 곱함). 반복해서 냄.
 # 곡 파일(400ms RMS 약 -17 dBFS)이 효과음(약 -9)보다 작게 합성돼 있어 1 이면 기본 50%에서 효과음보다 10 dB 쯤 아래
-MUSIC = {"bgm_map": 1.0, "bgm_word_rain": 0.86, "bgm_whack": 0.86, "bgm_night_farm": 0.86, "bgm_day_field": 0.86}
+MUSIC = {"bgm_map": 1.0, "bgm_word_rain": 0.86, "bgm_whack": 0.86, "bgm_night_farm": 0.86, "bgm_day_field": 0.86,
+         "bgm_garden": 0.86}
 
 ALL = tuple(SFX) + tuple(MUSIC)
 
@@ -81,7 +85,14 @@ _EVENTS = {
     "day_field": {"hit": "df_hit", "kill": "df_kill", "boss_kill": "df_boss_down", "level": "df_level", "chest": "df_chest",
                   "hurt": "df_hurt", "boss_in": "df_boss", "stage": "df_stage", "surge": "df_surge", "dusk": "df_dusk",
                   "over": "over"},
+    "garden": {"drop": "gd_drop", "danger": "gd_danger", "over": "over", "limit": "over"},
 }
+
+
+def merge_sounds(kind, chain):
+    """또르르 텃밭의 합치기: 새 작물 종류(None 이면 호박 둘이 사라짐)와 이어서 합쳐진 수 -> 효과음 id 들"""
+    size = "gd_merge3" if kind is None or kind >= 8 else "gd_merge2" if kind >= 5 else "gd_merge1"
+    return [size, "gd_chain"] if chain >= 2 else [size]
 
 
 def event_sound(game, ev):
@@ -98,9 +109,8 @@ def event_sounds(game, events):
     """일 목록 -> 낼 효과음 id 들 (같은 소리는 한 번, 처음 나온 차례)"""
     out = []
     for ev in events:
-        sid = event_sound(game, ev)
-        if sid is not None and sid not in out:
-            out.append(sid)
+        sids = merge_sounds(ev[1], ev[5]) if game == "garden" and ev[0] == "merge" else [event_sound(game, ev)]
+        out += [sid for sid in sids if sid is not None and sid not in out]
     return out
 
 

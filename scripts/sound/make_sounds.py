@@ -203,6 +203,24 @@ def sfx(sid):
             env = min(1, t / 0.02) * min(1, (0.75 - t) / 0.05)
             b[k] += osc("square", phase, 0.5) * 0.35 * env
         return b, 0.5
+    if sid == "gd_drop":
+        b = blank(0.12); tone(b, 0, 0.1, 520, 330, kind="sine", decay=0.04, vol=0.8); return b, 0.3
+    if sid in ("gd_merge1", "gd_merge2", "gd_merge3"):         # 통통한 '뽁'. 클수록 낮고 길게
+        f, dur, peak = {"gd_merge1": (430, 0.16, 0.45), "gd_merge2": (270, 0.24, 0.55), "gd_merge3": (150, 0.42, 0.65)}[sid]
+        b = blank(dur + 0.04)
+        tone(b, 0, dur, f, f * 1.9, kind="sine", decay=dur * 0.45, vol=0.9)
+        tone(b, 0.02, dur * 0.8, f * 2, f * 3, kind="tri", decay=dur * 0.25, vol=0.25)
+        noise(b, 0, 0.03, decay=0.008, rng=r, lowpass=0.35, vol=0.4)
+        if sid == "gd_merge3":
+            tone(b, 0, 0.3, 90, 55, kind="sine", decay=0.12, vol=0.8)
+        return b, peak
+    if sid == "gd_chain":
+        b = blank(0.3); arp(b, 0, ["E5", "A5", "C#6"], 0.055, kind="tri", vol=0.5, decay=0.1); return b, 0.4
+    if sid == "gd_danger":
+        b = blank(0.34)
+        for i in range(2):
+            tone(b, i * 0.16, 0.12, 370, 340, kind="tri", vol=0.6, decay=0.09)
+        return b, 0.42
     raise KeyError(sid)
 
 
@@ -217,7 +235,9 @@ SONGS = {
     "bgm_whack": (140, 67, MAJOR, (0, 3, 4, 0), 0.25, "whack", 0.7),
     "bgm_night_farm": (126, 57, MINOR, (0, 5, 2, 6), 0.5, "night", 0.6),
     "bgm_day_field": (136, 62, MIXO, (0, 6, 3, 0), 0.25, "field", 0.7),
+    "bgm_garden": (92, 65, MAJOR, (0, 3, 1, 4), 0.5, "garden", 0.45),
 }
+GENTLE = {"bgm_garden"}          # 느긋한 곡: 둥근 음색으로, 스네어 없이 킥은 여리게
 
 
 def degree(scale, root, d, octave=0):
@@ -239,6 +259,7 @@ def motif(rng, chord, density):
 
 def song(sid):
     bpm, root, scale, chords, duty, seed, density = SONGS[sid]
+    gentle = sid in GENTLE
     rng = random.Random(seed)
     beat = 60 / bpm
     eighth = beat / 2
@@ -256,7 +277,8 @@ def song(sid):
             if d is None:
                 continue
             f = midi_hz(degree(scale, root, d, 1))
-            tone(buf, t0 + k * eighth, eighth * 0.9, f, kind="square", duty=duty, vol=0.16, decay=0.25)
+            tone(buf, t0 + k * eighth, eighth * 0.9, f, kind="tri" if gentle else "square", duty=duty,
+                 vol=0.3 if gentle else 0.16, decay=0.35 if gentle else 0.25)
         # 베이스 (8분음표, 으뜸음과 5도)
         for k in range(8):
             d = chord if k % 4 != 3 else chord + 4
@@ -270,8 +292,8 @@ def song(sid):
         for k in range(8):
             t = t0 + k * eighth
             if k in (0, 4):
-                tone(buf, t, 0.12, 120, 45, kind="sine", vol=0.55, decay=0.05)
-            if k in (2, 6):
+                tone(buf, t, 0.12, 120, 45, kind="sine", vol=0.25 if gentle else 0.55, decay=0.05)
+            if k in (2, 6) and not gentle:
                 noise(buf, t, 0.12, vol=0.22, decay=0.04, rng=rng, lowpass=0.5)
             noise(buf, t, 0.03, vol=0.06, decay=0.008, rng=rng, lowpass=0.95)
     tail = buf[length:]

@@ -55,7 +55,7 @@ class PrizeAndWeekTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm", "day_field"])
+        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm", "day_field", "garden"])
         g = GAME_BY_ID["word_rain"]
         self.assertEqual(g["name"], "단어 소나기")
         self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
@@ -120,6 +120,19 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 101}}})["games"]["day_field"], {"swarm_kps": 40})
         self.assertEqual(clean_config({"games": {"day_field": {"swarm_kps": 100}}})["games"]["day_field"], {"swarm_kps": 100})
 
+    def test_garden(self):
+        """또르르 텃밭: 자리·조작·설명, 횟수 칸이 규칙 쪽과 같음, 초당 최대 놓기의 범위"""
+        from ssalmeok.core.arcade import garden
+        from ssalmeok.core.balance import garden as B
+        from ssalmeok.net.arcade import COUNT_KEYS
+        g = GAME_BY_ID["garden"]
+        self.assertEqual((g["name"], g["slot"], g["input"], g["icon"]), ("또르르 텃밭", 1, "both", "arcade/garden/icon.png"))
+        self.assertIn("날마다", g["desc"])
+        self.assertEqual(COUNT_KEYS["garden"], garden.COUNT_KEYS)
+        self.assertEqual(GAME_DEFAULTS["garden"], {"max_dps": B.DPS_DEFAULT})
+        self.assertGreater(GAME_RANGES["max_dps"][0], 1 / B.COOLDOWN)       # 가장 작게 정해도 멀쩡한 판이 걸리지 않음
+        self.assertEqual(clean_config({"games": {"garden": {"max_dps": 1}}})["games"]["garden"], {"max_dps": 2})
+
     def test_cabinet_images(self):
         """맵 배경은 240x224, '준비 중'과 게임마다의 게임기 그림은 72x80 이하"""
         self.assertEqual(png_size(resource_path("arcade/room.png")), (240, 224))
@@ -145,7 +158,7 @@ class ConfigTest(unittest.TestCase):
         for k, v in DEFAULT_CONFIG.items():
             self.assertEqual(cfg[k], v)
         self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8},
-                                       "day_field": {"swarm_kps": 40}})
+                                       "day_field": {"swarm_kps": 40}, "garden": {"max_dps": 2}})
         self.assertEqual(GAME_DEFAULTS["word_rain"], {"max_lps": 10, "stage_words": 15})
 
     def test_not_dict_is_default(self):
@@ -155,7 +168,7 @@ class ConfigTest(unittest.TestCase):
     def test_good_values_kept(self):
         raw = {"weekly_bonus": 1000, "weekly_bonus_2": 1000, "weekly_bonus_3": 0,
                "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30},
-                                         "night_farm": {"max_kps": 30}, "day_field": {"swarm_kps": 100}}}
+                                         "night_farm": {"max_kps": 30}, "day_field": {"swarm_kps": 100}, "garden": {"max_dps": 10}}}
         self.assertEqual(clean_config(raw), raw)
 
     def test_old_gem_keys_dropped(self):
@@ -206,7 +219,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_unknown_game_dropped(self):
         cfg = clean_config({"games": {"ghost": {"max_lps": 5}}})
-        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm", "day_field"])
+        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm", "day_field", "garden"])
 
     def test_json_round_trip(self):
         cfg = clean_config({"weekly_bonus": 80})

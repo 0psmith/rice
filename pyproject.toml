@@ -10,6 +10,8 @@ dependencies = [
     "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
     # 실시간 알림(Supabase Realtime 웹소켓) 동기 클라이언트. net/ 의 표준 라이브러리 원칙에서 이것만 예외 (docs/adr/0006-실시간-연결.md)
     "websockets>=17.4",
+    # 오락실 또르르 텃밭의 2D 물리. core/arcade/garden/physics.py 에서만 import 함 (docs/plans/2026-12-23-또르르-텃밭.md)
+    "pymunk>=7.4,<8",
 ]
 
 [project.gui-scripts]
