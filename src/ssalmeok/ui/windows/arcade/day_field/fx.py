@@ -359,7 +359,7 @@ class Fx:
             k = 1 / max(math.hypot(wx, wy), 1e-6)
             self.part(left + r.uniform(0, 480), top + r.uniform(0, 400), r.uniform(10, 40), wx * k * 260, wy * k * 260, 0,
                       r.uniform(0.6, 1.0), r.uniform(10, 18), r.choice(("#ffffff", "#e8f8d8")), STREAK, 0.0)
-        if rule.get("gem", 1.0) > 1 and c % 12 == 0:
+        if rule.get("gem", 1.0) > 1 and "puddle_slow" not in rule and c % 12 == 0:      # 풍년의 금빛 (소나기 날은 빗방울만)
             left, top = spawn.camera(w.x, w.y, w.map.size * 32)
             self.part(left + r.uniform(0, 480), top + r.uniform(0, 400), 0, r.uniform(-8, 8), 0, 30, 1.6, 2, r.choice(GOLD), STAR, 0.0)
 

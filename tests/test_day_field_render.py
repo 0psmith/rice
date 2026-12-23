@@ -355,6 +355,11 @@ class HudTest(unittest.TestCase):
                 self.assertTrue(self.hud.draw_chest(p, self.w, 4.0))
                 p.end()
 
+    def test_rule_desc_fits_intro(self):
+        """소개 칸의 규칙 설명은 한 줄이라 칸 너비(안쪽 여백 12씩)를 넘으면 잘림"""
+        for rule, r in B.RULES.items():
+            self.assertLessEqual(self.hud.fm[11].horizontalAdvance(r["desc"]), W - 80 - 24, rule)
+
     def test_cards_and_intro_draw(self):
         self.w.offers = ["seed", "sickle", "rice"]
         img = canvas()
