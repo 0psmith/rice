@@ -142,7 +142,7 @@ def build(name: str, width: int, height: int, count: int, source: str | None = N
             y = height - frame.height - 3
             audit[i].update({"scale": scale, "placed_box": [x, y, x + frame.width, y + frame.height]})
         else:
-            y = height - frame.height - 2 if bottom or name.startswith("chest_") else (height - frame.height) // 2
+            y = height - frame.height - 2 if bottom or name.startswith("chest_") or name == "weapon_ducks" else (height - frame.height) // 2
         canvas.alpha_composite(frame, (x, y))
         canvas = finish(canvas)
         # 게임기는 실제 불투명 바닥이 마지막 줄에 닿는다.
@@ -163,10 +163,12 @@ def specs() -> dict[str, tuple[int, int, int]]:
     """납품할 모든 파일의 프레임 규격을 돌려준다."""
     result = dict(CREATURES)
     result.update({f"weapon_{name}": (32, 32, 1) for name in
-                   ("seed", "sickle", "can", "popcorn", "bees", "scarecrow")})
+                   ("seed", "sickle", "can", "popcorn", "bees", "scarecrow", "pumpkin")})
+    result["weapon_ducks"] = (32, 32, 2)
     result.update({f"card_{name}": (32, 32, 1) for name in (
         "seed", "sickle", "can", "popcorn", "bees", "scarecrow", "rice", "feet",
-        "magnet", "compost", "busy", "wide", "riceball")})
+        "magnet", "compost", "busy", "wide", "riceball", "ducks", "pumpkin",
+        "pepper", "spark", "hat", "clover")})
     result.update({"chest_small": (32, 32, 2), "chest_big": (48, 48, 2),
                    "gem": (12, 12, 3), "riceball": (24, 24, 1), "magnet": (24, 24, 1),
                    "icon": (32, 32, 1), "cabinet": (64, 80, 1)})
@@ -222,10 +224,10 @@ def validate(names: dict | None = None) -> list[str]:
             assert np.all(a[edge, :3] == NAVY), (name, "1px 외곽선")
         if name == "cabinet":
             assert im.getbbox()[3] == height, (name, "바닥 정렬")
-        if name.startswith("chest_"):
+        if name.startswith("chest_") or name == "weapon_ducks":
             baselines = [im.crop((i * width, 0, (i + 1) * width, height)).getbbox()[3]
                          for i in range(count)]
-            assert len(set(baselines)) == 1, (name, "상자 바닥 정렬")
+            assert len(set(baselines)) == 1, (name, "상자·오리 바닥 정렬")
         size = path.stat().st_size
         total += size
         border_check = " edge1px=empty body_inset2px=PASS" if name in CREATURES else ""

@@ -6,8 +6,8 @@ from ssalmeok.core.arcade.day_field.cards import ITEMS, apply, can_take, chest, 
 from ssalmeok.core.arcade.day_field.today import today
 from ssalmeok.core.balance import day_field as B
 
-WEAPONS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow")
-PASSIVES = ("rice", "feet", "magnet", "compost", "busy", "wide")
+WEAPONS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow", "ducks", "pumpkin", "pepper", "spark")
+PASSIVES = ("rice", "feet", "magnet", "compost", "busy", "wide", "hat", "clover")
 FIELD = today("2026-12-20")
 
 
@@ -41,6 +41,21 @@ class TablesTest(unittest.TestCase):
         self.assertEqual(B.PASSIVES["busy"][4], {"cooldown": 0.6})
 
 
+class VarietyTest(unittest.TestCase):
+    def test_next_day_weapons_differ(self):
+        """60일: 새 아이템을 먼저 고르며 16레벨까지 가면, 다음 날과 겹치는 무기가 (시작 무기를 뺀 3칸 중) 평균 1개 이하"""
+        got = []
+        for day in days(60):
+            f = today(day)
+            owned = {f.start: 1}
+            for n in range(2, 17):
+                cards = offer(f, n, owned)
+                owned = apply(owned, next((i for i in cards if i not in owned), cards[0]))
+            got.append({i for i in owned if i in WEAPONS and i != f.start})
+        same = [len(a & b) for a, b in zip(got, got[1:])]
+        self.assertLessEqual(sum(same) / len(same), 1.0)
+
+
 class OfferTest(unittest.TestCase):
     def test_offer_deterministic(self):
         owned = {"seed": 2, "rice": 1}
@@ -60,10 +75,10 @@ class OfferTest(unittest.TestCase):
         passives_full = {"rice": 1, "feet": 1, "magnet": 1, "compost": 1}
         for n in range(1, 60):
             got = offer(FIELD, n, weapons_full)
-            self.assertFalse({"bees", "scarecrow"} & set(got), n)
+            self.assertFalse((set(WEAPONS) - set(weapons_full)) & set(got), n)
             self.assertEqual(len(got), 3)
             got = offer(FIELD, n, {"seed": 1, **passives_full})
-            self.assertFalse({"busy", "wide"} & set(got), n)
+            self.assertFalse((set(PASSIVES) - set(passives_full)) & set(got), n)
             self.assertEqual(len(got), 3)
 
     def test_offer_skips_max(self):

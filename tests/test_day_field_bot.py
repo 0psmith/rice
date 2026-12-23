@@ -59,6 +59,20 @@ class BotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Bot(1, "good", slip=1.5)
 
+    def test_orders_cover_all_items(self):
+        """무기·보조를 더하면 봇의 고르는 순서에도 넣어야 함 (빠지면 판 도중 ValueError)"""
+        self.assertEqual(sorted(day_field_bot.WEAPON_ORDER), sorted(B.WEAPON_IDS))
+        self.assertEqual(sorted(day_field_bot.PASSIVE_ORDER), sorted(B.PASSIVE_IDS))
+
+    def test_random_cards_and_start(self):
+        def go():
+            return Bot(3, "good", cards="random", start=("bees", 2)).play("2026-12-22", max_seconds=60)
+        a, b = go(), go()
+        self.assertEqual((a.score, a.x, a.owned), (b.score, b.x, b.owned))
+        self.assertGreaterEqual(a.owned["bees"], 2)
+        with self.assertRaises(ValueError):
+            Bot(1, cards="아무거나")
+
     def test_max_seconds_stops(self):
         w = Bot(1, "good").play("2026-12-20", max_seconds=20)
         self.assertEqual(w.state, "play")
