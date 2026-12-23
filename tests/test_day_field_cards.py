@@ -7,7 +7,7 @@ from ssalmeok.core.arcade.day_field.today import today
 from ssalmeok.core.balance import day_field as B
 
 WEAPONS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow", "ducks", "pumpkin", "pepper", "spark")
-PASSIVES = ("rice", "feet", "magnet", "compost", "busy", "wide", "boots", "clover")
+PASSIVES = ("rice", "feet", "magnet", "compost", "busy", "wide", "hat", "clover")
 FIELD = today("2026-12-20")
 
 

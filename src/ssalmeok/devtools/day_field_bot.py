@@ -22,7 +22,7 @@ SEE = 230                   # good 봇이 피할 적을 보는 거리
 EDGE = 200                  # 맵 가장자리에서 이 거리 안이면 가운데 쪽으로 틂
 EDGE_PUSH = 1.5             # 울타리에 닿았을 때 가운데 쪽으로 미는 몫 (적을 피하는 몫 1 보다 커서 울타리에 붙어 갇히지 않음)
 WEAPON_ORDER = ("sickle", "bees", "spark", "popcorn", "pepper", "pumpkin", "ducks", "can", "scarecrow", "seed")
-PASSIVE_ORDER = ("rice", "busy", "compost", "boots", "wide", "magnet", "clover", "feet")
+PASSIVE_ORDER = ("rice", "busy", "compost", "hat", "wide", "magnet", "clover", "feet")
 
 
 class Bot:

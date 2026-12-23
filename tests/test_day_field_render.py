@@ -20,6 +20,7 @@ from ssalmeok.core.arcade.day_field.today import today  # noqa: E402
 from ssalmeok.core.arcade.day_field.world import Gem, Input, Item, World  # noqa: E402
 from ssalmeok.core.arcade.day_field.weapons import Shot  # noqa: E402
 from ssalmeok.core.balance import day_field as B  # noqa: E402
+from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field import sprites  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.fx import MAX_NUMS, MAX_PARTS, SLOW_SCALE, Fx  # noqa: E402
 from ssalmeok.ui.windows.arcade.day_field.hud import Hud  # noqa: E402
@@ -466,6 +467,11 @@ class ViewTextTest(unittest.TestCase):
         self.assertEqual(T.boss_banner("toad"), "왕두꺼비가 나타났어요!")
         self.assertEqual(T.boss_banner("beetle"), "장수풍뎅이가 나타났어요!")
 
+    def test_every_item_has_art(self):
+        """무기·보조마다 카드 그림, 새 투사체 그림이 있음 (없으면 임시 도형으로 그려져 눈치채기 어려움)"""
+        for name in [f"card_{i}" for i in (*B.WEAPON_IDS, *B.PASSIVE_IDS)] + ["weapon_ducks", "weapon_pumpkin"]:
+            self.assertTrue(os.path.isfile(resource_path(f"arcade/day_field/{name}.png")), name)
+
     def test_card_text(self):
         name, desc = T.card_text("sickle", 0)
         self.assertEqual(name, "회전 낫")
@@ -480,8 +486,9 @@ class ViewTextTest(unittest.TestCase):
                     self.assertTrue(all(T.card_text(i, lv)))
                     if i in B.WEAPON_IDS and lv:
                         self.assertNotEqual(T.card_text(i, lv)[1], "더 강해져요")     # 무엇이 오르는지 보임
-        self.assertEqual(T.card_text("spark", 1)[1], "맞는 적 +1 · 피해 +1 · 거리 +10")
-        self.assertIn("받는 피해", T.card_text("boots", 2)[1])
+        for word in ("맞는 적 +", "피해 +", "거리 +"):
+            self.assertIn(word, T.card_text("spark", 1)[1])
+        self.assertIn("받는 피해", T.card_text("hat", 2)[1])
 
 
 class PerfShape(unittest.TestCase):

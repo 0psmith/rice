@@ -621,9 +621,10 @@ class PickTest(DayFieldUICase):
         for _ in range(3):
             v.advance(0.03)
         self.assertGreaterEqual(v.pick_t, B.CARD_LOCK)
+        before = w.owned.get(offers[1], 0)
         QTest.keyClick(v.field, Qt.Key_2)
         self.assertEqual(w.state, "play")
-        self.assertEqual(w.owned.get(offers[1], 0), 1 if offers[1] != "seed" else 2)
+        self.assertEqual(w.owned.get(offers[1], 0), before + 1)
 
     def test_arrows_enter_and_click_pick(self):
         _, _, v = self.started()

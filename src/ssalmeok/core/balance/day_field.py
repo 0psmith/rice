@@ -147,19 +147,20 @@ PUDDLE_R = 40               # 물웅덩이 반지름
 # ── 무기 10종 (자동 공격, 5단계) ────────────────────────────────
 # WEAPONS[id][단계 - 1] -> 그 단계의 숫자 dict (단계마다 이미 합친 값이라 규칙이 그대로 읽음).
 # 공통: damage 한 번 맞을 때 피해, cooldown 공격 간격(초). 나머지 칸은 무기마다 다름.
+# 뒤의 네 종은 docs/plans/2026-12-23-낮의-들판-무기-늘리기.md.
 # 설계에는 '단계마다 알 수·관통', '개수·속도' 같은 방향만 있음. 볍씨는 첫 카드가 보조만 나오는 날에도 버티게 자동 플레이로 올림.
 WEAPON_IDS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow", "ducks", "pumpkin", "pepper", "spark")
-PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide", "boots", "clover")
+PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide", "hat", "clover")
 # 오늘의 시작 무기: {무기: 시작 단계}. 날짜로 하나씩 돌아감(today.py). 이 무기 하나로 처음 3분을 버티는 것만 넣고,
 # 1단계로 모자란 것은 2단계로 시작 (자동 플레이로 정함). 수나 순서를 바꾸면 날짜마다의 시작 무기가 달라짐
-START_WEAPONS = {i: 1 for i in WEAPON_IDS}
+START_WEAPONS = {"seed": 1, "sickle": 2, "popcorn": 2, "bees": 1, "scarecrow": 2, "ducks": 2, "pumpkin": 2, "pepper": 1, "spark": 2}
 FOOD_ID = "riceball"            # 카드·상자의 마지막 수단 (체력 회복)
 FOOD_HEAL = 30
 NAMES = {
     "seed": "볍씨 튕기기", "sickle": "회전 낫", "can": "물뿌리개", "popcorn": "팝콘 폭죽", "bees": "꿀벌통", "scarecrow": "허수아비",
     "ducks": "오리 떼", "pumpkin": "호박 굴리기", "pepper": "고춧가루", "spark": "마른번개",
     "rice": "밥심", "feet": "잰걸음", "magnet": "자석 바구니", "compost": "거름", "busy": "부지런함", "wide": "넓은 밭",
-    "boots": "장화", "clover": "네잎클로버",
+    "hat": "밀짚모자", "clover": "네잎클로버",
     FOOD_ID: "주먹밥",
 }
 
@@ -221,25 +222,25 @@ WEAPONS = {
         (12, 4.5, 7, 240, 16))),
     # 호박 굴리기: 바라보는 쪽으로 굴러 장애물에 튕김. life 구르는 시간(초), hit_gap 같은 적을 다시 치는 간격(초)
     "pumpkin": _levels(("damage", "cooldown", "count", "speed", "life", "radius", "hit_gap"), (
-        (6, 2.6, 1, 170, 2.0, 14, 0.5),
-        (7, 2.4, 1, 180, 2.3, 15, 0.5),
-        (8, 2.3, 2, 185, 2.5, 15, 0.5),
-        (9, 2.1, 2, 190, 2.8, 16, 0.5),
-        (11, 2.0, 3, 200, 3.0, 17, 0.5))),
+        (7, 2.5, 1, 170, 2.2, 16, 0.4),
+        (7, 2.3, 2, 180, 2.4, 16, 0.4),
+        (9, 2.1, 2, 185, 2.7, 17, 0.4),
+        (11, 1.9, 3, 190, 3.0, 18, 0.4),
+        (13, 1.7, 3, 200, 3.3, 19, 0.4))),
     # 고춧가루: 지나온 자리에 뿌려 둠. cooldown 뿌리는 간격, life 남는 시간(초), hit_gap 밟은 적이 다시 피해를 받는 간격(초)
     "pepper": _levels(("damage", "cooldown", "radius", "life", "hit_gap"), (
         (2, 0.5, 22, 2.5, 0.5),
         (2.5, 0.5, 24, 3.0, 0.5),
         (3, 0.5, 27, 3.5, 0.5),
-        (3.5, 0.5, 29, 4.0, 0.5),
-        (4, 0.5, 32, 4.5, 0.5))),
+        (3.3, 0.5, 28, 3.8, 0.5),
+        (3.6, 0.5, 30, 4.2, 0.5))),
     # 마른번개: 가까운 적에 떨어져 옆 적으로 튐. count 맞는 적 수, range 처음 떨어지는 거리 px, jump 튀는 거리 px
     "spark": _levels(("damage", "cooldown", "count", "range", "jump"), (
         (5, 1.8, 3, 200, 80),
-        (6, 1.7, 4, 210, 88),
-        (7, 1.6, 5, 220, 95),
-        (8, 1.4, 6, 230, 102),
-        (10, 1.3, 8, 240, 110))),
+        (6.5, 1.7, 4, 210, 88),
+        (8, 1.6, 5, 220, 95),
+        (9.5, 1.4, 6, 230, 102),
+        (11, 1.3, 8, 240, 110))),
 }
 
 # ── 보조 8종 (5단계) ──────────────────────────────────────────
@@ -253,6 +254,6 @@ PASSIVES = {
     "compost": _levels(("damage",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
     "busy": _levels(("cooldown",), [(round(1 - 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
     "wide": _levels(("area",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
-    "boots": _levels(("hurt",), [(round(1 - 0.06 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "hat": _levels(("hurt",), [(round(1 - 0.06 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
     "clover": _levels(("food", "luck"), [(round(1 + 0.10 * n, 2), round(1 + 0.30 * n, 2)) for n in range(1, ITEM_MAX + 1)]),
 }

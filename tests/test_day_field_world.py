@@ -340,6 +340,36 @@ class FightTest(FairMixin, unittest.TestCase):
         hits = [x for x in ev if x[0] == "hit"]
         self.assertTrue(1 <= len(hits) <= len(ducks), len(hits))
 
+    def test_ducks_leave_the_moving_screen(self):
+        """같은 쪽·반대쪽으로 걸어도 오리는 화면 안에서 사라지지 않음"""
+        for way in (-1, 1):
+            for side in (-1, 1):
+                w = make(owned={"ducks": 1})
+                w.add("boar", w.x + 200, w.y).hp = 1e9
+                w.rng.choice = lambda seq, side=side: side if tuple(seq) == (-1, 1) else seq[0]
+                w.step(DT, Input())
+                w.cd["ducks"] = 1e9
+                last, n = {}, 0
+                while self._shots(w, "duck") and n < 60 * 21:
+                    for d in self._shots(w, "duck"):
+                        left, _ = spawn.camera(w.x, w.y, w.map.size * 32)
+                        last[id(d)] = d.x - left
+                    w.iframe = 1e9
+                    w.step(DT, Input(way, 0))
+                    n += 1
+                self.assertEqual(self._shots(w, "duck"), [])
+                for x in last.values():
+                    self.assertTrue(x > B.VIEW_W if side > 0 else x < 0, (way, side, x))
+
+    def test_spark_stays_on_screen(self):
+        """넓은 밭으로 거리가 화면보다 길어져도 화면 밖의 적은 맞지 않음"""
+        w = make(owned={"spark": 5, "wide": 5})
+        e = w.add("boar", w.x, w.y - B.VIEW_H / 2 - 30)
+        e.hp = 1e6
+        w.step(DT, Input())
+        self.assertEqual(self._shots(w, "bolt"), [])
+        self.assertEqual(e.hp, 1e6)
+
     def test_ducks_cross_obstacles(self):
         """오리는 장애물에 막히지 않고 같은 빠르기로 곧게 감"""
         over = 0
@@ -463,14 +493,14 @@ class FightTest(FairMixin, unittest.TestCase):
             if "hit_gap" in a:
                 self.assertAlmostEqual(b["hit_gap"], a["hit_gap"] * 0.6)
 
-    def test_boots(self):
+    def test_hat(self):
         for level in (0, 1, 5):
-            w = make(owned={"seed": 1, **({"boots": level} if level else {})})
+            w = make(owned={"seed": 1, **({"hat": level} if level else {})})
             w.hurt(10)
-            want = 10 * (B.PASSIVES["boots"][level - 1]["hurt"] if level else 1)
+            want = 10 * (B.PASSIVES["hat"][level - 1]["hurt"] if level else 1)
             self.assertAlmostEqual(B.PLAYER_HP - w.hp, want)
             self.assertAlmostEqual(next(x for x in w.ev if x[0] == "hurt")[1], want)
-        self.assertLess(B.PASSIVES["boots"][4]["hurt"], 1)
+        self.assertLess(B.PASSIVES["hat"][4]["hurt"], 1)
 
     def test_clover(self):
         """주먹밥·자석이 떨어지는 확률의 경계에서 네잎클로버가 있을 때만 떨어짐"""

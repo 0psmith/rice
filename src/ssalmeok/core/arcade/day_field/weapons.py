@@ -30,6 +30,7 @@ POP_FALL = 0.45             # 옥수수가 떨어져 터지기까지
 SCARE_AHEAD = 40            # 허수아비를 세우는 자리 (바라보는 쪽 앞)
 DUCK_GAP = 36               # 오리 사이 간격(px, 세로)
 DUCK_OUT = 20               # 오리가 나오고 사라지는 자리 (화면 끝에서 이만큼 밖)
+DUCK_LIFE = 20              # 오리가 걷는 최대 시간(초). 보통은 화면을 다 지나면 먼저 사라짐
 PUMPKIN_BODY = 8            # 호박이 장애물에 닿는 반지름 (좁은 길도 지나게 치는 반지름보다 작게)
 PUMPKIN_FAN = 0.35          # 호박 여러 개가 벌어지는 각도(라디안)
 BOLT_TIME = 0.15            # 번개 줄이 보이는 시간
@@ -154,7 +155,7 @@ def _ducks(w, s):
     for i in range(n):
         back = side * 14 * (i % 2)                      # 한 마리 걸러 조금 뒤처짐
         w.shots.append(Shot("duck", x - back, w.y + (i - (n - 1) / 2) * DUCK_GAP, vx=side * s["speed"],
-                            life=(B.VIEW_W + 2 * DUCK_OUT) / s["speed"], r=s["radius"], dmg=s["damage"]))
+                            life=DUCK_LIFE, r=s["radius"], dmg=s["damage"]))
     return True
 
 
@@ -183,10 +184,12 @@ def _pepper(w, s):
 
 
 def _spark(w, s):
-    """가장 가까운 적에 떨어져, 아직 안 맞은 가장 가까운 적으로 count 마리까지 튐"""
+    """화면 안의 가장 가까운 적에 떨어져, 아직 안 맞은 가장 가까운 적으로 count 마리까지 튐"""
+    left, top = camera(w.x, w.y, w.map.size * 32)
     x, y, reach, hit = w.x, w.y, s["range"], []
     while len(hit) < s["count"]:
-        near = [e for e in w.near(x, y, reach) if e not in hit]
+        near = [e for e in w.near(x, y, reach) if e not in hit
+                and (hit or left <= e.x <= left + B.VIEW_W and top <= e.y <= top + B.VIEW_H)]
         if not near:
             break
         e = min(near, key=lambda e: (e.x - x) ** 2 + (e.y - y) ** 2)
@@ -300,7 +303,11 @@ def _fly_bee(w, b, dt):
 
 
 def _walk_duck(w, d, dt):
+    """가는 쪽 화면 끝을 지날 때까지. 캐릭터가 같이 걸으면 화면도 움직이므로 그때그때의 화면으로 봄"""
     d.x += d.vx * dt
+    left, _ = camera(w.x, w.y, w.map.size * 32)
+    if d.x > left + B.VIEW_W + DUCK_OUT if d.vx > 0 else d.x < left - DUCK_OUT:
+        return False
     for e in w.near(d.x, d.y, d.r):
         if e not in d.hits:
             d.hits.add(e)

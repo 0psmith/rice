@@ -596,10 +596,10 @@ class Hud:
         self.text(p, box.x() + 12, box.y() + 100, T.ENDLESS_LINE, 11, GOLD)
         x = box.right() - 52                                    # 시작 무기: 오른쪽 아래 빈자리에 그림과 이름
         pm = self.art.cards.get(field.start)
-        self.text(p, x, box.y() + 38, T.START_LABEL, 11, GREY, 0)
+        self.text(p, x, box.y() + 54, T.START_LABEL, 11, GREY, 0)
         if pm is not None:
-            p.drawPixmap(QRectF(x - 16, box.y() + 54, 32, 32), pm, QRectF(pm.rect()))
-        self.text(p, x, box.y() + 88, info["start"], 11, CREAM, 0)
+            p.drawPixmap(QRectF(x - 16, box.y() + 67, 32, 32), pm, QRectF(pm.rect()))
+        self.text(p, x, box.y() + 101, info["start"], 11, CREAM, 0)
         self.text(p, W // 2, 190, T.PET_TITLE, 11, CREAM, 0)
         n = len(pets)
         pick = min(max(pick, 0), n - 1) if n else 0

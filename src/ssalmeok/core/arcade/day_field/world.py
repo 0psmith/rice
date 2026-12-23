@@ -150,8 +150,8 @@ class World:
 
     @property
     def hurt_mult(self):
-        """받는 피해 배수 (장화)"""
-        return self._passive("boots", "hurt", 1.0)
+        """받는 피해 배수 (밀짚모자)"""
+        return self._passive("hat", "hurt", 1.0)
 
     @property
     def xp_next(self):
