@@ -32,6 +32,15 @@ REFRESH_MARGIN = 60             # 만료까지 이보다 적게 남으면 새로
 HANDLER_TIMEOUT = 5             # 브라우저 연결 하나를 기다리는 시간(초). 미리 열어 둔 빈 연결이 서버를 붙잡지 않게
 LOGIN, LINK = "login", "link"
 OFFLINE_LOGIN_TEXT = "인터넷에 연결되지 않아 로그인할 수 없어요. 연결을 확인한 뒤 다시 해 주세요."
+# 제공자(디스코드 등)의 이메일 때문에 로그인하지 못함 (이슈 #312). 웹 web/src/net/auth.ts 도 같은 글·같은 규칙
+EMAIL_UNVERIFIED_TEXT = "그 계정의 이메일이 아직 인증되지 않았어요. 로그인한 서비스(디스코드 등)에서 이메일 인증을 마친 뒤 다시 해 주세요."
+EMAIL_MISSING_TEXT = "그 계정의 이메일을 받지 못했어요. 로그인한 서비스(디스코드 등)에 이메일을 등록하고 인증한 뒤 다시 해 주세요."
+CANCELLED_TEXT = "로그인을 취소했어요."
+# 이메일 미인증이면 Supabase 가 확인 메일을 보내려 하고, 그 결과에 따라 아래 중 하나로 돌아옴
+EMAIL_UNVERIFIED_CODES = ("provider_email_needs_verification", "email_address_not_authorized",
+                          "over_email_send_rate_limit", "email_not_confirmed")
+EMAIL_UNVERIFIED_DESC = "Error sending confirmation email"                  # 코드가 unexpected_failure 라 글로 봄
+EMAIL_MISSING_DESC = "Error getting user email from external provider"      # 위와 같음
 
 
 class LoginError(OnlineError):
@@ -241,13 +250,24 @@ class CallbackServer:
             self._server = None
 
 
-def _callback_message(result):
-    code = result.get("error_code") or result.get("error") or ""
+def _known_problem(result):
+    """콜백 오류 중 까닭을 아는 것의 안내 글 (모르면 ''). Supabase 는 이메일 미인증·막힌 계정도 error=access_denied 로
+    보내므로 error_code 를 먼저 보고, error_code 가 없는 access_denied 만 사용자가 취소한 것으로 봅니다."""
+    code = result.get("error_code") or ""
+    desc = result.get("error_description") or ""
     if code == "identity_already_exists":
         return IdentityTakenError().args[0]
-    if result.get("error") == "access_denied":
-        return "로그인을 취소했어요."
-    return result.get("error_description") or "알 수 없는 이유예요."
+    if code in EMAIL_UNVERIFIED_CODES or desc.startswith(EMAIL_UNVERIFIED_DESC):
+        return EMAIL_UNVERIFIED_TEXT
+    if desc.startswith(EMAIL_MISSING_DESC):
+        return EMAIL_MISSING_TEXT
+    if result.get("error") == "access_denied" and not code:
+        return CANCELLED_TEXT
+    return ""
+
+
+def _callback_message(result):
+    return _known_problem(result) or result.get("error_description") or "알 수 없는 이유예요."
 
 
 class PendingLogin:
@@ -280,9 +300,7 @@ class PendingLogin:
             code = result.get("error_code") or result.get("error") or ""
             if code == "identity_already_exists":
                 raise IdentityTakenError()
-            if result.get("error") == "access_denied":
-                raise LoginError("로그인을 취소했어요.", "access_denied")
-            raise LoginError(f"로그인하지 못했어요 ({_callback_message(result)})", code)
+            raise LoginError(_known_problem(result) or f"로그인하지 못했어요 ({_callback_message(result)})", code)
         try:
             session = self.auth.exchange(result["code"], self.verifier)
         except ApiError as e:

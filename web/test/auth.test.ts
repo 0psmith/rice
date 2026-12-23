@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { SERVER } from '../src/core/data'
 import { ApiError, AuthError } from '../src/net/api'
-import { AccountError, type AuthClientLike, type AuthUser, checkNickname, makeAuth, redirectUrl } from '../src/net/auth'
+import { AccountError, type AuthClientLike, type AuthUser, EMAIL_MISSING_TEXT, EMAIL_UNVERIFIED_TEXT, checkNickname, makeAuth, redirectUrl, takeLoginError } from '../src/net/auth'
 import { makeClient } from '../src/net/client'
 import { FakeServer } from './fakeServer'
 
@@ -69,6 +69,34 @@ function setup(uid: string | null = 'u1') {
   const auth = makeAuth({ auth: fa as unknown as AuthClientLike['auth'] }, srv.api(uid), loc('https://0psmith.github.io/rice/?code=abc#frag'))
   return { fa, srv, auth }
 }
+
+describe('로그인 실패로 돌아온 주소 takeLoginError', () => {
+  const take = (tail: string) => {
+    const replaced: string[] = []
+    const text = takeLoginError(new URL(`https://a.test/${tail}`), { replaceState: (_d, _t, url) => void replaced.push(String(url)) })
+    return { text, replaced }
+  }
+  it('이메일 미인증은 취소가 아니라 인증하라고 알리고, 주소에서 오류를 지움', () => {
+    const q = 'error=access_denied&error_code=provider_email_needs_verification&error_description=Unverified+email+with+discord'
+    expect(take(`?${q}#${q}&sb=`)).toEqual({ text: EMAIL_UNVERIFIED_TEXT, replaced: ['/'] })
+    for (const code of ['email_address_not_authorized', 'over_email_send_rate_limit']) {
+      expect(take(`?error=server_error&error_code=${code}`).text).toBe(EMAIL_UNVERIFIED_TEXT)
+    }
+    expect(take('?error=server_error&error_code=unexpected_failure&error_description=Error+sending+confirmation+email').text).toBe(EMAIL_UNVERIFIED_TEXT)
+  })
+  it('이메일 없음, 진짜 취소, 그 밖의 오류', () => {
+    expect(take('?error=server_error&error_description=Error+getting+user+email+from+external+provider').text).toBe(EMAIL_MISSING_TEXT)
+    expect(take('?error=access_denied&error_description=x').text).toBe('로그인을 취소했어요.')
+    expect(take('?error=access_denied&error_code=user_banned&error_description=User+is+banned').text).toBe('로그인하지 못했어요 (User is banned)')
+    expect(take('?error=server_error').text).toBe('로그인하지 못했어요 (알 수 없는 이유예요.)')
+  })
+  it('해시에만 있어도 읽고, 다른 쿼리는 남김', () => {
+    expect(take('?demo=x#error=access_denied&sb=')).toEqual({ text: '로그인을 취소했어요.', replaced: ['/?demo=x'] })
+  })
+  it('오류가 없으면 주소를 건드리지 않음 (로그인 코드는 supabase-js 가 읽음)', () => {
+    expect(take('?code=abc#frag')).toEqual({ text: '', replaced: [] })
+  })
+})
 
 describe('돌아올 주소 redirectUrl', () => {
   it('지금 페이지 주소에서 쿼리와 해시를 뺌', () => {
