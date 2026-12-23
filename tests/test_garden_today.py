@@ -59,6 +59,20 @@ class CheckTest(unittest.TestCase):
             with self.subTest(r["name"]):
                 self.assertEqual(garden.check(r["score"], r["counts"], r["seconds"], r["cfg"]), r["want"])
 
+    def test_same_samples_in_pgtap(self):
+        """서버 시험(pgTAP)이 같은 표본을 같은 답으로 확인함"""
+        sql = (Path(__file__).parents[1] / "supabase" / "tests" / "41_arcade_garden.test.sql").read_text(encoding="utf-8")
+        for r in json.loads((Path(__file__).parent / "garden_checks.json").read_text(encoding="utf-8")):
+            want = "null" if r["want"] is None else f"'{r['want']}'"
+            counts, cfg = json.dumps(r["counts"], ensure_ascii=False), json.dumps(r["cfg"])
+            self.assertIn(f"select is(private.arcade_check_garden({r['score']}, '{counts}', {r['seconds']}, '{cfg}'), {want}, "
+                          f"'{r['name']}');", sql, r["name"])
+
+    def test_same_points_on_server(self):
+        sql = (Path(__file__).parents[1] / "supabase" / "migrations" / "20270101000094_arcade_garden.sql").read_text(encoding="utf-8")
+        self.assertIn(f"array[{', '.join(map(str, B.POINTS))}]", sql)
+        self.assertIn(f"i <= {B.DROP_KINDS} then", sql)
+
     def test_count_keys(self):
         self.assertEqual(garden.COUNT_KEYS, ("drops",) + tuple(f"m{k}" for k in range(1, 12)))
 

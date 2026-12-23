@@ -19,7 +19,7 @@ put_content(...) 가 행과 파일을 바로 넣고, content_fail = (상태, 본
 policy_head / game_policy / policy_seen(로그인만, self.seen) 과 content 의 effective_at·prev 규칙(만들기·고치기 2분 뒤, 90초~30일
 검사, prev 는 적용 중인 모습), 펫·콘텐츠·시즌·배율 예약을 바꾸면 번호가 오름. drop_policy() 는 정책 함수를 없앰 (예전 서버).
 오락실 (supabase/migrations/20261216000000_arcade.sql, 20261218000000_arcade_podium.sql, 20261219000000_arcade_whack.sql,
-20270101000080_arcade_night_farm.sql, 20270101000092_arcade_day_field.sql 흉내):
+20270101000080_arcade_night_farm.sql, 20270101000092_arcade_day_field.sql, 20270101000094_arcade_garden.sql 흉내):
 arcade_config / arcade_start / arcade_finish / arcade_board / arcade_inbox / arcade_mailbox / arcade_claim 을 서버와 같은 숫자·규칙으로
 흉내 냅니다 (admin_arcade_* 는 tests/admin_fake.py). 상태: self.arcade (설정 dict),
 arcade_runs {id: 판}, arcade_daily (판 보석을 없앤 뒤로는 쓰지 않음, 20261231000001_arcade_no_gems.sql), arcade_weeks {(게임, 주): 정산 줄}, arcade_mail [우편함 줄].
@@ -51,6 +51,7 @@ import urllib.request
 from net_fake import FakeSupabase, token_response
 
 from ssalmeok.core.arcade.day_field import check as day_field_check
+from ssalmeok.core.arcade.garden import check as garden_check
 from ssalmeok.core.arcade.night_farm import check as night_farm_check
 from ssalmeok.core.balance.quests import SERVER_KINDS
 from ssalmeok.net.client import Client
@@ -911,7 +912,7 @@ class FakeCloud:
                    "weekly_bonus_3": (0, 10000, 15, True), "min_seconds": (0, 600, 10, True)}
     ARCADE_GAMES = {"word_rain": {"max_lps": (1, 100, 10, False), "stage_words": (1, 1000, 15, True)},
                     "whack": {"max_cps": (1, 100, 8, False)}, "night_farm": {"max_kps": (1, 100, 8, False)},
-                    "day_field": {"swarm_kps": (1, 200, 40, False)}}
+                    "day_field": {"swarm_kps": (1, 200, 40, False)}, "garden": {"max_dps": (2, 20, 2, True)}}
     ARCADE_START_LIMIT = 60     # 1시간 안에 한 게임을 시작할 수 있는 수
 
     @staticmethod
@@ -1014,6 +1015,11 @@ class FakeCloud:
         """서버 private.arcade_check_day_field. 앱의 check 와 서버가 같은 표본(day_field_checks.json)으로 맞춰져 있어 그대로 부름"""
         c = {k: self.arcade_int(v) for k, v in counts.items()} if isinstance(counts, dict) else None
         return day_field_check(score, c, seconds, cfg)
+
+    def arcade_check_garden(self, score, counts, seconds, cfg):
+        """서버 private.arcade_check_garden. 앱의 check 와 서버가 같은 표본(garden_checks.json)으로 맞춰져 있어 그대로 부름"""
+        c = {k: self.arcade_int(v) for k, v in counts.items()} if isinstance(counts, dict) else None
+        return garden_check(score, c, seconds, cfg)
 
     def arcade_prize(self, rank):
         """서버 private.arcade_prize: 등수의 보상 (1~3 밖이면 0). 저장된 값이 순서를 어겨도 윗 등수보다 많이 주지 않음"""

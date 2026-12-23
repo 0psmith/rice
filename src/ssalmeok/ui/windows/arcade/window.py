@@ -9,7 +9,8 @@
   (창을 닫았다 열면 게임 탭).
   주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내(게임 탭은 맵 위 띠)와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
-- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView).
+- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView,
+  garden.py 의 GardenView).
   창이 포커스를 잃거나 최소화되면 멈춥니다. 공개 전 게임이 생기면 DEBUG_GAMES 에 적어 디버그 모드에서만 play_debug 로 엽니다
   (서버가 모르는 게임이라 서버 판을 열지 않고, 끝나면 결과만 이 컴퓨터에서 보임).
   게임 화면에 began 시그널이 있으면(밤의 농장·낮의 들판 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
@@ -36,6 +37,7 @@ from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.windows.arcade.day_field.view import DayFieldView
+from ssalmeok.ui.windows.arcade.garden import GardenView
 from ssalmeok.ui.windows.arcade.map import ArcadeMap
 from ssalmeok.ui.windows.arcade.night_farm.view import NightFarmView
 from ssalmeok.ui.windows.arcade.pause import QUIT_BODY, QUIT_NO, QUIT_TITLE, QUIT_YES
@@ -240,7 +242,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             make = {"word_rain": lambda: WordRainView(self.ctl, game_words("word_rain"), random.Random()),
                     "whack": lambda: WhackView(self.ctl, random.Random()),
                     "night_farm": lambda: NightFarmView(self.ctl, random.Random()),
-                    "day_field": lambda: DayFieldView(self.ctl, random.Random())}
+                    "day_field": lambda: DayFieldView(self.ctl, random.Random()),
+                    "garden": lambda: GardenView(self.ctl, random.Random())}
             view = make[game_id]()
             view.sound = self.sound
             view.ended.connect(self.on_ended)
@@ -283,7 +286,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.set_page(self.game_page)
         if not hasattr(view, "began"):
             self.arcade.begin(game_id)
-        if hasattr(view, "best_score"):                     # 낮의 들판: 이번 주 내 최고를 넘는 순간을 알림
+        if hasattr(view, "best_score"):                     # 낮의 들판·또르르 텃밭: 이번 주 내 최고를 넘는 순간을 알림
             view.best_score = self.best.get(game_id)
         view.start()
         self.activateWindow()

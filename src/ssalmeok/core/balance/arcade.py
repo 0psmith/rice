@@ -28,6 +28,7 @@ GAME_DEFAULTS = {
     "whack": {"max_cps": 8},                            # 초당 클릭 수 한계
     "night_farm": {"max_kps": 8},                       # 초당 처치 수 한계 (그 밖의 숫자는 balance/night_farm.py)
     "day_field": {"swarm_kps": 40},                     # 초당 처치 수 한계 (떼로 몰려오므로 밤의 농장보다 큼. 그 밖의 숫자는 balance/day_field.py)
+    "garden": {"max_dps": 2},                           # 초당 놓는 수 한계 (그 밖의 숫자는 balance/garden.py)
 }
 
 # 게임 설정 값의 허용 범위: 이름 -> (작은 값, 큰 값)
@@ -37,6 +38,7 @@ GAME_RANGES = {
     "max_cps": (1, 30),
     "max_kps": (1, 30),
     "swarm_kps": (1, 100),
+    "max_dps": (2, 10),          # 게임이 초당 1.67개까지 놓게 하므로 2보다 작으면 멀쩡한 판이 걸림
 }
 
 CLAIMED_KEEP = 50           # 농장 arcade.claimed 에 남기는 받은 보상 번호 수 (최근 것만). 오락실 우편·운영 우편·퀘스트(QUEST_KEY_BASE)가 같이 씀

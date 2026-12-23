@@ -48,7 +48,7 @@ class PickTest(MapCase):
         self.assertEqual(len(self.map.spots), 5)
         self.assertEqual(self.map.spot(2).gid, "word_rain")
         self.assertEqual(self.map.spot(0).gid, "day_field")
-        self.assertEqual(self.map.spot(1).gid, "soon")
+        self.assertEqual(self.map.spot(1).gid, "garden")
 
     def test_click_cabinet_picks_and_again_unpicks(self):
         got = []
@@ -292,6 +292,7 @@ class HoverTest(MapCase):
         self.assertFalse(self.map.anim.isActive())
 
     def test_soon_cabinet_lifts_too(self):
+        self.map.set_games([g for g in GAMES if g["slot"] != 1])      # 지금은 빈 칸이 없어 하나를 비움
         self.move(self.point(1))
         self.map.advance(LIFT_MS)
         self.assertEqual(self.map.lift_of(1), LIFT)
