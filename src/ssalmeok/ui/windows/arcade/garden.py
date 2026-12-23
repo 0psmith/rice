@@ -9,6 +9,7 @@
 - 오늘의 텃밭은 시작할 때의 한국 날짜(서버 시각)로 정하고 판이 끝날 때까지 그대로입니다.
 - 넘치면 END_SECONDS 동안 그 모습을 보인 뒤 ended(점수, 횟수, 게임 시간 초)를 보냅니다. 그 사이에 나가도 점수는 보냅니다(settled).
   서버는 2시간 넘은 판을 받지 않으므로, 멈춘 시간까지 합쳐 110분이면 그때 점수로 끝냅니다(limit)."""
+import datetime
 import math
 import sys
 import time
@@ -50,6 +51,7 @@ ART = (("blueberry", "#6f7fd6"), ("chestnut", "#a8703f"), ("strawberry", "#ef6a7
        ("persimmon", "#f07a35"), ("apple", "#d94848"), ("pear", "#d9c06a"), ("oriental_melon", "#f5dc4a"),
        ("napa_cabbage", "#a9d47a"), ("watermelon", "#4f9e4a"), ("pumpkin", "#e58a2b"))
 _BAKED = {}                     # (종류, 반지름, 각도 번호) -> QPixmap
+_CROPS = {}                     # 종류 -> 원본 작물 그림
 
 
 def baked(kind, r, turn=0):
@@ -64,7 +66,9 @@ def baked(kind, r, turn=0):
         p.setPen(QPen(QColor(SHADE), 1))
         p.setBrush(QColor(color))
         p.drawEllipse(QRectF(0.5, 0.5, n - 1, n - 1))
-        crop = QPixmap(resource_path(f"images/{name}_4_harvest.png"))
+        if kind not in _CROPS:
+            _CROPS[kind] = QPixmap(resource_path(f"images/{name}_4_harvest.png"))
+        crop = _CROPS[kind]
         if not crop.isNull():
             side = max(3, round(n * 0.72))
             p.setTransform(QTransform().translate(n / 2, n / 2).rotate(turn * 360 / TURNS))
@@ -293,6 +297,7 @@ class GardenView(QWidget):
         self.held = set()           # 눌려 있는 ←/→
         self.fx = []                # 합쳐진 자리의 효과 [(x, y, 반지름, 점수 글, 연쇄 글, 지난 초)]
         self.turning = True         # 굴러갈 때 그림도 도는지 (작업 6에서 견주어 정함)
+        self.skip = 0               # 임시: 며칠 뒤의 텃밭을 볼지 (F6, 소스 실행에서만. 작업 7에서 뺌)
         self.end_t = 0.0
         self.acc = 0.0
         self._last = None
@@ -335,7 +340,8 @@ class GardenView(QWidget):
 
     # ----- 판 -----
     def start(self):
-        rule = today(self.today())
+        day = datetime.date.fromisoformat(self.today()) + datetime.timedelta(self.skip)
+        rule = today(day.isoformat())
         self.world = World(rule, self.rng)
         self.aim = self.world.width / 2
         self.held.clear()
@@ -491,5 +497,9 @@ class GardenView(QWidget):
         if key == Qt.Key_F5 and down and not getattr(sys, "frozen", False):     # 임시: 도는 그림 / 안 도는 그림 견주기 (작업 7에서 뺌)
             self.turning = not self.turning
             self.field.update()
+            return True
+        if key == Qt.Key_F6 and down and self.running and not self.paused and not getattr(sys, "frozen", False):   # 임시: 다음 날의 규칙으로 새 판
+            self.skip += 1
+            self.start()
             return True
         return False

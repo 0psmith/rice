@@ -152,6 +152,16 @@ class PlayTest(GardenUICase):
         self.assertEqual(v.world.rule.id, "plain")
         self.assertIn("오늘: 보통 밭", texts(v))
 
+    def test_trial_keys(self):
+        """임시(작업 7에서 뺌): F5 는 도는 그림 전환, F6 은 다음 날 규칙으로 새 판"""
+        _, _, v = self.started()
+        self.key(v, QEvent.KeyPress, Qt.Key_F5)
+        self.assertFalse(v.turning)
+        v.drop()
+        self.key(v, QEvent.KeyPress, Qt.Key_F6)
+        v.timer.stop()
+        self.assertEqual((v.world.rule.id, v.world.drops), ("slip", 0))
+
     def test_every_rule_paints(self):
         """일곱 규칙 모두 그려짐 (좁은 밭은 가운데에, 돌멩이 밭은 돌까지)"""
         _, aw, v = self.started()
