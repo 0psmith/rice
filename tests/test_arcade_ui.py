@@ -996,6 +996,14 @@ class WhackTest(ArcadeUICase):
             self.assertFalse(pm.isNull(), name)
             self.assertEqual((pm.width(), pm.height()), (w * n, h), name)
 
+    def test_grass_index_varies(self):
+        """풀밭 타일은 칸 좌표로만 정함: 마당 칸에서 네 장이 모두 쓰이고 같은 칸은 늘 같은 타일 (이슈 #303)"""
+        cells = [(x, y) for y in range(5) for x in range(9)]
+        seen = {W.grass_index(x, y) for x, y in cells}
+        self.assertEqual(seen, {0, 1, 2, 3})
+        self.assertEqual([W.grass_index(x, y) for x, y in cells], [W.grass_index(x, y) for x, y in cells])
+        self.assertEqual(W.SHEETS["grass"][2], 4)
+
     def test_whack_listed(self):
         win = self.window()
         aw = self.open(win)

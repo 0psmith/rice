@@ -138,6 +138,7 @@ scripts/                         bump_version.py (버전 올리기), check.py (C
                                  import_level_design.py (기획 엑셀 docs/design/level-design-v3.xlsx -> 레벨·작물·바구니 표와 서버 레벨 표·작물 만렙),
                                  night_farm_balance.py (오락실 밤의 농장: 봇으로 날짜별 점수 재기), art/night_farm/ (그 게임의 그림 굽기·후처리),
                                  day_field_balance.py (오락실 낮의 들판: 봇으로 버틴 시간·날짜별 점수·5:00 레벨 재기), art/day_field/ (그 게임의 그림 굽기),
+                                 art/whack/ (오락실 두더지 잡기 그림 굽기·검사, 제작 기록 docs/whack-art/),
                                  art/word_rain/ (단어 소나기 그림: palette 공통 팔레트, scenery 코드로 굽기, sprites 생성 원화 다듬기),
                                  sound/ (오락실 소리: make_sounds.py 효과음·배경음악 합성(표준 라이브러리만), make_buttons.py 맵 소리 버튼 그림)
 tests/                           단위 테스트 (unittest)
