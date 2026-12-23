@@ -264,15 +264,17 @@ class ArtTest(unittest.TestCase):
                     self.assertEqual(im.pixelColor(x, y).alpha(), 255, (kind, turn, x, y))
 
     def test_light_stays_while_turning(self):
-        """작물은 돌아도 빛은 늘 왼쪽 위: 반 바퀴 돌린 그림도 왼쪽 위가 오른쪽 아래보다 밝음"""
+        """작물은 돌아도 빛은 늘 왼쪽 위 (반 바퀴 돌린 것과 더해 무늬의 밝기 차이를 지우면 왼쪽 위가 더 밝음)"""
         def light(im, x, y):
             return sum(im.pixelColor(x + i, y + j).lightness() for i in range(-6, 7) for j in range(-6, 7))
-        for kind in (5, 8, 9, 10):
+        half = G.TURNS // 2
+        for kind in range(5, 11):
             r = B.RADII[kind]
-            for turn in (0, G.TURNS // 2):
-                im = G.baked(kind, r, turn).toImage()
-                d = round(r * 0.55)
-                self.assertGreater(light(im, r - d, r - d), light(im, r + d, r + d), (kind, turn))
+            d = round(r * 0.55)
+            for turn in (0, 7):
+                ims = [G.baked(kind, r, t).toImage() for t in (turn, turn + half)]
+                self.assertGreater(sum(light(im, r - d, r - d) for im in ims), 1.1 * sum(light(im, r + d, r + d) for im in ims),
+                                   (kind, turn))
 
 
 class EndTest(GardenUICase):
