@@ -138,6 +138,7 @@ scripts/                         bump_version.py (버전 올리기), check.py (C
                                  import_level_design.py (기획 엑셀 docs/design/level-design-v3.xlsx -> 레벨·작물·바구니 표와 서버 레벨 표·작물 만렙),
                                  night_farm_balance.py (오락실 밤의 농장: 봇으로 날짜별 점수 재기), art/night_farm/ (그 게임의 그림 굽기·후처리),
                                  day_field_balance.py (오락실 낮의 들판: 봇으로 버틴 시간·날짜별 점수·5:00 레벨 재기), art/day_field/ (그 게임의 그림 굽기),
+                                 art/whack/ (오락실 두더지 잡기 그림 굽기·검사, 제작 기록 docs/whack-art/),
                                  art/word_rain/ (단어 소나기 그림: palette 공통 팔레트, scenery 코드로 굽기, sprites 생성 원화 다듬기),
                                  sound/ (오락실 소리: make_sounds.py 효과음·배경음악 합성(표준 라이브러리만), make_buttons.py 맵 소리 버튼 그림)
 tests/                           단위 테스트 (unittest)
@@ -451,7 +452,7 @@ GitHub Actions(`.github/workflows/build.yml`)가 확인, 빌드, 릴리스까지
 
 ## 명령어 (PowerShell, 프로젝트 폴더에서)
 
-가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀), 실시간 알림 웹소켓 `websockets`(`net/realtime.py`만 씀, `docs/adr/0006-실시간-연결.md`)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)뿐입니다. macOS에서만 `pyobjc-framework-Quartz`(키 세기·권한)와 빌드용 `pillow`(아이콘 변환)가 더 설치됩니다(`sys_platform == 'darwin'`). `uv.lock`은 두 운영체제를 함께 맞추므로 의존성을 바꾼 뒤에는 `uv lock`을 합니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
+가상환경은 uv로 관리합니다(`pyproject.toml`, `uv.lock`, `.python-version`). 의존성은 `pyside6-essentials`(QtCore/QtGui/QtWidgets만 씀), 실시간 알림 웹소켓 `websockets`(`net/realtime.py`만 씀, `docs/adr/0006-실시간-연결.md`)와 빌드용 `pyinstaller`(`build` 그룹, 기본 설치)입니다. **의존성을 최소로 두는 방침은 없습니다**(주인 결정, 2026-12-23). 직접 만드는 것보다 라이브러리가 나으면 씁니다. 더할 때는 Windows·Mac에서 모두 되는지, PyInstaller로 묶이는지, 라이선스를 확인하고, 무엇을 왜 더했는지 PR과 이 문단에 적습니다. macOS에서만 `pyobjc-framework-Quartz`(키 세기·권한)와 빌드용 `pillow`(아이콘 변환)가 더 설치됩니다(`sys_platform == 'darwin'`). `uv.lock`은 두 운영체제를 함께 맞추므로 의존성을 바꾼 뒤에는 `uv lock`을 합니다. MS Store Python은 `%APPDATA%` 쓰기를 다른 폴더로 돌려 저장 위치가 exe와 달라지므로, `python-preference = "only-managed"`로 uv가 받은 Python만 씁니다.
 
 ```powershell
 uv sync                                   # .venv 만들기/맞추기

@@ -2,7 +2,9 @@
 여기서는 시간을 보내고(QTimer, 초당 ARCADE_FPS 번), 그리고, 마당을 누른 자리를 구멍 번호로 바꿔 넘기기만 합니다.
 
 - 맨 위: [‹ 나가기](quit_asked, 창이 묻고 판을 버림, pause.py) · 점수 · 단계 · 콤보 줄. 가운데: 구멍 3x3 마당(WhackField, paintEvent 로 그림). 아래: 남은 시간 막대.
-- 그림은 resources/arcade/whack/ 의 32px 픽셀아트 시트를 SCALE(3)배로 키워 최근접으로 그립니다(부드럽게 하지 않음).
+- 그림은 resources/arcade/whack/ 의 픽셀아트 시트를 정수배로 키워 최근접으로 그립니다(부드럽게 하지 않음).
+  대상(두더지·병아리 32px)과 효과 픽셀은 SPRITE_SCALE(3)배, 구멍·풀밭(48px 기준으로 다시 그림, 이슈 #303)은 SCALE(2)배.
+  구멍·풀밭·망치를 만든 방법은 docs/whack-art/, 스크립트는 scripts/art/whack/.
   그리는 순서: 풀밭 → 구멍 뒤 → 대상(구멍 앞 테두리 선에서 잘림) → 구멍 앞 테두리 → 효과 → 멈춤 덮개.
 - 마당 안의 왼쪽 누름만 셉니다. 빠른 두 번째 클릭은 Qt 가 mouseDoubleClickEvent 로 보내므로 그것도 한 번의 누름입니다.
   누른 자리는 구멍 번호로만 바꿔 규칙에 넘기고, 어디에도 남기지 않습니다.
@@ -27,21 +29,22 @@ from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
 
 # 그림 시트: 이름 -> (프레임 너비, 높이, 프레임 수). 프레임은 가로로 이어 붙어 있음
 SHEETS = {"mole": (32, 32, 3), "mole_gold": (32, 32, 3), "mole_helmet": (32, 32, 3), "chick": (32, 32, 3),
-          "hole": (48, 24, 2), "hammer": (32, 32, 2), "grass": (32, 32, 1), "icon": (32, 32, 1)}
+          "hole": (72, 36, 2), "hammer": (32, 32, 2), "grass": (48, 48, 4), "icon": (32, 32, 1)}
 KIND_SHEET = {"mole": "mole", "gold": "mole_gold", "helmet": "mole_helmet", "chick": "chick"}
 
-SCALE = 3               # 픽셀아트를 키우는 배수 (정수배, 최근접)
+SCALE = 2               # 구멍·풀밭 그림을 키우는 배수 (정수배, 최근접)
+SPRITE_SCALE = 3        # 대상(두더지·병아리) 그림과 효과 픽셀을 키우는 배수
 FIELD_H = 400           # 마당 높이 (너비는 ARCADE_W)
 COLS = 3                # 구멍 3x3
 CELL_W = ARCADE_W / COLS
 CELL_H = FIELD_H / (HOLES // COLS)
-HOLE_W, HOLE_H = 48 * SCALE, 24 * SCALE     # 구멍 그림 크기 (144x72)
-SPRITE = 32 * SCALE     # 대상 그림 크기 (96x96)
+HOLE_W, HOLE_H = 72 * SCALE, 36 * SCALE     # 구멍 그림 크기 (144x72)
+SPRITE = 32 * SPRITE_SCALE    # 대상 그림 크기 (96x96)
 HOLE_BOTTOM = 8         # 칸 아래 끝과 구멍 그림 아래 끝 사이
-LIP_ROW = 18            # 구멍 그림(원본 px)에서 대상이 잘리는 줄: 이 아래는 구멍 앞 테두리가 가리는 자리
+LIP_ROW = 27            # 구멍 그림(원본 px)에서 대상이 잘리는 줄: 이 아래는 구멍 앞 테두리가 가리는 자리
 HIT_PAD = 8             # 맞힐 수 있는 기둥(hit_rect)의 둘레 여유(px)
 HAMMER_SCALE = 2        # 망치 커서는 2배
-HAMMER_HOT = (10, 27)   # 망치 그림(원본 px)에서 커서가 가리키는 자리: 내려친 망치 머리 바로 아래
+HAMMER_HOT = (10, 28)   # 망치 그림(원본 px)에서 커서가 가리키는 자리: 내려친 망치 머리 바로 아래
 SWING_MS = 100          # 누른 뒤 내려친 망치를 보이는 시간
 
 BLINK = 0.4             # 가만히 있는 대상의 프레임 0·1 을 바꾸는 간격(초)
@@ -78,6 +81,13 @@ def frames(name, scale=SCALE):
                                                              Qt.FastTransformation))
         _FRAMES[key] = out
     return _FRAMES[key]
+
+
+def grass_index(cx, cy, n=4):
+    """풀밭 타일 칸 (cx, cy)에 깔 타일 번호 (0 ~ n-1). 난수 없이 칸 좌표로만 정해 늘 같은 마당이고, 반복 무늬가 덜 보이게 섞음"""
+    h = (cx * 374761393 + cy * 668265263) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    return (h ^ (h >> 16)) % n
 
 
 def sprite_of(t, bare_at=None):
@@ -198,11 +208,12 @@ class WhackField(QWidget):
             p = QPainter(bg)
             try:
                 p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-                grass = frames("grass")[0]
-                if not grass.isNull():
-                    for y in range(0, FIELD_H, grass.height()):
-                        for x in range(0, ARCADE_W, grass.width()):
-                            p.drawPixmap(x, y, grass)
+                tiles = frames("grass")
+                if not tiles[0].isNull():
+                    tw, th = tiles[0].width(), tiles[0].height()
+                    for cy, y in enumerate(range(0, FIELD_H, th)):
+                        for cx, x in enumerate(range(0, ARCADE_W, tw)):
+                            p.drawPixmap(x, y, tiles[grass_index(cx, cy, len(tiles))])
                 back = frames("hole")[0]
                 for i in range(HOLES):
                     p.drawPixmap(self.hole_rect(i).topLeft(), back)
@@ -242,7 +253,7 @@ class WhackField(QWidget):
             if h <= 0:
                 continue
             name, f = sprite_of(t, self.view.bare_at.get(id(t)))
-            pm = frames(name)[f]
+            pm = frames(name, SPRITE_SCALE)[f]
             x = self.hole_rect(t.hole).left() + (HOLE_W - SPRITE) // 2
             bottom = self.lip_y(t.hole)
             p.save()
@@ -277,7 +288,7 @@ class WhackField(QWidget):
                 for k in range(8):
                     a = k * math.pi / 4 + 0.3
                     r = 8 + 22 * t
-                    s = (3 if k % 2 else 2) * SCALE
+                    s = (3 if k % 2 else 2) * SPRITE_SCALE
                     px, py = round(x + math.cos(a) * r - s / 2), round(y + math.sin(a) * r * 0.6 - 8 * t - s / 2)
                     p.fillRect(px - 1, py - 1, s + 2, s + 2, dark)
                     p.fillRect(px, py, s, s, col)
@@ -289,8 +300,9 @@ class WhackField(QWidget):
                     a = -math.pi / 2 + k * 2 * math.pi / 5
                     r = 14 + 30 * t
                     px, py = round(x + math.cos(a) * r), round(y + 20 + math.sin(a) * r * 0.8)
-                    p.fillRect(px - SCALE // 2, py - SCALE * 3 // 2, SCALE, SCALE * 3, col)
-                    p.fillRect(px - SCALE * 3 // 2, py - SCALE // 2, SCALE * 3, SCALE, col)
+                    u = SPRITE_SCALE
+                    p.fillRect(px - u // 2, py - u * 3 // 2, u, u * 3, col)
+                    p.fillRect(px - u * 3 // 2, py - u // 2, u * 3, u, col)
             if text:
                 col = QColor(c["GOLD"] if kind == "pop" else MACRO_RED)
                 p.setOpacity(alpha)
