@@ -19,7 +19,7 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(B.POINTS, (10, 30, 60, 100, 150, 210, 280, 360, 450, 550, 660))
 
     def test_crops(self):
-        self.assertEqual(B.CROPS, ("블루베리", "밤", "딸기", "귤", "감", "사과", "배", "참외", "배추", "수박", "호박"))
+        self.assertEqual(B.CROPS, ("블루베리", "밤", "딸기", "귤", "감", "사과", "배", "참외", "멜론", "수박", "호박"))
         self.assertEqual(len(B.RADII), 11)
         self.assertEqual(list(B.RADII), sorted(set(B.RADII)))
 

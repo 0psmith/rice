@@ -23,7 +23,7 @@ OUTLINE = (25, 28, 44)          # 다른 게임기·아이콘과 같은 남색
 
 # 이름 -> 판정 반지름 (core/balance/garden.py 의 RADII 와 같아야 함, tests/test_garden_ui.py 가 확인)
 CROPS = {"blueberry": 9, "chestnut": 13, "strawberry": 17, "tangerine": 21, "persimmon": 26, "apple": 32, "pear": 39,
-         "oriental_melon": 47, "napa_cabbage": 56, "watermelon": 66, "pumpkin": 78}
+         "oriental_melon": 47, "melon": 56, "watermelon": 66, "pumpkin": 78}
 COLORS = 48                     # 작물마다 색 수
 RIM = 0.035                     # 원화의 외곽선으로 보고 걷어 내는 두께 (지름에 대한 비율)
 CABINET, ICON, SCENE, STONE = (64, 80), (32, 32), (480, 400), 60

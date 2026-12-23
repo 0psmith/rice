@@ -58,7 +58,7 @@ PAPER, PAPER_EDGE, INK, INK_SUB, INK_GOLD = "#f7e8c3", "#d9bd85", "#3f2817", "#7
 SOIL, SOIL_DOT = "#ead6a6", "#dcc48c"               # 텃밭 안쪽 (작물이 잘 보이게 밝은 짚 색)
 WOOD, WOOD_LIGHT, WOOD_DARK = "#9a6236", "#bd8149", "#6d4123"
 
-ART = ("blueberry", "chestnut", "strawberry", "tangerine", "persimmon", "apple", "pear", "oriental_melon", "napa_cabbage",
+ART = ("blueberry", "chestnut", "strawberry", "tangerine", "persimmon", "apple", "pear", "oriental_melon", "melon",
        "watermelon", "pumpkin")
 _BAKED = {}                     # (종류, 반지름, 각도 번호) -> QPixmap
 _SOURCE = {}                    # (종류, 반지름) -> 그 크기의 두 배로 맞춘 원본

@@ -24,7 +24,7 @@ uv run --no-project --with pillow --with numpy python -I scripts/art/garden/spri
 
 내장 `image_gen`만 사용했다. API 키·외부 서비스·저장소 코드 수정·커밋·push는 하지 않았다. 원화는 생성 결과를 그대로 복사했으며, 축소·팔레트·외곽선·광원 후처리는 하지 않았다. `raw/lineup.png`만 요청에 따라 Pillow로 실제 지름 비교용으로 만들었다.
 
-첫 생성 도중 코디네이터의 방향 보정이 도착하여 진행 중이던 호출이 중단됐다. 생성 요청 횟수는 완료 여부와 관계없이 도구에 제출한 횟수 기준이다. 작물은 배·호박 각 3회, 나머지 각 2회, 게임기·아이콘·배경도 중단된 첫 요청을 포함해 각 2회다. 배·호박은 세 번째 요청, 나머지는 두 번째 요청 결과를 채택했다.
+첫 생성 도중 코디네이터의 방향 보정이 도착하여 진행 중이던 호출이 중단됐다. 생성 요청 횟수는 완료 여부와 관계없이 도구에 제출한 횟수 기준이다. 작물은 배·호박·멜론 각 3회, 나머지 각 2회, 게임기·아이콘·배경도 중단된 첫 요청을 포함해 각 2회다. 배·호박·멜론은 세 번째 요청, 나머지는 두 번째 요청 결과를 채택했다.
 
 작물 수정 방향: 5~8단계의 실제 작물 색과 결, 무의미한 큰 얼룩 제거, 사방 가장자리 대칭 명암 허용, 한쪽 광원 금지. 큰 다섯 작물은 한 변 약 150칸의 도트 밀도를 요청했다. 실제 원화의 색 수와 도트 크기는 생성 특성상 엄격히 고정되지 않는다.
 
@@ -42,7 +42,7 @@ uv run --no-project --with pillow --with numpy python -I scripts/art/garden/spri
 | raw/apple.png | 1254×1254 | 1349366 | 0/255 |
 | raw/pear.png | 1254×1254 | 1285790 | 0/255 |
 | raw/oriental_melon.png | 1254×1254 | 1299971 | 0/255 |
-| raw/napa_cabbage.png | 1254×1254 | 1508766 | 0/255 |
+| raw/melon.png | 1254×1254 | 1714262 | 0/255 |
 | raw/watermelon.png | 1254×1254 | 1686531 | 0/255 |
 | raw/pumpkin.png | 1254×1254 | 1494675 | 0/255 |
 | raw/cabinet.png | 1122×1402 | 1026583 | 0/255 |
@@ -238,26 +238,20 @@ Use case: stylized-concept. Create ONE original crop sprite for a Korean rolling
 Use case: stylized-concept. Create ONE original crop sprite for a Korean rolling fruit-merging puzzle. Square canvas, genuine transparent background. A single plump ball with a nearly PERFECT CIRCULAR SILHOUETTE centered, filling 88% of BOTH canvas dimensions. All stems and leaves drawn ON the ball completely inside its circle, no protrusions, indentation or clipping. Premium refined pixel art with crisp discrete color clusters. Use a rich balanced palette of 5-8 LOCAL COLOR VALUES and realistic recognizable crop-specific texture, no meaningless large camouflage patches. Subtle symmetrical darkening equally around ALL edges is allowed for round volume. Absolutely NO directional lighting, unilateral shadow, bright highlight, gloss, reflected light, ground or cast shadow. No faces, letters, blur, extra objects or existing game characters. FINE pixel density, approximately 150 PIXEL CELLS across canvas width. Final 94px. Perfectly round Korean CHAMOE / oriental melon ball, vivid lemon-yellow peel with clean ivory-white longitudinal stripes wrapping from offset upper-left little stem scar. Fine natural peel grain. Five to eight rich yellow and ivory values. No elongated shape or green rind.
 ```
 
-## napa_cabbage.png
+## melon.png
 
-생성 요청 2회, 2차 채택.
+처음에는 이 자리가 배추였다. 다른 작물은 둥근 열매인데 배추만 잎맥이 사진처럼 세밀해 혼자 튀어서(주인 지적 2026-12-23) 둥글고 색이 겹치지 않는 멜론으로 바꿨다.
 
-채택 이유: 원형 안에 연노랑 속잎·넓은 흰 줄기·초록 겉잎을 촘촘하게 겹쳐 배추가 읽힌다. 잎맥과 주름이 큰 크기에 맞게 세밀하다.
+생성 요청 3회, 3차 채택. 1·2차는 배추의 반대로 단순하게 하라고 했더니 그물이 굵고 납작해 참외·수박 옆에서 덜 그린 그림처럼 보였다. 3차는 참외(`oriental_melon.png`)를 세밀함의 기준으로, 수박·배를 보조로 `referenced_image_paths`에 넘겼다. **작물을 더하거나 바꿀 때는 이웃 작물의 원화를 참조로 넘기고, 게임 화면(크게)에서 나란히 본다.**
 
-남은 문제: 아래의 흰 줄기가 모이는 방향성이 있다. 이는 배추 구조이며 반사광은 없지만 완벽한 방사 대칭 색은 아니다.
+남은 문제: 원화가 세로로 약 3% 길다. `sprites.py`가 원에 맞춘다.
 
-### 1차 실제 프롬프트 전문
-
-```text
-Use case: stylized-concept. Create ONE original crop sprite for a Korean rolling fruit-merging puzzle. Square canvas with genuine transparent background. A single plump ball with a nearly PERFECT CIRCULAR SILHOUETTE centered, filling 89% of both canvas dimensions. All leaves and stems drawn ON the ball, completely contained inside its circular perimeter; no protrusions or indentation. Premium crisp pixel-art aesthetic, clean hard-edged color clusters and organized rich surface patterns. FLAT ALBEDO TEXTURE ONLY, uniform omnidirectional illumination: no highlights, shine, reflected light, side shadows, directional shading, gradient, cast shadow or contact shadow. No bright-side/dark-side division; surface texture and local colors only. Surface markings offset upper-left help show rotation. Full object uncut. No face, text, ground, extra objects, blur, gloss, existing game characters. Subject: perfectly ROUND plump Korean NAPA CABBAGE ball, layered pale cream broad leaf ribs and yellow-green inner leaves embraced by overlapping darker green outer leaves. Organized curled leaf edges and bold branching vein patterns show cabbage identity, all leaves fit an exact circular silhouette, no projecting leafy frills. Not lettuce: substantial cream napa cabbage ribs. Final 112px diameter.
-```
-
-### 2차 실제 프롬프트 전문
+### 3차 실제 프롬프트 전문
 
 `transparent_background=true`
 
 ```text
-Use case: stylized-concept. Create ONE original crop sprite for a Korean rolling fruit-merging puzzle. Square canvas, genuine transparent background. A single plump ball with a nearly PERFECT CIRCULAR SILHOUETTE centered, filling 88% of BOTH canvas dimensions. All stems and leaves drawn ON the ball completely inside its circle, no protrusions, indentation or clipping. Premium refined pixel art with crisp discrete color clusters. Use a rich balanced palette of 5-8 LOCAL COLOR VALUES and realistic recognizable crop-specific texture, no meaningless large camouflage patches. Subtle symmetrical darkening equally around ALL edges is allowed for round volume. Absolutely NO directional lighting, unilateral shadow, bright highlight, gloss, reflected light, ground or cast shadow. No faces, letters, blur, extra objects or existing game characters. FINE pixel density, approximately 150 PIXEL CELLS across canvas width. Final 112px. Perfectly round KOREAN NAPA CABBAGE ball: layered pale cream substantial broad ribs, yellow-green curled inner leaves and overlapping darker green outer leaves. Detailed natural branching veins and carefully organized leaf folds. All leaves contained in circle with no frilly protrusions. Five to eight harmonious rich greens and creams.
+Use case: stylized-concept. Generate ONE original MUSKMELON sprite that belongs to EXACTLY the same pixel-art crop set as the attached references. Reference 1 oriental_melon.png is the PRIMARY STYLE STANDARD: match its fine pixel grain size, controlled small color clusters, delicate rind color variation, and level of detail. Reference 2 watermelon.png supports the same fine pixel density and circular fruit form. Reference 3 pear.png is ONLY the standard for the small volumetric pixel-art woody stem. Do not copy reference fruit colors or stripe designs. A single whole round muskmelon, centered on a square truly transparent canvas, nearly perfect circle filling 88% of both dimensions, complete contour and equal margins. Rind is moderately saturated FRESH LIGHT GREEN with a gentle yellow-green tint, unmistakably green rather than pale cream, deeper and more saturated than cream or honeydew pastel. Across it a fine IVORY reticulated net of interconnected irregular polygons, approximately 12-15 cells across the fruit diameter; delicate thin lines with subtle organic width variation and small branching junctions. Fine restrained pixel color variation across the green skin BETWEEN net lines, comparable to the tiny rind clusters in the yellow oriental melon reference. Use refined small pixel steps at roughly 150-200 logical pixel cells across the canvas, NOT giant blocky stair steps, coarse pixel mosaic, broad flat graphic shapes or thick cartoon mesh. Do NOT make a photograph, smooth realistic 3D render, noisy microtexture or highly detailed botanical painting: the oriental melon reference is the exact medium and detail standard. Small short T-shaped woody olive-brown stem on the upper-left face, entirely INSIDE the circular silhouette, dimensional pixel clusters like the pear's stem but without a leaf. FLAT LOCAL COLOR ONLY, uniformly illuminated. Absolutely no diagonal bright streak inside each net cell, no repeated bright slashes, no directional highlight, bright side, dark side, gloss, glint, reflection, cast shadow, ground shadow or contact shadow. Only very subtle symmetrical edge darkening equally around the entire perimeter is allowed. No protrusions, clipping, leaves, face, letters, text, background objects or extra fruit. Intended game diameter is 224px; at that size this must have the same fine crisp pixel craftsmanship as oriental melon displayed at 188px and watermelon displayed at 264px.
 ```
 
 ## watermelon.png
