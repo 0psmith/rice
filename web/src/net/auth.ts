@@ -54,6 +54,35 @@ export function redirectUrl(where: LocationLike = globalThis.location): string {
   return where.origin + where.pathname
 }
 
+// ---------- 로그인 실패로 돌아옴 (이슈 #312, 글과 규칙은 파이썬 net/auth.py _known_problem 과 같음) ----------
+export const EMAIL_UNVERIFIED_TEXT = '그 계정의 이메일이 아직 인증되지 않았어요. 로그인한 서비스(디스코드 등)에서 이메일 인증을 마친 뒤 다시 해 주세요.'
+export const EMAIL_MISSING_TEXT = '그 계정의 이메일을 받지 못했어요. 로그인한 서비스(디스코드 등)에 이메일을 등록하고 인증한 뒤 다시 해 주세요.'
+const EMAIL_UNVERIFIED_CODES = ['provider_email_needs_verification', 'email_address_not_authorized', 'over_email_send_rate_limit', 'email_not_confirmed']
+const ERROR_KEYS = ['error', 'error_code', 'error_description']
+
+/** 로그인에 실패해 돌아온 주소(?error=…, #error=…)의 안내 글 (오류가 없으면 ''). 새로 고쳐도 다시 보이지 않게 주소에서 오류를 지웁니다.
+ * supabase-js 도 주소를 읽으므로 클라이언트를 만들기 전에 부릅니다. ?code= 는 건드리지 않습니다 */
+export function takeLoginError(
+  where: { pathname: string; search: string; hash: string } = globalThis.location,
+  history: { replaceState(data: unknown, unused: string, url: string): void } = globalThis.history,
+): string {
+  const query = new URLSearchParams(where.search)
+  const hash = new URLSearchParams(where.hash.replace(/^#/, ''))
+  const has = (q: URLSearchParams) => q.has('error') || q.has('error_code')
+  if (!has(query) && !has(hash)) return ''
+  const from = has(query) ? query : hash
+  const [error, code, desc] = ERROR_KEYS.map((k) => from.get(k) ?? '')
+  const keepHash = has(hash) ? '' : where.hash
+  for (const k of ERROR_KEYS) query.delete(k)
+  const rest = query.toString()
+  history.replaceState(null, '', where.pathname + (rest ? `?${rest}` : '') + keepHash)
+
+  if (EMAIL_UNVERIFIED_CODES.includes(code) || desc.startsWith('Error sending confirmation email')) return EMAIL_UNVERIFIED_TEXT
+  if (desc.startsWith('Error getting user email from external provider')) return EMAIL_MISSING_TEXT
+  if (error === 'access_denied' && !code) return '로그인을 취소했어요.' // 이메일 미인증·막힌 계정도 access_denied 지만 error_code 가 있음
+  return `로그인하지 못했어요 (${desc || '알 수 없는 이유예요.'})`
+}
+
 // ---------- 닉네임 ----------
 export const NICK_MIN = 2
 export const NICK_MAX = 12

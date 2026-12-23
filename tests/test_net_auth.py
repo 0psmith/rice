@@ -157,6 +157,40 @@ class CallbackTest(Base):
         self.assertEqual(cm.exception.code, "access_denied")
         self.assertEqual(self.srv.requests, [])
 
+    def fail_login(self, query):
+        """콜백이 오류로 돌아온 로그인: (브라우저 쪽 글, LoginError)"""
+        p = self.auth.start_login("discord", self.ports)
+        _, body = get(f"http://127.0.0.1:{p.port}/callback?{query}")
+        with self.assertRaises(A.LoginError) as cm:
+            p.wait(5)
+        return body, cm.exception
+
+    def test_unverified_email_is_not_cancel(self):
+        """Supabase 는 이메일 미인증도 error=access_denied 로 보냄: 취소가 아니라 인증하라고 알림"""
+        for query in ("error=access_denied&error_code=provider_email_needs_verification"
+                      "&error_description=Unverified+email+with+discord",
+                      "error=server_error&error_code=email_address_not_authorized&error_description=x",
+                      "error=server_error&error_code=over_email_send_rate_limit&error_description=x",
+                      "error=server_error&error_code=unexpected_failure"
+                      "&error_description=Error+sending+confirmation+email"):
+            with self.subTest(query=query):
+                body, err = self.fail_login(query)
+                self.assertEqual(str(err), A.EMAIL_UNVERIFIED_TEXT)
+                self.assertIn(A.EMAIL_UNVERIFIED_TEXT, body)
+
+    def test_no_email(self):
+        body, err = self.fail_login("error=server_error&error_code=unexpected_failure"
+                                    "&error_description=Error+getting+user+email+from+external+provider")
+        self.assertEqual(str(err), A.EMAIL_MISSING_TEXT)
+        self.assertIn(A.EMAIL_MISSING_TEXT, body)
+
+    def test_access_denied_with_other_code(self):
+        """error_code 가 있는 access_denied(막힌 계정 등)는 취소가 아님"""
+        body, err = self.fail_login("error=access_denied&error_code=user_banned&error_description=User+is+banned")
+        self.assertIn("User is banned", str(err))
+        self.assertEqual(err.code, "user_banned")
+        self.assertNotIn("취소", body)
+
     def test_error_description_escaped(self):
         p = self.auth.start_login("google", self.ports)
         _, body = get(f"http://127.0.0.1:{p.port}/callback?error=server_error&error_description=%3Cb%3Ex")

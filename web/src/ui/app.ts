@@ -11,7 +11,7 @@
 //   app.slots.event                                        // 상단 바 아래 이벤트 띠 자리 (흔들기)
 //   app.online.count(0, 보석)                              // 흔들기 보석 (game.addGems 를 부르지 않음), 보석 표시는 app.online.displayGems()
 import type { Game } from '../core/game'
-import { makeAuth } from '../net/auth'
+import { makeAuth, takeLoginError } from '../net/auth'
 import { makeApi, makeClient } from '../net/client'
 import { supabaseLive } from '../net/live'
 import { VERSION } from '../net/version'
@@ -451,12 +451,15 @@ export class App {
 /** 화면을 띄웁니다. deps 를 주지 않으면 진짜 서버(supabase-js)를 씀 */
 export function startApp(root: HTMLElement, deps?: SessionDeps): App {
   let d = deps
+  let loginError = ''
   if (!d) {
+    loginError = takeLoginError() // supabase-js 가 주소를 읽기 전에
     const client = makeClient()
     const api = makeApi(client)
     d = { api, auth: makeAuth(client, api), live: supabaseLive(client) }
   }
   const session = new Session(d)
+  if (loginError) session.online.error = loginError
   const app = new App(root, session)
   session.start().then(
     () => app.refresh('online'),
