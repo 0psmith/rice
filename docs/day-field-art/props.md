@@ -300,3 +300,81 @@ Use case: stylized-concept. Game sprite asset for an original bright daytime cut
 ```text
 Use case: stylized-concept. Game sprite asset for an original bright daytime cute Korean farm game. one upright farm themed arcade cabinet for a cozy pixel arcade room, front view with slightly visible right side and top, dark navy outline, green and cream wood panels, golden sunflower marquee with NO LETTERS, screen shows green fields and tiny golden rice seed, simple red joystick and two yellow buttons, compact proportions 64 wide by 80 tall. Base on bottom edge, no shadows, no text. Crisp chunky retro pixel art, simple readable silhouette at 16-64 pixels, warm sunny greens golds creams browns, dark navy outline. Entire object fully visible with generous transparent margins. True transparent background. No text, no labels, no cell borders, no blur, no gradients, no floor, no cast shadow, no blood, no extra objects except listed. Keep objects distinct and cheerful. Match cozy arcade room pixel graphics and clearly show the controls.
 ```
+
+## 새 무기·보조 그림 추가 (이슈 #306)
+
+내장 `image_gen`으로 최종 원화 6장을 각각 1회 생성하고 모두 첫 원화를 채택했다. 처음 만든 장화는 기존 잰걸음 카드와 헷갈려 밀짚모자로 교체했다. 교체 전 장화 1회를 포함해 추가 생성은 총 7회다. 오리 카드는 걷기 원화의 왼쪽 절반(첫 자세)을 `card_ducks-source.png`로 잘라 재사용하고, 호박 카드는 무기 원화를 그대로 쓴다. 고추·먹구름 번개·밀짚모자·클로버는 각각 카드 전용 원화를 쓴다. 별도 API나 API 키는 사용하지 않았다.
+
+| 파일 | 최종 규격 | 원화 |
+|---|---|---|
+| `weapon_ducks.png` | 64×32, 32×32 두 장 가로 | `weapon_ducks-source.png` |
+| `weapon_pumpkin.png` | 32×32 | `weapon_pumpkin-source.png` |
+| `card_ducks.png` | 32×32 | 오리 원화의 첫 자세 |
+| `card_pumpkin.png` | 32×32 | 호박 무기 원화 재사용 |
+| `card_pepper.png` | 32×32 | `card_pepper-source.png` |
+| `card_spark.png` | 32×32 | `card_spark-source.png` |
+| `card_hat.png` | 32×32 | `card_hat-source.png` |
+| `card_clover.png` | 32×32 | `card_clover-source.png` |
+
+공통 73색·알파 160 기준 이진화·최근접 축소·짙은 남색 `(25,28,44)` 1px 외곽선 처리는 기존과 같다. 오리 두 자세는 공통 배율을 쓰고 바닥선을 맞춘다. 호박은 가운데 정렬한다. 원화가 없는 기존 그림을 덮어쓰지 않도록 `--only`로 새 이름만 굽는다.
+
+```powershell
+uv run --no-project --with pillow --with numpy python -I scripts/art/day_field/props.py --only weapon_ducks weapon_pumpkin card_ducks card_pumpkin card_pepper card_spark card_hat card_clover
+uv run --no-project --with pillow --with numpy python -I scripts/art/day_field/props.py --check-only
+```
+
+새 그림 8개는 합계 5,854바이트다. 소품 전체 검사는 아래와 같이 통과했다. 전체 출력은 `.ai/day-field-art/validation.txt`에 남는다.
+
+```text
+PASS 44 files; checked=71824 bytes; directory=140098 bytes / 2097152
+```
+
+기존 `card_bees.png`, `card_feet.png`, `weapon_sickle.png`를 직접 열어 보았고, 새 그림 8개와 기존 카드 4개를 나란히 4배 최근접 확대한 `.ai/day-field-art/new-weapons-preview.png`도 직접 열어 확인했다. 흰 오리·호박·고추와 작은 가루 더미·먹구름 번개·빨간 띠의 챙 넓은 밀짚모자·네잎클로버가 32px에서도 구분된다. 오리는 오른쪽을 보고 발 자세가 바뀐다. 기존 카드와 외곽선·색·차지하는 크기가 어울린다. 게임 내 회전·애니메이션과 실제 플레이 확인은 게임 코드 쪽에서 한다.
+
+### `weapon_ducks-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. Original cute bright daytime Korean farm game sprite sheet. Exactly TWO walking poses of the same plump WHITE domestic farm DUCK, both facing RIGHT, arranged in ONE horizontal row of equal square cells, fully separate with generous transparent margins. Same body size and baseline. Left pose: left orange webbed foot extended forward and other foot back. Right pose: alternate feet, body slightly tilted in waddling motion. Short orange flat beak, one simple black eye, cream shadows, small folded wing. Crisp chunky retro pixel art, simple bold readable silhouette designed to reduce to 32x32 per cell, dark navy outline, limited sunny cream orange palette, no tiny details. True transparent background, no ground shadow, no scenery, no text, no labels, no grid. Original character, do not resemble any existing game character.
+```
+
+### `weapon_pumpkin-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. One game sprite asset for an original cheerful daytime Korean farm game: a ROUND ripe orange autumn PUMPKIN, squat spherical silhouette, five broad curved ribs, short green brown stem centered on top, tiny green leaf. Compact centered object designed to rotate around its center in gameplay. Crisp chunky retro pixel art, bold simple shapes readable at 32x32, deep navy outline, warm orange gold highlights and brown shadows, limited palette. Entire pumpkin fully visible, ample transparent margin. True transparent background, no floor, no cast shadow, no face, no text, no grid, no gradients or blur. Do not imitate existing game art.
+```
+
+### `card_pepper-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. One 32x32 game card icon for an original bright daytime Korean farm game: one vivid RED curved chili PEPPER with short green stem, lying diagonally above a small compact mound of red orange CHILI POWDER beside its tip. Pepper dominates the silhouette, powder visibly a separate little heap. Crisp chunky retro pixel art, very simple bold readable shapes, deep navy outline, limited warm red orange green cream palette. Entire objects fully visible with ample transparent margins. True transparent background, no floor, no cast shadow, no bowl, no text, no grid, no gradients, no blur. Original art, do not resemble any existing game assets.
+```
+
+### `card_spark-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. One 32x32 game card icon for an original cheerful daytime Korean farm game: a small rounded dark gray blue THUNDERCLOUD with exactly one thick vivid YELLOW zigzag LIGHTNING BOLT falling downward from its center. Cloud occupies upper half, lightning lower half, compact unified silhouette, no face. Crisp chunky retro pixel art, bold simple readable forms at tiny size, deep navy outline, limited gray blue yellow cream palette. Entire object fully visible, ample transparent margin. True transparent background, no rain, no scenery, no text, no grid, no cast shadow, no gradients or blur. Original art, do not imitate existing game assets.
+```
+
+### `card_hat-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. One 32x32 game card icon for an original cheerful bright daytime Korean farm game: a farmer's golden STRAW HAT with a very WIDE rounded brim, low rounded woven crown, and a clearly visible RED ribbon band around the crown. Slight three-quarter view from above so the broad brim and red band are both visible. Hat alone, compact centered silhouette, no head. Crisp chunky retro pixel art, simple bold shapes readable at tiny size, deep navy outline, limited sunny straw gold cream brown and red palette. Entire hat fully visible, generous transparent margins. True transparent background, no scenery, no text, no grid, no cast shadow, no gradients, no blur. Original design, do not imitate existing game assets.
+```
+
+### `card_clover-source.png` 추가 프롬프트 전문
+
+생성 요청 1회, 참조 이미지 없음.
+
+```text
+Use case: stylized-concept. One 32x32 game card icon for an original cheerful bright daytime Korean farm game: one fresh green FOUR LEAF CLOVER seen from above, exactly four broad rounded heart-shaped leaflets arranged as a cross around one center, short curved green stem extending down right. Clear gaps between all four leaf lobes, easy to count. Crisp chunky retro pixel art, bold simple silhouette readable at tiny size, deep navy outline, limited sunny greens and pale cream highlights. Entire clover fully visible with ample transparent margins. True transparent background, no pot, no ground, no extra leaves, no text, no grid, no cast shadow, no gradients, no blur. Original art, do not imitate existing game assets.
+```

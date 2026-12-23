@@ -1,7 +1,7 @@
-"""낮의 들판 지키기 - 무기 6종의 자동 공격 (Qt 없음). World.step 이 프레임마다 fire(world, dt) 다음 update(world, dt) 를 부릅니다.
+"""낮의 들판 지키기 - 무기 10종의 자동 공격 (Qt 없음). World.step 이 프레임마다 fire(world, dt) 다음 update(world, dt) 를 부릅니다.
 
 단계별 숫자는 core/balance/day_field.py 의 WEAPONS 이고, 보조(거름 피해, 부지런함 간격, 넓은 밭 범위)와 규칙(소나기 물뿌리개)을
-곱한 값은 spec(world, id) 입니다. 회전 낫은 늘 돌고(간격 0), 부지런함은 같은 적을 다시 베는 간격(hit_gap)을 줄입니다.
+곱한 값은 spec(world, id) 입니다. 회전 낫은 늘 돌고(간격 0), 부지런함은 같은 적을 다시 치는 간격(hit_gap)도 줄입니다.
 
 world.shots 의 Shot.kind (화면이 그림):
 - "seed" 볍씨 (x, y, vx, vy). 바람 부는 날에는 바람 쪽으로 휨
@@ -10,6 +10,10 @@ world.shots 의 Shot.kind (화면이 그림):
 - "popcorn" 떨어지는 옥수수 (x, y 떨어질 자리, life 터지기까지, r 터지는 반지름)
 - "bee" 꿀벌 (x, y, target 쫓는 적)
 - "scarecrow" 허수아비 (x, y, life 터지기까지, r 끌어당기는 반지름, r2 터지는 반지름)
+- "duck" 오리 (x, y, vx 가는 쪽, r 치는 반지름). 장애물을 넘고 모두 뚫음
+- "pumpkin" 호박 (x, y, vx, vy, r, angle 구른 각도, life). 장애물에 튕김. hits 는 {적: 다시 칠 수 있는 시각}
+- "pepper" 고춧가루 자국 (x, y, r, life 남은 시간, gap 다시 피해를 주는 간격). 바닥 그림
+- "bolt" 번개 줄 (pts 지나간 점들, life). 피해는 떨어질 때 한 번
 world.bad 에는 보스의 깃털 "feather" (x, y, vx, vy, angle) 가 같은 Shot 으로 들어 있습니다."""
 import heapq
 import math
@@ -24,18 +28,26 @@ BEE_GAP = 0.35              # 꿀벌이 쏜 뒤 다음 적을 쏘기까지
 BEE_FAR = 450               # 꿀벌이 쫓을 적을 찾는 거리
 POP_FALL = 0.45             # 옥수수가 떨어져 터지기까지
 SCARE_AHEAD = 40            # 허수아비를 세우는 자리 (바라보는 쪽 앞)
-PUSH = {"seed": 8, "sickle": 14, "popcorn": 20, "bees": 4, "scarecrow": 36}    # 맞은 적이 밀리는 거리(px). 물뿌리개는 표의 push
-AREA = {"sickle": ("radius",), "can": ("range",), "popcorn": ("radius",), "scarecrow": ("pull", "radius")}
+DUCK_GAP = 36               # 오리 사이 간격(px, 세로)
+DUCK_OUT = 20               # 오리가 나오고 사라지는 자리 (화면 끝에서 이만큼 밖)
+DUCK_LIFE = 20              # 오리가 걷는 최대 시간(초). 보통은 화면을 다 지나면 먼저 사라짐
+PUMPKIN_BODY = 8            # 호박이 장애물에 닿는 반지름 (좁은 길도 지나게 치는 반지름보다 작게)
+PUMPKIN_FAN = 0.35          # 호박 여러 개가 벌어지는 각도(라디안)
+BOLT_TIME = 0.15            # 번개 줄이 보이는 시간
+BOLT_SKY = 90               # 번개가 떨어지기 시작하는 높이(px)
+PUSH = {"seed": 8, "sickle": 14, "popcorn": 20, "bees": 4, "scarecrow": 36, "ducks": 22, "pumpkin": 16}    # 맞은 적이 밀리는 거리(px). 물뿌리개는 표의 push
+AREA = {"sickle": ("radius",), "can": ("range",), "popcorn": ("radius",), "scarecrow": ("pull", "radius"),
+        "ducks": ("radius",), "pumpkin": ("radius",), "pepper": ("radius",), "spark": ("range", "jump")}
 
 
 class Shot:
     """투사체·무기 그림 하나 (칸 뜻은 맨 위 설명)"""
-    __slots__ = ("kind", "x", "y", "vx", "vy", "life", "angle", "r", "r2", "dmg", "speed", "left", "hits", "target", "gap")
+    __slots__ = ("kind", "x", "y", "vx", "vy", "life", "angle", "r", "r2", "dmg", "speed", "left", "hits", "target", "gap", "pts")
 
     def __init__(self, kind, x, y, vx=0.0, vy=0.0, life=0.0, angle=0.0, r=0.0, r2=0.0, dmg=0.0, speed=0.0, left=0):
         self.kind, self.x, self.y, self.vx, self.vy, self.life = kind, x, y, vx, vy, life
         self.angle, self.r, self.r2, self.dmg, self.speed, self.left = angle, r, r2, dmg, speed, left
-        self.hits, self.target, self.gap = set(), None, 0.0
+        self.hits, self.target, self.gap, self.pts = set(), None, 0.0, ()
 
 
 def spec(w, wid):
@@ -132,7 +144,72 @@ def _scarecrow(w, s):
     return True
 
 
-FIRE = {"seed": _seed, "can": _can, "popcorn": _popcorn, "bees": _bees, "scarecrow": _scarecrow}
+def _ducks(w, s):
+    """화면 왼쪽이나 오른쪽 밖에서 캐릭터 높이를 가운데로 줄지어 나와 반대쪽 끝까지"""
+    if not any(not e.dead for e in w.en):
+        return False
+    left, _ = camera(w.x, w.y, w.map.size * 32)
+    side = w.rng.choice((-1, 1))                        # 가는 쪽
+    x = left - DUCK_OUT if side > 0 else left + B.VIEW_W + DUCK_OUT
+    n = s["count"]
+    for i in range(n):
+        back = side * 14 * (i % 2)                      # 한 마리 걸러 조금 뒤처짐
+        w.shots.append(Shot("duck", x - back, w.y + (i - (n - 1) / 2) * DUCK_GAP, vx=side * s["speed"],
+                            life=DUCK_LIFE, r=s["radius"], dmg=s["damage"]))
+    return True
+
+
+def _pumpkin(w, s):
+    n = s["count"]
+    for i in range(n):
+        a = w.aim + (i - (n - 1) / 2) * PUMPKIN_FAN
+        p = Shot("pumpkin", w.x, w.y, math.cos(a) * s["speed"], math.sin(a) * s["speed"], life=s["life"], r=s["radius"], dmg=s["damage"])
+        p.hits, p.gap = {}, s["hit_gap"]
+        w.shots.append(p)
+    return True
+
+
+def _pepper(w, s):
+    """발밑에 뿌림. 아직 앞 자국 위에 있으면 새로 쌓지 않고 그것을 새로 고침"""
+    near = (0.5 * s["radius"]) ** 2
+    for old in w.shots:
+        if old.kind == "pepper" and (old.x - w.x) ** 2 + (old.y - w.y) ** 2 < near:
+            old.life, old.r, old.dmg, old.gap = s["life"], s["radius"], s["damage"], s["hit_gap"]
+            return True
+    p = Shot("pepper", w.x, w.y, life=s["life"], r=s["radius"], dmg=s["damage"])
+    p.gap = s["hit_gap"]
+    w.shots.append(p)
+    w.ev.append(("sprinkle", w.x, w.y, s["radius"]))
+    return True
+
+
+def _spark(w, s):
+    """화면 안의 가장 가까운 적에 떨어져, 아직 안 맞은 가장 가까운 적으로 count 마리까지 튐"""
+    left, top = camera(w.x, w.y, w.map.size * 32)
+    x, y, reach, hit = w.x, w.y, s["range"], []
+    while len(hit) < s["count"]:
+        near = [e for e in w.near(x, y, reach) if e not in hit
+                and (hit or left <= e.x <= left + B.VIEW_W and top <= e.y <= top + B.VIEW_H)]
+        if not near:
+            break
+        e = min(near, key=lambda e: (e.x - x) ** 2 + (e.y - y) ** 2)
+        hit.append(e)
+        x, y, reach = e.x, e.y, s["jump"]
+    if not hit:
+        return False
+    first = hit[0]
+    pts = [(first.x, first.y - BOLT_SKY)] + [(e.x, e.y) for e in hit]
+    bolt = Shot("bolt", first.x, first.y, life=BOLT_TIME)
+    bolt.pts = pts
+    w.shots.append(bolt)
+    w.ev.append(("zap", pts))
+    for e in hit:
+        w.damage(e, s["damage"], "spark")
+    return True
+
+
+FIRE = {"seed": _seed, "can": _can, "popcorn": _popcorn, "bees": _bees, "scarecrow": _scarecrow,
+        "ducks": _ducks, "pumpkin": _pumpkin, "pepper": _pepper, "spark": _spark}
 
 
 def _sickle(w, dt, s):
@@ -225,6 +302,59 @@ def _fly_bee(w, b, dt):
     return b.life > 0
 
 
+def _walk_duck(w, d, dt):
+    """가는 쪽 화면 끝을 지날 때까지. 캐릭터가 같이 걸으면 화면도 움직이므로 그때그때의 화면으로 봄"""
+    d.x += d.vx * dt
+    left, _ = camera(w.x, w.y, w.map.size * 32)
+    if d.x > left + B.VIEW_W + DUCK_OUT if d.vx > 0 else d.x < left - DUCK_OUT:
+        return False
+    for e in w.near(d.x, d.y, d.r):
+        if e not in d.hits:
+            d.hits.add(e)
+            w.damage(e, d.dmg, "ducks", math.copysign(PUSH["ducks"], d.vx))
+            w.ev.append(("quack", e.x, e.y))
+    return d.life > 0
+
+
+def _roll(w, p, dt):
+    """구르다가 장애물에 닿은 축의 속도를 뒤집음"""
+    solid, hit = w.map.solid, False
+    n = 1 + int(math.hypot(p.vx, p.vy) * dt / 6)
+    for _ in range(n):
+        x, y = p.x + p.vx * dt / n, p.y + p.vy * dt / n
+        if solid(x, p.y, PUMPKIN_BODY):
+            p.vx, hit = -p.vx, True
+        else:
+            p.x = x
+        if solid(p.x, y, PUMPKIN_BODY):
+            p.vy, hit = -p.vy, True
+        else:
+            p.y = y
+    if hit:
+        w.ev.append(("bounce", p.x, p.y))
+    v = math.hypot(p.vx, p.vy) or 1.0
+    p.angle += math.copysign(v / max(p.r, 1.0), p.vx or p.vy) * dt
+    for e in w.near(p.x, p.y, p.r):
+        if p.hits.get(e, 0.0) <= w.time:
+            p.hits[e] = w.time + p.gap
+            w.damage(e, p.dmg, "pumpkin", p.vx / v * PUSH["pumpkin"], p.vy / v * PUSH["pumpkin"])
+    return p.life > 0
+
+
+def _sting(w, s, dt):
+    """고춧가루를 밟은 적. 자국이 겹쳐도 한 적은 gap 마다 한 번 (Enemy.burn)"""
+    if s.life <= 0:
+        return False
+    for e in w.near(s.x, s.y, s.r):
+        if e.burn <= w.time:
+            e.burn = w.time + s.gap
+            w.damage(e, s.dmg, "pepper")
+    return True
+
+
+MOVE = {"seed": _fly_seed, "bee": _fly_bee, "duck": _walk_duck, "pumpkin": _roll, "pepper": _sting}      # 남아 있으면 True
+
+
 def _burst(w, s, src, name):
     """s 자리에서 반지름 s.r(허수아비는 r2) 안의 적에게 피해, 바깥으로 밀어냄"""
     r = s.r2 if src == "scarecrow" else s.r
@@ -243,17 +373,14 @@ def update(w, dt):
             keep.append(s)
             continue
         s.life -= dt
-        if k == "seed":
-            if _fly_seed(w, s, dt):
-                keep.append(s)
-        elif k == "bee":
-            if _fly_bee(w, s, dt):
+        if k in MOVE:
+            if MOVE[k](w, s, dt):
                 keep.append(s)
         elif k == "popcorn" or k == "scarecrow":
             if s.life <= 0:
                 _burst(w, s, "popcorn" if k == "popcorn" else "scarecrow", "pop" if k == "popcorn" else "boom")
             else:
                 keep.append(s)
-        elif s.life > 0:                                # spray: 그림만 잠깐 남음
+        elif s.life > 0:                                # spray·bolt: 그림만 잠깐 남음
             keep.append(s)
     w.shots = keep

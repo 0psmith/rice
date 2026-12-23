@@ -6,9 +6,9 @@
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF, QRadialGradient
 
-from ssalmeok.core.arcade.day_field.weapons import POP_FALL
+from ssalmeok.core.arcade.day_field.weapons import BOLT_TIME, POP_FALL
 from ssalmeok.core.balance import day_field as B
 from ssalmeok.ui.windows.arcade.day_field import fx as F
 from ssalmeok.ui.windows.arcade.day_field.sprites import BOSS_PX, ENEMY_PX, GLOWS, dir_of
@@ -167,6 +167,7 @@ class Scene:
     def markers(self, p, w):
         """보스 공격 예고: 왕두꺼비가 내려앉을 그림자, 장수풍뎅이 돌진 줄, 허수아비 끌어당기는 원"""
         t = self.t
+        self.pepper(p, w)
         for e in w.en:
             if not e.boss or e.dead:
                 continue
@@ -195,6 +196,17 @@ class Scene:
                 p.setPen(QPen(QColor(255, 240, 180, 200), 1.5))
                 p.setBrush(QColor(255, 220, 120, int(70 * k)))
                 p.drawEllipse(QPointF(s.x, s.y), s.r * (0.4 + 0.6 * k), s.r * (0.4 + 0.6 * k) * 0.82)
+
+    def pepper(self, p, w):
+        """바닥에 남은 고춧가루 (적과 캐릭터보다 아래). 사라지기 전 0.6초 동안 흐려짐"""
+        pm = self.art.weapons.get("pepper")
+        if pm is None or w.state == "dusk":
+            return
+        for s in w.shots:
+            if s.kind == "pepper" and self.inside(s.x, s.y):
+                p.setOpacity(0.8 * min(1.0, max(0.0, s.life) / 0.6))
+                p.drawPixmap(QRectF(s.x - s.r, s.y - s.r * 0.82 + 6, 2 * s.r, 1.64 * s.r), pm, QRectF(pm.rect()))
+        p.setOpacity(1)
 
     # ── 적 ────────────────────────────────────────────────
     def enemies(self, p, w, fx):
@@ -338,6 +350,39 @@ class Scene:
                 p.drawPixmap(int(s.x - sh.width() / 2), int(s.y + 10), sh)
                 wob = math.sin(t * 9) * 1.5
                 p.drawPixmap(int(s.x - pm.width() / 2 + wob), int(s.y - pm.height() + 14), pm)
+            elif k == "duck":
+                pm = art.weapons["duck"][1 if s.vx < 0 else 0][int(t * 9 + s.y * 0.1) % 2]
+                sh = art.shadow(24)
+                p.drawPixmap(int(s.x - sh.width() / 2), int(s.y + 8), sh)
+                hop = abs(math.sin(t * 14 + s.y)) * 4
+                p.drawPixmap(int(s.x - pm.width() / 2), int(s.y - pm.height() / 2 - 2 - hop), pm)
+            elif k == "pumpkin":
+                pm = art.weapons["pumpkin"][dir_of(s.angle)]
+                sh = art.shadow(2 * s.r)
+                p.drawPixmap(int(s.x - sh.width() / 2), int(s.y + s.r * 0.6), sh)
+                z = 2 * s.r * pm.width() / 30          # 그림의 몸(약 30px)을 치는 크기에 맞춤
+                p.setOpacity(min(1.0, max(0.0, s.life) / 0.25))
+                p.drawPixmap(QRectF(s.x - z / 2, s.y - z / 2, z, z), pm, QRectF(pm.rect()))
+                p.setOpacity(1)
+            elif k == "bolt":
+                self.bolt(p, s)
+
+    def bolt(self, p, s):
+        """마른번개: 점 사이를 삐죽빼죽 잇는 줄. 노란 빛 위에 흰 심"""
+        k = max(0.0, s.life) / BOLT_TIME
+        line = QPolygonF([QPointF(*s.pts[0])])
+        for i, ((x0, y0), (x1, y1)) in enumerate(zip(s.pts, s.pts[1:])):
+            nx, ny = y0 - y1, x1 - x0
+            for j, f in enumerate((0.25, 0.5, 0.75)):
+                off = 0.16 * math.sin(i * 7.3 + j * 4.1 + s.x)
+                line.append(QPointF(x0 + (x1 - x0) * f + nx * off, y0 + (y1 - y0) * f + ny * off))
+            line.append(QPointF(x1, y1))
+        p.setBrush(Qt.NoBrush)
+        for c, a, width in (("#ffd23e", 0.45, 7), ("#fff0a0", 0.8, 3.5), ("#ffffff", 1.0, 1.5)):
+            q = QColor(c)
+            q.setAlphaF(a * k)
+            p.setPen(QPen(q, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(line)
 
     def spray(self, p, s, drops):
         """물뿌리개 물줄기: 부채꼴 물빛과 끝의 물방울 그림"""

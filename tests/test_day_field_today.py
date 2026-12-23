@@ -41,15 +41,23 @@ class TodayTest(unittest.TestCase):
             self.assertNotEqual(a.map_id, b.map_id, b.day)
             self.assertNotEqual(a.rule_id, b.rule_id, b.day)
             self.assertNotEqual(a.boss, b.boss, b.day)
+            self.assertNotEqual(a.start, b.start, b.day)
 
     def test_each_block_covers_all(self):
         start = datetime.date(2027, 1, 1).toordinal()
         for size, key, all_ids in ((5, lambda f: f.map_id, B.MAP_IDS), (6, lambda f: f.rule_id, tuple(B.RULES)),
-                                   (3, lambda f: f.boss, B.BOSS_IDS)):
+                                   (3, lambda f: f.boss, B.BOSS_IDS),
+                                   (len(B.START_WEAPONS), lambda f: f.start, tuple(B.START_WEAPONS))):
             first = start - start % size
             for block in range(40):
                 got = [key(today(datetime.date.fromordinal(first + block * size + i).isoformat())) for i in range(size)]
                 self.assertEqual(sorted(got), sorted(all_ids))
+
+    def test_start_weapons(self):
+        """시작 무기 목록: 5종 이상, 아는 무기만, 1~2단계"""
+        self.assertGreaterEqual(len(B.START_WEAPONS), 5)
+        self.assertLessEqual(set(B.START_WEAPONS), set(B.WEAPON_IDS))
+        self.assertLessEqual(set(B.START_WEAPONS.values()), {1, 2})
 
     def test_mid_boss_differs_from_boss(self):
         for d in days(400):

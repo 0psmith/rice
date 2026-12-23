@@ -101,7 +101,7 @@ RULES = {
     "harvest": {"name": "풍년", "desc": "경험치 보석이 1.5배, 적도 1.2배 많이 나와요.", "mult": 1.05, "gem": 1.5, "spawn": 1.2},
     "shower": {"name": "소나기", "desc": "물웅덩이에 들어간 적이 느려지고 물뿌리개 범위가 넓어져요.", "mult": 1.0,
                "puddle_slow": 0.5, "spray_range": 1.3},     # 웅덩이 속도·물뿌리개 범위 배수 (자동 플레이로 다른 날과 맞춤)
-    "windy": {"name": "바람 부는 날", "desc": "투사체가 바람 쪽으로 휘고 줍는 범위가 넓어져요.", "mult": 1.05,
+    "windy": {"name": "바람 부는 날", "desc": "볍씨가 바람 쪽으로 휘고 줍는 범위가 넓어져요.", "mult": 1.05,
               "wind": 0.15, "pickup": 1.5},                 # 바람 세기(휘는 정도) 0.15 는 시작값
     "market": {"name": "장날", "desc": "정예와 상자가 두 배로 나와요.", "mult": 1.1, "elite": 2.0},
     "heat": {"name": "무더위", "desc": "적이 5% 빠르고 주먹밥이 세 배로 떨어져요.", "mult": 1.1, "speed": 1.05, "food": 3.0},
@@ -144,17 +144,23 @@ MINION_KINDS = ("aphid", "hopper")
 PUDDLES = 24                # 소나기 날 물웅덩이 수 (자리는 날짜로 정해짐)
 PUDDLE_R = 40               # 물웅덩이 반지름
 
-# ── 무기 6종 (자동 공격, 5단계) ────────────────────────────────
+# ── 무기 10종 (자동 공격, 5단계) ────────────────────────────────
 # WEAPONS[id][단계 - 1] -> 그 단계의 숫자 dict (단계마다 이미 합친 값이라 규칙이 그대로 읽음).
 # 공통: damage 한 번 맞을 때 피해, cooldown 공격 간격(초). 나머지 칸은 무기마다 다름.
+# 뒤의 네 종은 docs/plans/2026-12-23-낮의-들판-무기-늘리기.md.
 # 설계에는 '단계마다 알 수·관통', '개수·속도' 같은 방향만 있음. 볍씨는 첫 카드가 보조만 나오는 날에도 버티게 자동 플레이로 올림.
-WEAPON_IDS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow")
-PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide")
+WEAPON_IDS = ("seed", "sickle", "can", "popcorn", "bees", "scarecrow", "ducks", "pumpkin", "pepper", "spark")
+PASSIVE_IDS = ("rice", "feet", "magnet", "compost", "busy", "wide", "hat", "clover")
+# 오늘의 시작 무기: {무기: 시작 단계}. 날짜로 하나씩 돌아감(today.py). 이 무기 하나로 처음 3분을 버티는 것만 넣고,
+# 1단계로 모자란 것은 2단계로 시작 (자동 플레이로 정함). 수나 순서를 바꾸면 날짜마다의 시작 무기가 달라짐
+START_WEAPONS = {"seed": 1, "sickle": 2, "popcorn": 2, "bees": 1, "scarecrow": 2, "ducks": 2, "pumpkin": 2, "pepper": 1, "spark": 2}
 FOOD_ID = "riceball"            # 카드·상자의 마지막 수단 (체력 회복)
 FOOD_HEAL = 30
 NAMES = {
     "seed": "볍씨 튕기기", "sickle": "회전 낫", "can": "물뿌리개", "popcorn": "팝콘 폭죽", "bees": "꿀벌통", "scarecrow": "허수아비",
+    "ducks": "오리 떼", "pumpkin": "호박 굴리기", "pepper": "고춧가루", "spark": "마른번개",
     "rice": "밥심", "feet": "잰걸음", "magnet": "자석 바구니", "compost": "거름", "busy": "부지런함", "wide": "넓은 밭",
+    "hat": "밀짚모자", "clover": "네잎클로버",
     FOOD_ID: "주먹밥",
 }
 
@@ -202,16 +208,45 @@ WEAPONS = {
         (5, 1.2, 4, 240, 4.0))),
     # 허수아비: 근처에 세움. pull 적을 끌어모으는 반지름 px, life 터지기까지(초), radius 터지는 반지름 px
     "scarecrow": _levels(("damage", "cooldown", "pull", "life", "radius"), (
-        (10, 8.0, 160, 2.5, 70),
-        (13, 7.5, 170, 2.5, 76),
-        (16, 7.0, 180, 3.0, 82),
-        (20, 6.5, 190, 3.0, 90),
-        (25, 6.0, 200, 3.5, 100))),
+        (11, 6.5, 160, 2.3, 70),
+        (14, 6.0, 170, 2.3, 76),
+        (15, 5.8, 180, 2.7, 82),
+        (17, 5.6, 190, 2.7, 90),
+        (21, 5.2, 200, 3.0, 100))),
+    # 오리 떼: 화면 옆에서 줄지어 나와 가로지름. count 마리 수, speed 초당 px, radius 치는 반지름 px
+    "ducks": _levels(("damage", "cooldown", "count", "speed", "radius"), (
+        (6, 6.0, 3, 200, 14),
+        (7, 5.6, 4, 210, 14),
+        (10, 5.0, 5, 220, 15),
+        (13, 4.5, 6, 230, 15),
+        (16, 4.0, 7, 240, 16))),
+    # 호박 굴리기: 바라보는 쪽으로 굴러 장애물에 튕김. life 구르는 시간(초), hit_gap 같은 적을 다시 치는 간격(초)
+    "pumpkin": _levels(("damage", "cooldown", "count", "speed", "life", "radius", "hit_gap"), (
+        (7, 2.5, 1, 170, 2.2, 16, 0.4),
+        (7, 2.3, 2, 180, 2.4, 16, 0.4),
+        (10, 2.1, 2, 185, 2.7, 17, 0.4),
+        (12.5, 1.9, 3, 190, 3.0, 18, 0.4),
+        (15, 1.7, 3, 200, 3.3, 19, 0.4))),
+    # 고춧가루: 지나온 자리에 뿌려 둠. cooldown 뿌리는 간격, life 남는 시간(초), hit_gap 밟은 적이 다시 피해를 받는 간격(초)
+    "pepper": _levels(("damage", "cooldown", "radius", "life", "hit_gap"), (
+        (2, 0.5, 22, 2.5, 0.5),
+        (2.5, 0.5, 24, 3.0, 0.5),
+        (3.4, 0.5, 27, 3.5, 0.5),
+        (4, 0.5, 28, 3.8, 0.5),
+        (4.6, 0.5, 30, 4.2, 0.5))),
+    # 마른번개: 가까운 적에 떨어져 옆 적으로 튐. count 맞는 적 수, range 처음 떨어지는 거리 px, jump 튀는 거리 px
+    "spark": _levels(("damage", "cooldown", "count", "range", "jump"), (
+        (5, 1.8, 3, 200, 80),
+        (7, 1.6, 4, 210, 88),
+        (11, 1.5, 5, 220, 95),
+        (14, 1.3, 6, 230, 102),
+        (17, 1.2, 8, 240, 110))),
 }
 
-# ── 보조 6종 (5단계) ──────────────────────────────────────────
+# ── 보조 8종 (5단계) ──────────────────────────────────────────
 # PASSIVES[id][단계 - 1] -> 그 단계의 효과 하나. 단계마다 더한 합계입니다 (밥심 +20 이면 5단계는 +100).
-# hp 는 더해지는 최대 체력, 나머지는 곱하는 배수 (speed 이동, pickup 줍는 범위, damage 모든 피해, cooldown 공격 간격, area 공격 범위).
+# hp 는 더해지는 최대 체력, 나머지는 곱하는 배수 (speed 이동, pickup 줍는 범위, damage 모든 피해, cooldown 공격 간격, area 공격 범위,
+# hurt 받는 피해, food 주먹밥 확률, luck 자석 확률). 주먹밥은 후반 회복의 대부분이라 네잎클로버로도 조금만 늘림.
 PASSIVES = {
     "rice": _levels(("hp",), [(20 * n,) for n in range(1, ITEM_MAX + 1)]),
     "feet": _levels(("speed",), [(round(1 + 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
@@ -219,4 +254,6 @@ PASSIVES = {
     "compost": _levels(("damage",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
     "busy": _levels(("cooldown",), [(round(1 - 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
     "wide": _levels(("area",), [(round(1 + 0.10 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "hat": _levels(("hurt",), [(round(1 - 0.08 * n, 2),) for n in range(1, ITEM_MAX + 1)]),
+    "clover": _levels(("food", "luck"), [(round(1 + 0.10 * n, 2), round(1 + 0.30 * n, 2)) for n in range(1, ITEM_MAX + 1)]),
 }

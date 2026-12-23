@@ -14,7 +14,7 @@ from ssalmeok.core.arcade.day_field.world import Input, World
 from ssalmeok.core.balance import day_field as B
 
 DT = B.STEP
-FIELD = today("2026-12-20")
+FIELD = dataclasses.replace(today("2026-12-20"), start="seed")      # 시작 무기는 볍씨로 고정 (날마다 다름)
 CFG = {"swarm_kps": B.KPS_DEFAULT}
 
 
@@ -271,6 +271,17 @@ class SpawnTest(FairMixin, unittest.TestCase):
 
 
 class FightTest(FairMixin, unittest.TestCase):
+    def test_starts_with_todays_weapon(self):
+        for wid, level in B.START_WEAPONS.items():
+            w = World(dataclasses.replace(FIELD, start=wid), random.Random(1))
+            self.assertEqual(w.owned, {wid: level})
+        w = World(dataclasses.replace(FIELD, start="bees", rule_id="windy"), random.Random(1))
+        w.state, w.pending, w.offers = "pick", [2], ["seed"]        # 볍씨 없이 시작해 카드로 받음
+        w.pick(0)
+        self.assertEqual(w.owned["seed"], 1)
+        w.add("caterpillar", w.x + 60, w.y)
+        self.assertIn("seed", {x[3] for x in run(w, 2) if x[0] == "hit"})
+
     def test_seed_weapon_auto_fires(self):
         w = make()
         self.assertEqual(w.owned, {"seed": 1})
@@ -292,7 +303,8 @@ class FightTest(FairMixin, unittest.TestCase):
             self.assertEqual({x[3] for x in hits}, {wid}, wid)
 
     def test_weapon_events(self):
-        want = {"sickle": "swing", "can": "splash", "popcorn": "pop", "bees": "sting", "scarecrow": "boom"}
+        want = {"sickle": "swing", "can": "splash", "popcorn": "pop", "bees": "sting", "scarecrow": "boom",
+                "ducks": "quack", "pepper": "sprinkle", "spark": "zap"}
         for wid, name in want.items():
             w = make(owned={wid: 1})
             w.iframe = 1e9
@@ -300,6 +312,214 @@ class FightTest(FairMixin, unittest.TestCase):
                 a = i * math.tau / 10
                 w.add("caterpillar", w.x + math.cos(a) * 60, w.y + math.sin(a) * 60)
             self.assertIn(name, names(run(w, 3)), wid)
+
+    def _shots(self, w, kind):
+        return [s for s in w.shots if s.kind == kind]
+
+    def test_weapons_wait_without_enemies(self):
+        """적이 없으면 오리와 번개는 헛쏘지 않고, 적이 나오면 바로 쏨"""
+        for wid, name in (("ducks", "quack"), ("spark", "zap")):
+            w = make(owned={wid: 1})
+            self.assertNotIn(name, names(run(w, 2)))
+            self.assertEqual(w.shots, [])
+            w.add("caterpillar", w.x + 60, w.y)
+            w.step(DT, Input())
+            self.assertTrue(w.shots, wid)
+
+    def test_duck_hits_each_enemy_once(self):
+        w = make(owned={"ducks": 1})
+        w.iframe = 1e9
+        e = w.add("boar", w.x + 80, w.y)
+        e.hp = e.max_hp = 1e9
+        w.step(DT, Input())
+        ducks = self._shots(w, "duck")
+        self.assertEqual(len(ducks), B.WEAPONS["ducks"][0]["count"])
+        w.cd["ducks"] = 1e9                                 # 이 한 줄만 봄
+        ev = run(w, 5)
+        self.assertEqual(self._shots(w, "duck"), [])        # 화면을 지나면 사라짐
+        hits = [x for x in ev if x[0] == "hit"]
+        self.assertTrue(1 <= len(hits) <= len(ducks), len(hits))
+
+    def test_ducks_leave_the_moving_screen(self):
+        """같은 쪽·반대쪽으로 걸어도 오리는 화면 안에서 사라지지 않음"""
+        for way in (-1, 1):
+            for side in (-1, 1):
+                w = make(owned={"ducks": 1})
+                w.add("boar", w.x + 200, w.y).hp = 1e9
+                w.rng.choice = lambda seq, side=side: side if tuple(seq) == (-1, 1) else seq[0]
+                w.step(DT, Input())
+                w.cd["ducks"] = 1e9
+                last, n = {}, 0
+                while self._shots(w, "duck") and n < 60 * 21:
+                    for d in self._shots(w, "duck"):
+                        left, _ = spawn.camera(w.x, w.y, w.map.size * 32)
+                        last[id(d)] = d.x - left
+                    w.iframe = 1e9
+                    w.step(DT, Input(way, 0))
+                    n += 1
+                self.assertEqual(self._shots(w, "duck"), [])
+                for x in last.values():
+                    self.assertTrue(x > B.VIEW_W if side > 0 else x < 0, (way, side, x))
+
+    def test_spark_stays_on_screen(self):
+        """넓은 밭으로 거리가 화면보다 길어져도 화면 밖의 적은 맞지 않음"""
+        w = make(owned={"spark": 5, "wide": 5})
+        e = w.add("boar", w.x, w.y - B.VIEW_H / 2 - 30)
+        e.hp = 1e6
+        w.step(DT, Input())
+        self.assertEqual(self._shots(w, "bolt"), [])
+        self.assertEqual(e.hp, 1e6)
+
+    def test_ducks_cross_obstacles(self):
+        """오리는 장애물에 막히지 않고 같은 빠르기로 곧게 감"""
+        over = 0
+        for map_id in B.MAP_IDS:
+            w = make(map_id=map_id, owned={"ducks": 1})
+            w.iframe = 1e9
+            run(w, 5, Input(1, 1))                          # 처음 자리 둘레는 비어 있어 장애물 쪽으로 걸음
+            w.add("caterpillar", w.x + 60, w.y)
+            w.step(DT, Input())
+            ducks = self._shots(w, "duck")
+            start = [(d.x, d.y) for d in ducks]
+            for _ in range(90):
+                w.step(DT, Input())
+                over += any(w.map.solid(d.x, d.y, 4) for d in ducks)
+            for d, (x, y) in zip(ducks, start):
+                self.assertAlmostEqual(abs(d.x - x), B.WEAPONS["ducks"][0]["speed"] * 1.5, delta=1)
+                self.assertEqual(d.y, y)
+        self.assertGreater(over, 0)                         # 정말 장애물 위를 지나간 판이 있음
+
+    def test_pumpkin_bounces_and_stays_out_of_walls(self):
+        bounced = 0
+        for map_id in B.MAP_IDS:
+            for k, inp in enumerate((Input(1, 0), Input(0, 1), Input(-1, -1), Input(1, -1))):
+                w = make(map_id=map_id, owned={"pumpkin": 5}, seed=k)
+                run(w, 6, inp)                              # 장애물·울타리에 닿을 때까지 걸음
+
+                def each(w):
+                    size = w.map.size * CELL
+                    for s in self._shots(w, "pumpkin"):
+                        self.assertFalse(w.map.solid(s.x, s.y, 6), (map_id, k))
+                        self.assertTrue(0 < s.x < size and 0 < s.y < size)
+                bounced += names(run(w, 6, inp, each=each)).count("bounce")
+        self.assertGreater(bounced, 0)
+
+    def test_pumpkin_hits_again_after_gap(self):
+        w = make(owned={"pumpkin": 1})
+        w.iframe = 1e9
+        e = w.add("boar", w.x + 40, w.y)
+        e.hp = e.max_hp = 1e9
+        s = spec(w, "pumpkin")
+        times = []
+
+        def each(w):
+            times.extend(w.time for x in w.ev if x[0] == "hit")
+        w.step(DT, Input())
+        w.cd["pumpkin"] = 1e9
+        run(w, 4, each=each)
+        self.assertTrue(times)
+        for a, b in zip(times, times[1:]):
+            self.assertGreaterEqual(b - a, s["hit_gap"] - 1e-6)
+
+    def test_pepper_ticks_once_when_stacked(self):
+        """겹친 자국 위에서도 한 적은 틱 간격마다 한 번만 맞음"""
+        w = make(owned={"pepper": 1})
+        w.iframe = 1e9
+        w.step(DT, Input())
+        first = self._shots(w, "pepper")[0]
+        for _ in range(3):
+            extra = type(first)("pepper", first.x, first.y, life=1e9, r=first.r, dmg=first.dmg)
+            extra.gap = first.gap
+            w.shots.append(extra)
+        e = w.add("caterpillar", w.x, w.y)
+        e.hp = e.max_hp = 1e9
+        hits = names(run(w, 2)).count("hit")
+        self.assertTrue(3 <= hits <= 5, hits)
+
+    def test_pepper_does_not_pile_up(self):
+        w = make(owned={"pepper": 5, "busy": 5})
+        run(w, 10)
+        self.assertEqual(len(self._shots(w, "pepper")), 1)
+        most = 0
+
+        def each(w):
+            nonlocal most
+            most = max(most, len(self._shots(w, "pepper")))
+        for inp in (Input(1, 0), Input(0, 1), Input(-1, 0), Input(0, -1)):
+            run(w, 3, inp, each=each)
+        self.assertTrue(3 < most <= 20, most)
+        run(w, 6)
+        self.assertEqual(len(self._shots(w, "pepper")), 1)      # 멈추면 지난 자국은 사라짐
+
+    def test_no_damage_after_over(self):
+        for wid in ("ducks", "pumpkin", "pepper", "spark"):
+            w = make(owned={wid: 5})
+            for i in range(8):
+                w.add("aphid", w.x + 30 + i, w.y)
+            w.step(DT, Input())
+            w.iframe = 0
+            w.hurt(1e9)
+            kills = w.kills
+            run(w, 2)
+            self.assertEqual((w.state, w.kills), ("over", kills), wid)
+
+    def test_spark_chains_without_repeat(self):
+        for level in (1, 5):
+            w = make(owned={"spark": level})
+            for i in range(12):
+                w.add("boar", w.x + 60 + 30 * i, w.y)
+            w.step(DT, Input())
+            hits = [x[1] for x in w.ev if x[0] == "hit"]
+            n = B.WEAPONS["spark"][level - 1]["count"]
+            self.assertEqual(len(hits), n)
+            self.assertEqual(len(set(map(id, hits))), n)
+            self.assertEqual(len(next(x for x in w.ev if x[0] == "zap")[1]), n + 1)     # 하늘 + 맞은 적
+        w = make(owned={"spark": 5})
+        w.add("boar", w.x + 60, w.y)
+        w.add("boar", w.x + 600, w.y)                       # 튀기에 너무 멂
+        w.step(DT, Input())
+        self.assertEqual(names(w.ev).count("hit"), 1)
+
+    def test_new_weapons_scale_with_passives(self):
+        ids = ("ducks", "pumpkin", "pepper", "spark")
+        base = make(owned={i: 1 for i in ids})
+        w = make(owned={**{i: 1 for i in ids}, "wide": 5, "busy": 5, "compost": 5})
+        for wid, keys in (("ducks", ("radius",)), ("pumpkin", ("radius",)), ("pepper", ("radius",)), ("spark", ("range", "jump"))):
+            a, b = spec(base, wid), spec(w, wid)
+            self.assertAlmostEqual(b["damage"], a["damage"] * 1.5)
+            self.assertAlmostEqual(b["cooldown"], a["cooldown"] * 0.6)
+            for k in keys:
+                self.assertAlmostEqual(b[k], a[k] * 1.5, msg=(wid, k))
+            if "hit_gap" in a:
+                self.assertAlmostEqual(b["hit_gap"], a["hit_gap"] * 0.6)
+
+    def test_hat(self):
+        for level in (0, 1, 5):
+            w = make(owned={"seed": 1, **({"hat": level} if level else {})})
+            w.hurt(10)
+            want = 10 * (B.PASSIVES["hat"][level - 1]["hurt"] if level else 1)
+            self.assertAlmostEqual(B.PLAYER_HP - w.hp, want)
+            self.assertAlmostEqual(next(x for x in w.ev if x[0] == "hurt")[1], want)
+        self.assertLess(B.PASSIVES["hat"][4]["hurt"], 1)
+
+    def test_clover(self):
+        """주먹밥·자석이 떨어지는 확률의 경계에서 네잎클로버가 있을 때만 떨어짐"""
+        row = B.PASSIVES["clover"][4]
+        self.assertGreater(row["food"], 1)
+        self.assertGreater(row["luck"], row["food"])
+
+        def drop(owned, roll):
+            w = make("sunny", owned=owned)
+            w.rng.random = lambda: roll
+            e = w.add("aphid", 500, 500)
+            w.damage(e, 99, "seed")
+            return [i.kind for i in w.items]
+        roll = B.FOOD_CHANCE * (1 + row["food"]) / 2
+        self.assertEqual(drop({"seed": 1, "clover": 5}, roll), ["food"])
+        self.assertNotEqual(drop({"seed": 1}, roll), ["food"])
+        roll = B.FOOD_CHANCE * row["food"] + B.MAGNET_CHANCE * (row["luck"] - 0.01)
+        self.assertEqual(drop({"seed": 1, "clover": 5}, roll), ["magnet"])
+        self.assertEqual(drop({"seed": 1}, roll), [])
 
     def test_passives(self):
         weapons = {"seed": 1, "sickle": 1, "can": 1, "popcorn": 1}

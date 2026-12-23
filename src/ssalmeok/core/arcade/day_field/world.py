@@ -15,7 +15,8 @@ state: play 버티는 중 / pick 레벨업 카드 고르기 / chest 보물상자
 ("boss_kill", e) ("surge", "ring"|"pack", 몰이면 적 id) 해충 떼 ("gem", x, y, 값) 보석이 떨어짐 ("pickup", 종류 "gem"·"food"·"magnet") ("magnet",) 맵의 보석을 모두 끌어옴
 ("merge", x, y) 오래된 보석을 합친 자리 ("level", 새 레벨) ("chest", 내용 목록, 큰 상자인가) ("hurt", 피해)
 ("swing", x, y, 각도) 낫이 벰 ("splash", x, y, 각도, 길이) 물뿌리개 ("pop", x, y, 반지름) 팝콘 ("sting", x, y) 꿀벌
-("boom", x, y, 반지름) 허수아비 ("slam", x, y, 반지름) 왕두꺼비 충격파 ("stun", e) 장수풍뎅이가 장애물에 박혀 기절
+("boom", x, y, 반지름) 허수아비 ("quack", x, y) 오리가 침 ("bounce", x, y) 호박이 튕김 ("sprinkle", x, y, 반지름) 고춧가루를 뿌림
+("zap", [(x, y), …]) 마른번개(하늘의 첫 점과 맞은 적들) ("slam", x, y, 반지름) 왕두꺼비 충격파 ("stun", e) 장수풍뎅이가 장애물에 박혀 기절
 ("stage", 새 한계 단계) ("dusk",) ("over",)
 
 점수: (ALIVE_POINTS x 버틴 초(정수) + 처치 점수 합) x 오늘의 배율.
@@ -75,7 +76,7 @@ class World:
         # 캐릭터
         self.x, self.y = map(float, self.map.start_px)
         self.face, self.aim, self.moving = 1, 0.0, False         # aim: 바라보는 쪽(라디안, 물뿌리개·허수아비)
-        self.owned = {B.WEAPON_IDS[0]: 1}
+        self.owned = {field.start: B.START_WEAPONS[field.start]}      # 오늘의 시작 무기
         self.hp = float(B.PLAYER_HP)
         self.iframe = 0.0
         self.level, self.xp = 1, 0.0
@@ -146,6 +147,11 @@ class World:
     @property
     def area_mult(self):
         return self._passive("wide", "area", 1.0)
+
+    @property
+    def hurt_mult(self):
+        """받는 피해 배수 (밀짚모자)"""
+        return self._passive("hat", "hurt", 1.0)
 
     @property
     def xp_next(self):
@@ -290,6 +296,7 @@ class World:
     def hurt(self, d):
         if self.iframe > 0 or self.state != "play":
             return
+        d *= self.hurt_mult
         self.hp -= d
         self.iframe = B.IFRAME
         self.ev.append(("hurt", d))
@@ -458,10 +465,10 @@ class World:
         self.add_gem(e.x, e.y, B.ELITE_GEM if e.elite else B.ENEMIES[e.kind]["xp"])
         if e.elite:
             self.add_item(e.x, e.y, "chest")
-        roll, food = self.rng.random(), B.FOOD_CHANCE * self.rule.get("food", 1.0)
+        roll, food = self.rng.random(), B.FOOD_CHANCE * self.rule.get("food", 1.0) * self._passive("clover", "food", 1.0)
         if roll < food:
             self.add_item(e.x, e.y, "food")
-        elif roll < food + B.MAGNET_CHANCE:
+        elif roll < food + B.MAGNET_CHANCE * self._passive("clover", "luck", 1.0):
             self.add_item(e.x, e.y, "magnet")
 
     # ── 보석과 물건 ───────────────────────────────────────
