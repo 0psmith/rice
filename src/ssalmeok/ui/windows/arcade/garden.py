@@ -7,15 +7,16 @@
 - 마우스를 움직이면 놓을 자리(aim)가 따라오고 왼쪽 클릭으로 놓습니다. ←/→ 는 누르고 있는 동안 움직이고 스페이스로 놓습니다
   (꾹 눌러 생기는 반복은 놓기로 치지 않음). 멈춘 동안의 클릭은 이어 하기만 합니다.
 - 오늘의 텃밭은 시작할 때의 한국 날짜(서버 시각)로 정하고 판이 끝날 때까지 그대로입니다.
+- 그림은 resources/arcade/garden/ (만든 방법 docs/garden-art/). 작물은 판정 원 그대로의 크기로 굽고, 굴러가면 무늬만 돌고 빛은 늘 왼쪽 위에서 옵니다(baked).
+  배경·텃밭 틀·안내판은 스킨 색을 따르지 않고, 바뀔 때만 한 장(back)으로 그려 둡니다.
+- [크게] 는 밤의 농장·낮의 들판과 같은 설정(arcade_big)이고 마당을 두 배로 그립니다(글자는 다시 그려 또렷함, 규칙의 크기는 그대로).
 - 넘치면 END_SECONDS 동안 그 모습을 보인 뒤 ended(점수, 횟수, 게임 시간 초)를 보냅니다. 그 사이에 나가도 점수는 보냅니다(settled).
   서버는 2시간 넘은 판을 받지 않으므로, 멈춘 시간까지 합쳐 110분이면 그때 점수로 끝냅니다(limit)."""
-import datetime
 import math
-import sys
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade import kst_day
@@ -27,9 +28,10 @@ from ssalmeok.paths import resource_path
 from ssalmeok.ui import sound
 from ssalmeok.ui.theme.consts import ARCADE_W, MACRO_RED
 from ssalmeok.ui.theme.style import font_spec, qfont, skin_colors
-from ssalmeok.ui.widgets.common import clear, label
+from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
 from ssalmeok.view import garden as T
+from ssalmeok.view import night_farm as NT
 
 FIELD_W, FIELD_H = ARCADE_W, 400
 PLOT_X, PLOT_Y = 14, 60         # 보통 폭 텃밭의 왼쪽, 넘침 선(규칙의 y = 0)의 높이. 좁은 밭은 이 자리의 가운데
@@ -39,85 +41,123 @@ WALL = 6                        # 나무 틀 두께
 TICK_MS = 16                    # 화면을 다시 그리는 간격
 LIMIT_MS = 110 * 60 * 1000      # 판을 연 뒤 이만큼 지나면 끝냄 (멈춘 시간도 셈)
 MOVE_SPEED = 260.0              # ←/→ 를 누르는 동안 움직이는 빠르기(px/초)
+PAD = 9                         # 안내판 안쪽 여백
+TEXT_W = SIDE_W - 2 * PAD
+ORDER_COLS, ORDER_R, ORDER_ROW = 4, 14, 32      # 합치는 순서: 한 줄 수, 그림 반지름, 줄 높이
 END_SECONDS = 1.2               # 넘친 모습을 보이는 시간
 POP_SECONDS = 0.8               # '+점수' 글자가 떠 있는 시간
 RING_SECONDS = 0.25             # 합쳐질 때 퍼지는 고리 시간
-DOT = 2                         # 도트 한 칸(px)
-TURNS = 32                      # 도는 그림을 미리 구워 두는 각도 수
+TURNS = 32                      # 도는 그림을 구워 두는 각도 수
+BAKE_MS = 3                     # 판을 시작한 뒤 한 프레임에 그림을 미리 굽는 데 쓰는 시간
+BIG_KEY = "arcade_big"
+BIG_MARGIN = 12
 SHADE = "#2b1a10"               # 도트 외곽선·글자 테두리
+PAPER, PAPER_EDGE, INK, INK_SUB, INK_GOLD = "#f7e8c3", "#d9bd85", "#3f2817", "#7a5c3c", "#a04a12"      # 안내판
+SOIL, SOIL_DOT = "#ead6a6", "#dcc48c"               # 텃밭 안쪽 (작물이 잘 보이게 밝은 짚 색)
+WOOD, WOOD_LIGHT, WOOD_DARK = "#9a6236", "#bd8149", "#6d4123"
 
-# 임시 그림: 색칠한 원에 지금 16px 작물 그림을 얹음 (진짜 그림은 작업 7). (그림 이름, 바탕색)
-ART = (("blueberry", "#6f7fd6"), ("chestnut", "#a8703f"), ("strawberry", "#ef6a72"), ("tangerine", "#ffb13d"),
-       ("persimmon", "#f07a35"), ("apple", "#d94848"), ("pear", "#d9c06a"), ("oriental_melon", "#f5dc4a"),
-       ("napa_cabbage", "#a9d47a"), ("watermelon", "#4f9e4a"), ("pumpkin", "#e58a2b"))
+ART = ("blueberry", "chestnut", "strawberry", "tangerine", "persimmon", "apple", "pear", "oriental_melon", "napa_cabbage",
+       "watermelon", "pumpkin")
 _BAKED = {}                     # (종류, 반지름, 각도 번호) -> QPixmap
-_CROPS = {}                     # 종류 -> 원본 작물 그림
+_SOURCE = {}                    # (종류, 반지름) -> 그 크기의 두 배로 맞춘 원본
+_DISC = {}                      # 반지름 -> 꽉 찬 원, 1px 테두리
+_LIGHT = {}                     # 반지름 -> 빛과 그늘
+_SCENE = {}                     # 배경·돌 그림
+
+
+def art(name):
+    if name not in _SCENE:
+        _SCENE[name] = QPixmap(resource_path(f"arcade/garden/{name}.png"))
+    return _SCENE[name]
+
+
+def forget_art():
+    """창을 닫을 때 그림을 놓아 줌 (다음 판에 다시 구움)"""
+    for d in (_BAKED, _SOURCE, _DISC, _LIGHT, _SCENE):
+        d.clear()
+
+
+def disc(r):
+    """반지름 r 의 꽉 찬 원과 그 1px 테두리 그림 (네 변에 닿는 대칭 원. Qt 의 원은 한 칸씩 치우침)"""
+    if r not in _DISC:
+        n = 2 * r
+        inset = [math.ceil(r - 0.5 - math.sqrt(r * r - (y + 0.5 - r) ** 2)) for y in range(n)]      # 줄마다 왼쪽에서 빈 칸 수
+        full, ring = (QImage(n, n, QImage.Format_ARGB32_Premultiplied) for _ in range(2))
+        full.fill(Qt.transparent)
+        ring.fill(Qt.transparent)
+        p, q = QPainter(full), QPainter(ring)
+        shade = QColor(SHADE)
+        for y, x in enumerate(inset):
+            p.fillRect(x, y, n - 2 * x, 1, shade)
+            edge = max(1, max(inset[y - 1] if y else r, inset[y + 1] if y < n - 1 else r) - x)     # 위아래 줄이 덮지 않는 칸까지
+            q.fillRect(x, y, edge, 1, shade)
+            q.fillRect(n - x - edge, y, edge, 1, shade)
+        p.end()
+        q.end()
+        _DISC[r] = full, ring
+    return _DISC[r]
+
+
+def lighting(r):
+    """둥근 작물에 얹는 빛과 그늘: 왼쪽 위가 밝고 오른쪽 아래로 어두워짐. 그림이 돌아도 이것은 돌지 않음"""
+    if r not in _LIGHT:
+        img = QImage(2 * r, 2 * r, QImage.Format_ARGB32_Premultiplied)
+        img.fill(Qt.transparent)
+        p = QPainter(img)
+        ball = QRadialGradient(QPointF(r * 0.72, r * 0.68), r * 1.45)
+        for at, color in ((0.0, QColor(255, 248, 220, 62)), (0.32, QColor(255, 248, 220, 20)), (0.5, QColor(60, 22, 44, 0)),
+                          (0.78, QColor(60, 22, 44, 48)), (1.0, QColor(48, 16, 44, 128))):
+            ball.setColorAt(at, color)
+        p.fillRect(img.rect(), ball)
+        if r >= 12:                             # 작은 반짝임
+            p.translate(r * 0.58, r * 0.5)
+            p.rotate(-42)
+            p.scale(1.0, 0.55)
+            shine = QRadialGradient(QPointF(0, 0), r * 0.24)
+            shine.setColorAt(0.0, QColor(255, 255, 255, 150))
+            shine.setColorAt(0.45, QColor(255, 255, 255, 95))
+            shine.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(QRectF(-r * 0.24, -r * 0.24, r * 0.48, r * 0.48), shine)
+        p.end()
+        _LIGHT[r] = img
+    return _LIGHT[r]
+
+
+def source(kind, r):
+    """원본을 지름의 두 배 크기로 (게임 크기면 파일 그대로)"""
+    key = (kind, r)
+    if key not in _SOURCE:
+        img = QImage(resource_path(f"arcade/garden/{ART[kind]}.png"))
+        if not img.isNull() and img.width() != 4 * r:
+            img = img.scaled(4 * r, 4 * r, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        _SOURCE[key] = img
+    return _SOURCE[key]
 
 
 def baked(kind, r, turn=0):
-    """종류 kind 를 반지름 r(px)로 그린 그림. 도트 크기(DOT)를 지킨 채 돌리려고 작은 그림에서 돌린 뒤 키움"""
+    """종류 kind 를 반지름 r(px)로, turn / TURNS 바퀴 돌린 그림. 두 배 크기 원본을 돌려 줄이고 원으로 자른 뒤 빛과 1px 외곽선을 얹음"""
     key = (kind, r, turn)
     if key not in _BAKED:
-        n = max(4, round(2 * r / DOT))
-        name, color = ART[kind]
-        img = QImage(n, n, QImage.Format_ARGB32_Premultiplied)
-        img.fill(Qt.transparent)
+        full, ring = disc(r)
+        img = full.copy()
         p = QPainter(img)
-        p.setPen(QPen(QColor(SHADE), 1))
-        p.setBrush(QColor(color))
-        p.drawEllipse(QRectF(0.5, 0.5, n - 1, n - 1))
-        if kind not in _CROPS:
-            _CROPS[kind] = QPixmap(resource_path(f"images/{name}_4_harvest.png"))
-        crop = _CROPS[kind]
-        if not crop.isNull():
-            side = max(3, round(n * 0.72))
-            p.setTransform(QTransform().translate(n / 2, n / 2).rotate(turn * 360 / TURNS))
-            p.drawPixmap(QRectF(-side / 2, -side / 2, side, side), crop, QRectF(crop.rect()))
+        p.setCompositionMode(QPainter.CompositionMode_SourceAtop)      # 여기부터는 원 안에만
+        p.save()
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.translate(r, r)
+        p.rotate(turn * 360 / TURNS)
+        p.drawImage(QRectF(-r, -r, 2 * r, 2 * r), source(kind, r))
+        p.restore()
+        p.drawImage(0, 0, lighting(r))
+        p.drawImage(0, 0, ring)
         p.end()
-        _BAKED[key] = QPixmap.fromImage(img.scaled(n * DOT, n * DOT, Qt.IgnoreAspectRatio, Qt.FastTransformation))
+        _BAKED[key] = QPixmap.fromImage(img)
     return _BAKED[key]
 
 
-def draw_ball(p, x, y, r, kind, turn=0):
-    """작물 하나를 가운데 (x, y)에"""
-    pm = baked(kind, r, turn)
-    p.drawPixmap(round(x - pm.width() / 2), round(y - pm.height() / 2), pm)
-
-
-class NextBox(QWidget):
-    """다음에 나올 작물"""
-
-    def __init__(self, view):
-        super().__init__()
-        self.view = view
-        self.setObjectName("clear")
-        self.setFixedSize(SIDE_W, 2 * B.RADII[B.DROP_KINDS - 1] + 6)
-
-    def paintEvent(self, e):
-        w = self.view.world
-        if w is None or self.view.paused:
-            return
-        p = QPainter(self)
-        r = B.RADII[w.next]
-        draw_ball(p, self.width() / 2, self.height() / 2, r, w.next)
-        p.end()
-
-
-class OrderBox(QWidget):
-    """합치는 순서 열한 가지 (왼쪽 위부터, 한 줄에 COLS 개)"""
-    COLS, R, ROW = 4, 14, 36
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("clear")
-        self.setFixedSize(SIDE_W, math.ceil(len(B.CROPS) / self.COLS) * self.ROW)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        cell = self.width() / self.COLS
-        for k in range(len(B.CROPS)):
-            draw_ball(p, cell * (k % self.COLS + 0.5), self.ROW * (k // self.COLS + 0.5), self.R, k)
-        p.end()
+def draw_ball(p, x, y, r, kind, turn=0, k=1):
+    """작물 하나를 가운데 (x, y)에. k: 화면 배율 (자리를 화면 칸에 맞춤)"""
+    p.drawPixmap(QPointF(round((x - r) * k) / k, round((y - r) * k) / k), baked(kind, r, turn))
 
 
 class GardenField(QWidget):
@@ -130,27 +170,129 @@ class GardenField(QWidget):
         self.setFixedSize(FIELD_W, FIELD_H)
         self.setFocusPolicy(Qt.ClickFocus)          # 키보드를 받아 둠 (Esc 는 창이 멈춤으로)
         self.setMouseTracking(True)
-        self.side = clear(QWidget(self))
-        self.side.setAttribute(Qt.WA_TransparentForMouseEvents)     # 오른쪽 칸에서 움직이고 눌러도 마당이 받음
-        self.side.setGeometry(SIDE_X, 0, SIDE_W, FIELD_H)
-        lay = QVBoxLayout(self.side)
-        lay.setContentsMargins(0, 6, 0, 6)
-        lay.setSpacing(4)
-        self.rule_lbl = label("", "lgold")
-        self.desc_lbl = label("", "ltext", width=SIDE_W)
-        self.desc_lbl.setWordWrap(True)
-        self.next_box = NextBox(view)
-        self.keys_lbl = label(T.CONTROLS, "lsub", width=SIDE_W)
-        self.keys_lbl.setWordWrap(True)
-        lay.addWidget(self.rule_lbl)
-        lay.addWidget(self.desc_lbl)
-        lay.addSpacing(8)
-        lay.addWidget(label(T.NEXT_TITLE, "ltext"))
-        lay.addWidget(self.next_box)
-        lay.addWidget(label(T.ORDER_TITLE, "ltext"))
-        lay.addWidget(OrderBox())
-        lay.addStretch(1)
-        lay.addWidget(self.keys_lbl)
+        self.back = None            # 배경·텃밭 틀·안내판을 그려 둔 한 장
+        self.back_key = None
+
+    @property
+    def k(self):
+        """화면 배율 ([크게] 면 2)"""
+        return 2 if self.view.big else 1
+
+    # ----- 안내판 -----
+    def rule_text(self):
+        w = self.view.world
+        return T.rule_line(w.rule) if w else ""
+
+    def fonts(self):
+        fid = self.view.font_id()
+        return qfont(font_spec(fid, 11, "bold")), qfont(font_spec(fid, 10))
+
+    def side_boxes(self):
+        """오른쪽 안내판 넷 [(이름, 자리, 담을 것의 높이)]. 위부터 규칙·다음·순서·조작, 남는 높이는 사이에 고르게 나눔"""
+        bold, small = self.fonts()
+        wrap = lambda text: QFontMetrics(small).boundingRect(QRect(0, 0, TEXT_W, 999), Qt.TextWordWrap, text).height()  # noqa: E731
+        head = QFontMetrics(bold).height()
+        w = self.view.world
+        rows = math.ceil(len(B.CROPS) / ORDER_COLS)
+        need = [("rule", head + 2 + wrap(w.rule.values["desc"] if w else "")),
+                ("next", max(head, 2 * B.RADII[B.DROP_KINDS - 1])),
+                ("order", head + 4 + rows * ORDER_ROW),
+                ("keys", wrap(T.CONTROLS))]
+        need = [(name, h + 2 * PAD) for name, h in need]
+        gap = max(0, min(12, (FIELD_H - 4 - sum(h for _, h in need)) // (len(need) + 1)))
+        y = (FIELD_H - sum(h for _, h in need) - gap * (len(need) - 1)) // 2
+        out = []
+        for name, h in need:
+            out.append((name, QRect(SIDE_X, y, SIDE_W, h), h))
+            y += h + gap
+        return out
+
+    def paint_side(self, p):
+        bold, small = self.fonts()
+        head = QFontMetrics(bold).height()
+        for name, box, _ in self.side_boxes():
+            p.fillRect(box, QColor(WOOD_DARK))
+            p.fillRect(box.adjusted(1, 1, -1, -1), QColor(WOOD_LIGHT))
+            p.fillRect(box.adjusted(2, 2, -1, -1), QColor(WOOD))
+            p.fillRect(box.adjusted(3, 3, -3, -3), QColor(PAPER_EDGE))
+            p.fillRect(box.adjusted(4, 4, -4, -4), QColor(PAPER))
+            x, y = box.x() + PAD, box.y() + PAD
+            if name == "keys":
+                self.text(p, QRect(x, y, TEXT_W, box.height() - 2 * PAD), T.CONTROLS, small, INK_SUB)
+                continue
+            title = {"rule": self.rule_text(), "next": T.NEXT_TITLE, "order": T.ORDER_TITLE}[name]
+            top = box.y() + (box.height() - head) // 2 if name == "next" else y
+            self.text(p, QRect(x, top, TEXT_W, head), title, bold, INK_GOLD if name == "rule" else INK)
+            if name == "rule":
+                self.text(p, QRect(x, y + head + 2, TEXT_W, box.height()), self.view.world.rule.values["desc"], small, INK)
+            elif name == "order":
+                cell = TEXT_W / ORDER_COLS
+                for i in range(len(B.CROPS)):
+                    draw_ball(p, x + cell * (i % ORDER_COLS + 0.5), y + head + 4 + ORDER_ROW * (i // ORDER_COLS + 0.5),
+                              ORDER_R, i, 0, self.k)
+
+    @staticmethod
+    def text(p, rect, text, font, color):
+        p.setFont(font)
+        p.setPen(QColor(color))
+        p.drawText(rect, Qt.TextWordWrap | Qt.TextDontClip | Qt.AlignLeft | Qt.AlignTop, text)
+
+    def paint_next(self, p):
+        """안내판의 '다음' 칸 오른쪽에 다음 작물"""
+        box = next(b for name, b, _ in self.boxes if name == "next")
+        kind = self.view.world.next
+        draw_ball(p, box.right() - PAD - 34, box.y() + box.height() / 2, B.RADII[kind], kind, 0, self.k)
+
+    # ----- 배경 한 장 -----
+    def background(self):
+        """배경 풍경, 텃밭 틀, 박힌 돌, 안내판. 규칙·글꼴·배율이 바뀔 때만 다시 그림"""
+        w = self.view.world
+        ratio = self.k * self.devicePixelRatioF()
+        key = (w.rule.id, self.view.font_id(), ratio)
+        if self.back is None or self.back_key != key:
+            self.boxes = self.side_boxes()
+            self.back = QPixmap(round(FIELD_W * ratio), round(FIELD_H * ratio))
+            self.back.fill(QColor("#9cc27a"))
+            p = QPainter(self.back)
+            p.scale(ratio, ratio)
+            p.drawPixmap(0, 0, art("scene"))
+            self.paint_plot(p, self.left(), w)
+            self.paint_side(p)
+            p.end()
+            self.back_key = key
+        return self.back
+
+    def paint_plot(self, p, x0, w):
+        """나무 틀 텃밭: 안쪽은 밝은 짚 바닥, 둘레는 판자. 선 위는 풍경이 비침"""
+        x0, width, h = round(x0), w.width, PLOT_Y + B.H
+        p.fillRect(QRect(x0, 0, width, PLOT_Y), QColor(255, 250, 230, 120))
+        p.fillRect(QRect(x0, PLOT_Y, width, B.H), QColor(SOIL))
+        for row in range(0, B.H, 14):                               # 짚 결 (자리마다 정해진 무늬)
+            for col in range(row // 14 % 2 * 11, width - 8, 22):
+                n = (row * 7 + col * 13) % 5
+                p.fillRect(QRect(x0 + 3 + col + n, PLOT_Y + 5 + row + n % 3, 4 + n, 1), QColor(SOIL_DOT))
+        p.fillRect(QRect(x0, h - 5, width, 5), QColor(SOIL_DOT))
+        shade = QColor(SHADE)
+        shade.setAlpha(40)
+        p.fillRect(QRect(x0, 0, 3, h), shade)
+        for x in (x0 - WALL, x0 + width):                           # 양옆 기둥
+            self.plank(p, QRect(x, 0, WALL, h + WALL), down=True)
+        self.plank(p, QRect(x0 - WALL, h, width + 2 * WALL, WALL))
+        if w.rule.values["peg"]:
+            px, py, pr = w.rule.values["peg"]
+            p.save()
+            p.setClipRect(QRect(x0, 0, width, h))
+            p.drawPixmap(QPointF(x0 + px - pr, PLOT_Y + py - pr), art("stone"))
+            p.restore()
+
+    @staticmethod
+    def plank(p, box, down=False):
+        p.fillRect(box, QColor(WOOD_DARK))
+        p.fillRect(box.adjusted(1, 1, -1, -1), QColor(WOOD))
+        p.fillRect(QRect(box.x() + 1, box.y() + 1, 1 if down else box.width() - 2, box.height() - 2 if down else 1), QColor(WOOD_LIGHT))
+        for at in range(46, box.height() if down else box.width(), 58):       # 판자 이음매
+            seam = QRect(box.x() + 1, box.y() + at, box.width() - 2, 1) if down else QRect(box.x() + at, box.y() + 1, 1, box.height() - 2)
+            p.fillRect(seam, QColor(WOOD_DARK))
 
     def left(self):
         """지금 텃밭 안쪽 왼쪽 끝의 x"""
@@ -159,11 +301,11 @@ class GardenField(QWidget):
 
     # ----- 입력 -----
     def mouseMoveEvent(self, e):
-        self.view.aim_at(e.position().x() - self.left())
+        self.view.aim_at(e.position().x() / self.k - self.left())
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.view.on_press(e.position().x() - self.left())
+            self.view.on_press(e.position().x() / self.k - self.left())
             e.accept()
             return
         super().mousePressEvent(e)
@@ -191,25 +333,19 @@ class GardenField(QWidget):
         p = QPainter(self)
         try:
             p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            x0 = self.left()
-            wood, soil, sky = QColor("#8a5a34"), QColor("#5b3d28"), QColor("#f3e7c9")
-            p.fillRect(QRectF(x0 - WALL, 0, w.width + 2 * WALL, PLOT_Y + B.H + WALL), wood)
-            p.fillRect(QRectF(x0, 0, w.width, PLOT_Y), sky)
-            p.fillRect(QRectF(x0, PLOT_Y, w.width, B.H), soil)
+            x0, k = self.left(), self.k
             if v.paused:
-                self.paint_pause(p, x0, w.width)
+                p.scale(k, k)
+                self.paint_pause(p)
                 return
+            p.drawPixmap(self.rect(), self.background(), self.background().rect())
+            p.scale(k, k)
+            self.paint_next(p)
             self.paint_line(p, x0, w)
             p.save()
             p.setClipRect(QRectF(x0, 0, w.width, PLOT_Y + B.H))
-            if w.rule.values["peg"]:
-                px, py, pr = w.rule.values["peg"]
-                p.setPen(QPen(QColor(SHADE), DOT))
-                p.setBrush(QColor("#9a958c"))
-                p.drawEllipse(QPointF(x0 + px, PLOT_Y + py), pr - 1, pr - 1)
             for _, x, y, angle, r, kind in w.balls():
-                turn = round(angle / (2 * math.pi) * TURNS) % TURNS if v.turning else 0
-                draw_ball(p, x0 + x, PLOT_Y + y, r, kind, turn)
+                draw_ball(p, x0 + x, PLOT_Y + y, r, kind, round(angle / math.tau * TURNS) % TURNS, k)
             p.restore()
             if w.state == "play":
                 self.paint_aim(p, x0, w)
@@ -223,18 +359,18 @@ class GardenField(QWidget):
     def paint_line(self, p, x0, w):
         """넘침 선. 걸친 작물이 있으면 붉게 깜빡임"""
         hot = w.danger > 0 and int(w.time * 6) % 2 == 0 or w.state == "over"
-        p.setPen(QPen(QColor(MACRO_RED if hot else "#d8c39a"), 4 if hot else 2, Qt.DashLine))
+        p.setPen(QPen(QColor(MACRO_RED if hot else "#b98d52"), 4 if hot else 2, Qt.DashLine))
         p.drawLine(QPointF(x0, PLOT_Y), QPointF(x0 + w.width, PLOT_Y))
 
     def paint_aim(self, p, x0, w):
         """놓을 작물과 옅은 안내선. 아직 놓을 수 없는 동안은 흐리게"""
         x, r = x0 + w.clamp(self.view.aim), B.RADII[w.now]
-        guide = QColor("#ffffff")
-        guide.setAlpha(70)
+        guide = QColor(WOOD_DARK)
+        guide.setAlpha(90)
         p.setPen(QPen(guide, 2, Qt.DotLine))
         p.drawLine(QPointF(x, PLOT_Y), QPointF(x, PLOT_Y + B.H))
         p.setOpacity(1.0 if w.ready else 0.45)
-        draw_ball(p, x, PLOT_Y - r - DROP_GAP, r, w.now)
+        draw_ball(p, x, PLOT_Y - r - DROP_GAP, r, w.now, 0, self.k)
         p.setOpacity(1.0)
 
     def paint_fx(self, p, x0):
@@ -262,10 +398,10 @@ class GardenField(QWidget):
         p.setPen(color)
         p.drawText(rect, Qt.AlignCenter, text)
 
-    def paint_pause(self, p, x0, width):
+    def paint_pause(self, p):
         """멈춤 화면: 텃밭을 가리고(멈춰 놓고 궁리하지 못하게) 안내. 버튼은 마당 가운데(PauseButtons)"""
         c = skin_colors(self.view.skin_id())
-        p.fillRect(self.rect(), QColor(c["BG"]))
+        p.fillRect(QRect(0, 0, FIELD_W, FIELD_H), QColor(c["BG"]))
         big = qfont(font_spec(self.view.font_id(), 14, "bold"))
         small = qfont(font_spec(self.view.font_id(), 10))
         bh, sh = QFontMetrics(big).height(), QFontMetrics(small).height()
@@ -281,6 +417,7 @@ class GardenField(QWidget):
 class GardenView(QWidget):
     """또르르 텃밭 한 판의 화면. start() 로 시작, 끝나면 ended(점수, 횟수, 게임 시간 초)."""
     ended = Signal(int, dict, float)
+    resized = Signal()          # [크게] / [작게] (창이 크기를 다시 맞춤)
     quit_asked = Signal()       # [‹ 나가기]·멈춤 화면의 [나가기] (창이 묻고 판을 버림)
 
     def __init__(self, ctl, rng, clock=time.monotonic):
@@ -296,8 +433,8 @@ class GardenView(QWidget):
         self.aim = B.W / 2          # 놓을 자리 (텃밭 안 x)
         self.held = set()           # 눌려 있는 ←/→
         self.fx = []                # 합쳐진 자리의 효과 [(x, y, 반지름, 점수 글, 연쇄 글, 지난 초)]
-        self.turning = True         # 굴러갈 때 그림도 도는지 (작업 6에서 견주어 정함)
-        self.skip = 0               # 임시: 며칠 뒤의 텃밭을 볼지 (F6, 소스 실행에서만. 작업 7에서 뺌)
+        self.big = False
+        self.to_bake = []           # 아직 미리 굽지 않은 (종류, 각도 번호)
         self.end_t = 0.0
         self.acc = 0.0
         self._last = None
@@ -314,10 +451,12 @@ class GardenView(QWidget):
         tl.addWidget(quit_button(self.quit_asked.emit))
         tl.addWidget(self.score_lbl, 1)
         tl.addWidget(self.best_lbl, 1)
+        self.big_btn = button(NT.BIG_TEXT, "ghost", lambda _=False: self.toggle_big())
+        tl.addWidget(self.big_btn)
         lay.addWidget(top)
         self.field = GardenField(self)
         self.pause_btns = PauseButtons(self.field, self.resume, self.quit_asked.emit, FIELD_H)
-        lay.addWidget(self.field)
+        lay.addWidget(self.field, 0, Qt.AlignHCenter)
         lay.addStretch(1)
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
@@ -338,11 +477,55 @@ class GardenView(QWidget):
     def apply_look(self):
         self.field.update()
 
+    # ----- 크기 ([크게], 밤의 농장·낮의 들판과 같은 규칙) -----
+    def can_big(self):
+        """두 배로 키운 창이 지금 모니터의 작업 영역에 들어가는지"""
+        win = self.window()
+        area = win.screen().availableGeometry()
+        extra = win.height() - self.field.height() if win is not self and win.isVisible() else 120
+        return area.width() >= FIELD_W * 2 + BIG_MARGIN and area.height() >= FIELD_H * 2 + max(90, min(extra, 160))
+
+    def toggle_big(self):
+        on = not self.big
+        if on and not self.can_big():
+            return
+        self.ctl.set_switch(BIG_KEY, on)
+        self.set_big(on)
+        self.focus_input()
+
+    def set_big(self, on):
+        fits = self.can_big()
+        self.big_btn.setEnabled(bool(on) or fits)
+        self.big_btn.setText(NT.SMALL_TEXT if on else NT.BIG_TEXT)
+        set_tip(self.big_btn, NT.SMALL_TIP if on else NT.BIG_TIP if fits else NT.NO_BIG_TIP)
+        if bool(on) == self.big:
+            return
+        self.big = bool(on)
+        self.field.setFixedSize(FIELD_W * self.field.k, FIELD_H * self.field.k)
+        if self.paused:
+            self.place_pause()
+        self.resized.emit()
+
+    def fold(self):
+        """목록·결과 화면으로 감: 설정은 그대로 두고 원래 크기로"""
+        if self.big:
+            self.set_big(False)
+
+    def place_pause(self):
+        self.pause_btns.area_h = self.field.height()
+        self.pause_btns.show_at_center()
+
+    def forget(self):
+        """창을 닫음: 그림을 놓아 줌"""
+        self.stop()
+        self.world = self.field.back = None
+        forget_art()
+
     # ----- 판 -----
     def start(self):
-        day = datetime.date.fromisoformat(self.today()) + datetime.timedelta(self.skip)
-        rule = today(day.isoformat())
-        self.world = World(rule, self.rng)
+        self.set_big(self.ctl.switch(BIG_KEY) and self.can_big())
+        self.world = World(today(self.today()), self.rng)
+        self.to_bake = [(kind, turn) for kind in reversed(range(len(ART))) for turn in reversed(range(TURNS))]     # 뒤에서 꺼내 작은 것부터
         self.aim = self.world.width / 2
         self.held.clear()
         self.fx = []
@@ -350,9 +533,6 @@ class GardenView(QWidget):
         self.paused = False
         self.running = True
         self.pause_btns.hide()
-        self.field.side.show()
-        self.field.rule_lbl.setText(T.rule_line(rule))
-        self.field.desc_lbl.setText(rule.values["desc"])
         self.update_labels()
         self._last = self.clock()
         self.timer.start()
@@ -390,6 +570,14 @@ class GardenView(QWidget):
         dt = 0.0 if self._last is None else now - self._last
         self._last = now
         self.advance(dt)
+        self.bake_ahead()
+
+    def bake_ahead(self):
+        """도는 그림을 조금씩 미리 구움 (굴러가다 끊기지 않게)"""
+        until = time.perf_counter() + BAKE_MS / 1000
+        while self.to_bake and time.perf_counter() < until:
+            kind, turn = self.to_bake.pop()
+            baked(kind, B.RADII[kind], turn)
 
     def advance(self, dt):
         """dt초 보냄 (한 번에 B.MAX_FRAME 까지). 멈췄거나 판이 아니면 아무것도 안 함"""
@@ -423,7 +611,7 @@ class GardenView(QWidget):
                 self.fx.append((x, y, r, f"+{points:,}", T.chain_text(chain), 0.0))
             elif ev[0] in ("over", "limit"):
                 self.held.clear()
-                sound.sfx(self, "over")
+        sound.events(self, "garden", events)
 
     def update_labels(self):
         w = self.world
@@ -445,8 +633,7 @@ class GardenView(QWidget):
         self.timer.stop()
         sound.sfx(self, "pause")
         sound.hold(self, True)
-        self.field.side.hide()
-        self.pause_btns.show_at_center()
+        self.place_pause()
         self.field.update()
 
     def resume(self):
@@ -454,7 +641,6 @@ class GardenView(QWidget):
             return
         self.paused = False
         self.pause_btns.hide()
-        self.field.side.show()
         sound.hold(self, False)
         self._last = self.clock()
         self.timer.start()
@@ -479,7 +665,6 @@ class GardenView(QWidget):
 
     def drop(self):
         if self.running and not self.paused and self.world.drop(self.aim):
-            self.field.next_box.update()
             self.field.update()
 
     def on_key(self, key, down, repeat):
@@ -493,13 +678,5 @@ class GardenView(QWidget):
         if key == Qt.Key_Space:
             if down and not repeat:
                 self.drop()
-            return True
-        if key == Qt.Key_F5 and down and not getattr(sys, "frozen", False):     # 임시: 도는 그림 / 안 도는 그림 견주기 (작업 7에서 뺌)
-            self.turning = not self.turning
-            self.field.update()
-            return True
-        if key == Qt.Key_F6 and down and self.running and not self.paused and not getattr(sys, "frozen", False):   # 임시: 다음 날의 규칙으로 새 판
-            self.skip += 1
-            self.start()
             return True
         return False

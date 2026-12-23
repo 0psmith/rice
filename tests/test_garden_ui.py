@@ -8,13 +8,14 @@ from test_arcade_ui import ArcadeUICase, texts
 from test_window import APP
 
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt  # noqa: E402
-from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtGui import QImage, QKeyEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QLabel  # noqa: E402
 
 from ssalmeok.core.arcade.garden import COUNT_KEYS, check  # noqa: E402
 from ssalmeok.core.balance import garden as B  # noqa: E402
 from ssalmeok.core.balance.cosmetics import FONTS  # noqa: E402
+from ssalmeok.paths import resource_path  # noqa: E402
 from ssalmeok.ui.theme.style import register_fonts  # noqa: E402
 from ssalmeok.ui.windows.arcade import garden as G  # noqa: E402
 from ssalmeok.view import garden as T  # noqa: E402
@@ -146,21 +147,19 @@ class PlayTest(GardenUICase):
         self.day = PLAIN
         self.run_for(v, 0.5)
         self.assertEqual(v.world.rule.id, "tilt")
-        self.assertIn("오늘: 기운 밭", texts(v))
+        self.assertEqual(v.field.rule_text(), "오늘: 기운 밭")
         aw.play(GID, rng=random.Random(1))
         v.timer.stop()
         self.assertEqual(v.world.rule.id, "plain")
-        self.assertIn("오늘: 보통 밭", texts(v))
+        self.assertEqual(v.field.rule_text(), "오늘: 보통 밭")
 
-    def test_trial_keys(self):
-        """임시(작업 7에서 뺌): F5 는 도는 그림 전환, F6 은 다음 날 규칙으로 새 판"""
+    def test_no_trial_keys(self):
+        """해 보기 때 쓰던 F5·F6 은 없음 (F6 으로 규칙을 고를 수 있으면 순위가 공평하지 않음)"""
         _, _, v = self.started()
-        self.key(v, QEvent.KeyPress, Qt.Key_F5)
-        self.assertFalse(v.turning)
-        v.drop()
-        self.key(v, QEvent.KeyPress, Qt.Key_F6)
-        v.timer.stop()
-        self.assertEqual((v.world.rule.id, v.world.drops), ("slip", 0))
+        w = v.world
+        for k in (Qt.Key_F5, Qt.Key_F6):
+            self.assertFalse(v.on_key(k, True, False))
+        self.assertIs(v.world, w)
 
     def test_every_rule_paints(self):
         """일곱 규칙 모두 그려짐 (좁은 밭은 가운데에, 돌멩이 밭은 돌까지)"""
@@ -176,6 +175,104 @@ class PlayTest(GardenUICase):
             self.run_for(v, 1.0)
             self.shot(aw, f"garden_{rid}")
             self.assertFalse(v.field.grab().isNull())
+
+
+class SizeTest(GardenUICase):
+    def big(self, fits=True):
+        p = mock.patch.object(G.GardenView, "can_big", lambda self: fits)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_big_and_back(self):
+        """[크게] 는 마당과 창을 두 배로, 고른 것은 기억하고 목록에서는 원래 크기"""
+        self.big()
+        win, aw, v = self.started()
+        self.assertEqual((v.field.width(), v.field.height()), (G.FIELD_W, G.FIELD_H))
+        QTest.mouseClick(v.big_btn, Qt.LeftButton)
+        APP.processEvents()
+        self.assertEqual((v.field.width(), v.field.height()), (G.FIELD_W * 2, G.FIELD_H * 2))
+        self.assertGreaterEqual(aw.width(), G.FIELD_W * 2)
+        self.assertTrue(win.ctl.switch("arcade_big"))
+        self.shot(aw, "garden_big")
+        aw.show_list()
+        self.assertEqual(v.field.width(), G.FIELD_W)
+        self.assertTrue(win.ctl.switch("arcade_big"))
+        aw.play(GID, rng=random.Random(1))
+        v.timer.stop()
+        self.assertEqual(v.field.width(), G.FIELD_W * 2)
+
+    def test_big_click_lands_under_mouse(self):
+        self.big()
+        _, _, v = self.started()
+        v.set_big(True)
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(round((v.field.left() + 70) * 2), 400))
+        self.assertAlmostEqual(v.world.balls()[0][1], 70, delta=0.6)
+
+    def test_big_keeps_run_and_works_paused(self):
+        self.big()
+        _, _, v = self.started()
+        v.drop()
+        w = v.world
+        v.pause()
+        v.toggle_big()
+        self.assertIs(v.world, w)
+        self.assertTrue(v.paused)
+        self.assertTrue(v.field.rect().contains(v.pause_btns.geometry()))
+        self.assertFalse(v.field.grab().isNull())
+
+    def test_big_blocked_on_small_screen(self):
+        self.big(False)
+        win, _, v = self.started()
+        self.assertFalse(v.big_btn.isEnabled())
+        v.toggle_big()
+        self.assertFalse(v.big)
+        self.assertFalse(win.ctl.switch("arcade_big"))
+
+
+class ArtTest(unittest.TestCase):
+    """그림 파일 (만든 방법 docs/garden-art/)"""
+
+    @staticmethod
+    def image(name):
+        return QImage(resource_path(f"arcade/garden/{name}.png"))
+
+    def test_crops(self):
+        """열한 종 모두 지름의 두 배 크기(돌려도 또렷하게)이고 모서리는 투명, 가운데는 불투명"""
+        self.assertEqual(len(G.ART), len(B.CROPS))
+        for name, r in zip(G.ART, B.RADII):
+            im = self.image(name)
+            self.assertEqual((im.width(), im.height()), (4 * r, 4 * r), name)
+            self.assertEqual(im.pixelColor(0, 0).alpha(), 0, name)
+            self.assertEqual(im.pixelColor(2 * r, 2 * r).alpha(), 255, name)
+
+    def test_scenery(self):
+        for name, size in (("scene", (G.FIELD_W, G.FIELD_H)), ("stone", (60, 60)), ("icon", (32, 32))):
+            im = self.image(name)
+            self.assertEqual((im.width(), im.height()), size, name)
+        im = self.image("cabinet")
+        self.assertTrue(0 < im.width() <= 72 and 0 < im.height() <= 80)
+        self.assertEqual(im.pixelColor(0, 0).alpha(), 0)
+
+    def test_baked_is_a_circle_of_the_physics_size(self):
+        """구운 그림은 어느 각도든 판정 원과 같은 크기: 네 변에 닿고 모서리는 투명"""
+        for kind, r in enumerate(B.RADII):
+            for turn in (0, 5, 16):
+                im = G.baked(kind, r, turn).toImage()
+                self.assertEqual((im.width(), im.height()), (2 * r, 2 * r))
+                self.assertEqual(im.pixelColor(0, 0).alpha(), 0)
+                for x, y in ((r, 0), (r, 2 * r - 1), (0, r), (2 * r - 1, r)):
+                    self.assertEqual(im.pixelColor(x, y).alpha(), 255, (kind, turn, x, y))
+
+    def test_light_stays_while_turning(self):
+        """작물은 돌아도 빛은 늘 왼쪽 위: 반 바퀴 돌린 그림도 왼쪽 위가 오른쪽 아래보다 밝음"""
+        def light(im, x, y):
+            return sum(im.pixelColor(x + i, y + j).lightness() for i in range(-6, 7) for j in range(-6, 7))
+        for kind in (5, 8, 9, 10):
+            r = B.RADII[kind]
+            for turn in (0, G.TURNS // 2):
+                im = G.baked(kind, r, turn).toImage()
+                d = round(r * 0.55)
+                self.assertGreater(light(im, r - d, r - d), light(im, r + d, r + d), (kind, turn))
 
 
 class EndTest(GardenUICase):
@@ -284,6 +381,12 @@ class TextTest(GardenUICase):
                         self.assertGreaterEqual(lb.height(), lb.sizeHint().height(), what)
                     box = QRect(lb.mapTo(v, QPoint(0, 0)), lb.size())
                     self.assertTrue(v.rect().contains(box), what)
+                last = 0
+                for name, box, need in v.field.side_boxes():    # 안내판: 글이 판 안에 들어가고 서로 겹치지 않음
+                    self.assertGreaterEqual(box.height(), need, f"{fid} {name}")
+                    self.assertGreaterEqual(box.top(), last, f"{fid} {name}")
+                    last = box.bottom()
+                self.assertLessEqual(last, G.FIELD_H, fid)
 
 
 if __name__ == "__main__":
