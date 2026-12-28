@@ -103,7 +103,7 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(all(isinstance(s, int) and 0 <= s < len(SLOTS) for s in slots))
         self.assertEqual(GAME_BY_ID["whack"]["slot"], 3)
         self.assertEqual(GAME_BY_ID["whack"]["input"], "mouse")
-        self.assertEqual(GAME_BY_ID["night_farm"]["slot"], 4)
+        self.assertEqual(GAME_BY_ID["night_farm"]["slot"], 1)                 # 뒷줄에 낮의 들판과 나란히 (이슈 #322)
         self.assertEqual(GAME_BY_ID["night_farm"]["input"], "both")
         self.assertEqual(GAME_BY_ID["day_field"]["slot"], 0)
         self.assertEqual(GAME_BY_ID["day_field"]["input"], "keyboard")
@@ -146,7 +146,7 @@ class ConfigTest(unittest.TestCase):
         from ssalmeok.core.balance import garden as B
         from ssalmeok.net.arcade import COUNT_KEYS
         g = GAME_BY_ID["garden"]
-        self.assertEqual((g["name"], g["slot"], g["input"], g["icon"]), ("또르르 텃밭", 1, "both", "arcade/garden/icon.png"))
+        self.assertEqual((g["name"], g["slot"], g["input"], g["icon"]), ("또르르 텃밭", 4, "both", "arcade/garden/icon.png"))
         self.assertIn("날마다", g["desc"])
         self.assertEqual(COUNT_KEYS["garden"], garden.COUNT_KEYS)
         self.assertEqual(GAME_DEFAULTS["garden"], {"max_dps": B.DPS_DEFAULT})

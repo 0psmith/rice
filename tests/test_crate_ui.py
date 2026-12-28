@@ -281,9 +281,57 @@ class FlowTest(CrateUICase):
         self.run_for(v, 0.2)
         QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(100, 100))
         self.assertTrue(v.running)
+        self.run_for(v, T.missed_seconds(T.MISSED_MAX) + 0.1)
+        QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(100, 100))
+        self.assertTrue(v.running)                                  # 상자를 쌓는 중에도 아직
         self.run_for(v, T.end_seconds(0) + 0.2)
         QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(100, 100))
         self.assertFalse(v.running)
+
+    def test_missed_places_shown_then_pile(self):
+        """시간이 끝나면 10을 만들 수 있었던 곳이 하나씩 나타나고, 그다음 상자를 쌓음"""
+        _, aw, v = self.started()
+        self.assertEqual((v.missed, v.revealed()), ([], []))
+        v.world.left = 0.05
+        self.run_for(v, 0.2)
+        self.assertEqual(len(v.missed), T.MISSED_MAX)
+        self.assertEqual(v.revealed(), [])
+        self.run_for(v, T.missed_at(1))
+        self.assertIn(len(v.revealed()), (1, 2))
+        self.run_for(v, T.missed_at(T.MISSED_MAX - 1))
+        self.assertEqual([r for r, _ in v.revealed()], v.missed)
+        self.assertEqual(v.end_t, 0)
+        self.shot(aw, "crate_missed")
+        self.assertFalse(v.field.grab().isNull())
+        self.run_for(v, T.MISSED_HOLD + 0.3)
+        self.assertGreater(v.end_t, 0)
+        self.assertTrue(v.running)
+        self.run_for(v, 0.5)
+        shot, plain = v.field.grab().toImage(), v.field.background().toImage()       # 푯말이 남지 않고 규칙 줄로 돌아옴
+        self.assertEqual([(x, y) for x in range(20, C.TEXT_RIGHT - 10, 3) for y in range(4, 26, 3)
+                          if shot.pixelColor(x, y) != plain.pixelColor(x, y)], [])
+
+    def test_click_skips_missed_places(self):
+        """다 보인 뒤에는 눌러서 상자 쌓기로 넘어감. 다 보이기 전의 누름으로는 넘어가지 않음"""
+        _, _, v = self.started()
+        v.world.left = 0.05
+        self.run_for(v, 0.6)
+        v.on_press((3, 3))
+        self.assertLess(v.miss_t, T.missed_at(T.MISSED_MAX - 1))
+        self.run_for(v, T.missed_at(T.MISSED_MAX - 1) + T.MISSED_SKIP)
+        v.on_press((3, 3))
+        self.assertEqual(v.miss_t, T.missed_seconds(T.MISSED_MAX))
+        self.run_for(v, 0.1)
+        self.assertGreater(v.end_t, 0)
+
+    def test_nothing_missed(self):
+        """남은 곳이 없으면 바로 상자 쌓기"""
+        _, _, v = self.started()
+        v.world.cells = [None] * SIZE
+        v.world.left = 0.05
+        self.run_for(v, 0.2)
+        self.assertEqual(v.missed, [])
+        self.assertGreater(v.end_t, 0)
 
     def test_time_up_while_dragging(self):
         _, _, v = self.started()
@@ -350,7 +398,7 @@ class FlowTest(CrateUICase):
         v.advance(0.05)
         self.assertEqual(v.best_lbl.text(), T.NEW_BEST)
         v.world.left = 0.05
-        self.run_for(v, T.end_seconds(1) + 0.3)
+        self.run_for(v, T.missed_seconds(T.MISSED_MAX) + T.end_seconds(1) + 0.4)
         self.assertTrue(v.cheered)
         self.assertFalse(v.field.grab().isNull())
 

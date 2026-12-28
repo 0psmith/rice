@@ -139,6 +139,12 @@ def need_cell(it):
     return name, f"{SET_KINDS[it['kind']]}: {name} · {'가지고 있어요' if it['owned'] else SET_WHERE[it['kind']]}"
 
 
+def tab_counts(daily, ach, helping=False):
+    """퀘스트 창 탭의 뱃지 수 (일일, 주간, 도전과제): 지금 [수령]할 수 있는 줄 수. 주간은 준비 중이라 0.
+    같이 치는 기기에서는 받을 수 없으므로 모두 0 (대메뉴 빨간 점과 같음)"""
+    return (0, 0, 0) if helping else (total_ready(daily), 0, total_ready(ach))
+
+
 def total_ready(lines):
     """줄들 중 받을 수 있는 수"""
     return sum(1 for ln in lines if ln[3] == READY)

@@ -8,19 +8,20 @@
   화면은 규칙이 알린 일(World.step)로만 움직임을 시작하고, 작물마다의 움직임은 Crop 객체에 붙입니다(anim).
 - 숫자는 작물 그림과 한 장으로 구워 두고(baked) 그대로 붙입니다. 배경·칸·규칙 글자도 바뀔 때만 한 장(back)으로 그립니다.
 - 배경·상자는 스킨 색을 따르지 않습니다. 그림은 resources/arcade/crate/ (만든 방법 docs/crate-art/), 작물은 농장 그림입니다.
-- 멈추면 판을 가립니다(멈춰 놓고 찾지 못하게). 시간이 다 되면 거둔 상자를 쌓아 보인 뒤 ended(점수, 횟수, 게임 시간 초)를 보냅니다.
+- 멈추면 판을 가립니다(멈춰 놓고 찾지 못하게). 시간이 다 되면 10을 만들 수 있었던 곳을 잠깐 보여 주고(missed, 이슈 #323),
+  거둔 상자를 쌓아 보인 뒤 ended(점수, 횟수, 게임 시간 초)를 보냅니다.
   그 사이에 나가도 점수는 보냅니다(settled). 멈춘 시간까지 합쳐 110분이면 그때 점수로 끝냅니다(limit, 서버는 2시간 넘은 판을 받지 않음)."""
 import math
 import random
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade import kst_day
 from ssalmeok.core.arcade.crate.today import Rule, today
-from ssalmeok.core.arcade.crate.world import World
+from ssalmeok.core.arcade.crate.world import World, missed
 from ssalmeok.core.balance import crate as B
 from ssalmeok.net.policy import server_now
 from ssalmeok.paths import resource_path
@@ -172,6 +173,15 @@ class CrateField(QWidget):
                 return nf, df, w, desc
         return nf, df, w, QFontMetrics(df).elidedText(desc, Qt.ElideRight, room)
 
+    @staticmethod
+    def planks(p, height):
+        """나무 탁자 (위에서 height 까지)"""
+        p.fillRect(0, 0, FIELD_W, height, QColor("#5b351c"))
+        for y in range(0, height, 22):
+            p.fillRect(0, y + 2, FIELD_W, 20, QColor("#6d4123"))
+            p.fillRect(0, y + 2, FIELD_W, 16, QColor("#7d4d2b"))
+            p.fillRect((y * 37) % 400 + 20, y + 2, 1, 20, QColor("#5b351c"))
+
     def background(self):
         ratio = self.k * self.devicePixelRatioF()
         key = (self.view.world.rule.id, self.view.font_id(), ratio)
@@ -179,11 +189,7 @@ class CrateField(QWidget):
             self.back = QPixmap(round(FIELD_W * ratio), round(FIELD_H * ratio))
             p = QPainter(self.back)
             p.scale(ratio, ratio)
-            p.fillRect(0, 0, FIELD_W, FIELD_H, QColor("#5b351c"))
-            for y in range(0, FIELD_H, 22):                                     # 나무 탁자
-                p.fillRect(0, y + 2, FIELD_W, 20, QColor("#6d4123"))
-                p.fillRect(0, y + 2, FIELD_W, 16, QColor("#7d4d2b"))
-                p.fillRect((y * 37) % 400 + 20, y + 2, 1, 20, QColor("#5b351c"))
+            self.planks(p, FIELD_H)
             p.fillRect(BOARD.adjusted(-4, -4, 4, 4), QColor(INK))
             for i in range(B.COLS * B.ROWS):
                 x, y = i % B.COLS, i // B.COLS
@@ -218,10 +224,12 @@ class CrateField(QWidget):
             p.setClipRect(BOARD)
             self.paint_crops(p)
             p.restore()
+            self.paint_shade(p)
             for f in v.fly:
                 self.paint_fly(p, f)
             self.paint_parts(p)
             self.paint_top(p)
+            self.paint_missed_sign(p)
             self.paint_mix(p)
             self.paint_last(p)
             if v.world.state == "over":
@@ -259,6 +267,7 @@ class CrateField(QWidget):
     def paint_crops(self, p):
         v, w = self.view, self.view.world
         picked = {i for i, _ in w.inside(v.rect())} if v.sel else ()
+        shown = {i: v.miss_t - t for r, t in v.revealed() if v.miss_t - t < 0.6 for i, _ in w.inside(r)}
         above = []
         for i, c in enumerate(w.cells):
             if c is None:
@@ -280,6 +289,9 @@ class CrateField(QWidget):
                 if w.state == "mix":
                     above.append((c, x, y, sx, sy, a))
                     continue
+            if i in shown:                                              # 놓친 곳: 나타날 때 잠깐 통통거림
+                up, a = T.wiggle(shown[i], i % B.COLS + i // B.COLS)
+                y -= up
             if i in picked and c.v != B.STONE:
                 y -= 2
                 if v.ok_at is not None:
@@ -328,6 +340,45 @@ class CrateField(QWidget):
         if v.sel:
             on = v.ok_at is not None
             self.frame(p, v.sel_box, "ok" if on else "pick", 1.0, 2 * T.back((v.T - v.ok_at) / 0.18) if on else 0)
+
+        for rect, t0 in v.revealed():
+            q = v.miss_t - t0
+            self.frame(p, cells_box(rect), "ok", v.miss_left() * T.clamp(q / 0.12), 2 * T.back(q / 0.25) + math.sin(q * 5) * 0.8 - 1)
+
+    def paint_shade(self, p):
+        """끝난 뒤 놓친 곳만 밝게 남기고 나머지 판을 어둡게"""
+        v = self.view
+        if not v.missed or v.world.state != "over":
+            return
+        dark = QColor(INK)
+        dark.setAlphaF(0.55 * T.clamp(v.miss_t / 0.3) * v.miss_left())
+        region = QRegion(BOARD)
+        for rect, _ in v.revealed():
+            region -= QRegion(QRectF(*cells_box(rect)).toRect().adjusted(-4, -4, 4, 4))
+        p.save()
+        p.setClipRegion(region)
+        p.fillRect(BOARD, dark)
+        p.restore()
+
+    def paint_missed_sign(self, p):
+        """규칙 줄 자리의 '아! 여기도 10이었네' 푯말"""
+        v = self.view
+        if not v.revealed() or v.miss_left() <= 0:
+            return
+        font = self.font(12)
+        w = min(TEXT_RIGHT - BOARD.x(), QFontMetrics(font).horizontalAdvance(T.MISSED_TEXT) + 24)
+        s = T.back((v.miss_t - T.missed_at(0)) / 0.25) * v.miss_left()
+        p.save()
+        p.setClipRect(QRect(BOARD.x(), 0, TEXT_RIGHT - BOARD.x(), BAR.y()))      # 규칙 줄을 탁자로 덮고 그 위에
+        p.setOpacity(v.miss_left())
+        self.planks(p, BAR.y())
+        p.setOpacity(1.0)
+        p.translate(BOARD.x() + w / 2, 15)
+        p.scale(max(0.01, s), max(0.01, s))                         # 0 이면 크기를 잃고 네모가 그대로 그려짐
+        p.fillRect(QRectF(-w / 2 - 1, -14, w + 2, 27), QColor(INK))
+        p.fillRect(QRectF(-w / 2 + 1, -12, w - 2, 23), QColor("#8df06f"))
+        draw_text(p, T.MISSED_TEXT, font, 0, 0, INK, None)
+        p.restore()
 
     def box(self, p, x, y, s=1.0, squash=0.0, lid=1.0, gold=False):
         """상자 하나. (x, y)는 몸통 가운데쯤"""
@@ -550,6 +601,9 @@ class CrateView(BigMixin, QWidget):
         self.texts = []             # 떠오르는 글자 (글, x, y, 시작, 색)
         self.shown = 0              # 점수판의 수 (상자가 닿을 때 오름)
         self.bump = self.plus = self.mixed = -9.0       # 점수판이 튄 때, 시간이 는 때, 섞기 시작한 때
+        self.missed = []            # 끝난 판에서 묶을 수 있었던 네모 (보여 주는 차례)
+        self.miss_t = 0.0           # 놓친 곳을 보여 주기 시작한 뒤 흐른 시간 (다 보여 준 뒤에 end_t 가 감)
+        self.miss_seen = 0          # 이미 나타난 놓친 곳 수
         self.end_t = 0.0
         self.landed = 0             # 끝에 쌓여 바닥에 닿은 상자 수
         self.cheered = False
@@ -633,7 +687,12 @@ class CrateView(BigMixin, QWidget):
             self.drop_sel()
         self.move_sel(dt)
         self.move_fx(dt)
-        if self.world.state == "over":
+        if self.world.state == "over" and self.miss_t < T.missed_seconds(len(self.missed)):
+            self.miss_t += dt
+            if len(self.revealed()) > self.miss_seen:
+                self.miss_seen = len(self.revealed())
+                sound.sfx(self, "ct_ok")
+        elif self.world.state == "over":
             self.end_t += dt
             self.end_fx()
             if self.end_t >= T.end_seconds(self.world.crates) + T.END_HOLD:
@@ -697,6 +756,15 @@ class CrateView(BigMixin, QWidget):
 
     def on_over(self):
         self.drop_sel()
+        self.missed = missed(self.world.cells, T.MISSED_MAX, self.luck)
+
+    def revealed(self):
+        """지금 보이는 놓친 곳 [(네모, 나타난 때(miss_t 기준))]"""
+        return [(r, T.missed_at(i)) for i, r in enumerate(self.missed) if self.miss_t >= T.missed_at(i)]
+
+    def miss_left(self):
+        """놓친 곳의 진하기 1 -> 0 (상자를 쌓기 시작하면 사라짐)"""
+        return 1 - T.clamp(self.end_t / 0.4)
 
     def puff(self, x, y, n, colors, speed, up, life, gravity, z=3.0, over=False):
         """조각 n 개를 튀김"""
@@ -779,13 +847,17 @@ class CrateView(BigMixin, QWidget):
         self.sel_box = [a + (b - a) * q for a, b in zip(self.sel_box, cells_box(self.rect()))]
 
     def on_press(self, cell):
-        """마당을 누름: 멈춤이면 이어 하기만, 끝 연출이면 다 쌓인 뒤 결과로, 아니면 고르기 시작"""
+        """마당을 누름: 멈춤이면 이어 하기만, 끝났으면 놓친 곳을 다 본 뒤 상자 쌓기로 / 다 쌓인 뒤 결과로, 아니면 고르기 시작"""
         if self.paused:
             self.resume()
             return
         self.focus_input()
         if self.settled():
-            if self.end_t > T.end_seconds(self.world.crates):
+            total = T.missed_seconds(len(self.missed))
+            if self.miss_t < total:
+                if self.miss_t > total - T.MISSED_HOLD + T.MISSED_SKIP:
+                    self.miss_t = total
+            elif self.end_t > T.end_seconds(self.world.crates):
                 self.finish()
             return
         if self.running and self.world.state == "play":

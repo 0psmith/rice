@@ -9,10 +9,14 @@ import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QAppli
 from test_online_ui import OnlineUICase, buttons, texts
 from test_window import APP
 
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QPushButton  # noqa: E402
 
+from ssalmeok.core.animals import ANIMALS  # noqa: E402
 from ssalmeok.core.balance.quests import QUEST_KEY_BASE  # noqa: E402
 from ssalmeok.ui.theme.consts import BASKET_FULL_RED  # noqa: E402
+from ssalmeok.ui.widgets.count_badge import badge_text  # noqa: E402
 from ssalmeok.ui.windows import quests as W  # noqa: E402
 from ssalmeok.view import quests as V  # noqa: E402
 
@@ -92,6 +96,46 @@ class QuestUITest(OnlineUICase):
         self.assertEqual(win.menu_panel.badges, {})
         qw.close()
 
+    def badges(self, qw):
+        return [b.text if b.isVisibleTo(qw) else "" for b in qw.badges]
+
+    def test_tab_badges(self):
+        """탭의 숫자 뱃지: 받을 수 있는 줄 수, 받으면 줄고 없으면 사라짐, 뱃지를 눌러도 탭이 바뀜 (이슈 #324)"""
+        win, q = self.logged_in_window(lambda f: f["animals"].update({a["id"]: 1 for a in ANIMALS[:12]}))
+        qw = self.open(win)
+        APP.processEvents()
+        daily, ach = (V.total_ready(rows) for rows in q.lines())
+        self.assertEqual(daily, 1)
+        self.assertGreater(ach, 0)
+        self.assertEqual(self.badges(qw), ["1", "", str(ach)])
+        self.shot(qw, "quest-badges")
+        for btn, badge in zip(qw.tab_btns, qw.badges):              # 글자를 가리지 않고 버튼 안에 들어감
+            if badge.isVisibleTo(qw):
+                self.assertGreaterEqual(badge.x(), 12 + btn.fontMetrics().horizontalAdvance(btn.text()))
+                self.assertLessEqual(badge.geometry().right(), btn.width())
+        wide = qw.tab_btns[0].width()
+        claim_buttons(qw)["login"].click()
+        self.settle(q)
+        APP.processEvents()
+        self.assertEqual(self.badges(qw), ["", "", str(ach)])
+        self.assertLess(qw.tab_btns[0].width(), wide)               # 원래 폭으로
+        spot = qw.badges[2].geometry().center()
+        QTest.mouseClick(qw.windowHandle(), Qt.LeftButton, pos=qw.tab_btns[2].mapTo(qw, spot))
+        self.assertEqual(qw.tab, 2)
+        buttons(qw, V.CLAIM_ALL)[0].click()
+        self.settle(q)
+        APP.processEvents()
+        self.assertEqual(self.badges(qw), ["", "", ""])
+        self.assertFalse(q.badge())                                 # 대메뉴 빨간 점과 같은 기준
+        qw.close()
+
+    def test_badge_rules(self):
+        row = ("a", "제목", "보석 1개", V.READY)
+        wait = row[:3] + (V.WAIT,)
+        self.assertEqual(V.tab_counts([row, wait], [row, row]), (1, 0, 2))
+        self.assertEqual(V.tab_counts([row], [row], helping=True), (0, 0, 0))       # 같이 치는 기기에서는 받을 수 없음
+        self.assertEqual([badge_text(n) for n in (0, 7, 99, 100)], ["", "7", "99", "99+"])
+
     def test_rows_do_not_shift_while_claiming(self):
         """[수령]을 누르면 받는 중 → 받음으로 바뀌어도 [모두 받기]와 줄들의 자리가 그대로 (이슈 #200)"""
         win, q = self.logged_in_window()
@@ -159,6 +203,7 @@ class QuestUITest(OnlineUICase):
         self.assertEqual(self.cloud.quest_calls, [])                # 로그인하지 않으면 서버에 묻지 않음
         win.sync_quests()
         self.assertIsNone(win.topbar.buttons["menu"].badge)
+        self.assertEqual(self.badges(qw), ["", "", ""])
         buttons(qw, V.LOGIN_BUTTON)[0].click()
         APP.processEvents()
         self.assertTrue(win.account_win is not None and win.account_win.isVisible())     # 계정 창 (로그인)
