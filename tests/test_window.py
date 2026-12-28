@@ -4,6 +4,7 @@
 import json
 import os
 import tempfile
+import threading
 import time
 import traceback
 import unittest
@@ -112,8 +113,17 @@ class WindowCase(unittest.TestCase):
                   mock.patch.object(store, "_log", create=True)):          # 저장 쪽 로그는 조용히
             p.start()
             self.addCleanup(p.stop)
+        self.addCleanup(self.join_pet_sync)      # 창을 닫은 뒤, 임시 폴더를 지우기 전에 (addCleanup 은 거꾸로 돎)
         STRAY.found.clear()
-        self.addCleanup(self.check_stray)        # 창을 닫은 뒤에 (addCleanup 은 거꾸로 돎)
+        self.addCleanup(self.check_stray)        # 창을 닫은 뒤에
+
+    @staticmethod
+    def join_pet_sync():
+        """서버 확인 스레드(ui/pet_sync.py)가 끝나기를 기다림. 관리 창의 동작이 시작한 확인이 아직 파일을 쓰는 중이면
+        임시 폴더를 지울 때 '사용 중' 오류로 시험이 가끔 실패했음 (이슈 #326)"""
+        for t in threading.enumerate():
+            if t.name == "pet-sync":
+                t.join(15)
 
     def check_stray(self):
         found, STRAY.found[:] = list(STRAY.found), []
