@@ -197,6 +197,16 @@ class CheckTest(unittest.TestCase):
             with self.subTest(r["name"]):
                 self.assertEqual(check(r["score"], r["counts"], r["seconds"], r["cfg"]), r["want"])
 
+    def test_server_test_has_same_samples(self):
+        """서버 시험(pgTAP)이 같은 표본을 씀"""
+        root = pathlib.Path(__file__).parents[1]
+        sql = (root / "supabase" / "tests" / "42_arcade_crate.test.sql").read_text(encoding="utf-8")
+        for r in json.loads((root / "tests" / "crate_checks.json").read_text(encoding="utf-8")):
+            score = "null" if r["score"] is None else r["score"]
+            counts = "null" if r["counts"] is None else f"'{json.dumps(r['counts'])}'"
+            want = "null" if r["want"] is None else f"'{r['want']}'"
+            self.assertIn(f"private.arcade_check_crate({score}, {counts}, {r['seconds']}, '{json.dumps(r['cfg'])}'), {want}, '{r['name']}')", sql)
+
     def test_longest_game(self):
         """서버 식에 적은 132초 = 시계를 다 거둔 가장 긴 판"""
         self.assertEqual(B.MAX_SECONDS, 132)

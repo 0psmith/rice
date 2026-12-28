@@ -1,11 +1,12 @@
 """오락실 목록과 보석 규칙(core/arcade, core/balance/arcade.py), 농장 'arcade' 항목 테스트. 화면 없이 가짜 시계로 돌립니다."""
 import copy
 import json
+import os
 import struct
 import unittest
 
-from ssalmeok.core.arcade import GAME_BY_ID, GAMES, bonus_for, clean_config, kst_day, week_end
-from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES
+from ssalmeok.core.arcade import GAME_BY_ID, GAMES, RETIRED_GAMES, bonus_for, clean_config, game_name, kst_day, week_end
+from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES, RETIRED_DEFAULTS
 from ssalmeok.core.farm import clean_farm, clean_farm_report, new_farm, season_reset
 from ssalmeok.core.game import Game
 from ssalmeok.net import sync as S
@@ -55,11 +56,32 @@ class PrizeAndWeekTest(unittest.TestCase):
 
 class ConfigTest(unittest.TestCase):
     def test_games_list(self):
-        self.assertEqual([g["id"] for g in GAMES], ["word_rain", "whack", "night_farm", "day_field", "garden"])
-        g = GAME_BY_ID["word_rain"]
-        self.assertEqual(g["name"], "단어 소나기")
-        self.assertEqual(g["icon"], "arcade/word_rain/icon.png")
-        self.assertTrue(g["desc"])
+        self.assertEqual([g["id"] for g in GAMES], ["crate", "whack", "night_farm", "day_field", "garden"])
+
+    def test_crate(self):
+        """딱 열 상자: 목록·횟수 칸·설정이 규칙 쪽과 같고, 설명의 숫자가 숫자표와 같음"""
+        from ssalmeok.core.arcade import crate
+        from ssalmeok.core.balance import crate as B
+        from ssalmeok.net.arcade import COUNT_KEYS
+        g = GAME_BY_ID["crate"]
+        self.assertEqual((g["name"], g["slot"], g["input"], g["icon"]), ("딱 열 상자", 2, "mouse", "arcade/crate/icon.png"))
+        self.assertIn(f"딱 {B.GOAL}이", g["desc"])
+        self.assertIn(f"{B.SECONDS / 60:g}분", g["desc"])
+        self.assertEqual(COUNT_KEYS["crate"], crate.COUNT_KEYS)
+        self.assertEqual(GAME_DEFAULTS["crate"], {"max_bps": 2})
+        self.assertEqual(GAME_RANGES["max_bps"], (1, 5))
+
+    def test_retired_word_rain(self):
+        """뺀 단어 소나기: 목록·설정에는 없지만 지난 우편이 이름을 찾고, 파일도 남아 있음 (이슈 #319)"""
+        self.assertNotIn("word_rain", GAME_BY_ID)
+        self.assertNotIn("word_rain", GAME_DEFAULTS)
+        self.assertEqual([g["id"] for g in RETIRED_GAMES], ["word_rain"])
+        self.assertEqual(set(RETIRED_DEFAULTS), {"word_rain"})
+        self.assertEqual(game_name("word_rain"), "단어 소나기")
+        self.assertEqual(game_name("crate"), "딱 열 상자")
+        self.assertIsNone(game_name("nope"))
+        for f in ("icon.png", "cabinet.png", "words_ko.txt"):
+            self.assertTrue(os.path.exists(resource_path(f"arcade/word_rain/{f}")), f)
 
     def test_whack_desc_matches_rules(self):
         """두더지 설명의 숫자(병아리 벌칙 초, 안전모 두 번)가 규칙 상수와 같음"""
@@ -79,9 +101,7 @@ class ConfigTest(unittest.TestCase):
         slots = [g["slot"] for g in GAMES]
         self.assertEqual(len(slots), len(set(slots)))
         self.assertTrue(all(isinstance(s, int) and 0 <= s < len(SLOTS) for s in slots))
-        self.assertEqual(GAME_BY_ID["word_rain"]["slot"], 2)
         self.assertEqual(GAME_BY_ID["whack"]["slot"], 3)
-        self.assertEqual(GAME_BY_ID["word_rain"]["input"], "keyboard")
         self.assertEqual(GAME_BY_ID["whack"]["input"], "mouse")
         self.assertEqual(GAME_BY_ID["night_farm"]["slot"], 4)
         self.assertEqual(GAME_BY_ID["night_farm"]["input"], "both")
@@ -157,9 +177,8 @@ class ConfigTest(unittest.TestCase):
         cfg = clean_config({})
         for k, v in DEFAULT_CONFIG.items():
             self.assertEqual(cfg[k], v)
-        self.assertEqual(cfg["games"], {"word_rain": {"max_lps": 10, "stage_words": 15}, "whack": {"max_cps": 8}, "night_farm": {"max_kps": 8},
-                                       "day_field": {"swarm_kps": 40}, "garden": {"max_dps": 2}})
-        self.assertEqual(GAME_DEFAULTS["word_rain"], {"max_lps": 10, "stage_words": 15})
+        self.assertEqual(cfg["games"], {"whack": {"max_cps": 8}, "night_farm": {"max_kps": 8},
+                                       "day_field": {"swarm_kps": 40}, "garden": {"max_dps": 2}, "crate": {"max_bps": 2}})
 
     def test_not_dict_is_default(self):
         for bad in (None, [], "x", 3):
@@ -167,8 +186,8 @@ class ConfigTest(unittest.TestCase):
 
     def test_good_values_kept(self):
         raw = {"weekly_bonus": 1000, "weekly_bonus_2": 1000, "weekly_bonus_3": 0,
-               "min_seconds": 600, "games": {"word_rain": {"max_lps": 30, "stage_words": 100}, "whack": {"max_cps": 30},
-                                         "night_farm": {"max_kps": 30}, "day_field": {"swarm_kps": 100}, "garden": {"max_dps": 10}}}
+               "min_seconds": 600, "games": {"whack": {"max_cps": 30},
+                                         "night_farm": {"max_kps": 30}, "day_field": {"swarm_kps": 100}, "garden": {"max_dps": 10}, "crate": {"max_bps": 5}}}
         self.assertEqual(clean_config(raw), raw)
 
     def test_old_gem_keys_dropped(self):
@@ -182,7 +201,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_out_of_range_is_default(self):
         raw = {"weekly_bonus": -1, "weekly_bonus_2": 1001, "min_seconds": 601,
-               "games": {"word_rain": {"max_lps": 31, "stage_words": 4}}}
+               "games": {"crate": {"max_bps": 6}, "night_farm": {"max_kps": 0}}}
         self.assertEqual(clean_config(raw), clean_config({}))
         for k in DEFAULT_CONFIG:
             self.assertEqual(clean_config({k: 100001})[k], DEFAULT_CONFIG[k])
@@ -199,12 +218,11 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(clean_config({"weekly_bonus": 1000})["weekly_bonus"], 1000)
         self.assertEqual(clean_config({"weekly_bonus": 1001})["weekly_bonus"], 50)
         self.assertEqual(clean_config({"min_seconds": 0})["min_seconds"], 0)
-        self.assertEqual(clean_config({"games": {"word_rain": {"max_lps": 1, "stage_words": 5}}})["games"]["word_rain"],
-                         {"max_lps": 1, "stage_words": 5})
+        self.assertEqual(clean_config({"games": {"crate": {"max_bps": 1}}})["games"]["crate"], {"max_bps": 1})
 
     def test_wrong_types_are_default(self):
         raw = {"weekly_bonus_2": "20", "weekly_bonus_3": True, "weekly_bonus": None, "min_seconds": 3.5,
-               "games": {"word_rain": {"max_lps": "9", "stage_words": [20]}}}
+               "games": {"crate": {"max_bps": "3"}, "night_farm": {"max_kps": [20]}}}
         self.assertEqual(clean_config(raw), clean_config({}))
 
     def test_whole_float_is_ok(self):
@@ -213,20 +231,20 @@ class ConfigTest(unittest.TestCase):
     def test_missing_and_bad_game_entries(self):
         self.assertEqual(clean_config({"games": {}})["games"], clean_config({})["games"])
         self.assertEqual(clean_config({"games": []})["games"], clean_config({})["games"])
-        self.assertEqual(clean_config({"games": {"word_rain": 5}})["games"], clean_config({})["games"])
-        part = clean_config({"games": {"word_rain": {"max_lps": 20}}})["games"]["word_rain"]
-        self.assertEqual(part, {"max_lps": 20, "stage_words": 15})
+        self.assertEqual(clean_config({"games": {"crate": 5}})["games"], clean_config({})["games"])
+        part = clean_config({"games": {"night_farm": {"max_kps": 20}}})["games"]
+        self.assertEqual((part["night_farm"], part["crate"]), ({"max_kps": 20}, {"max_bps": 2}))
 
     def test_unknown_game_dropped(self):
-        cfg = clean_config({"games": {"ghost": {"max_lps": 5}}})
-        self.assertEqual(list(cfg["games"]), ["word_rain", "whack", "night_farm", "day_field", "garden"])
+        cfg = clean_config({"games": {"ghost": {"max_lps": 5}, "word_rain": {"max_lps": 10, "stage_words": 15}}})     # 서버에는 뺀 게임 칸이 남아 있음
+        self.assertEqual(list(cfg["games"]), ["whack", "night_farm", "day_field", "garden", "crate"])
 
     def test_json_round_trip(self):
         cfg = clean_config({"weekly_bonus": 80})
         self.assertEqual(clean_config(json.loads(json.dumps(cfg))), cfg)
 
     def test_input_not_changed(self):
-        raw = {"games": {"word_rain": {"max_lps": 20}}}
+        raw = {"games": {"crate": {"max_bps": 3}}}
         before = copy.deepcopy(raw)
         clean_config(raw)
         self.assertEqual(raw, before)

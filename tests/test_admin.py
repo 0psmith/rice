@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from kept_word_rain import keep
 from admin_fake import AdminCloud
 from net_fake import FakeSupabase
 from test_net_account import KEY, FakeAuth
@@ -790,7 +791,22 @@ class RanksWithoutSeasonTest(AdminUICase):
 # ---------------------------------------------------------------------------
 # 오락실 탭 (view/admin.py 의 arcade_* + 관리 창 '오락실' 탭)
 # ---------------------------------------------------------------------------
+class ArcadeKeysTest(unittest.TestCase):
+    def test_arcade_keys_per_game(self):
+        self.assertEqual([k for k in A.arcade_keys() if "." in k],
+                         ["whack.max_cps", "night_farm.max_kps", "day_field.swarm_kps", "garden.max_dps", "crate.max_bps"])
+
+    def test_crate_range(self):
+        self.assertEqual(A.arcade_problems({"games": {"crate": {"max_bps": 5}}}), [])
+        self.assertEqual(len(A.arcade_problems({"games": {"crate": {"max_bps": 6}}})), 1)
+        self.assertEqual(A.arcade_name("crate.max_bps"), "딱 열 상자 초당 최대 묶기")
+        self.assertEqual(A.arcade_unit("crate.max_bps"), "번")
+
+
 class ViewArcadeTest(unittest.TestCase):
+    def setUp(self):
+        keep(self.addCleanup)           # 칸이 둘인 예시로 단어 소나기를 씀 (오락실에서 뺀 게임)
+
     def test_problems_ranges(self):
         self.assertEqual(A.arcade_problems({}), [])
         ok = {"weekly_bonus": 1000, "min_seconds": 600,
@@ -811,11 +827,6 @@ class ViewArcadeTest(unittest.TestCase):
         self.assertEqual(len(A.arcade_problems({"weekly_bonus": -1, "min_seconds": 999})), 2)
         # 판 보석 칸(이슈 #162)은 관리 창이 모르는 칸: 보내려 하면 문제 글
         self.assertEqual(len(A.arcade_problems({"gem_score": 500, "daily_cap": 30})), 2)
-
-    def test_arcade_keys_per_game(self):
-        self.assertEqual([k for k in A.arcade_keys() if "." in k],
-                         ["word_rain.max_lps", "word_rain.stage_words", "whack.max_cps", "night_farm.max_kps", "day_field.swarm_kps",
-                          "garden.max_dps"])
 
     def test_max_cps_range(self):
         self.assertEqual(len(A.arcade_problems({"games": {"whack": {"max_cps": 31}}})), 1)
@@ -887,6 +898,10 @@ class ViewArcadeTest(unittest.TestCase):
 
 
 class AdminArcadeTest(AdminUICase):
+    def setUp(self):
+        keep(self.addCleanup)
+        super().setUp()
+
     def add_run(self, uid, score, seconds=60.0, game="word_rain", status="done", ago=100):
         c = self.cloud
         rid = len(c.arcade_runs) + 1

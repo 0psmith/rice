@@ -10,7 +10,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from ssalmeok.core.arcade import GAME_BY_ID
+from ssalmeok.core.arcade import game_name
 from ssalmeok.ui.widgets.common import button, label
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
@@ -60,8 +60,7 @@ class MailboxWindow(RowsMixin, PopupWindow):
         for m in self.arcade.mail:
             claimed = self.arcade.claimed(m)
             if m["kind"] == ARCADE:
-                game = GAME_BY_ID.get(m["game"])
-                title, desc, state = mail_row(m, game["name"] if game else m["game"], claimed)
+                title, desc, state = mail_row(m, game_name(m["game"]) or m["game"], claimed)
             else:
                 title, desc, state = ops_mail_row(m, claimed, self.arcade.expired(m), self.ctl.game)
             rows.append((m["key"], title, desc, state or None, None if state else claim_label(m)))

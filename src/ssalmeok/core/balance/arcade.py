@@ -24,11 +24,15 @@ BONUS_KEYS = ("weekly_bonus", "weekly_bonus_2", "weekly_bonus_3")
 
 # 게임마다 서버가 정할 수 있는 값의 기본값 (게임 id -> {이름: 값})
 GAME_DEFAULTS = {
-    "word_rain": {"max_lps": 10, "stage_words": 15},    # 초당 글자 수 한계, 단계가 오르는 단어 수
     "whack": {"max_cps": 8},                            # 초당 클릭 수 한계
     "night_farm": {"max_kps": 8},                       # 초당 처치 수 한계 (그 밖의 숫자는 balance/night_farm.py)
     "day_field": {"swarm_kps": 40},                     # 초당 처치 수 한계 (떼로 몰려오므로 밤의 농장보다 큼. 그 밖의 숫자는 balance/day_field.py)
     "garden": {"max_dps": 2},                           # 초당 놓는 수 한계 (그 밖의 숫자는 balance/garden.py)
+    "crate": {"max_bps": 2},                            # 초당 묶는 수 한계 (그 밖의 숫자는 balance/crate.py)
+}
+# 오락실에서 뺀 게임의 기본값 (core/arcade 의 RETIRED_GAMES)
+RETIRED_DEFAULTS = {
+    "word_rain": {"max_lps": 10, "stage_words": 15},    # 초당 글자 수 한계, 단계가 오르는 단어 수
 }
 
 # 게임 설정 값의 허용 범위: 이름 -> (작은 값, 큰 값)
@@ -38,6 +42,7 @@ GAME_RANGES = {
     "max_cps": (1, 30),
     "max_kps": (1, 30),
     "swarm_kps": (1, 100),
+    "max_bps": (1, 5),
     "max_dps": (2, 10),          # 게임이 초당 1.67개까지 놓게 하므로 2보다 작으면 멀쩡한 판이 걸림
 }
 
