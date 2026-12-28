@@ -38,16 +38,17 @@ DPS_DEFAULT = 2         # 초당 최대 놓기 (core/balance/arcade.py 의 GAME_
 # 순서와 수를 바꾸면 날짜마다의 텃밭이 달라집니다(게시한 뒤에는 바꾸지 않음). 숫자는 바꿔도 됩니다.
 # gx: 옆으로 쏠리는 힘(px/초²), weights: 떨어지는 다섯 종류가 나올 비율, width: 텃밭 폭, peg: 박힌 돌 (x, y, 반지름) 또는 None
 # (돌은 바닥에 반쯤 묻음. 떠 있으면 큰 작물이 돌과 벽 사이에 쐐기처럼 끼어 작은 작물을 찌그러뜨림)
-# mole: 두더지가 침, wind: 번갈아 부는 바람의 힘(px/초²), twin: 두 개씩 떨어짐, valley: 바닥 가운데가 양 끝보다 낮은 깊이(px)
+# mole: 두더지가 침, wind: 번갈아 부는 바람의 힘(px/초²), valley: 바닥 가운데가 양 끝보다 낮은 깊이(px)
 # 폭은 270 까지 (더 넓으면 왼쪽 나무 틀이 화면 밖으로 나감)
 RULE_IDS = ("plain", "tilt", "slip", "bounce", "chestnut", "narrow", "stone")
-NEW_IDS = ("mole", "wind", "twin", "valley")        # 아직 날짜에 나오지 않음. 디버그 창에서만 고름 (이슈 #317)
+NEW_IDS = ("mole", "wind", "valley")                # NEW_FROM 부터 나오는 밭 (이슈 #317)
+NEW_FROM = "2027-01-11"                             # 월요일. 게시한 뒤 적어도 3일이 지난 월요일이어야 함 (예전 앱은 이날부터 다른 밭으로 하게 됨)
 
 
 def _rule(name, desc, *, gx=0.0, friction=0.4, elasticity=0.1, weights=(1, 1, 1, 1, 1), width=W, peg=None,
-          mole=False, wind=0.0, twin=False, valley=0):
+          mole=False, wind=0.0, valley=0):
     return {"name": name, "desc": desc, "gx": gx, "friction": friction, "elasticity": elasticity, "weights": weights,
-            "width": width, "peg": peg, "mole": mole, "wind": wind, "twin": twin, "valley": valley}
+            "width": width, "peg": peg, "mole": mole, "wind": wind, "valley": valley}
 
 
 RULES = {
@@ -60,6 +61,5 @@ RULES = {
     "stone": _rule("돌멩이 밭", "바닥 가운데에 돌이 박혀 있어요.", peg=(W / 2, H, 30)),
     "mole": _rule("두더지 밭", "두더지가 바닥을 쿵 쳐서 작물이 튀어 올라요.", mole=True, width=246),
     "wind": _rule("바람 부는 밭", "다섯 번 놓을 때마다 바람 방향이 바뀌어요.", wind=150.0, weights=(5, 5, 5, 4, 4), width=270),
-    "twin": _rule("쌍둥이 밭", "작물이 두 개씩 나란히 떨어져요.", twin=True, weights=(2, 2, 2, 1, 1), width=270),
     "valley": _rule("골짜기 밭", "바닥이 파여서 가운데로 모여요.", valley=45, weights=(5, 5, 5, 4, 4), width=270),
 }

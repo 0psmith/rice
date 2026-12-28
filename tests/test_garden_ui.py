@@ -72,7 +72,7 @@ class PlayTest(GardenUICase):
         QTest.mouseClick(v.field, Qt.LeftButton, pos=self.at(v, 70))
         self.assertEqual(v.world.drops, 1)
         (_, x, _, _, _, k), = v.world.balls()
-        self.assertEqual((round(x), (k,)), (70, kind))
+        self.assertEqual((round(x), k), (70, kind))
 
     def test_right_click_does_nothing(self):
         _, _, v = self.started()
@@ -82,7 +82,7 @@ class PlayTest(GardenUICase):
     def test_mouse_outside_plot_is_clamped(self):
         """텃밭 밖(오른쪽 칸)에서 눌러도 밭 안 끝에 놓임"""
         _, _, v = self.started()
-        r = B.RADII[v.world.now[0]]
+        r = B.RADII[v.world.now]
         QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(G.FIELD_W - 4, 200))
         self.assertAlmostEqual(v.world.balls()[0][1], B.W - r, delta=0.01)
 
@@ -105,7 +105,7 @@ class PlayTest(GardenUICase):
         _, _, v = self.started()
         self.key(v, QEvent.KeyPress, Qt.Key_Right)
         self.run_for(v, 3)
-        self.assertEqual(v.aim, B.W - B.RADII[v.world.now[0]])
+        self.assertEqual(v.aim, B.W - B.RADII[v.world.now])
 
     def test_held_space_drops_once(self):
         _, _, v = self.started()
@@ -131,10 +131,10 @@ class PlayTest(GardenUICase):
     def test_guide_follows_still_mouse_when_crop_shrinks(self):
         """벽 옆에 마우스를 둔 채 큰 것 다음에 작은 것이 나와도 안내선·스페이스·클릭이 모두 같은 자리"""
         _, _, v = self.started()
-        v.world.now, v.world.next = (4,), (0,)            # 감 다음 블루베리
+        v.world.now, v.world.next = 4, 0            # 감 다음 블루베리
         QTest.mouseMove(v.field, self.at(v, 3))
         v.on_press(3)
-        self.assertEqual(v.world.now, (0,))
+        self.assertEqual(v.world.now, 0)
         self.assertEqual(v.world.clamp(v.aim), B.RADII[0])
         self.run_for(v, 1.0)
         self.key(v, QEvent.KeyPress, Qt.Key_Space)
@@ -257,12 +257,12 @@ class TrialTest(GardenUICase):
         self.assertEqual(aw.best[GID], 10)
 
     def test_again_keeps_trial_and_map_leaves_it(self):
-        _, aw, v = self.trial("twin")
+        _, aw, v = self.trial("wind")
         v.finish()
         [b] = [b for b in aw.result_box.findChildren(QPushButton) if b.text() == "다시"]
         b.click()
         v.timer.stop()
-        self.assertEqual(v.world.rule.id, "twin")
+        self.assertEqual(v.world.rule.id, "wind")
         aw.arcade.begin.assert_not_called()
         aw.play(GID, rng=random.Random(1))                  # 맵에서 다시 시작하면 오늘의 밭으로 순위 판
         v.timer.stop()
@@ -283,7 +283,7 @@ class TrialTest(GardenUICase):
             self.assertEqual(v.world.rule.id, rid)
 
     def test_new_fields_paint(self):
-        """새 밭 넷이 특별한 순간까지 그려지고, 텃밭 틀이 화면과 안내판 사이에 들어감"""
+        """새 밭 셋이 특별한 순간까지 그려지고, 텃밭 틀이 화면과 안내판 사이에 들어감"""
         for rid in B.NEW_IDS:
             _, aw, v = self.trial(rid)
             w = v.world

@@ -88,9 +88,9 @@ class DropTest(unittest.TestCase):
         w = world()
         first, second = w.now, w.next
         w.drop(130)
-        self.assertEqual((w.balls()[0][5],), first)
+        self.assertEqual(w.balls()[0][5], first)
         self.assertEqual(w.now, second)
-        self.assertIn(("drop", *first), w.step())
+        self.assertIn(("drop", first), w.step())
 
     def test_drop_clamps_to_edges(self):
         for x in (-50, 9999):
@@ -98,12 +98,12 @@ class DropTest(unittest.TestCase):
             w.drop(x)
             _, bx, _, _, r, _ = w.balls()[0]
             self.assertTrue(r <= bx <= w.width - r, bx)
-        self.assertEqual(world().clamp(-50), B.RADII[world().now[0]])
+        self.assertEqual(world().clamp(-50), B.RADII[world().now])
 
     def test_only_first_five_kinds(self):
         w, seen = world(), set()
         for _ in range(300):
-            seen.update(w.now)
+            seen.add(w.now)
             w.now, w.next = w.next, w.draw()
         self.assertEqual(seen, {0, 1, 2, 3, 4})
 
@@ -207,45 +207,6 @@ class WindTest(unittest.TestCase):
             w.drop(130)
             run(w, 0.5)
             self.assertGreater((w.balls()[0][1] - 130) * way, 10)
-
-
-class TwinTest(unittest.TestCase):
-    def test_drops_two_side_by_side(self):
-        w = world("twin")
-        self.assertEqual((len(w.now), len(w.next)), (2, 2))
-        w.now = (0, 4)
-        self.assertEqual(w.pieces(130), [(0, 130 - 35 + 9), (4, 130 + 35 - 26)])
-        w.drop(130)
-        self.assertEqual(w.drops, 2)
-        (_, ax, ay, _, ar, _), (_, bx, by, _, br, _) = w.balls()
-        self.assertAlmostEqual(bx - ax, ar + br)
-        self.assertEqual((ay + ar, by + br), (-4, -4))         # 아래 끝을 맞춤
-        run(w, 1.19)
-        self.assertFalse(w.ready)
-        run(w, 0.02)
-        self.assertTrue(w.ready)
-
-    def test_stays_inside_at_walls(self):
-        for now in ((0, 4), (4, 0), (4, 4)):
-            for x in (-99, 999):
-                w = world("twin")
-                w.now = now
-                for kind, cx in w.pieces(x):
-                    self.assertTrue(B.RADII[kind] - 1e-9 <= cx <= w.width - B.RADII[kind] + 1e-9, (now, x, cx))
-
-    def test_same_pair_merges_in_the_air(self):
-        for kind in range(B.DROP_KINDS):
-            for x in (-99, 77.3, 130, 999):
-                w = world("twin")
-                w.now = (kind, kind)
-                w.drop(x)
-                run(w, 0.05)
-                self.assertEqual([b[5] for b in w.balls()], [kind + 1], (kind, x))
-
-    def test_pairs_can_be_same(self):
-        w = world("twin")
-        got = [w.draw() for _ in range(200)]
-        self.assertTrue(any(a == b for a, b in got) and any(a != b for a, b in got))
 
 
 class ValleyTest(unittest.TestCase):

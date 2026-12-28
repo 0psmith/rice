@@ -59,28 +59,22 @@ class Bot:
     @staticmethod
     def pick(w):
         """greedy 가 고른 x"""
+        kind, r = w.now, B.RADII[w.now]
         balls, best = w.balls(), None
         for i in range(SPOTS):
-            x = w.half + (w.width - 2 * w.half) * i / (SPOTS - 1)
-            parts = w.pieces(x)
-            if len(parts) == 2 and parts[0][0] == parts[1][0]:      # 같은 작물 둘은 떨어지면서 한 단계 큰 것 하나가 됨
-                parts = [(parts[0][0] + 1, x)]
-            value = sum(Bot.worth(w, balls, kind, cx) for kind, cx in parts)
+            x = r + (w.width - 2 * r) * i / (SPOTS - 1)
+            y, on = w.space.floor(x, r), None           # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
+            for _, bx, by, _, br, bk in balls:
+                dx, reach = abs(bx - x), br + r
+                if dx < reach:
+                    top = by - math.sqrt(reach * reach - dx * dx)
+                    if top < y:
+                        y, on = top, bk
+            value = y
+            if on == kind:
+                value += 400
+            elif on is not None:
+                value -= 4 * abs(on - kind) + (40 if on < kind else 0)
             if best is None or value > best[0]:
                 best = value, x
         return best[1]
-
-    @staticmethod
-    def worth(w, balls, kind, x):
-        """종류 kind 를 x 에 놓는 것이 얼마나 좋은지"""
-        r = B.RADII[kind]
-        y, on = w.space.floor(x, r), None               # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
-        for _, bx, by, _, br, bk in balls:
-            dx, reach = abs(bx - x), br + r
-            if dx < reach:
-                top = by - math.sqrt(reach * reach - dx * dx)
-                if top < y:
-                    y, on = top, bk
-        if on == kind:
-            return y + 400
-        return y if on is None else y - 4 * abs(on - kind) - (40 if on < kind else 0)

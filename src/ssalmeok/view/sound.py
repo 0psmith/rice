@@ -68,7 +68,7 @@ SFX = {
     "df_stage": (0.5, 1), "df_surge": (0.5, 1), "df_dusk": (0.5, 1),
     # 또르르 텃밭 (merge1~3: 합쳐서 생긴 작물이 클수록 낮고 묵직하게)
     "gd_drop": (0.1, 2), "gd_merge1": (0.05, 3), "gd_merge2": (0.05, 2), "gd_merge3": (0.1, 2), "gd_chain": (0.1, 2),
-    "gd_danger": (1.5, 1),
+    "gd_danger": (1.5, 1), "gd_mole": (0.5, 1), "gd_wind": (0.5, 1),
 }
 
 # 배경음악 id -> 크기(0~1, 파일에 곱함, gain_of(설정 %)를 또 곱함). 반복해서 냄.
@@ -85,7 +85,7 @@ _EVENTS = {
     "day_field": {"hit": "df_hit", "kill": "df_kill", "boss_kill": "df_boss_down", "level": "df_level", "chest": "df_chest",
                   "hurt": "df_hurt", "boss_in": "df_boss", "stage": "df_stage", "surge": "df_surge", "dusk": "df_dusk",
                   "over": "over"},
-    "garden": {"drop": "gd_drop", "danger": "gd_danger", "over": "over", "limit": "over"},
+    "garden": {"drop": "gd_drop", "danger": "gd_danger", "mole": "gd_mole", "wind": "gd_wind", "over": "over", "limit": "over"},
 }
 
 

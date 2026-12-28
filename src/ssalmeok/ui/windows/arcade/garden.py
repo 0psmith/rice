@@ -80,7 +80,7 @@ def art(name):
 
 
 def mole_art():
-    """두더지 (임시: 두더지 잡기의 그림을 같이 씀, 첫 칸)"""
+    """두더지 (두더지 잡기의 그림을 같이 씀, 첫 칸)"""
     if "mole" not in _SCENE:
         _SCENE["mole"] = QPixmap(resource_path("arcade/whack/mole.png"))
     return _SCENE["mole"]
@@ -255,11 +255,8 @@ class GardenField(QWidget):
     def paint_next(self, p):
         """안내판의 '다음' 칸 오른쪽에 다음 작물"""
         box = next(b for name, b, _ in self.boxes if name == "next")
-        kinds = self.view.world.next
-        x = box.right() - PAD - 34 if len(kinds) == 1 else box.right() - PAD - 4 - B.RADII[kinds[1]]
-        for i, kind in enumerate(reversed(kinds)):                  # 둘이면 오른쪽 것부터 왼쪽으로
-            x -= B.RADII[kinds[0]] + B.RADII[kinds[1]] if i else 0
-            draw_ball(p, x, box.y() + box.height() / 2, B.RADII[kind], kind, 0, self.k)
+        kind = self.view.world.next
+        draw_ball(p, box.right() - PAD - 34, box.y() + box.height() / 2, B.RADII[kind], kind, 0, self.k)
 
     # ----- 배경 한 장 -----
     def background(self):
@@ -390,22 +387,20 @@ class GardenField(QWidget):
 
     def paint_aim(self, p, x0, w):
         """놓을 작물과 옅은 안내선. 아직 놓을 수 없는 동안은 흐리게"""
+        x, r = w.clamp(self.view.aim), B.RADII[w.now]
         guide = QColor(WOOD_DARK)
         guide.setAlpha(90)
-        pieces = w.pieces(self.view.aim)
-        for kind, x in pieces:
-            p.setPen(QPen(guide, 2, Qt.DotLine))
-            p.drawLine(QPointF(x0 + x, PLOT_Y), QPointF(x0 + x, PLOT_Y + w.space.floor(x, 0)))
+        p.setPen(QPen(guide, 2, Qt.DotLine))
+        p.drawLine(QPointF(x0 + x, PLOT_Y), QPointF(x0 + x, PLOT_Y + w.space.floor(x, 0)))
         p.setOpacity(1.0 if w.ready else 0.45)
-        for kind, x in pieces:
-            draw_ball(p, x0 + x, PLOT_Y - B.RADII[kind] - DROP_GAP, B.RADII[kind], kind, 0, self.k)
+        draw_ball(p, x0 + x, PLOT_Y - r - DROP_GAP, r, w.now, 0, self.k)
         p.setOpacity(1.0)
         if w.wind:
             self.paint_arrow(p, x0, w)
 
     def paint_arrow(self, p, x0, w):
         """놓을 작물 옆에 지금 바람과 바뀔 때까지 남은 횟수. 바람이 부는 쪽에 두고, 벽에 막히면 반대쪽"""
-        x, far = w.clamp(self.view.aim), w.half + 24
+        x, far = w.clamp(self.view.aim), B.RADII[w.now] + 24
         cx = x + w.wind * far if 20 <= x + w.wind * far <= w.width - 20 else x - w.wind * far
         cx, cy = round(x0 + cx), PLOT_Y - 30
         for color, grow in ((SHADE, 1), ("#ffffff", 0)):
@@ -438,6 +433,12 @@ class GardenField(QWidget):
             x, age = self.view.popped
             up = min(1.0, age / 0.06, (MOLE_SECONDS - age) / 0.15)
             p.drawPixmap(QRectF(round(x0 + x) - 32, base - round(MOLE_UP * up), 64, 64), mole_art(), QRectF(0, 0, 32, 32))
+            for i in range(-4, 5):                              # 튀는 흙: 가운데일수록 높이
+                fly = (330 - 36 * abs(i)) * age - 450 * age * age
+                if fly > 0:
+                    size = 3 + i % 3
+                    p.fillRect(QRectF(round(x0 + x + i * (7 + 70 * age)), base - round(fly), size, size),
+                               QColor(DIRT_EDGE if i % 2 else DIRT))
 
     def paint_fx(self, p, x0):
         for x, y, r, text, chain, age in self.view.fx:

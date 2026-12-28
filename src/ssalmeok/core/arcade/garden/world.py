@@ -1,7 +1,7 @@
 """또르르 텃밭 - 한 판의 규칙 (Qt 없음). step() 을 B.STEP 초마다 부르면 일어난 일 목록을 돌려줍니다.
 
 일어난 일 (튜플):
-- ("drop", 종류)                                    작물을 놓음 (쌍둥이 밭은 작물마다 하나씩)
+- ("drop", 종류)                                    작물을 놓음
 - ("merge", 새 종류 또는 None, x, y, 점수, 연쇄 수)    둘이 합쳐짐 (None 은 호박 둘이 사라진 것)
 - ("danger",)                                       넘침 선에 걸친 작물이 생김 (없다가 생길 때 한 번)
 - ("soon", x) / ("mole", x)                         두더지가 칠 자리가 정해짐 / 두더지가 침
@@ -14,7 +14,6 @@ from ssalmeok.core.arcade.garden.physics import Space
 from ssalmeok.core.balance import garden as B
 
 WATCH_EVERY = 4         # 넘침 선은 이 스텝마다 한 번 봄 (1/30초. 매 스텝 보면 계산의 절반이 여기에 듦)
-TWIN_LAP = 1            # 같은 작물 둘이 나란히 떨어질 때 겹쳐 두는 폭(px). 딱 닿게만 두면 합쳐질지가 소수점에 달림
 DROP_GAP = 4            # 놓은 작물의 아래 끝이 넘침 선보다 이만큼 위에서 시작함(px)
 
 
@@ -34,7 +33,7 @@ class World:
         self.merges = [0] * len(B.CROPS)        # k번 칸: k 종류 둘을 합친 횟수
         self.state = "play"
         self.danger = 0.0                       # 가장 오래 걸친 작물이 끝까지 간 비율 (0 ~ 1)
-        self.now, self.next = self.draw(), self.draw()      # 한 번에 떨어질 작물 종류들 (하나, 쌍둥이 밭은 왼쪽·오른쪽 둘)
+        self.now, self.next = self.draw(), self.draw()
         self.mole = None                        # 두더지가 칠 자리 x (알린 때부터 칠 때까지)
         self.wind = 0                           # 지금 바람 (1 오른쪽, -1 왼쪽, 0 없음)
         self._mole_at = None                    # 두더지가 칠 때
@@ -52,42 +51,29 @@ class World:
 
     # ----- 놓기 -----
     def draw(self):
-        """다음에 떨어질 작물 종류들"""
-        return tuple(self.rng.choices(range(B.DROP_KINDS), self.weights, k=2 if self.rule.values["twin"] else 1))
+        """다음에 떨어질 작물 종류 하나"""
+        return self.rng.choices(range(B.DROP_KINDS), self.weights)[0]
 
     @property
     def ready(self):
         """지금 놓을 수 있는지"""
         return self.state == "play" and self._wait <= 1e-9
 
-    @property
-    def half(self):
-        """지금 놓을 것의 너비의 반"""
-        return sum(B.RADII[k] for k in self.now)
-
     def clamp(self, x):
-        """지금 작물을 놓을 수 있는 자리로 맞춘 x (둘이면 그 가운데)"""
-        return min(max(x, self.half), self.width - self.half)
-
-    def pieces(self, x):
-        """x 에 놓으면 떨어질 것들 [(종류, 가운데 x)]"""
-        x = self.clamp(x)
-        if len(self.now) == 1:
-            return [(self.now[0], x)]
-        a, b = self.now
-        lap = TWIN_LAP / 2 if a == b else 0
-        return [(a, x - self.half + B.RADII[a] + lap), (b, x + self.half - B.RADII[b] - lap)]
+        """지금 작물을 놓을 수 있는 자리로 맞춘 x"""
+        r = B.RADII[self.now]
+        return min(max(x, r), self.width - r)
 
     def drop(self, x):
         """지금 작물을 x 에 떨어뜨림. 놓을 수 없는 때면 False"""
         if not self.ready:
             return False
-        for kind, cx in self.pieces(x):
-            self.put(kind, cx, -B.RADII[kind] - DROP_GAP)
-            self._events.append(("drop", kind))
-        self.drops += len(self.now)
-        self._wait = B.COOLDOWN * len(self.now)         # 둘이면 두 배: 초당 놓은 수가 다른 밭과 같음
+        kind = self.now
+        self.put(kind, self.clamp(x), -B.RADII[kind] - DROP_GAP)
         self.now, self.next = self.next, self.draw()
+        self.drops += 1
+        self._wait = B.COOLDOWN
+        self._events.append(("drop", kind))
         if self.rule.values["mole"]:
             if self.mole_left == B.MOLE_WARN:
                 self.mole = self.rng.uniform(B.MOLE_EDGE, self.width - B.MOLE_EDGE)

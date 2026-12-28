@@ -57,9 +57,12 @@ class EventSoundTest(unittest.TestCase):
             self.assertEqual(ev("merge", kind, 10.0, 20.0, 30, 1), [sid], kind)
         self.assertEqual(ev("merge", 3, 10.0, 20.0, 30, 2), ["gd_merge1", "gd_chain"])
         self.assertEqual(ev("danger"), ["gd_danger"])
+        self.assertEqual(ev("mole", 100.0), ["gd_mole"])
+        self.assertEqual(ev("wind", -1), ["gd_wind"])
+        self.assertEqual(ev("soon", 100.0), [])
         self.assertEqual(ev("over"), ["over"])
         self.assertEqual(ev("limit"), ["over"])
-        for sid in ("gd_drop", "gd_merge1", "gd_merge2", "gd_merge3", "gd_chain", "gd_danger"):
+        for sid in ("gd_drop", "gd_merge1", "gd_merge2", "gd_merge3", "gd_chain", "gd_danger", "gd_mole", "gd_wind"):
             self.assertIn(sid, S.SFX)
 
     def test_mapped_names_are_real_events(self):
