@@ -29,7 +29,8 @@ from ssalmeok.paths import resource_path
 from ssalmeok.ui import sound
 from ssalmeok.ui.theme.consts import ARCADE_W, MACRO_RED
 from ssalmeok.ui.theme.style import font_spec, qfont, skin_colors
-from ssalmeok.ui.widgets.common import button, clear, label, set_tip
+from ssalmeok.ui.widgets.common import button, clear, label
+from ssalmeok.ui.windows.arcade.big import BIG_KEY, BigMixin
 from ssalmeok.ui.windows.arcade.pause import PauseButtons, quit_button
 from ssalmeok.view import garden as T
 from ssalmeok.view import night_farm as NT
@@ -45,15 +46,12 @@ MOVE_SPEED = 260.0              # ←/→ 를 누르는 동안 움직이는 빠�
 PAD = 9                         # 안내판 안쪽 여백
 TEXT_W = SIDE_W - 2 * PAD
 ORDER_COLS, ORDER_R, ORDER_ROW = 4, 14, 32      # 합치는 순서: 한 줄 수, 그림 반지름, 줄 높이
-PAUSE_GAP = 36                  # 멈춤 버튼이 마당 가운데에서 내려온 거리 (pause.py 와 같음)
 RESUME_GUARD = 0.3              # 눌러서 이어 한 뒤 이만큼은 누름을 놓기로 치지 않음 (더블클릭, 초)
 END_SECONDS = 1.2               # 넘친 모습을 보이는 시간
 POP_SECONDS = 0.8               # '+점수' 글자가 떠 있는 시간
 RING_SECONDS = 0.25             # 합쳐질 때 퍼지는 고리 시간
 TURNS = 32                      # 도는 그림을 구워 두는 각도 수
 BAKE_MS = 3                     # 판을 시작한 뒤 한 프레임에 그림을 미리 굽는 데 쓰는 시간
-BIG_KEY = "arcade_big"
-BIG_MARGIN = 12
 SHADE = "#2b1a10"               # 도트 외곽선·글자 테두리
 PAPER, PAPER_EDGE, INK, INK_SUB, INK_GOLD = "#f7e8c3", "#d9bd85", "#3f2817", "#7a5c3c", "#a04a12"      # 안내판
 SOIL, SOIL_DOT = "#ead6a6", "#dcc48c"               # 텃밭 안쪽 (작물이 잘 보이게 밝은 짚 색)
@@ -487,11 +485,12 @@ class GardenField(QWidget):
         p.drawText(QRectF(0, top + bh + 8, FIELD_W, sh), Qt.AlignCenter, "여기를 누르면 계속해요")
 
 
-class GardenView(QWidget):
+class GardenView(BigMixin, QWidget):
     """또르르 텃밭 한 판의 화면. start() 로 시작, 끝나면 ended(점수, 횟수, 게임 시간 초)."""
     ended = Signal(int, dict, float)
     resized = Signal()          # [크게] / [작게] (창이 크기를 다시 맞춤)
     quit_asked = Signal()       # [‹ 나가기]·멈춤 화면의 [나가기] (창이 묻고 판을 버림)
+    FIELD = FIELD_W, FIELD_H
 
     def __init__(self, ctl, rng, clock=time.monotonic):
         super().__init__()
@@ -553,44 +552,6 @@ class GardenView(QWidget):
 
     def apply_look(self):
         self.field.update()
-
-    # ----- 크기 ([크게], 밤의 농장·낮의 들판과 같은 규칙) -----
-    def can_big(self):
-        """두 배로 키운 창이 지금 모니터의 작업 영역에 들어가는지"""
-        win = self.window()
-        area = win.screen().availableGeometry()
-        extra = win.height() - self.field.height() if win is not self and win.isVisible() else 120
-        return area.width() >= FIELD_W * 2 + BIG_MARGIN and area.height() >= FIELD_H * 2 + max(90, min(extra, 160))
-
-    def toggle_big(self):
-        on = not self.big
-        if on and not self.can_big():
-            return
-        self.ctl.set_switch(BIG_KEY, on)
-        self.set_big(on)
-        self.focus_input()
-
-    def set_big(self, on):
-        fits = self.can_big()
-        self.big_btn.setEnabled(bool(on) or fits)
-        self.big_btn.setText(NT.SMALL_TEXT if on else NT.BIG_TEXT)
-        set_tip(self.big_btn, NT.SMALL_TIP if on else NT.BIG_TIP if fits else NT.NO_BIG_TIP)
-        if bool(on) == self.big:
-            return
-        self.big = bool(on)
-        self.field.setFixedSize(FIELD_W * self.field.k, FIELD_H * self.field.k)
-        if self.paused:
-            self.place_pause()
-        self.resized.emit()
-
-    def fold(self):
-        """목록·결과 화면으로 감: 설정은 그대로 두고 원래 크기로"""
-        if self.big:
-            self.set_big(False)
-
-    def place_pause(self):
-        self.pause_btns.area_h = self.field.height() + 2 * PAUSE_GAP * (self.field.k - 1)      # 글이 커진 만큼 더 아래로
-        self.pause_btns.show_at_center()
 
     def forget(self):
         """창을 닫음: 그림을 놓아 줌"""
