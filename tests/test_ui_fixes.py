@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from kept_word_rain import keep
 from test_window import APP, WindowCase
 from test_farm import rich_farm
 
@@ -41,6 +42,7 @@ _patches = []
 
 def setUpModule():
     """이 파일 동안은 저장 위치를 통째로 임시 폴더로 (test_window 와 같음)"""
+    keep(unittest.addModuleCleanup)     # 예시 게임 단어 소나기는 오락실에서 뺐으므로 시험에서만 되돌림
     d = os.path.join(test_window._TMP.name, "쌀먹")
     _patches[:] = [mock.patch.object(store, "SAVE_DIR", d), mock.patch.object(store, "SAVE_PATH", os.path.join(d, "data.json"))]
     for p in _patches:

@@ -70,11 +70,12 @@ class EventSoundTest(unittest.TestCase):
         import inspect
         from ssalmeok.core.arcade import day_field, night_farm
         from ssalmeok.core.arcade.day_field import enemies as df_en, weapons as df_wp, world as df_world
+        from ssalmeok.core.arcade.crate import world as ct_world
         from ssalmeok.core.arcade.garden import world as gd_world
         from ssalmeok.core.arcade.night_farm import world as nf_world
         src = {"day_field": "".join(inspect.getsource(m) for m in (df_world, df_en, df_wp, day_field)),
                "night_farm": "".join(inspect.getsource(m) for m in (nf_world, night_farm)),
-               "garden": inspect.getsource(gd_world)}
+               "garden": inspect.getsource(gd_world), "crate": inspect.getsource(ct_world)}
         for game, table in S._EVENTS.items():
             for name in table:
                 self.assertIn(f'("{name}"', src[game], (game, name))

@@ -9,8 +9,8 @@
   (창을 닫았다 열면 게임 탭).
   주간 보상 우편이 새로 오면(ctl.arcade.mail_arrived) 어느 탭이든 맨 위에 안내(게임 탭은 맵 위 띠)와 [우편함 열기]를 보입니다
   (창이 닫혀 있으면 MainWindow 가 안내 상자로).
-- 게임: 게임마다의 화면 (word_rain.py 의 WordRainView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView,
-  garden.py 의 GardenView).
+- 게임: 게임마다의 화면 (crate.py 의 CrateView, whack.py 의 WhackView, night_farm/ 의 NightFarmView, day_field/ 의 DayFieldView,
+  garden.py 의 GardenView). word_rain.py 의 WordRainView 는 오락실에서 뺀 게임(RETIRED_GAMES)이라 GAMES 에 되돌려 놓아야 열림.
   창이 포커스를 잃거나 최소화되면 멈춥니다. 공개 전 게임이 생기면 DEBUG_GAMES 에 적어 디버그 모드에서만 play_debug 로 엽니다
   (서버가 모르는 게임이라 서버 판을 열지 않고, 끝나면 결과만 이 컴퓨터에서 보임).
   게임 화면에 began 시그널이 있으면(밤의 농장·낮의 들판 지키기) 서버 판은 [시작]이 아니라 그때 엽니다. resized 가 있으면([크게]) 게임 화면에 있는 동안만 창을 키웁니다.
@@ -36,6 +36,7 @@ from ssalmeok.ui.widgets.common import button, clear, label, set_tip
 from ssalmeok.ui.widgets.dialog import confirm
 from ssalmeok.ui.widgets.popup import PopupWindow, modal, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
+from ssalmeok.ui.windows.arcade.crate import CrateView
 from ssalmeok.ui.windows.arcade.day_field.view import DayFieldView
 from ssalmeok.ui.windows.arcade.garden import GardenView
 from ssalmeok.ui.windows.arcade.map import ArcadeMap
@@ -91,7 +92,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.board_err = {}             # 게임 id -> 순위를 받지 못한 까닭 (한국어)
         self.loading = set()            # 순위를 받는 중인 게임 id
         self.best = {}                  # 게임 id -> 내 이번 주 최고 점수
-        self.trial = None               # 디버그 창에서 고른 또르르 텃밭의 밭 (play_trial)
+        self.trial = None               # 디버그 창에서 고른 또르르 텃밭의 밭·딱 열 상자의 규칙 (play_trial)
         self.user = None                # 순위·최고 점수를 받은 사용자 (로그인이 바뀌면 다 버림)
         self._map_shape = None          # 마지막으로 맞춘 맵(말풍선·순위 판·우편 띠)의 모양 (같으면 손대지 않음)
         self.last_score = 0
@@ -244,7 +245,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
                     "whack": lambda: WhackView(self.ctl, random.Random()),
                     "night_farm": lambda: NightFarmView(self.ctl, random.Random()),
                     "day_field": lambda: DayFieldView(self.ctl, random.Random()),
-                    "garden": lambda: GardenView(self.ctl, random.Random())}
+                    "garden": lambda: GardenView(self.ctl, random.Random()),
+                    "crate": lambda: CrateView(self.ctl, random.Random())}
             view = make[game_id]()
             view.sound = self.sound
             view.ended.connect(self.on_ended)
@@ -266,15 +268,15 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if self.debug_mode() and game_id in DEBUG_GAMES:
             self.play(game_id, rng=rng, debug=True)
 
-    def play_trial(self, rule_id):
-        """디버그 모드에서만: 또르르 텃밭을 고른 밭으로 해 봄 (디버그 창). 순위·최고 기록에는 들어가지 않음"""
+    def play_trial(self, rule_id, game_id="garden"):
+        """디버그 모드에서만: 또르르 텃밭·딱 열 상자를 고른 규칙으로 해 봄 (디버그 창). 순위·최고 기록에는 들어가지 않음"""
         if self.debug_mode():
-            self.play("garden", trial=rule_id)
+            self.play(game_id, trial=rule_id)
 
     def play(self, game_id, words=None, rng=None, debug=False, trial=None):
         """게임 시작 (words / rng 는 테스트에서 바꿔 끼움, words 는 단어 소나기에만).
         debug: 디버그 모드면 GAMES 에 없는 게임도 엶 (play_debug, 결과 화면의 [다시]).
-        trial: 디버그 모드면 또르르 텃밭을 이 밭으로 함. 서버 판을 열지 않아 결과가 이 컴퓨터에만 보임"""
+        trial: 디버그 모드면 또르르 텃밭·딱 열 상자를 이 규칙으로 함. 서버 판을 열지 않아 결과가 이 컴퓨터에만 보임"""
         if game_id not in GAME_BY_ID and not (debug and self.debug_mode() and game_id in DEBUG_GAMES):
             return
         view = self.view_for(game_id)
@@ -287,8 +289,8 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             v.setVisible(gid == game_id)
         self.gid = game_id
         self.view = view
-        self.trial = trial if game_id == "garden" and self.debug_mode() else None
-        if game_id == "garden":
+        self.trial = trial if hasattr(view, "trial") and self.debug_mode() else None
+        if hasattr(view, "trial"):
             view.trial = self.trial
         self.state = "game"
         self.sound.prepare(game_id)
@@ -298,7 +300,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             self.arcade.cancel()                            # 하던 순위 판의 번호로 시험 점수를 보내지 않게
         elif not hasattr(view, "began"):
             self.arcade.begin(game_id)
-        if hasattr(view, "best_score"):                     # 낮의 들판·또르르 텃밭: 이번 주 내 최고를 넘는 순간을 알림
+        if hasattr(view, "best_score"):                     # 낮의 들판·또르르 텃밭·딱 열 상자: 이번 주 내 최고를 넘는 순간을 알림
             view.best_score = None if self.trial else self.best.get(game_id)
         view.start()
         self.activateWindow()

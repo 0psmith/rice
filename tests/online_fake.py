@@ -51,6 +51,7 @@ import urllib.request
 from net_fake import FakeSupabase, token_response
 
 from ssalmeok.core.arcade.day_field import check as day_field_check
+from ssalmeok.core.arcade.crate import check as crate_check
 from ssalmeok.core.arcade.garden import check as garden_check
 from ssalmeok.core.arcade.night_farm import check as night_farm_check
 from ssalmeok.core.balance.quests import SERVER_KINDS
@@ -912,7 +913,8 @@ class FakeCloud:
                    "weekly_bonus_3": (0, 10000, 15, True), "min_seconds": (0, 600, 10, True)}
     ARCADE_GAMES = {"word_rain": {"max_lps": (1, 100, 10, False), "stage_words": (1, 1000, 15, True)},
                     "whack": {"max_cps": (1, 100, 8, False)}, "night_farm": {"max_kps": (1, 100, 8, False)},
-                    "day_field": {"swarm_kps": (1, 200, 40, False)}, "garden": {"max_dps": (2, 20, 2, True)}}
+                    "day_field": {"swarm_kps": (1, 200, 40, False)}, "garden": {"max_dps": (2, 20, 2, True)},
+                    "crate": {"max_bps": (1, 20, 2, True)}}
     ARCADE_START_LIMIT = 60     # 1시간 안에 한 게임을 시작할 수 있는 수
 
     @staticmethod
@@ -1020,6 +1022,11 @@ class FakeCloud:
         """서버 private.arcade_check_garden. 앱의 check 와 서버가 같은 표본(garden_checks.json)으로 맞춰져 있어 그대로 부름"""
         c = {k: self.arcade_int(v) for k, v in counts.items()} if isinstance(counts, dict) else None
         return garden_check(score, c, seconds, cfg)
+
+    def arcade_check_crate(self, score, counts, seconds, cfg):
+        """서버 private.arcade_check_crate. 앱의 check 와 서버가 같은 표본(crate_checks.json)으로 맞춰져 있어 그대로 부름"""
+        c = {k: self.arcade_int(v) for k, v in counts.items()} if isinstance(counts, dict) else None
+        return crate_check(score, c, seconds, cfg)
 
     def arcade_prize(self, rank):
         """서버 private.arcade_prize: 등수의 보상 (1~3 밖이면 0). 저장된 값이 순서를 어겨도 윗 등수보다 많이 주지 않음"""

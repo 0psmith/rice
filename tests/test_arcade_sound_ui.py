@@ -3,6 +3,7 @@
 import unittest
 from unittest import mock
 
+from kept_word_rain import keep
 from test_arcade_sound import FakePlayer
 import test_arcade_ui as AU
 from test_arcade_ui import ArcadeUICase, texts
@@ -20,6 +21,10 @@ from ssalmeok.ui import sound as S  # noqa: E402
 from ssalmeok.ui.theme.consts import SETTINGS_TABS  # noqa: E402
 from ssalmeok.ui.widgets.rows import Switch  # noqa: E402
 from ssalmeok.view import sound as V  # noqa: E402
+
+
+def setUpModule():
+    keep(unittest.addModuleCleanup)     # 예시 게임 단어 소나기는 오락실에서 뺐으므로 시험에서만 되돌림
 
 
 SOUND_TAB = SETTINGS_TABS.index("소리")

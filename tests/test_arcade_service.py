@@ -10,10 +10,11 @@ from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
 from net_fake import closed_url
+from kept_word_rain import keep
 from test_online_service import OnlineCase
 from test_window import APP
 
-from ssalmeok.core.arcade import GAME_BY_ID, kst_day  # noqa: E402
+from ssalmeok.core.arcade import game_name, kst_day  # noqa: E402
 from ssalmeok.core.balance.arcade import CONFIG_RANGES, DEFAULT_CONFIG, MAIL_KEY_BASE  # noqa: E402
 from ssalmeok.core.farm import new_farm  # noqa: E402
 from ssalmeok.storage.save import load  # noqa: E402
@@ -22,6 +23,10 @@ from ssalmeok.ui.arcade import ArcadeService  # noqa: E402
 from ssalmeok.view.arcade import bonus_text, mail_text, ops_bonus_text, post_text  # noqa: E402
 
 GAME = "word_rain"
+
+
+def setUpModule():
+    keep(unittest.addModuleCleanup)     # 예시 게임 단어 소나기는 오락실에서 뺐으므로 시험에서만 되돌림
 COUNTS = {"words": 40, "letters": 200, "stage": 2}     # 서버 점검(60초, 초당 10글자)을 통과하는 횟수: 점수 12000 까지
 SCORE = 5000
 
@@ -230,7 +235,7 @@ class RunTest(ArcadeCase):
 
 
 class MailCase(ArcadeCase):
-    NAME = GAME_BY_ID[GAME]["name"]
+    NAME = game_name(GAME)
 
     def mail(self, rid=1, gems=50, rank=1, uid="u1"):
         self.cloud.arcade_mail.append({"id": rid, "user_id": uid, "game": GAME, "week": self.cloud.arcade_week(1),

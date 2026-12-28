@@ -46,7 +46,7 @@ class MapCase(unittest.TestCase):
 class PickTest(MapCase):
     def test_five_spots(self):
         self.assertEqual(len(self.map.spots), 5)
-        self.assertEqual(self.map.spot(2).gid, "word_rain")
+        self.assertEqual(self.map.spot(2).gid, "crate")
         self.assertEqual(self.map.spot(0).gid, "day_field")
         self.assertEqual(self.map.spot(1).gid, "garden")
 
@@ -126,7 +126,7 @@ class BubbleTest(MapCase):
         self.map.place_bubble()
         APP.processEvents()
         t = texts(b)
-        for x in (GAMES[0]["name"], "키보드", GAMES[0]["desc"], "이번 주 최고 300점", "시작", "이번 주 순위 ›"):
+        for x in (GAMES[0]["name"], "마우스", GAMES[0]["desc"], "이번 주 최고 300점", "시작", "이번 주 순위 ›"):
             self.assertIn(x, t)
         buttons(b, "시작")[0].click()
         buttons(b, "이번 주 순위 ›")[0].click()

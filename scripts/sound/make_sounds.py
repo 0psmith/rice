@@ -230,6 +230,39 @@ def sfx(sid):
         b = blank(0.7)
         noise(b, 0, 0.7, vol=0.8, decay=0.22, rng=r, lowpass=0.12, attack=0.22)
         return b, 0.34
+    if sid == "ct_ok":                                      # 합이 10: 짧고 맑은 두 음 (자주 나므로 작게)
+        b = blank(0.16)
+        tone(b, 0, 0.06, midi_hz(76), kind="tri", vol=0.6, decay=0.05)
+        tone(b, 0.045, 0.11, midi_hz(83), kind="tri", vol=0.6, decay=0.06)
+        return b, 0.34
+    if sid == "ct_no":                                      # 틀림: 낮게 툭
+        b = blank(0.14)
+        tone(b, 0, 0.13, 190, 130, kind="tri", vol=0.7, decay=0.06)
+        return b, 0.32
+    if sid == "ct_crate":                                   # 담기: 통통 뛰어든 뒤 뚜껑이 탁 (화면의 0.44초에 맞춤)
+        b = blank(0.62)
+        for i, n in enumerate((67, 71, 74)):
+            tone(b, 0.06 + i * 0.09, 0.09, midi_hz(n), kind="tri", vol=0.4, decay=0.05)
+        noise(b, 0.42, 0.06, vol=0.6, decay=0.02, rng=r, lowpass=0.5)
+        tone(b, 0.42, 0.12, 210, 120, kind="tri", vol=0.8, decay=0.05)
+        tone(b, 0.47, 0.14, midi_hz(86), kind="tri", vol=0.3, decay=0.08)
+        return b, 0.58
+    if sid == "ct_mix":                                     # 섞기: 와르르 떠올랐다 내려앉음
+        b = blank(0.95)
+        noise(b, 0.1, 0.7, vol=0.35, decay=0.3, rng=r, lowpass=0.3, attack=0.15)
+        for i, n in enumerate((60, 64, 67, 72, 67, 64, 60)):
+            tone(b, 0.18 + i * 0.09, 0.1, midi_hz(n), kind="tri", vol=0.5, decay=0.06)
+        return b, 0.5
+    if sid == "ct_clock":                                   # 시계: 따르릉
+        b = blank(0.5)
+        for i in range(6):
+            tone(b, i * 0.05, 0.06, midi_hz(88 if i % 2 else 84), kind="square", duty=0.25, vol=0.4, decay=0.05)
+        tone(b, 0.3, 0.2, midi_hz(91), kind="tri", vol=0.5, decay=0.1)
+        return b, 0.42
+    if sid == "ct_tick":                                    # 마지막 10초: 똑
+        b = blank(0.08)
+        tone(b, 0, 0.07, 1050, 880, kind="tri", vol=0.8, decay=0.02)
+        return b, 0.4
     raise KeyError(sid)
 
 
@@ -244,9 +277,10 @@ SONGS = {
     "bgm_whack": (140, 67, MAJOR, (0, 3, 4, 0), 0.25, "whack", 0.7),
     "bgm_night_farm": (126, 57, MINOR, (0, 5, 2, 6), 0.5, "night", 0.6),
     "bgm_day_field": (136, 62, MIXO, (0, 6, 3, 0), 0.25, "field", 0.7),
+    "bgm_crate": (122, 67, MAJOR, (0, 4, 5, 3), 0.5, "crate", 0.5),
     "bgm_garden": (92, 65, MAJOR, (0, 3, 1, 4), 0.5, "garden", 0.45),
 }
-GENTLE = {"bgm_garden"}          # 느긋한 곡: 둥근 음색으로, 스네어 없이 킥은 여리게
+GENTLE = {"bgm_garden", "bgm_crate"}          # 느긋한 곡: 둥근 음색으로, 스네어 없이 킥은 여리게
 
 
 def degree(scale, root, d, octave=0):

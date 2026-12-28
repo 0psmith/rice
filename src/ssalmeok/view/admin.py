@@ -5,7 +5,7 @@ docs/plans/2026-12-04-정책-예약-적용.md. 시각은 모두 epoch 초이고,
 import datetime
 import math
 
-from ssalmeok.core.arcade import GAME_BY_ID
+from ssalmeok.core.arcade import game_name
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, GAME_RANGES
 from ssalmeok.core.balance.gacha import GACHA_COIN_RATIO
 from ssalmeok.core.balance.quests import ACH_STEPS, DAILY_TARGETS, GEMS_RANGE as QUEST_GEMS, LINES_MAX
@@ -363,26 +363,25 @@ ARCADE_ROWS = (("weekly_bonus", "1등 보상", "매주 게임마다 1등에게 �
                ("weekly_bonus_2", "2등 보상", "매주 2등에게 주는 보석이에요. 1등보다 많을 수 없어요.", "개"),
                ("weekly_bonus_3", "3등 보상", "매주 3등에게 주는 보석이에요. 2등보다 많을 수 없어요.", "개"),
                ("min_seconds", "최소 판 시간", "이 시간보다 짧게 끝난 판은 일일 퀘스트 '오락실' 판 수에 넣지 않아요.", "초"))
-GAME_ROWS = {"word_rain": (("max_lps", "초당 최대 글자", "이보다 빠르게 친 판은 인정하지 않아요.", "글자"),
-                           ("stage_words", "단계당 단어", "이만큼 단어를 없앨 때마다 한 단계씩 올라요.", "개")),
-             "whack": (("max_cps", "초당 최대 클릭", "이보다 빠르게 누른 판은 인정하지 않아요.", "번"),),
+GAME_ROWS = {"whack": (("max_cps", "초당 최대 클릭", "이보다 빠르게 누른 판은 인정하지 않아요.", "번"),),
              "night_farm": (("max_kps", "초당 최대 처치", "이보다 빠르게 잡은 판은 인정하지 않아요.", "마리"),),
              "day_field": (("swarm_kps", "초당 최대 처치", "이보다 빠르게 잡은 판은 인정하지 않아요.", "마리"),),
-             "garden": (("max_dps", "초당 최대 놓기", "이보다 빠르게 놓은 판은 인정하지 않아요.", "개"),)}
+             "garden": (("max_dps", "초당 최대 놓기", "이보다 빠르게 놓은 판은 인정하지 않아요.", "개"),),
+             "crate": (("max_bps", "초당 최대 묶기", "이보다 빠르게 묶은 판은 인정하지 않아요.", "번"),)}
 
 
 def arcade_range(key):
-    """칸의 (작은 값, 큰 값). key 는 'weekly_bonus' 또는 'word_rain.max_lps'"""
+    """칸의 (작은 값, 큰 값). key 는 'weekly_bonus' 또는 'whack.max_cps'"""
     if "." in key:
         return GAME_RANGES[key.split(".", 1)[1]]
     return ARCADE_RANGES[key]
 
 
 def arcade_name(key):
-    """칸 이름: 'weekly_bonus' -> '1등 보상', 'word_rain.max_lps' -> '단어 소나기 초당 최대 글자'"""
+    """칸 이름: 'weekly_bonus' -> '1등 보상', 'whack.max_cps' -> '두더지 잡기 초당 최대 클릭'"""
     if "." in key:
         gid, field = key.split(".", 1)
-        game = (GAME_BY_ID.get(gid) or {}).get("name", gid)
+        game = game_name(gid) or gid
         return f"{game} {next((n for k, n, _, _ in GAME_ROWS.get(gid, ()) if k == field), field)}"
     return next((n for k, n, _, _ in ARCADE_ROWS if k == key), key)
 

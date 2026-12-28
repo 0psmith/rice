@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import test_window  # noqa: F401  (APPDATA 를 임시 폴더로 바꾸고 QApplication 을 만듦)
+from kept_word_rain import keep
 from online_fake import FakeCloud
 from test_online_service import FakeAsker
 from test_window import APP, WindowCase
@@ -40,6 +41,10 @@ if SHOTS:                                   # 그림으로 볼 때만: offscreen
             QFontDatabase.addApplicationFont(_path)
 
 GAME = "word_rain"
+
+
+def setUpModule():
+    keep(unittest.addModuleCleanup)     # 예시 게임 단어 소나기는 오락실에서 뺐으므로 시험에서만 되돌림
 WORDS = ["abc", "xyz", "kiwi"]
 LOGIN = "로그인하면 주간 순위를 볼 수 있어요"
 
@@ -753,7 +758,7 @@ class TabTest(ArcadeUICase):
         self.assertIsNone(aw.fame_time)
         self.assertNotIn("로그인하면 이번 주 1~3등과 지난 주 수상자를 볼 수 있어요", t)
         self.assertFalse(any(x.startswith("정산까지") or x == "곧 정산돼요" for x in t))
-        self.assertIn("친 단어와 누른 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요.", t)    # 말풍선 맨 아래
+        self.assertIn("누른 키와 자리는 그 판 안에서만 쓰고, 어디에도 남기지 않아요.", t)    # 말풍선 맨 아래
         self.shot(aw, "tab_games")
 
     def test_hall_tab_has_fame_not_cards(self):

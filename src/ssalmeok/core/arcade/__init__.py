@@ -9,9 +9,9 @@ import math
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CONFIG_RANGES, DEFAULT_CONFIG, GAME_DEFAULTS, GAME_RANGES
 
 GAMES = [
-    {"id": "word_rain", "name": "단어 소나기",
-     "desc": "위에서 떨어지는 단어를 바닥에 닿기 전에 똑같이 쳐서 없애요. 오래 버틸수록 빨라져요.",
-     "icon": "arcade/word_rain/icon.png", "slot": 2, "input": "keyboard"},
+    {"id": "crate", "name": "딱 열 상자",
+     "desc": "숫자가 적힌 작물을 네모로 묶어 합이 딱 10이 되면 거둬요. 2분 동안 많이 거두면 돼요. 규칙은 날마다 바뀌어요.",
+     "icon": "arcade/crate/icon.png", "slot": 2, "input": "mouse"},
     {"id": "whack", "name": "두더지 잡기",
      "desc": "구멍에서 튀어나오는 두더지를 클릭해서 잡아요. 안전모 두더지는 두 번 때려야 잡혀요. 병아리를 때리면 3초가 줄어요! 60초 동안 점점 빨라져요.",
      "icon": "arcade/whack/icon.png", "slot": 3, "input": "mouse"},
@@ -28,6 +28,19 @@ GAMES = [
 # slot: 오락실 맵의 게임기 자리 (view/arcade_map.py 의 SLOTS 번호, 겹치지 않음. 게임기 그림은 resources/arcade/<id>/cabinet.png)
 # input: 말풍선에 보일 조작 ("keyboard" / "mouse" / "both", 글자는 view/arcade_map.py 의 INPUT_TEXT)
 GAME_BY_ID = {g["id"]: g for g in GAMES}
+# 오락실에서 뺀 게임 (이슈 #319). 규칙·화면·그림·소리·시험은 저장소에 그대로 있어, 되살리려면 이 항목을 GAMES 로 옮기고
+# 숫자(RETIRED_DEFAULTS)·횟수 칸(net/arcade.py)·관리 칸(view/admin.py)도 같이 옮기면 됨. 빼고 나서도 지난 우편이 이름을 찾음(game_name)
+RETIRED_GAMES = [
+    {"id": "word_rain", "name": "단어 소나기",
+     "desc": "위에서 떨어지는 단어를 바닥에 닿기 전에 똑같이 쳐서 없애요. 오래 버틸수록 빨라져요.",
+     "icon": "arcade/word_rain/icon.png", "slot": 2, "input": "keyboard"},
+]
+
+
+def game_name(game_id):
+    """게임 이름. 뺀 게임도 찾고, 모르는 게임이면 None"""
+    return next((g["name"] for g in GAMES + RETIRED_GAMES if g["id"] == game_id), None)
+
 
 KST = datetime.timezone(datetime.timedelta(hours=9))
 

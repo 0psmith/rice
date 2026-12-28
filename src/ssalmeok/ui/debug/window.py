@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QStackedWidget, QVBoxLay
 import ssalmeok.storage.save as store
 from ssalmeok.core import animals
 from ssalmeok.core.balance.boosts import BOOSTS
+from ssalmeok.core.balance.crate import RULES as CRATE
 from ssalmeok.core.balance.garden import NEW_IDS as GARDEN_NEW, RULES as GARDEN
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
@@ -78,6 +79,9 @@ class GameTab(QWidget):
         row("창", [("가짜 업데이트 창", self.fake_update), ("지금 저장", self.save_now)])
         row("오락실", [("낮의 들판 시험", self.day_field)])
         row("또르르 텃밭 새 밭 (순위에 안 들어감)", [(GARDEN[rid]["name"], lambda rid=rid: self.garden(rid)) for rid in GARDEN_NEW])
+        ids = list(CRATE)
+        for title, part in (("딱 열 상자 규칙 (순위에 안 들어감)", ids[:4]), ("", ids[4:])):
+            row(title, [(CRATE[rid]["name"], lambda rid=rid: self.crate(rid)) for rid in part])
         lay.addSpacing(4)
         self.msg = label("", "lgold")
         lay.addWidget(self.msg)
@@ -128,6 +132,13 @@ class GameTab(QWidget):
         win.open_arcade()
         win.arcade_win.play_trial(rule_id)
         return f"오락실 창에서 {GARDEN[rule_id]['name']}을 열었어요"
+
+    def crate(self, rule_id):
+        """'딱 열 상자'를 고른 규칙으로 오락실 창에서 바로 엶 (서버 판을 열지 않아 점수·순위에 안 들어감)"""
+        win = self.dw.win
+        win.open_arcade()
+        win.arcade_win.play_trial(rule_id, "crate")
+        return f"오락실 창에서 딱 열 상자 '{CRATE[rule_id]['name']}' 규칙을 열었어요"
 
 
 class InfoTab(QWidget):

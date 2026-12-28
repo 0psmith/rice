@@ -7,6 +7,7 @@ import unittest
 
 from admin_fake import AdminCloud
 from net_fake import FakeSupabase
+from kept_word_rain import keep
 from online_fake import KEY, FakeCloud
 from test_net_account import FakeAuth
 
@@ -18,6 +19,10 @@ try:
     from ssalmeok.core.arcade import clean_config
 except ImportError:                                  # Task 1 이 아직 들어오지 않음
     clean_config = None
+
+def setUpModule():
+    keep(unittest.addModuleCleanup)     # 예시 게임 단어 소나기는 오락실에서 뺐으므로 시험에서만 되돌림
+
 
 DAY = 86400.0
 WEDNESDAY_NOON = datetime.datetime(2026, 12, 9, 3, 0, tzinfo=datetime.timezone.utc).timestamp()   # 한국 시각 수요일 낮 12시

@@ -33,7 +33,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ssalmeok.core.arcade import GAME_BY_ID, clean_config
+from ssalmeok.core.arcade import clean_config, game_name
 from ssalmeok.core.balance.arcade import BONUS_KEYS, CLAIMED_KEEP, CONFIG_RANGES
 from ssalmeok.net import policy as net_policy
 from ssalmeok.net.mail import ARCADE, COINS_MAX, GEMS_MAX, expired, has_reward
@@ -238,8 +238,7 @@ class ArcadeService(QObject):
     @staticmethod
     def _arrived_text(new):
         if all(m["kind"] == ARCADE for m in new):
-            game = GAME_BY_ID.get(new[0]["game"]) if len(new) == 1 else None
-            return mail_text(game["name"] if game else None, len(new))
+            return mail_text(game_name(new[0]["game"]) if len(new) == 1 else None, len(new))
         return post_text(new[0].get("title") if len(new) == 1 else None, len(new))
 
     def _server_keys(self):
@@ -308,8 +307,7 @@ class ArcadeService(QObject):
             if r["kind"] == ARCADE:
                 gems = min(r["gems"], cap)
                 if self.ctl.arcade_bonus(r["key"], gems) and gems > 0:
-                    game = GAME_BY_ID.get(r["game"])
-                    self.bonus.emit(bonus_text(game["name"] if game else r["game"], gems, r["rank"]))
+                    self.bonus.emit(bonus_text(game_name(r["game"]) or r["game"], gems, r["rank"]))
             else:
                 gems, coins = min(r["gems"], GEMS_MAX), min(r["coins"], COINS_MAX)
                 got = self.ctl.mail_bonus(r["key"], gems, coins, r.get("items") or [])

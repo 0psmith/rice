@@ -69,12 +69,14 @@ SFX = {
     # 또르르 텃밭 (merge1~3: 합쳐서 생긴 작물이 클수록 낮고 묵직하게)
     "gd_drop": (0.1, 2), "gd_merge1": (0.05, 3), "gd_merge2": (0.05, 2), "gd_merge3": (0.1, 2), "gd_chain": (0.1, 2),
     "gd_danger": (1.5, 1), "gd_mole": (0.5, 1), "gd_wind": (0.5, 1),
+    # 딱 열 상자
+    "ct_ok": (0.05, 2), "ct_no": (0.1, 1), "ct_crate": (0.05, 3), "ct_mix": (0.5, 1), "ct_clock": (0.1, 1), "ct_tick": (0.3, 1),
 }
 
 # 배경음악 id -> 크기(0~1, 파일에 곱함, gain_of(설정 %)를 또 곱함). 반복해서 냄.
 # 곡 파일(400ms RMS 약 -17 dBFS)이 효과음(약 -9)보다 작게 합성돼 있어 1 이면 기본 50%에서 효과음보다 10 dB 쯤 아래
 MUSIC = {"bgm_map": 1.0, "bgm_word_rain": 0.86, "bgm_whack": 0.86, "bgm_night_farm": 0.86, "bgm_day_field": 0.86,
-         "bgm_garden": 0.86}
+         "bgm_garden": 0.86, "bgm_crate": 0.86}
 
 ALL = tuple(SFX) + tuple(MUSIC)
 
@@ -86,6 +88,7 @@ _EVENTS = {
                   "hurt": "df_hurt", "boss_in": "df_boss", "stage": "df_stage", "surge": "df_surge", "dusk": "df_dusk",
                   "over": "over"},
     "garden": {"drop": "gd_drop", "danger": "gd_danger", "mole": "gd_mole", "wind": "gd_wind", "over": "over", "limit": "over"},
+    "crate": {"crate": "ct_crate", "mix": "ct_mix", "clock": "ct_clock", "tick": "ct_tick", "over": "over"},
 }
 
 

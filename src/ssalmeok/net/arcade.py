@@ -6,7 +6,7 @@
   status 는 done / rejected (rejected 는 순위에 안 오름). best·rank 는 이번 주 이 게임의 내 최고와 등수
   gems·cap_left 는 판 보석을 없앤 뒤(20261231000001_arcade_no_gems.sql, 이슈 #162) 늘 0 이라 읽지 않습니다. runs_today 는
   오늘 일일 퀘스트로 센 판 수(그 마이그레이션 전 서버에는 없음)
-  (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts 는 게임마다 칸이 다름 (COUNT_KEYS: 단어 소나기 words·letters·stage, 두더지 잡기 hits·taps·stage).
+  (판이 없으면 None, 순위 대상이 아니면 rank 만 None). 점수·횟수는 모두 0~10억 정수로 보냄. p_counts 는 게임마다 칸이 다름 (COUNT_KEYS: 두더지 잡기 hits·taps·stage, 딱 열 상자 crates 등).
 - arcade_board(p_game) -> {"week", "top": [{rank, nickname, score, at}] (50), "me": {best, rank} 또는 None,
   "last": {nickname, score} 또는 None, "last_podium": [{rank, nickname, score, gems}] (지난 주 1~3등), "ends_at"(이번 주 끝)}.
   끝난 주를 먼저 정산.
@@ -31,11 +31,12 @@ ARCADE_MESSAGES = {k: ADMIN_MESSAGES[k] for k in
 SCORE_MAX = 10 ** 9        # 서버 arcade_int 가 받는 가장 큰 값 (보내는 점수·횟수의 위쪽 한계)
 BOARD_MAX = 50              # 순위표에 보이는 줄 수 (서버와 같음)
 PODIUM_MAX = 3              # 주간 보상을 받는 등수 (1~3등)
-COUNT_KEYS = {"word_rain": ("words", "letters", "stage"), "whack": ("hits", "taps", "stage"),
+COUNT_KEYS = {"whack": ("hits", "taps", "stage"),
               "night_farm": ("wave", "kills", "elites", "bosses"),
               "day_field": ("alive", "kills", "elites", "bosses"),
-              "garden": ("drops", *(f"m{k}" for k in range(1, 12)))}
-# 게임마다 보내는 횟수 칸 (day_field·garden 은 core.arcade 의 그 게임 COUNT_KEYS 와 같음, 시험이 확인)
+              "garden": ("drops", *(f"m{k}" for k in range(1, 12))),
+              "crate": ("crates",)}
+# 게임마다 보내는 횟수 칸 (뺀 게임 word_rain 은 "words", "letters", "stage" 였음. day_field·garden·crate 는 core.arcade 의 그 게임 COUNT_KEYS 와 같음, 시험이 확인)
 STATUSES = ("done", "rejected")
 
 
