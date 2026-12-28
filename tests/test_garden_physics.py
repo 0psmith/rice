@@ -44,6 +44,44 @@ class SpaceTest(unittest.TestCase):
             for _, x, y, _, r, _ in sp.balls():     # 부딪힌 순간은 한 스텝에 움직인 만큼(약 4px)까지 겹칠 수 있음
                 self.assertGreaterEqual(((x - 130) ** 2 + (y - 240) ** 2) ** 0.5, 14 + r - (4 if i < 200 else 2))
 
+    def test_valley_floor(self):
+        """V자 바닥: 가장자리에 놓아도 가운데로 굴러가 floor() 가 말한 높이에 멎음"""
+        sp = Space(270, 330, valley=45)
+        self.assertEqual(Space(270, 330).floor(40, 20), 310)
+        self.assertAlmostEqual(sp.floor(0, 0), 285)
+        self.assertAlmostEqual(sp.floor(135, 0), 330)
+        self.assertLess(sp.floor(135, 20), 310)                 # 두 비탈에 걸쳐 바닥에는 안 닿음
+        sp.add(30, 100, 20, 0)
+        run(sp, 2400)                                           # 하나뿐이면 그릇 속 구슬처럼 한참 오감
+        [(_, x, y, _, r, _)] = sp.balls()
+        self.assertAlmostEqual(x, 135, delta=8)
+        self.assertAlmostEqual(y, sp.floor(x, r), delta=2)
+
+    def test_push_changes_side_force(self):
+        sp = Space(260, 330)
+        sp.add(130, 100, 10, 0)
+        sp.push(150)
+        run(sp, 30)
+        right = sp.balls()[0][1]
+        self.assertGreater(right, 130)
+        sp.push(-150)
+        run(sp, 90)
+        self.assertLess(sp.balls()[0][1], right)
+
+    def test_kick_lifts_only_near(self):
+        """튀기기: 그 자리에서 reach 안(작물 가장자리까지)만 위로, 가까울수록 세게, 옆으로 벌어짐"""
+        sp = Space(260, 330)
+        for x in (60, 100, 230):
+            sp.add(x, 320, 10, x)
+        run(sp, 60)
+        sp.kick(60, 60, 400)
+        run(sp, 10)
+        near, mid, far = sp.balls()
+        self.assertLess(near[2], mid[2])
+        self.assertLess(mid[2], 318)
+        self.assertGreater(mid[1], 100)
+        self.assertAlmostEqual(far[2], 320, delta=1)
+
     def test_same_kind_contact_reported_once(self):
         sp = Space(260, 330)
         a, b = sp.add(100, 310, 20, 3), sp.add(135, 310, 20, 3)

@@ -6,7 +6,8 @@
   한 프레임은 B.MAX_FRAME 까지만 셉니다(잠깐 멈췄던 프레임에 한꺼번에 쏟아지지 않게).
 - 마우스를 움직이면 놓을 자리(aim)가 따라오고 왼쪽 클릭으로 놓습니다. Esc 는 멈춤, 멈춘 뒤에는 이어 하기입니다. ←/→ 는 누르고 있는 동안 움직이고 스페이스로 놓습니다
   (꾹 눌러 생기는 반복은 놓기로 치지 않음). 멈춘 동안의 클릭은 이어 하기만 합니다.
-- 오늘의 텃밭은 시작할 때의 한국 날짜(서버 시각)로 정하고 판이 끝날 때까지 그대로입니다.
+- 오늘의 텃밭은 시작할 때의 한국 날짜(서버 시각)로 정하고 판이 끝날 때까지 그대로입니다. trial 이 있으면(디버그 창) 그 밭입니다.
+- 두더지가 칠 자리는 바닥의 들썩이는 흙과 남은 횟수로, 바람은 놓을 작물 옆 화살표와 남은 횟수로 보입니다.
 - 그림은 resources/arcade/garden/ (만든 방법 docs/garden-art/). 작물은 판정 원 그대로의 크기로 굽고, 굴러가면 무늬만 돌고 빛은 늘 왼쪽 위에서 옵니다(baked).
   배경·텃밭 틀·안내판은 스킨 색을 따르지 않고, 바뀔 때만 한 장(back)으로 그려 둡니다.
 - [크게] 는 밤의 농장·낮의 들판과 같은 설정(arcade_big)이고 마당을 두 배로 그립니다(글자는 다시 그려 또렷함, 규칙의 크기는 그대로).
@@ -20,7 +21,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPen, QPixmap,
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from ssalmeok.core.arcade import kst_day
-from ssalmeok.core.arcade.garden.today import today
+from ssalmeok.core.arcade.garden.today import Rule, today
 from ssalmeok.core.arcade.garden.world import DROP_GAP, World
 from ssalmeok.core.balance import garden as B
 from ssalmeok.net.policy import server_now
@@ -57,6 +58,11 @@ SHADE = "#2b1a10"               # 도트 외곽선·글자 테두리
 PAPER, PAPER_EDGE, INK, INK_SUB, INK_GOLD = "#f7e8c3", "#d9bd85", "#3f2817", "#7a5c3c", "#a04a12"      # 안내판
 SOIL, SOIL_DOT = "#ead6a6", "#dcc48c"               # 텃밭 안쪽 (작물이 잘 보이게 밝은 짚 색)
 WOOD, WOOD_LIGHT, WOOD_DARK = "#9a6236", "#bd8149", "#6d4123"
+DIRT, DIRT_EDGE = "#a5744a", "#7d5231"             # 골짜기 비탈, 두더지가 들썩이는 흙
+MOLE_SECONDS = 0.7              # 두더지가 올라와 있는 시간
+MOLE_UP = 46                    # 두더지가 올라오는 높이(px)
+MOUND_R = 24                    # 들썩이는 흙의 너비의 반
+WIND_SPEED = 130.0              # 바람 줄기가 흐르는 빠르기(px/초)
 
 ART = ("blueberry", "chestnut", "strawberry", "tangerine", "persimmon", "apple", "pear", "oriental_melon", "peach",
        "watermelon", "pumpkin")
@@ -71,6 +77,13 @@ def art(name):
     if name not in _SCENE:
         _SCENE[name] = QPixmap(resource_path(f"arcade/garden/{name}.png"))
     return _SCENE[name]
+
+
+def mole_art():
+    """두더지 (두더지 잡기의 그림을 같이 씀, 첫 칸)"""
+    if "mole" not in _SCENE:
+        _SCENE["mole"] = QPixmap(resource_path("arcade/whack/mole.png"))
+    return _SCENE["mole"]
 
 
 def forget_art():
@@ -274,6 +287,11 @@ class GardenField(QWidget):
                 n = (row * 7 + col * 13) % 5
                 p.fillRect(QRect(x0 + 3 + col + n, PLOT_Y + 5 + row + n % 3, 4 + n, 1), QColor(SOIL_DOT))
         p.fillRect(QRect(x0, h - 5, width, 5), QColor(SOIL_DOT))
+        if w.rule.values["valley"]:
+            for x in range(width):
+                top = PLOT_Y + round(w.space.floor(x + 0.5, 0))
+                p.fillRect(QRect(x0 + x, top, 1, h - top), QColor(DIRT))
+                p.fillRect(QRect(x0 + x, top, 1, 3), QColor(DIRT_EDGE))
         shade = QColor(SHADE)
         shade.setAlpha(40)
         p.fillRect(QRect(x0, 0, 3, h), shade)
@@ -346,8 +364,11 @@ class GardenField(QWidget):
             self.paint_line(p, x0, w)
             p.save()
             p.setClipRect(QRectF(x0, 0, w.width, PLOT_Y + B.H))
+            if w.wind:
+                self.paint_wind(p, x0, w)
             for _, x, y, angle, r, kind in w.balls():
                 draw_ball(p, x0 + x, PLOT_Y + y, r, kind, round(angle / math.tau * TURNS) % TURNS, k)
+            self.paint_mole(p, x0, w)
             p.restore()
             if w.state == "play":
                 self.paint_aim(p, x0, w)
@@ -366,14 +387,58 @@ class GardenField(QWidget):
 
     def paint_aim(self, p, x0, w):
         """놓을 작물과 옅은 안내선. 아직 놓을 수 없는 동안은 흐리게"""
-        x, r = x0 + w.clamp(self.view.aim), B.RADII[w.now]
+        x, r = w.clamp(self.view.aim), B.RADII[w.now]
         guide = QColor(WOOD_DARK)
         guide.setAlpha(90)
         p.setPen(QPen(guide, 2, Qt.DotLine))
-        p.drawLine(QPointF(x, PLOT_Y), QPointF(x, PLOT_Y + B.H))
+        p.drawLine(QPointF(x0 + x, PLOT_Y), QPointF(x0 + x, PLOT_Y + w.space.floor(x, 0)))
         p.setOpacity(1.0 if w.ready else 0.45)
-        draw_ball(p, x, PLOT_Y - r - DROP_GAP, r, w.now, 0, self.k)
+        draw_ball(p, x0 + x, PLOT_Y - r - DROP_GAP, r, w.now, 0, self.k)
         p.setOpacity(1.0)
+        if w.wind:
+            self.paint_arrow(p, x0, w)
+
+    def paint_arrow(self, p, x0, w):
+        """놓을 작물 옆에 지금 바람과 바뀔 때까지 남은 횟수. 바람이 부는 쪽에 두고, 벽에 막히면 반대쪽"""
+        x, far = w.clamp(self.view.aim), B.RADII[w.now] + 24
+        cx = x + w.wind * far if 20 <= x + w.wind * far <= w.width - 20 else x - w.wind * far
+        cx, cy = round(x0 + cx), PLOT_Y - 30
+        for color, grow in ((SHADE, 1), ("#ffffff", 0)):
+            p.fillRect(QRect(cx - 12 - grow, cy - 1 - grow, 24 + 2 * grow, 3 + 2 * grow), QColor(color))
+            for i in range(7):                                  # 화살촉: 끝에서 안으로 갈수록 두꺼움
+                p.fillRect(QRect(cx + w.wind * (12 - i) - grow, cy - i - grow, 1 + 2 * grow, 2 * i + 1 + 2 * grow), QColor(color))
+        self.outlined(p, QRectF(cx - 40, cy + 6, 80, 18), T.wind_text(w.wind_left), QColor("#ffd84a" if w.wind_left <= 1 else "#ffffff"), 11)
+
+    def paint_wind(self, p, x0, w):
+        """텃밭 안을 흐르는 바람 줄기 (작물 뒤)"""
+        line, span = QColor("#ffffff"), w.width + 80
+        line.setAlpha(150)
+        for i in range(9):
+            x = (i * 97 + self.view.gust * (1 + i % 3 * 0.25)) % span - 40
+            p.fillRect(QRectF(x0 + x, PLOT_Y + 18 + i * 34, 18 + i % 3 * 8, 2), line)
+
+    def paint_mole(self, p, x0, w):
+        """두더지가 칠 자리의 들썩이는 흙과 남은 횟수, 친 뒤 잠깐 올라온 두더지 (작물 앞: 쌓여도 보이게)"""
+        base = PLOT_Y + B.H
+        if w.mole is not None:
+            left = w.mole_left
+            tall = 20 - 3 * left + round(2 * math.sin(w.time * (24 - 5 * left)))
+            for dx in range(-MOUND_R, MOUND_R):
+                h = round(tall * (1 - ((dx + 0.5) / MOUND_R) ** 2))
+                p.fillRect(QRectF(round(x0 + w.mole) + dx, base - h, 1, h), QColor(DIRT))
+                p.fillRect(QRectF(round(x0 + w.mole) + dx, base - h, 1, min(h, 2)), QColor(DIRT_EDGE))
+            self.outlined(p, QRectF(x0 + w.mole - 40, base - tall - 20, 80, 18), T.mole_text(left),
+                          QColor("#ffd84a" if left <= 1 else "#ffffff"), 11)
+        if self.view.popped:
+            x, age = self.view.popped
+            up = min(1.0, age / 0.06, (MOLE_SECONDS - age) / 0.15)
+            p.drawPixmap(QRectF(round(x0 + x) - 32, base - round(MOLE_UP * up), 64, 64), mole_art(), QRectF(0, 0, 32, 32))
+            for i in range(-4, 5):                              # 튀는 흙: 가운데일수록 높이
+                fly = (330 - 36 * abs(i)) * age - 450 * age * age
+                if fly > 0:
+                    size = 3 + i % 3
+                    p.fillRect(QRectF(round(x0 + x + i * (7 + 70 * age)), base - round(fly), size, size),
+                               QColor(DIRT_EDGE if i % 2 else DIRT))
 
     def paint_fx(self, p, x0):
         for x, y, r, text, chain, age in self.view.fx:
@@ -441,6 +506,9 @@ class GardenView(QWidget):
         self.aim = B.W / 2          # 놓을 자리 (텃밭 안 x)
         self.held = set()           # 눌려 있는 ←/→
         self.fx = []                # 합쳐진 자리의 효과 [(x, y, 반지름, 점수 글, 연쇄 글, 지난 초)]
+        self.trial = None           # 디버그 창에서 고른 밭 id (창이 start 전에 넣음, 보통은 None: 오늘의 밭)
+        self.popped = None          # 올라온 두더지 (x, 지난 초)
+        self.gust = 0.0             # 바람 줄기가 흐른 거리
         self.big = False
         self.to_bake = []           # 아직 미리 굽지 않은 (종류, 각도 번호)
         self.resumed = None         # 마당을 눌러 이어 한 때
@@ -533,11 +601,13 @@ class GardenView(QWidget):
     # ----- 판 -----
     def start(self):
         self.set_big(self.ctl.switch(BIG_KEY) and self.can_big())
-        self.world = World(today(self.today()), self.rng)
+        rule = today(self.today())
+        self.world = World(Rule(rule.day, self.trial) if self.trial else rule, self.rng)
         self.to_bake = [(kind, turn) for kind in reversed(range(len(ART))) for turn in reversed(range(TURNS))]     # 뒤에서 꺼내 작은 것부터
         self.aim = self.world.width / 2
         self.held.clear()
         self.fx = []
+        self.popped = None
         self.end_t = self.acc = 0.0
         self.resumed = None
         self.paused = False
@@ -596,6 +666,10 @@ class GardenView(QWidget):
         dt = max(0.0, min(B.MAX_FRAME, dt))
         w = self.world
         self.fx = [(*f[:5], f[5] + dt) for f in self.fx if f[5] + dt < POP_SECONDS]
+        if self.popped:
+            x, age = self.popped
+            self.popped = (x, age + dt) if age + dt < MOLE_SECONDS else None
+        self.gust += w.wind * WIND_SPEED * dt
         if w.state != "play":
             self.end_t += dt
             self.field.update()
@@ -619,6 +693,8 @@ class GardenView(QWidget):
                 _, kind, x, y, points, chain = ev
                 r = B.RADII[-1 if kind is None else kind]
                 self.fx.append((x, y, r, f"+{points:,}", T.chain_text(chain), 0.0))
+            elif ev[0] == "mole":
+                self.popped = (ev[1], 0.0)
             elif ev[0] in ("over", "limit"):
                 self.held.clear()
         sound.events(self, "garden", events)

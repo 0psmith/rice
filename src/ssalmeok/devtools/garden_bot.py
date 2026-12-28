@@ -13,11 +13,12 @@ PACE = 0.1              # 놓을 수 있게 된 뒤 더 기다리는 시간(초)
 
 
 class Strain:
-    """Bot.play 의 on_step 으로 넘겨 0.5초마다 물리가 무리하는지 잼: 멎은 작물끼리 가장 깊은 겹침(px), 벽 밖으로 나간 횟수, 가장 많은 작물 수"""
+    """Bot.play 의 on_step 으로 넘겨 0.5초마다 물리가 무리하는지 잼: 멎은 작물끼리 가장 깊은 겹침(px), 벽 밖에 두 번 이어서 있던 횟수
+    (떨어진 작물이 닿는 순간 한 스텝만 깊이 들어갔다 나오는 것은 뚫은 것이 아님), 가장 많은 작물 수"""
 
     def __init__(self):
         self.deep, self.out, self.most = 0.0, 0, 0
-        self._n, self._last = 0, {}
+        self._n, self._last, self._gone = 0, {}, set()
 
     def __call__(self, w):
         self._n += 1
@@ -29,7 +30,10 @@ class Strain:
         for i, a in enumerate(still):
             for b in still[i + 1:]:
                 self.deep = max(self.deep, a[4] + b[4] - math.dist(a[1:3], b[1:3]))
-        self.out += sum(not (b[4] - 5 <= b[1] <= w.width - b[4] + 5 and b[2] <= B.H - b[4] + 5) for b in balls)
+        gone = {b[0] for b in balls
+                if not (b[4] - 5 <= b[1] <= w.width - b[4] + 5 and b[2] <= w.space.floor(b[1], b[4]) + 5)}
+        self.out += len(gone & self._gone)
+        self._gone = gone
         self._last = {b[0]: b[1:3] for b in balls}
 
 
@@ -59,7 +63,7 @@ class Bot:
         balls, best = w.balls(), None
         for i in range(SPOTS):
             x = r + (w.width - 2 * r) * i / (SPOTS - 1)
-            y, on = B.H - r, None                       # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
+            y, on = w.space.floor(x, r), None           # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
             for _, bx, by, _, br, bk in balls:
                 dx, reach = abs(bx - x), br + r
                 if dx < reach:

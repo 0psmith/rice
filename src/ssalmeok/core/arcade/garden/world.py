@@ -4,6 +4,8 @@
 - ("drop", 종류)                                    작물을 놓음
 - ("merge", 새 종류 또는 None, x, y, 점수, 연쇄 수)    둘이 합쳐짐 (None 은 호박 둘이 사라진 것)
 - ("danger",)                                       넘침 선에 걸친 작물이 생김 (없다가 생길 때 한 번)
+- ("soon", x) / ("mole", x)                         두더지가 칠 자리가 정해짐 / 두더지가 침
+- ("wind", 방향)                                    바람이 바뀜 (1 오른쪽, -1 왼쪽)
 - ("over",) / ("limit",)                            넘쳐서 끝 / 시간 상한으로 끝
 
 넘침은 작물마다 따로 잽니다: 생긴 지 GRACE 초가 지난 작물의 위 끝이 선(y = 0)보다 OVER_SECONDS 초 이어서 위에 있으면 끝."""
@@ -23,7 +25,8 @@ class World:
         v = rule.values
         self.width = v["width"]
         self.weights = v["weights"]
-        self.space = Space(self.width, B.H, gx=v["gx"], friction=v["friction"], elasticity=v["elasticity"], peg=v["peg"])
+        self.space = Space(self.width, B.H, gx=v["gx"], friction=v["friction"], elasticity=v["elasticity"], peg=v["peg"],
+                           valley=v["valley"])
         self.time = 0.0
         self.score = 0
         self.drops = 0
@@ -31,12 +34,20 @@ class World:
         self.state = "play"
         self.danger = 0.0                       # 가장 오래 걸친 작물이 끝까지 간 비율 (0 ~ 1)
         self.now, self.next = self.draw(), self.draw()
+        self.mole = None                        # 두더지가 칠 자리 x (알린 때부터 칠 때까지)
+        self.wind = 0                           # 지금 바람 (1 오른쪽, -1 왼쪽, 0 없음)
+        self._mole_at = None                    # 두더지가 칠 때
+        self._calm = 0.0                        # 이때까지는 넘침을 세지 않음
+        self._turning = False                   # 다음을 놓을 수 있게 되면 바람이 바뀜
         self._wait = 0.0                        # 다음을 놓을 수 있을 때까지 남은 초
         self._born = {}                         # 번호 -> 생긴 때
         self._chain = {}                        # 합쳐서 생긴 작물 번호 -> 몇 번째 연쇄로 생겼는지
         self._over = {}                         # 번호 -> 넘침 선에 이어서 걸친 초
         self._steps = 0
         self._events = []
+        if v["wind"]:
+            self.wind = 1
+            self.space.push(v["wind"])
 
     # ----- 놓기 -----
     def draw(self):
@@ -63,7 +74,27 @@ class World:
         self.drops += 1
         self._wait = B.COOLDOWN
         self._events.append(("drop", kind))
+        if self.rule.values["mole"]:
+            if self.mole_left == B.MOLE_WARN:
+                self.mole = self.rng.uniform(B.MOLE_EDGE, self.width - B.MOLE_EDGE)
+                self._events.append(("soon", self.mole))
+            elif self.mole_left == 0:
+                self._mole_at = self.time + B.MOLE_DELAY
+                self._wait = B.MOLE_WAIT
+        if self.wind and self.drops % B.WIND_EVERY == 0:
+            self._turning = True
+            self._wait = B.WIND_WAIT
         return True
+
+    @property
+    def mole_left(self):
+        """두더지가 칠 때까지 더 놓을 수 (0 이면 곧 침)"""
+        return -self.drops % B.MOLE_EVERY
+
+    @property
+    def wind_left(self):
+        """바람이 바뀔 때까지 더 놓을 수 (0 이면 곧 바뀜)"""
+        return 0 if self._turning else B.WIND_EVERY - self.drops % B.WIND_EVERY
 
     def put(self, kind, x, y):
         """작물 하나를 그 자리에 둠 (놓기·합치기가 씀). 번호를 돌려줌"""
@@ -86,6 +117,10 @@ class World:
             return []
         self.time += B.STEP
         self._wait = max(0.0, self._wait - B.STEP)
+        if self._turning and self.ready:
+            self._turn_wind()
+        if self._mole_at is not None and self.time >= self._mole_at:
+            self._hit()
         pairs = self.space.step()
         if pairs:
             self._merge(pairs)
@@ -96,6 +131,20 @@ class World:
             self._finish("limit")
         out, self._events = self._events, []
         return out
+
+    def _turn_wind(self):
+        self._turning = False
+        self.wind = -self.wind
+        self.space.push(self.rule.values["wind"] * self.wind)
+        self._events.append(("wind", self.wind))
+
+    def _hit(self):
+        """두더지가 침. 튀어 오른 작물 때문에 끝나지 않게 잠깐 넘침을 세지 않음"""
+        self.space.kick(self.mole, B.MOLE_REACH, B.MOLE_KICK)
+        self._events.append(("mole", self.mole))
+        self._calm = self.time + B.MOLE_CALM
+        self._over, self.danger = {}, 0.0
+        self.mole = self._mole_at = None
 
     def _merge(self, pairs):
         at = {b[0]: b for b in self.space.balls()}
@@ -111,7 +160,7 @@ class World:
             x, y, new = (ax + bx) / 2, (ay + by) / 2, None
             if kind + 1 < len(B.CROPS):
                 new, r = kind + 1, B.RADII[kind + 1]
-                x, y = min(max(x, r), self.width - r), min(y, B.H - r)
+                x, y = min(max(x, r), self.width - r), min(y, self.space.floor(x, r))
                 self._chain[self.put(new, x, y)] = chain
             self.score += B.POINTS[kind]
             self.merges[kind] += 1
@@ -123,7 +172,7 @@ class World:
 
     def _watch_line(self):
         before, over = self.danger, {}
-        for no, _, y, _, r, _ in self.space.balls():
+        for no, _, y, _, r, _ in self.space.balls() if self.time >= self._calm else ():
             if y - r < 0 and self.time - self._born[no] > B.GRACE:
                 over[no] = self._over.get(no, 0.0) + B.STEP * WATCH_EVERY
         self._over = over

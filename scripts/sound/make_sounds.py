@@ -221,6 +221,15 @@ def sfx(sid):
         for i in range(2):
             tone(b, i * 0.16, 0.12, 370, 340, kind="tri", vol=0.6, decay=0.09)
         return b, 0.42
+    if sid == "gd_mole":                                    # 바닥을 '쿵': 낮게 떨어지는 음과 흙 튀는 소리
+        b = blank(0.5)
+        tone(b, 0, 0.42, 130, 44, kind="sine", vol=0.9, decay=0.13)
+        noise(b, 0, 0.2, vol=0.5, decay=0.05, rng=r, lowpass=0.25)
+        return b, 0.68
+    if sid == "gd_wind":                                    # 휘잉: 부풀었다 잦아드는 낮은 바람
+        b = blank(0.7)
+        noise(b, 0, 0.7, vol=0.8, decay=0.22, rng=r, lowpass=0.12, attack=0.22)
+        return b, 0.34
     raise KeyError(sid)
 
 
