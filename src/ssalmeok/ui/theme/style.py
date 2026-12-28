@@ -275,6 +275,7 @@ QPushButton#tab {{ background: transparent; color: {c['SUB']}; border: none; bor
 QPushButton#tab:hover {{ color: {c['TEXT']}; }}
 QPushButton#tab:disabled {{ color: {c['LINE']}; }}
 QPushButton#tab:checked {{ background: {c['HOT']}; color: {c['ON_HOT']}; {F(10, 'bold')} }}
+QPushButton#tab[badge="true"] {{ text-align: left; }}
 QPushButton#xbtn {{ background: transparent; color: {c['SUB']}; border: none; border-radius: 6px; padding: 2px 8px; }}
 QPushButton#xbtn:hover {{ color: {c['TEXT']}; background: {c['PANEL']}; }}
 QPushButton#docktab {{ background: transparent; color: {c['SUB']}; border: 1px solid {c['LINE']}; border-radius: 6px; padding: 3px 10px; }}

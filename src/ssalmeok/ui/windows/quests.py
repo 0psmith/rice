@@ -1,5 +1,6 @@
 """쌀먹 Qt - 퀘스트 창 (QuestWindow, 대메뉴 '도전과제'). 일일 퀘스트·도전과제의 진행도와 [수령] (이슈 #160·#161).
 - 탭: 일일 / 주간(준비 중) / 도전과제 (ui/theme/consts.py 의 QUEST_TABS, 번호는 QUEST_TABS.index(...)).
+  지금 받을 수 있는 줄 수가 탭 안에 숫자 뱃지로 보임 (이슈 #324, 0이면 없음. 로그인 전·같이 치는 기기에서는 없음).
 - 줄: '로그인하기 (0/1)'  [수령] 보석 1개 / '동물 모으기(2) (10/20)' [수령] 보석 5개. 받았으면 '받음', 도전과제를 끝까지 받았으면 '완료'.
   다 하지 않은 줄의 [수령]은 흐리게 막힘. 맨 위 고정 줄에 상태 글('받는 중…'·받은 결과)과 [모두 받기](그 탭의 것만,
   받을 것이 없거나 받는 중이면 흐리게)가 늘 같은 자리에 있어 받는 동안 줄이 흔들리지 않음 (이슈 #200).
@@ -16,6 +17,7 @@ from ssalmeok.ui.main.animals import AnimalStills
 from ssalmeok.ui.theme.consts import COLL_BOX, COLL_COLS, COLL_IMG, QUEST_LIST_H, QUEST_TABS
 from ssalmeok.ui.theme.style import skin_colors
 from ssalmeok.ui.widgets.common import ClickCard, MoneyBox, button, clear, label, set_tip
+from ssalmeok.ui.widgets.count_badge import CountBadge
 from ssalmeok.ui.widgets.popup import PopupWindow, modal_active
 from ssalmeok.ui.widgets.rows import RowsMixin
 from ssalmeok.ui.widgets.spinner import ThumbSlot
@@ -43,6 +45,8 @@ class QuestWindow(RowsMixin, PopupWindow):
         self.gem_box = MoneyBox("gem", "gem")
         self.add_head_widget(self.gem_box)
         self.tab_btns = self.make_tabs(QUEST_TABS, self.select_tab)
+        self.badges = [CountBadge(b) for b in self.tab_btns]
+        self.counts = None                          # 탭마다 받을 수 있는 수 (view 가 채움)
         self.scroll = self.make_scroll(QUEST_LIST_H)
         self.outer.addWidget(self.scroll)
         self.style_tabs()
@@ -60,6 +64,13 @@ class QuestWindow(RowsMixin, PopupWindow):
     def style_tabs(self):
         for i, b in enumerate(self.tab_btns):
             b.setChecked(i == self.tab)
+        self._badged = None                         # 고른 탭은 굵은 글씨라 뱃지 폭을 다시 잼
+
+    def sync_badges(self):
+        if self.counts != self._badged:
+            self._badged = self.counts
+            for badge, n in zip(self.badges, self.counts):
+                badge.set_count(n)
 
     def select_tab(self, i):
         if i != self.tab:
@@ -95,6 +106,7 @@ class QuestWindow(RowsMixin, PopupWindow):
         else:
             note = ""
         daily, ach = q.lines()
+        self.counts = V.tab_counts(daily, ach, q.helping())
         rows = () if self.tab == WEEKLY_TAB else tuple(daily if self.tab == DAILY_TAB else ach)
         sets = {}
         for line in q.cfg.get("sets", []) if self.tab == ACH_TAB else []:
@@ -111,6 +123,7 @@ class QuestWindow(RowsMixin, PopupWindow):
             return
         self.take_pending()
         view = self.view()
+        self.sync_badges()
         self.gem_box.set_amount(self.game.gems)
         if view == getattr(self, "_shown", None):
             return
