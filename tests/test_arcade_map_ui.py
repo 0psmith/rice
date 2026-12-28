@@ -48,7 +48,8 @@ class PickTest(MapCase):
         self.assertEqual(len(self.map.spots), 5)
         self.assertEqual(self.map.spot(2).gid, "crate")
         self.assertEqual(self.map.spot(0).gid, "day_field")
-        self.assertEqual(self.map.spot(1).gid, "garden")
+        self.assertEqual(self.map.spot(1).gid, "night_farm")              # 뒷줄: 낮의 들판 · 밤의 농장 (이슈 #322)
+        self.assertEqual(self.map.spot(4).gid, "garden")
 
     def test_click_cabinet_picks_and_again_unpicks(self):
         got = []
