@@ -8,7 +8,7 @@ import unittest
 
 from ssalmeok.core.arcade.crate import check
 from ssalmeok.core.arcade.crate.today import Rule, today
-from ssalmeok.core.arcade.crate.world import SIZE, Crop, World, moves
+from ssalmeok.core.arcade.crate.world import SIZE, Crop, World, missed, moves
 from ssalmeok.core.balance import crate as B
 from ssalmeok.devtools import crate_bot
 
@@ -206,6 +206,21 @@ class CheckTest(unittest.TestCase):
             counts = "null" if r["counts"] is None else f"'{json.dumps(r['counts'])}'"
             want = "null" if r["want"] is None else f"'{r['want']}'"
             self.assertIn(f"private.arcade_check_crate({score}, {counts}, {r['seconds']}, '{json.dumps(r['cfg'])}'), {want}, '{r['name']}')", sql)
+
+    def test_missed_places(self):
+        """끝나고 보여 줄 곳: 모두 거둘 수 있는 네모, 겹치지 않음, 수를 넘지 않음, 작은 것부터"""
+        for rid in B.RULE_IDS:
+            for seed in range(6):
+                w = World(Rule("2027-01-04", rid), random.Random(seed))
+                w.step(B.INTRO)
+                got = missed(w.cells, 5, random.Random(seed))
+                self.assertEqual(len(got), 5, rid)
+                self.assertTrue(all(w.ok(r) for r in got), rid)
+                cells = [i for r in got for i in range(SIZE) if r[0] <= i % B.COLS <= r[2] and r[1] <= i // B.COLS <= r[3]]
+                self.assertEqual(len(cells), len(set(cells)), rid)
+                area = [(r[2] - r[0] + 1) * (r[3] - r[1] + 1) for r in got]
+                self.assertEqual(area, sorted(area))
+        self.assertEqual(missed([None] * SIZE, 5, random.Random(1)), [])
 
     def test_longest_game(self):
         """서버 식에 적은 132초 = 시계를 다 거둔 가장 긴 판"""

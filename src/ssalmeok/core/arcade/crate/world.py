@@ -62,6 +62,26 @@ def moves(cells):
                         yield n, (x0, y0, x1, y1)
 
 
+def missed(cells, limit, rng):
+    """끝난 판에서 묶을 수 있었던 네모를 겹치지 않게 limit 개까지, 작은 것부터. 크기가 같으면 무작위(한쪽에 몰리지 않게).
+    서로 맞닿지 않는 것을 먼저 고르고(붙으면 한 덩어리로 보임), 모자랄 때만 맞닿은 것도 고름"""
+    found = [rect for _, rect in moves(cells)]
+    rng.shuffle(found)
+    found.sort(key=_area)
+    out = []
+    for gap in (1, 0):
+        for r in found:
+            if len(out) >= limit:
+                break
+            if all(r[2] + gap < o[0] or o[2] + gap < r[0] or r[3] + gap < o[1] or o[3] + gap < r[1] for o in out):
+                out.append(r)
+    return sorted(out, key=_area)
+
+
+def _area(r):
+    return (r[2] - r[0] + 1) * (r[3] - r[1] + 1)
+
+
 class World:
     def __init__(self, rule, rng):
         self.rule, self.rng = rule, rng

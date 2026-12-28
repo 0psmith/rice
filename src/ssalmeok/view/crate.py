@@ -24,6 +24,10 @@ MIX_WAIT, MIX_FLY = 0.22, 0.6       # 섞기: 떨며 기다림, 새 자리로 �
 PILE_MAX = 28               # 끝에 쌓는 상자 수의 상한
 PILE_WAIT, PILE_GAP, PILE_FALL = 0.55, 0.045, 0.3
 END_HOLD = 1.6              # 다 쌓은 뒤 결과로 넘어갈 때까지
+MISSED_TEXT = "아! 여기도 10이었네"
+MISSED_MAX = 5              # 끝나고 보여 줄, 10을 만들 수 있었던 곳의 수
+MISSED_WAIT, MISSED_GAP, MISSED_HOLD = 0.45, 0.24, 1.7      # 첫 곳이 보일 때까지, 한 곳씩 늦어지는 시간, 다 보인 뒤 머무는 시간
+MISSED_SKIP = 0.5           # 다 보인 뒤 이만큼 지나면 눌러서 넘길 수 있음 (끝나는 순간의 드래그로 넘어가지 않게)
 
 
 def rule_line(rule):
@@ -162,6 +166,16 @@ def pile(crates):
         left -= n
         row += 1
     return out
+
+
+def missed_at(i):
+    """놓친 곳 i 번째가 나타나는 때 (시간이 끝난 뒤)"""
+    return MISSED_WAIT + i * MISSED_GAP
+
+
+def missed_seconds(n):
+    """놓친 곳 n 군데를 보여 주는 시간. 없으면 0"""
+    return missed_at(n - 1) + MISSED_HOLD if n else 0.0
 
 
 def end_seconds(crates):
