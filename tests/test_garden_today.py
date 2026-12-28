@@ -24,11 +24,18 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(list(B.RADII), sorted(set(B.RADII)))
 
     def test_rules_are_complete(self):
-        self.assertEqual(tuple(B.RULES), B.RULE_IDS)
+        self.assertEqual(tuple(B.RULES), B.RULE_IDS + B.NEW_IDS)
         for rid, r in B.RULES.items():
-            self.assertEqual(set(r), {"name", "desc", "gx", "friction", "elasticity", "weights", "width", "peg"}, rid)
+            self.assertEqual(set(r), {"name", "desc", "gx", "friction", "elasticity", "weights", "width", "peg",
+                                      "mole", "wind", "twin", "valley"}, rid)
             self.assertEqual(len(r["weights"]), B.DROP_KINDS, rid)
             self.assertGreater(r["width"], 2 * B.RADII[-1], rid)        # 호박도 들어가는 폭
+            self.assertLessEqual(r["width"], 270, rid)                  # 더 넓으면 왼쪽 나무 틀이 화면 밖으로 나감
+
+    def test_new_fields_not_dated_yet(self):
+        """새 밭은 아직 날짜에 나오지 않음 (디버그 창에서만 고름)"""
+        self.assertEqual(B.NEW_IDS, ("mole", "wind", "twin", "valley"))
+        self.assertFalse({today(d).id for d in days("2026-12-23", 800)} & set(B.NEW_IDS))
 
 
 class TodayTest(unittest.TestCase):

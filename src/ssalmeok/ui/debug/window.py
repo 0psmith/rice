@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QStackedWidget, QVBoxLay
 import ssalmeok.storage.save as store
 from ssalmeok.core import animals
 from ssalmeok.core.balance.boosts import BOOSTS
+from ssalmeok.core.balance.garden import NEW_IDS as GARDEN_NEW, RULES as GARDEN
 from ssalmeok.core.balance.levels import level_of
 from ssalmeok.core.fmt import fmt
 from ssalmeok.devtools.pets import json_path
@@ -76,6 +77,7 @@ class GameTab(QWidget):
         row("매크로", [("매크로 경고 보기", self.toggle_macro)])
         row("창", [("가짜 업데이트 창", self.fake_update), ("지금 저장", self.save_now)])
         row("오락실", [("낮의 들판 시험", self.day_field)])
+        row("또르르 텃밭 새 밭 (순위에 안 들어감)", [(GARDEN[rid]["name"], lambda rid=rid: self.garden(rid)) for rid in GARDEN_NEW])
         lay.addSpacing(4)
         self.msg = label("", "lgold")
         lay.addWidget(self.msg)
@@ -119,6 +121,13 @@ class GameTab(QWidget):
         win.open_arcade()
         win.arcade_win.play("day_field")
         return "오락실 창에서 낮의 들판을 열었어요 (F5 +1분 · F6 레벨업 · F7 큰 상자)"
+
+    def garden(self, rule_id):
+        """'또르르 텃밭'을 고른 밭으로 오락실 창에서 바로 엶 (서버 판을 열지 않아 점수·순위에 안 들어감)"""
+        win = self.dw.win
+        win.open_arcade()
+        win.arcade_win.play_trial(rule_id)
+        return f"오락실 창에서 {GARDEN[rule_id]['name']}을 열었어요"
 
 
 class InfoTab(QWidget):

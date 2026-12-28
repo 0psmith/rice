@@ -10,7 +10,7 @@ from test_window import APP
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt  # noqa: E402
 from PySide6.QtGui import QImage, QKeyEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QLabel  # noqa: E402
+from PySide6.QtWidgets import QLabel, QPushButton  # noqa: E402
 
 from ssalmeok.core.arcade.garden import COUNT_KEYS, check  # noqa: E402
 from ssalmeok.core.balance import garden as B  # noqa: E402
@@ -72,7 +72,7 @@ class PlayTest(GardenUICase):
         QTest.mouseClick(v.field, Qt.LeftButton, pos=self.at(v, 70))
         self.assertEqual(v.world.drops, 1)
         (_, x, _, _, _, k), = v.world.balls()
-        self.assertEqual((round(x), k), (70, kind))
+        self.assertEqual((round(x), (k,)), (70, kind))
 
     def test_right_click_does_nothing(self):
         _, _, v = self.started()
@@ -82,7 +82,7 @@ class PlayTest(GardenUICase):
     def test_mouse_outside_plot_is_clamped(self):
         """텃밭 밖(오른쪽 칸)에서 눌러도 밭 안 끝에 놓임"""
         _, _, v = self.started()
-        r = B.RADII[v.world.now]
+        r = B.RADII[v.world.now[0]]
         QTest.mouseClick(v.field, Qt.LeftButton, pos=QPoint(G.FIELD_W - 4, 200))
         self.assertAlmostEqual(v.world.balls()[0][1], B.W - r, delta=0.01)
 
@@ -105,7 +105,7 @@ class PlayTest(GardenUICase):
         _, _, v = self.started()
         self.key(v, QEvent.KeyPress, Qt.Key_Right)
         self.run_for(v, 3)
-        self.assertEqual(v.aim, B.W - B.RADII[v.world.now])
+        self.assertEqual(v.aim, B.W - B.RADII[v.world.now[0]])
 
     def test_held_space_drops_once(self):
         _, _, v = self.started()
@@ -131,10 +131,10 @@ class PlayTest(GardenUICase):
     def test_guide_follows_still_mouse_when_crop_shrinks(self):
         """벽 옆에 마우스를 둔 채 큰 것 다음에 작은 것이 나와도 안내선·스페이스·클릭이 모두 같은 자리"""
         _, _, v = self.started()
-        v.world.now, v.world.next = 4, 0            # 감 다음 블루베리
+        v.world.now, v.world.next = (4,), (0,)            # 감 다음 블루베리
         QTest.mouseMove(v.field, self.at(v, 3))
         v.on_press(3)
-        self.assertEqual(v.world.now, 0)
+        self.assertEqual(v.world.now, (0,))
         self.assertEqual(v.world.clamp(v.aim), B.RADII[0])
         self.run_for(v, 1.0)
         self.key(v, QEvent.KeyPress, Qt.Key_Space)
@@ -213,6 +213,105 @@ class PlayTest(GardenUICase):
             self.run_for(v, 1.0)
             self.shot(aw, f"garden_{rid}")
             self.assertFalse(v.field.grab().isNull())
+
+
+class TrialTest(GardenUICase):
+    """디버그 창에서 고른 밭을 해 보기 (아직 날짜에 나오지 않는 새 밭, 이슈 #317)"""
+
+    def trial(self, rid):
+        win, aw, v = self.started()
+        win.debug = True
+        aw.arcade.begin.reset_mock()
+        aw.play_trial(rid)
+        v.timer.stop()
+        return win, aw, v
+
+    def test_only_in_debug(self):
+        """디버그 모드가 아니면 밭을 고를 수 없음 (순위가 공평하지 않음)"""
+        win, aw, v = self.started()
+        w = v.world
+        aw.play_trial("mole")
+        self.assertIs(v.world, w)
+        aw.play(GID, trial="mole")
+        v.timer.stop()
+        self.assertEqual((v.world.rule.id, v.trial), ("plain", None))
+
+    def test_trial_is_not_ranked(self):
+        """순위 판 도중에 골라도 그 판은 버리고, 시험 판은 서버 판을 열지 않으며 끝도 서버에 보내지 않음"""
+        win, aw, v = self.started(best=10)
+        aw.arcade.run = {"game": GID, "id": 77, "pending": False, "end": None}       # 하던 순위 판의 서버 번호
+        win.debug = True
+        aw.arcade.begin.reset_mock()
+        got = []
+        aw.arcade.finished.connect(got.append)
+        aw.play_trial("mole")
+        v.timer.stop()
+        self.assertEqual(v.world.rule.id, "mole")
+        self.assertIsNone(aw.arcade.run)
+        self.assertIsNone(v.best_score)
+        v.world.score = 999
+        v.finish()
+        aw.arcade.begin.assert_not_called()
+        [res] = got
+        self.assertIn(res["mode"], ("local", "offline"))
+        self.assertEqual(aw.best[GID], 10)
+
+    def test_again_keeps_trial_and_map_leaves_it(self):
+        _, aw, v = self.trial("twin")
+        v.finish()
+        [b] = [b for b in aw.result_box.findChildren(QPushButton) if b.text() == "다시"]
+        b.click()
+        v.timer.stop()
+        self.assertEqual(v.world.rule.id, "twin")
+        aw.arcade.begin.assert_not_called()
+        aw.play(GID, rng=random.Random(1))                  # 맵에서 다시 시작하면 오늘의 밭으로 순위 판
+        v.timer.stop()
+        self.assertEqual(v.world.rule.id, "plain")
+        aw.arcade.begin.assert_called_once_with(GID)
+
+    def test_debug_window_buttons(self):
+        win = self.window()
+        win.debug = True
+        win.open_debug()
+        APP.processEvents()
+        buttons = {b.text(): b for b in win.debug_win.findChildren(QPushButton)}
+        for rid in B.NEW_IDS:
+            buttons[B.RULES[rid]["name"]].click()
+            APP.processEvents()
+            v = win.arcade_win.view
+            v.timer.stop()
+            self.assertEqual(v.world.rule.id, rid)
+
+    def test_new_fields_paint(self):
+        """새 밭 넷이 특별한 순간까지 그려지고, 텃밭 틀이 화면과 안내판 사이에 들어감"""
+        for rid in B.NEW_IDS:
+            _, aw, v = self.trial(rid)
+            w = v.world
+            self.assertGreaterEqual(v.field.left() - G.WALL, 0, rid)
+            self.assertLess(v.field.left() + w.width + G.WALL, G.SIDE_X, rid)
+            rng = random.Random(2)
+            for _ in range(9):
+                while not w.ready:
+                    v.advance(0.05)
+                v.aim = rng.uniform(0, w.width)
+                v.drop()
+            self.run_for(v, 1.3)
+            v.aim = 60
+            self.shot(aw, f"garden_{rid}")
+            self.assertFalse(v.field.grab().isNull())
+            v.drop()
+            self.run_for(v, 0.65)
+            self.shot(aw, f"garden_{rid}_after")
+            self.assertFalse(v.field.grab().isNull())
+            v.pause()
+            self.assertFalse(v.field.grab().isNull())
+
+    def test_mole_shows_then_hides(self):
+        _, _, v = self.trial("mole")
+        v.take([("mole", 100.0)])
+        self.assertEqual(v.popped, (100.0, 0.0))
+        self.run_for(v, G.MOLE_SECONDS + 0.1)
+        self.assertIsNone(v.popped)
 
 
 class SizeTest(GardenUICase):
@@ -388,6 +487,8 @@ class EndTest(GardenUICase):
 class TextTest(GardenUICase):
     def test_texts(self):
         self.assertEqual(T.chain_text(1), "")
+        self.assertEqual([T.mole_text(n) for n in (3, 1, 0)], ["3번 뒤", "1번 뒤", "쿵!"])
+        self.assertEqual([T.wind_text(n) for n in (5, 1, 0)], ["5번 뒤", "1번 뒤", "곧 바뀜"])
         self.assertEqual(T.chain_text(2), "연쇄 2!")
         self.assertEqual(T.best_line(100, None), "")
         self.assertEqual(T.best_line(100, 5100), "최고 5,100")
@@ -412,9 +513,10 @@ class TextTest(GardenUICase):
             aw.show_list()
             APP.processEvents()
             size = aw.size()
-            for i in range(7):
-                self.day = f"2027-01-{4 + i:02d}"
-                aw.play(GID, rng=random.Random(1))
+            win.debug = True
+            for i in range(7 + len(B.NEW_IDS)):
+                self.day = f"2027-01-{4 + i % 7:02d}"
+                aw.play(GID, rng=random.Random(1), trial=B.NEW_IDS[i - 7] if i >= 7 else None)
                 v.timer.stop()
                 v.world.score = 999_999 if i % 2 else 888_888
                 v.update_labels()

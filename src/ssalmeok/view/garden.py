@@ -20,6 +20,16 @@ def best_line(score, best):
     return NEW_BEST if score > best else f"최고 {best:,}"
 
 
+def mole_text(left):
+    """두더지가 칠 자리 위의 글자. left: 칠 때까지 더 놓을 수"""
+    return f"{left}번 뒤" if left else "쿵!"
+
+
+def wind_text(left):
+    """바람 화살표 옆의 글자: 바뀔 때까지 더 놓을 수"""
+    return f"{left}번 뒤" if left else "곧 바뀜"
+
+
 def chain_text(n):
     """이어서 합쳐진 수 글자. 두 번째부터 ('연쇄 2!')"""
     return f"연쇄 {n}!" if n >= 2 else ""

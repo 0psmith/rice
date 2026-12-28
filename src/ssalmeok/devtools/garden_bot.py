@@ -13,11 +13,12 @@ PACE = 0.1              # 놓을 수 있게 된 뒤 더 기다리는 시간(초)
 
 
 class Strain:
-    """Bot.play 의 on_step 으로 넘겨 0.5초마다 물리가 무리하는지 잼: 멎은 작물끼리 가장 깊은 겹침(px), 벽 밖으로 나간 횟수, 가장 많은 작물 수"""
+    """Bot.play 의 on_step 으로 넘겨 0.5초마다 물리가 무리하는지 잼: 멎은 작물끼리 가장 깊은 겹침(px), 벽 밖에 두 번 이어서 있던 횟수
+    (떨어진 작물이 닿는 순간 한 스텝만 깊이 들어갔다 나오는 것은 뚫은 것이 아님), 가장 많은 작물 수"""
 
     def __init__(self):
         self.deep, self.out, self.most = 0.0, 0, 0
-        self._n, self._last = 0, {}
+        self._n, self._last, self._gone = 0, {}, set()
 
     def __call__(self, w):
         self._n += 1
@@ -29,7 +30,10 @@ class Strain:
         for i, a in enumerate(still):
             for b in still[i + 1:]:
                 self.deep = max(self.deep, a[4] + b[4] - math.dist(a[1:3], b[1:3]))
-        self.out += sum(not (b[4] - 5 <= b[1] <= w.width - b[4] + 5 and b[2] <= B.H - b[4] + 5) for b in balls)
+        gone = {b[0] for b in balls
+                if not (b[4] - 5 <= b[1] <= w.width - b[4] + 5 and b[2] <= w.space.floor(b[1], b[4]) + 5)}
+        self.out += len(gone & self._gone)
+        self._gone = gone
         self._last = {b[0]: b[1:3] for b in balls}
 
 
@@ -55,22 +59,28 @@ class Bot:
     @staticmethod
     def pick(w):
         """greedy 가 고른 x"""
-        kind, r = w.now, B.RADII[w.now]
         balls, best = w.balls(), None
         for i in range(SPOTS):
-            x = r + (w.width - 2 * r) * i / (SPOTS - 1)
-            y, on = B.H - r, None                       # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
-            for _, bx, by, _, br, bk in balls:
-                dx, reach = abs(bx - x), br + r
-                if dx < reach:
-                    top = by - math.sqrt(reach * reach - dx * dx)
-                    if top < y:
-                        y, on = top, bk
-            value = y
-            if on == kind:
-                value += 400
-            elif on is not None:
-                value -= 4 * abs(on - kind) + (40 if on < kind else 0)
+            x = w.half + (w.width - 2 * w.half) * i / (SPOTS - 1)
+            parts = w.pieces(x)
+            if len(parts) == 2 and parts[0][0] == parts[1][0]:      # 같은 작물 둘은 떨어지면서 한 단계 큰 것 하나가 됨
+                parts = [(parts[0][0] + 1, x)]
+            value = sum(Bot.worth(w, balls, kind, cx) for kind, cx in parts)
             if best is None or value > best[0]:
                 best = value, x
         return best[1]
+
+    @staticmethod
+    def worth(w, balls, kind, x):
+        """종류 kind 를 x 에 놓는 것이 얼마나 좋은지"""
+        r = B.RADII[kind]
+        y, on = w.space.floor(x, r), None               # 곧장 떨어졌을 때 멎는 높이와 그때 닿는 작물
+        for _, bx, by, _, br, bk in balls:
+            dx, reach = abs(bx - x), br + r
+            if dx < reach:
+                top = by - math.sqrt(reach * reach - dx * dx)
+                if top < y:
+                    y, on = top, bk
+        if on == kind:
+            return y + 400
+        return y if on is None else y - 4 * abs(on - kind) - (40 if on < kind else 0)

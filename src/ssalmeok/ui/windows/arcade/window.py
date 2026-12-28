@@ -91,6 +91,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         self.board_err = {}             # 게임 id -> 순위를 받지 못한 까닭 (한국어)
         self.loading = set()            # 순위를 받는 중인 게임 id
         self.best = {}                  # 게임 id -> 내 이번 주 최고 점수
+        self.trial = None               # 디버그 창에서 고른 또르르 텃밭의 밭 (play_trial)
         self.user = None                # 순위·최고 점수를 받은 사용자 (로그인이 바뀌면 다 버림)
         self._map_shape = None          # 마지막으로 맞춘 맵(말풍선·순위 판·우편 띠)의 모양 (같으면 손대지 않음)
         self.last_score = 0
@@ -265,9 +266,15 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         if self.debug_mode() and game_id in DEBUG_GAMES:
             self.play(game_id, rng=rng, debug=True)
 
-    def play(self, game_id, words=None, rng=None, debug=False):
+    def play_trial(self, rule_id):
+        """디버그 모드에서만: 또르르 텃밭을 고른 밭으로 해 봄 (디버그 창). 순위·최고 기록에는 들어가지 않음"""
+        if self.debug_mode():
+            self.play("garden", trial=rule_id)
+
+    def play(self, game_id, words=None, rng=None, debug=False, trial=None):
         """게임 시작 (words / rng 는 테스트에서 바꿔 끼움, words 는 단어 소나기에만).
-        debug: 디버그 모드면 GAMES 에 없는 게임도 엶 (play_debug, 결과 화면의 [다시])"""
+        debug: 디버그 모드면 GAMES 에 없는 게임도 엶 (play_debug, 결과 화면의 [다시]).
+        trial: 디버그 모드면 또르르 텃밭을 이 밭으로 함. 서버 판을 열지 않아 결과가 이 컴퓨터에만 보임"""
         if game_id not in GAME_BY_ID and not (debug and self.debug_mode() and game_id in DEBUG_GAMES):
             return
         view = self.view_for(game_id)
@@ -280,14 +287,19 @@ class ArcadeWindow(RowsMixin, PopupWindow):
             v.setVisible(gid == game_id)
         self.gid = game_id
         self.view = view
+        self.trial = trial if game_id == "garden" and self.debug_mode() else None
+        if game_id == "garden":
+            view.trial = self.trial
         self.state = "game"
         self.sound.prepare(game_id)
         self.sound.sfx("ui_start")
         self.set_page(self.game_page)
-        if not hasattr(view, "began"):
+        if self.trial:
+            self.arcade.cancel()                            # 하던 순위 판의 번호로 시험 점수를 보내지 않게
+        elif not hasattr(view, "began"):
             self.arcade.begin(game_id)
         if hasattr(view, "best_score"):                     # 낮의 들판·또르르 텃밭: 이번 주 내 최고를 넘는 순간을 알림
-            view.best_score = self.best.get(game_id)
+            view.best_score = None if self.trial else self.best.get(game_id)
         view.start()
         self.activateWindow()
         view.focus_input()
@@ -386,7 +398,7 @@ class ArcadeWindow(RowsMixin, PopupWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(10)
         bl.addStretch(1)
-        bl.addWidget(button("다시", "buy", lambda _=False: self.play(self.gid, debug=True)))
+        bl.addWidget(button("다시", "buy", lambda _=False: self.play(self.gid, debug=True, trial=self.trial)))
         bl.addWidget(button("목록으로", "ghost", lambda _=False: self.show_list()))
         bl.addStretch(1)
         lay.addWidget(btns)
